@@ -6514,7 +6514,6 @@
   "831c6136a8c83755": "O horário usa o fuso horário do ambiente, que pode ser diferente do seu celular.",
   "377aa4ea24aa0c3b": "Salve a tarefa para obter a URL do webhook.",
   "adae883fd7189da7": "Carregando tarefas…",
-  "a36c546f930bd744": "Começar com um exemplo",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Use o filtro acima para selecionar um ambiente conectado.",
   "9bf3f927c52d0234": "Esta conta não está mais configurada em nenhum ambiente conectado.",
@@ -8029,5 +8028,8 @@
   "bd119eaca90fe559": ["Serão desconectados: ", ["clients"], "."],
   "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar.",
   "bac62ec12d456c64": "Iniciar a cada sessão",
-  "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta."
+  "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta.",
+  "bf2043fa0a26bec1": "Não foi possível carregar as tarefas",
+  "fe8029ba14cfa8e4": [["environment"], " · Não pode ser executada"],
+  "71421d67ef713441": [["environment"], " · Pausada"]
 }

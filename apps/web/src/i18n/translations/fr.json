@@ -12994,5 +12994,8 @@
   "bd119eaca90fe559": ["Seront déconnectés : ", ["clients"], "."],
   "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner.",
   "bac62ec12d456c64": "Démarrer à chaque session",
-  "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port."
+  "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port.",
+  "97b1c933652c3404": "La connexion a été interrompue avant le chargement des tâches.",
+  "fe8029ba14cfa8e4": [["environment"], " · Exécution impossible"],
+  "71421d67ef713441": [["environment"], " · En pause"]
 }

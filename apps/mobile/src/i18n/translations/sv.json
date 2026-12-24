@@ -6320,7 +6320,6 @@
   "831c6136a8c83755": "Tiden använder miljöns tidszon, som kan skilja sig från telefonens.",
   "377aa4ea24aa0c3b": "Spara uppgiften för att få dess webhook-URL.",
   "adae883fd7189da7": "Läser in uppgifter…",
-  "a36c546f930bd744": "Börja från ett exempel",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Använd filtret ovan för att välja en ansluten miljö.",
   "9bf3f927c52d0234": "Det här kontot är inte längre konfigurerat på någon ansluten miljö.",
@@ -7825,5 +7824,8 @@
   "bd119eaca90fe559": ["Loggas ut: ", ["clients"], "."],
   "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera.",
   "bac62ec12d456c64": "Starta med varje session",
-  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port."
+  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port.",
+  "bf2043fa0a26bec1": "Kunde inte läsa in uppgifter",
+  "fe8029ba14cfa8e4": [["environment"], " · Kan inte köras"],
+  "71421d67ef713441": [["environment"], " · Pausad"]
 }

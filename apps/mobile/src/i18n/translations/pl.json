@@ -7009,7 +7009,6 @@
   "831c6136a8c83755": "Czas używa strefy czasowej środowiska, która może różnić się od strefy Twojego telefonu.",
   "377aa4ea24aa0c3b": "Zapisz zadanie, aby otrzymać jego adres URL webhooka.",
   "adae883fd7189da7": "Wczytywanie zadań…",
-  "a36c546f930bd744": "Zacznij od przykładu",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Użyj filtru powyżej, aby wybrać połączone środowisko.",
   "9bf3f927c52d0234": "To konto nie jest już skonfigurowane w żadnym połączonym środowisku.",
@@ -8677,5 +8676,8 @@
   "bd119eaca90fe559": ["Zostaną wylogowani: ", ["clients"], "."],
   "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać.",
   "bac62ec12d456c64": "Uruchamiaj z każdą sesją",
-  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port."
+  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port.",
+  "bf2043fa0a26bec1": "Nie udało się wczytać zadań",
+  "fe8029ba14cfa8e4": [["environment"], " · Nie można uruchomić"],
+  "71421d67ef713441": [["environment"], " · Wstrzymane"]
 }

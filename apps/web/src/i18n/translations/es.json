@@ -12935,5 +12935,8 @@
   "bd119eaca90fe559": ["Se cerrará la sesión de: ", ["clients"], "."],
   "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar.",
   "bac62ec12d456c64": "Iniciar con cada sesión",
-  "18865b1ff5d8d40d": "Si no, los agentes lo inician la primera vez que usan una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto."
+  "18865b1ff5d8d40d": "Si no, los agentes lo inician la primera vez que usan una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto.",
+  "97b1c933652c3404": "La conexión se cortó antes de que se cargaran las tareas.",
+  "fe8029ba14cfa8e4": [["environment"], " · No se puede ejecutar"],
+  "71421d67ef713441": [["environment"], " · En pausa"]
 }

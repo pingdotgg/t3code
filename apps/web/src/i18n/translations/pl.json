@@ -13722,5 +13722,8 @@
   "bd119eaca90fe559": ["Zostaną wylogowani: ", ["clients"], "."],
   "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać.",
   "bac62ec12d456c64": "Uruchamiaj z każdą sesją",
-  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port."
+  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port.",
+  "97b1c933652c3404": "The connection dropped before the tasks loaded.",
+  "fe8029ba14cfa8e4": [["environment"], " · Nie można uruchomić"],
+  "71421d67ef713441": [["environment"], " · Wstrzymane"]
 }

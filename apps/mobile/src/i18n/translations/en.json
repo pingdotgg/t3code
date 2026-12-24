@@ -6068,7 +6068,6 @@
   "831c6136a8c83755": "Time uses the environment's time zone, which may differ from your phone's.",
   "377aa4ea24aa0c3b": "Save the task to get its webhook URL.",
   "adae883fd7189da7": "Loading tasks…",
-  "a36c546f930bd744": "Start from an example",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Use the filter above to select a connected environment.",
   "9bf3f927c52d0234": "This account is no longer set up on a connected environment.",
@@ -7573,5 +7572,8 @@
   "bd119eaca90fe559": ["This signs out: ", ["clients"], "."],
   "33a463528e3f883a": "Unused pairing links stop working too.",
   "bac62ec12d456c64": "Start with every session",
-  "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port."
+  "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
+  "bf2043fa0a26bec1": "Could not load tasks",
+  "fe8029ba14cfa8e4": [["environment"], " · Can't run"],
+  "71421d67ef713441": [["environment"], " · Paused"]
 }

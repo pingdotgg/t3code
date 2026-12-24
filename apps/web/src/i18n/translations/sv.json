@@ -12675,5 +12675,8 @@
   "bd119eaca90fe559": ["Loggas ut: ", ["clients"], "."],
   "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera.",
   "bac62ec12d456c64": "Starta med varje session",
-  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port."
+  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port.",
+  "97b1c933652c3404": "Anslutningen bröts innan uppgifterna lästes in.",
+  "fe8029ba14cfa8e4": [["environment"], " · Kan inte köras"],
+  "71421d67ef713441": [["environment"], " · Pausad"]
 }
