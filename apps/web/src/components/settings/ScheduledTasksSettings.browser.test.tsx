@@ -71,6 +71,7 @@ const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
   upsert: vi.fn(),
+  readLimits: vi.fn(),
 }));
 const secondaryId = EnvironmentId.make("secondary");
 const permissions = new Map<string, Atom.Writable<boolean>>();
@@ -94,6 +95,7 @@ function setup() {
   state.secondary = false;
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
+  state.readLimits.mockReset().mockReturnValue({});
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   permissions.clear();
   taskLists.clear();
@@ -158,6 +160,7 @@ vi.mock(import("../../state/server"), async (original) => {
       },
       scheduledTasksLive: (({ environmentId }: { environmentId: string }) =>
         taskList(environmentId)) as never,
+      providerRuntimeModeLimits: state.readLimits,
       upsertScheduledTask: {
         ...actual.serverEnvironment.upsertScheduledTask,
         run: state.upsert,
@@ -193,7 +196,9 @@ vi.mock(import("../../state/environments"), async (original) => ({
 }));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
-  useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
+  useProjects: (() => [
+    { id: projectId, environmentId, title: "Project", workspaceRoot: "/project" },
+  ]) as never,
 }));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
@@ -330,8 +335,12 @@ describe("ScheduledTasksSettings", () => {
 
     await screen.rerender(<ScheduledTasksSettings />);
     await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+    expect(state.readLimits).not.toHaveBeenCalledWith(expect.anything(), "picker");
     await permissionsPicker.click();
     await page.getByRole("option", { name: /^Auto/ }).click();
+    // Opening the menu asks again for the modes the folder blocks.
+    const input = { instanceId: task.modelSelection.instanceId, cwd: "/project" };
+    expect(state.readLimits).toHaveBeenCalledWith({ environmentId, input }, "picker");
     await expect.element(permissionsPicker).toHaveTextContent("Auto");
     await expect.element(permissionsPicker).not.toHaveAccessibleDescription(notice);
     await saveTask("auto");

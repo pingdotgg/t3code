@@ -1828,17 +1828,19 @@ function ScheduledTaskEditorForm({
   );
   const RuntimeModeIcon = runtimeModeConfig[runtimeMode].icon;
   const checkoutPath = useDebouncedValue(draft.existingWorktreePath.trim(), 300);
-  const runtimeModeLimits = useProviderRuntimeModeLimits(
-    runtimeModeLimitsTarget(
-      environmentId,
-      activeEntry?.instanceId,
-      draft.threadId
-        ? null
-        : draft.workspaceMode === "existing_worktree"
-          ? checkoutPath || null
-          : (selectedProject?.workspaceRoot ?? null),
-    ),
+  const runtimeModeLimitsFor = runtimeModeLimitsTarget(
+    environmentId,
+    activeEntry?.instanceId,
+    draft.threadId
+      ? null
+      : draft.workspaceMode === "existing_worktree"
+        ? checkoutPath || null
+        : (selectedProject?.workspaceRoot ?? null),
   );
+  const runtimeModeLimits = useProviderRuntimeModeLimits(runtimeModeLimitsFor);
+  // Opening the menu asks the server again.
+  const [permissionsOpen, setPermissionsOpen] = useState(false);
+  useProviderRuntimeModeLimits(permissionsOpen ? runtimeModeLimitsFor : null, "picker");
   const runtimeModeChoices = resolveRuntimeModeOptions(
     runtimeModes,
     managedPolicy,
@@ -2302,6 +2304,7 @@ function ScheduledTaskEditorForm({
               <Select
                 value={runtimeMode}
                 disabled={saving || !connected}
+                onOpenChange={setPermissionsOpen}
                 onValueChange={(value) => {
                   if (value) setDraft((current) => ({ ...current, runtimeMode: value }));
                 }}
