@@ -1,8 +1,23 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  DEVICE_SOURCE_KIND_LABELS,
+  deviceHostRemoved,
+  type DeviceSourceEnvironment,
+  type DeviceSourceRow,
+  deviceSourceRows,
+  type DeviceSourceStatus,
+  easDeviceHostRemoved,
+  newEasDeviceHost,
+  newSimlockDeviceHost,
+  planSimlockDeviceHostSave,
+  type SimlockTokenEntry,
+  updateDeviceHosts,
+  updateEasDeviceHosts,
+  updateSimlockDeviceHosts,
+} from "@t3tools/client-runtime/device-sources";
 import { useAtomValue } from "@effect/atom-react";
 import { Fragment, useState, type ReactNode } from "react";
-import { type M, mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
-import type { MessageResolver } from "../../i18n/messages";
+import { type M, T, useGT, useMessages, plural, part } from "gt-react";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -10,8 +25,6 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   DevicePlatform,
-  DevicePlatformAvailability,
-  DeviceServiceState,
   EasDeviceHostConfig,
   SimlockDeviceHostConfig,
   SshDeviceHostConfig,
@@ -32,32 +45,12 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { incompleteListings } from "../device/DeviceSetup";
 import { DeviceHostEditor } from "./DeviceHostEditor";
-import {
-  deviceHostRemoved,
-  updateDeviceHosts,
-  groupDeviceHosts,
-  type DeviceHostGroup,
-} from "./deviceHostsSettings.logic";
 import { EasDeviceHostEditor } from "./EasDeviceHostEditor";
-import {
-  easDeviceHostRemoved,
-  easSessionLimits,
-  newEasDeviceHost,
-  updateEasDeviceHosts,
-} from "./easDeviceHostsSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { SimlockDeviceHostEditor } from "./SimlockDeviceHostEditor";
-import {
-  newSimlockDeviceHost,
-  planSimlockDeviceHostSave,
-  simlockLeaseLimits,
-  updateSimlockDeviceHosts,
-  type SimlockTokenEntry,
-} from "./simlockDeviceHostsSettings.logic";
 import { useHostConnectionChecks } from "./useHostConnectionChecks";
 
 const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (environmentId) =>
@@ -68,38 +61,6 @@ const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
   return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
-
-/** Something on one environment that is in progress or needs a fix; a working source has none. */
-interface SourceStatus {
-  readonly tone: "pending" | "warning" | "error";
-  readonly label: string;
-  readonly detail?: string | undefined;
-  readonly action?: { readonly label: string; readonly run: () => void } | undefined;
-}
-
-/** A source on one environment whose devices are on. */
-interface SourceEnvironment {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly added: boolean;
-  readonly status?: SourceStatus | undefined;
-  /** Unknown until the environment's hub has reached the source. */
-  readonly platforms?: ReadonlyArray<DevicePlatformAvailability> | undefined;
-}
-
-interface SourceRow {
-  readonly key: string;
-  readonly title: string;
-  readonly kind?: string;
-  readonly description: ReactNode;
-  readonly environments: ReadonlyArray<SourceEnvironment>;
-  /**
-   * One machine or account every environment reaches the same way (an SSH host, Expo, a Simlock
-   * pool), so its platforms are the same for all of them. Local simulators differ per machine.
-   */
-  readonly shared: boolean;
-  readonly actions?: ReactNode;
-}
 
 type Editing =
   | {
@@ -117,43 +78,6 @@ type Editing =
       readonly environmentId: EnvironmentId;
     }
   | { readonly kind: "simlock"; readonly host: SimlockDeviceHostConfig; readonly isNew: boolean };
-
-/** What a configured host is doing on one environment, when it is not simply working. */
-function hostStatus(
-  state: DeviceServiceState | undefined,
-  hostId: string,
-  resolve: MessageResolver = mSource,
-): SourceStatus | undefined {
-  if (!state) return { tone: "pending", label: resolve(msg("Loading")) };
-  const status = state.hostStatuses[hostId];
-  switch (status?.status) {
-    case "ready": {
-      const incomplete = incompleteListings(status);
-      if (incomplete.length === 0) return undefined;
-      const label =
-        incomplete.length > 1
-          ? resolve(msg("Device list may be incomplete"))
-          : incomplete[0] === "ios"
-            ? resolve(msg("iOS list may be incomplete"))
-            : resolve(msg("Android list may be incomplete"));
-      return { tone: "warning", label, detail: status.detail };
-    }
-    case "installing":
-    case "starting":
-      return { tone: "pending", label: resolve(msg("Starting")), detail: status.detail };
-    case "failed":
-      return {
-        tone: "error",
-        label: resolve(msg({ context: "device host status" })`Failed`),
-        detail: status.detail,
-      };
-    default:
-      return undefined;
-  }
-}
-
-const hostPlatforms = (state: DeviceServiceState | undefined, hostId: string) =>
-  state?.hosts.find((host) => host.id === hostId)?.platforms;
 
 /**
  * Every device source the selected environments can open, one row each. A source configured on
@@ -194,8 +118,6 @@ export function DeviceSourcesSettings(props: {
       state: result ? Option.getOrUndefined(AsyncResult.value(result)) : undefined,
     };
   });
-  // Environments with devices off are left out: the switch above already says so.
-  const active = members.filter((member) => member.settings?.enableDeviceSupport);
   // Like every scoped setting, a change reaches the connected environments and skips the rest.
   const disabled = projectScope || busy || members.length === 0;
 
@@ -328,11 +250,10 @@ export function DeviceSourcesSettings(props: {
     );
 
   const [testingHosts, setTestingHosts] = useState<ReadonlySet<string>>(new Set());
-  const testSsh = async ({ host, members }: DeviceHostGroup) => {
+  // Every id the host goes by, so the row that remains after an environment drops out stays pending.
+  const testSsh = async (host: SshDeviceHostConfig, ids: ReadonlySet<string>) => {
     const check = testConnection(host);
     if (!check) return;
-    // Every member's id, so the row that remains after an environment drops out stays pending.
-    const ids = members.map((member) => member.host.id);
     setTestingHosts((current) => new Set([...current, ...ids]));
     const checked = await check.finally(() =>
       setTestingHosts((current) => {
@@ -364,214 +285,84 @@ export function DeviceSourcesSettings(props: {
     });
   };
 
-  const retry = (environmentId: EnvironmentId, hostId: string) =>
-    void list({ environmentId, input: { retryHostId: hostId } });
+  const retry = (environmentId: EnvironmentId, retryHostId: string | undefined) =>
+    void list({ environmentId, input: retryHostId === undefined ? {} : { retryHostId } });
 
-  const rowActions = (onEdit: () => void, onRemove: () => void, extra?: ReactNode) => (
-    <>
-      <Button size="sm" variant="outline" disabled={disabled} onClick={onEdit}>
-        <T>Edit</T>
-      </Button>
-      <Menu>
-        <MenuTrigger
-          render={
-            <Button
-              size="icon-sm"
-              variant="ghost-muted"
-              disabled={disabled}
-              aria-label={gt`More`}
-            />
-          }
-        >
-          <MoreVertical />
-        </MenuTrigger>
-        <MenuPopup align="end">
-          {extra}
-          <MenuItem variant="destructive" onClick={onRemove}>
-            {gt({ context: "verb, removes a device source" })`Remove`}
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
-    </>
-  );
-
-  const rows: SourceRow[] = [];
-
-  rows.push({
-    key: "local",
-    shared: false,
-    title: gt`Local simulators`,
-    description:
-      members.length > 1
-        ? gt`Simulators and emulators installed on each environment's own machine.`
-        : gt`Simulators and emulators installed on this environment's machine.`,
-    environments: active.map((member) => {
-      const local = member.state?.hosts.find((host) => host.kind === "local");
-      const status = local
-        ? hostStatus(member.state, local.id, m)
-        : hostStatus(member.state, "", m);
-      return {
-        environmentId: member.environmentId,
-        label: member.label,
-        added: true,
-        platforms: local?.platforms,
-        status:
-          status?.tone === "error"
-            ? {
-                ...status,
-                action: {
-                  label: gt`Refresh`,
-                  run: () => void list({ environmentId: member.environmentId, input: {} }),
-                },
-              }
-            : status,
-      };
-    }),
-  });
-
-  const grouped = groupDeviceHosts(
-    members.map((member) => ({
-      environmentId: member.environmentId,
-      label: member.label,
-      hosts: member.settings?.deviceHosts ?? [],
-    })),
-  );
-  const sshGroups =
-    grouped ??
-    // Hosts that cannot be matched across environments stay one row per environment.
-    members.flatMap((member) =>
-      (member.settings?.deviceHosts ?? []).map((host) => ({
-        host,
-        members: [{ environmentId: member.environmentId, label: member.label, host }],
-      })),
+  const edit = (row: DeviceSourceRow) => {
+    switch (row.host?.kind) {
+      case "ssh":
+        return setEditing({
+          kind: "ssh",
+          host: row.host,
+          original: row.host,
+          ...(row.only ? { only: row.only } : {}),
+        });
+      case "eas": {
+        const [firstHolder] = row.holders;
+        if (firstHolder === undefined) return;
+        return setEditing({
+          kind: "eas",
+          host: row.host,
+          isNew: false,
+          environmentId:
+            primary && row.holders.has(primary.environmentId) ? primary.environmentId : firstHolder,
+        });
+      }
+      case "simlock":
+        return setEditing({ kind: "simlock", host: row.host, isNew: false });
+    }
+  };
+  const remove = (row: DeviceSourceRow) => {
+    switch (row.host?.kind) {
+      case "ssh":
+        return void saveSsh(row.host, true, undefined, row.holders);
+      case "eas":
+        return void saveEas(row.host, true);
+      case "simlock":
+        return removeSimlock(row.host);
+    }
+  };
+  const rowActions = (row: DeviceSourceRow) => {
+    const { host } = row;
+    if (host === null || !row.editable) return null;
+    return (
+      <>
+        <Button size="sm" variant="outline" disabled={disabled} onClick={() => edit(row)}>
+          <T>Edit</T>
+        </Button>
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                disabled={disabled}
+                aria-label={gt`More`}
+              />
+            }
+          >
+            <MoreVertical />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {host.kind === "ssh" ? (
+              <MenuItem onClick={() => void testSsh(host, row.hostIds)}>
+                <T>Test connection</T>
+              </MenuItem>
+            ) : null}
+            <MenuItem variant="destructive" onClick={() => remove(row)}>
+              {gt({ context: "verb, removes a device source" })`Remove`}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </>
     );
-  for (const group of sshGroups) {
-    const host = group.host;
-    const holders = new Set(group.members.map((member) => member.environmentId));
-    const testing = group.members.some((member) => testingHosts.has(member.host.id));
-    rows.push({
-      key: `ssh:${host.id}:${group.members.map((member) => member.environmentId).join(",")}`,
-      shared: true,
-      title: host.label,
-      kind: "SSH",
-      description: host.target,
-      environments: active.map((member) => {
-        const held = group.members.find(
-          (candidate) => candidate.environmentId === member.environmentId,
-        );
-        if (!held)
-          return { environmentId: member.environmentId, label: member.label, added: false };
-        const status = testing
-          ? ({ tone: "pending", label: gt`Testing connection` } as const)
-          : hostStatus(member.state, held.host.id, m);
-        return {
-          environmentId: member.environmentId,
-          label: member.label,
-          added: true,
-          platforms: hostPlatforms(member.state, held.host.id),
-          status:
-            status?.tone === "error" && member.state?.supportsHostRetry
-              ? {
-                  ...status,
-                  label: gt`Can't connect`,
-                  action: {
-                    label: gt`Retry`,
-                    run: () => retry(member.environmentId, held.host.id),
-                  },
-                }
-              : status,
-        };
-      }),
-      actions: rowActions(
-        () =>
-          setEditing({ kind: "ssh", host, original: host, ...(grouped ? {} : { only: holders }) }),
-        () => void saveSsh(host, true, undefined, holders),
-        <MenuItem onClick={() => void testSsh(group)}>
-          <T>Test connection</T>
-        </MenuItem>,
-      ),
-    });
-  }
+  };
 
-  if (props.supportsEas) {
-    const easHosts = new Map<string, EasDeviceHostConfig>();
-    for (const member of members)
-      for (const host of member.settings?.easDeviceHosts ?? [])
-        if (!easHosts.has(host.id)) easHosts.set(host.id, host);
-    for (const host of easHosts.values()) {
-      const holders = members.filter((member) =>
-        (member.settings?.easDeviceHosts ?? []).some((candidate) => candidate.id === host.id),
-      );
-      const [firstHolder] = holders;
-      if (!firstHolder) continue;
-      const checkOn = (
-        holders.find((member) => member.environmentId === primary?.environmentId) ?? firstHolder
-      ).environmentId;
-      rows.push({
-        key: `eas:${host.id}`,
-        shared: true,
-        title: host.label,
-        kind: "Expo",
-        description: easSessionLimits(host, m),
-        environments: active.map((member) => {
-          const added = (member.settings?.easDeviceHosts ?? []).some(
-            (candidate) => candidate.id === host.id,
-          );
-          return {
-            environmentId: member.environmentId,
-            label: member.label,
-            added,
-            ...(added
-              ? {
-                  status: hostStatus(member.state, host.id, m),
-                  platforms: hostPlatforms(member.state, host.id),
-                }
-              : {}),
-          };
-        }),
-        actions: rowActions(
-          () => setEditing({ kind: "eas", host, isNew: false, environmentId: checkOn }),
-          () => void saveEas(host, true),
-        ),
-      });
-    }
-  }
-
-  if (props.supportsSimlock) {
-    const simlockHosts = new Map<string, SimlockDeviceHostConfig>();
-    for (const member of members)
-      for (const host of member.settings?.simlockDeviceHosts ?? [])
-        if (!simlockHosts.has(host.id)) simlockHosts.set(host.id, host);
-    for (const host of simlockHosts.values()) {
-      const edit = () => setEditing({ kind: "simlock", host, isNew: false });
-      const editable = simlockEnvironments.some(({ hosts }) =>
-        hosts.some((candidate) => candidate.id === host.id),
-      );
-      rows.push({
-        key: `simlock:${host.id}`,
-        shared: true,
-        title: host.label,
-        kind: "Simlock",
-        description: `${host.gatewayUrl.replace(/^https?:\/\//, "")} · ${simlockLeaseLimits(host, m)}`,
-        environments: active.map((member) => {
-          const held = (member.settings?.simlockDeviceHosts ?? []).find(
-            (candidate) => candidate.id === host.id,
-          );
-          if (!held)
-            return { environmentId: member.environmentId, label: member.label, added: false };
-          return {
-            environmentId: member.environmentId,
-            label: member.label,
-            added: true,
-            platforms: hostPlatforms(member.state, host.id),
-            // A blank token can still resolve to the machine's own, so the host's answer decides.
-            status: hostStatus(member.state, host.id, m),
-          };
-        }),
-        actions: editable ? rowActions(edit, () => removeSimlock(host)) : null,
-      });
-    }
-  }
+  const rows = deviceSourceRows(members, { testing: testingHosts }, m).filter(
+    (row) =>
+      (row.kind !== "eas" || props.supportsEas) &&
+      (row.kind !== "simlock" || props.supportsSimlock),
+  );
 
   const addMenu = (
     <Menu>
@@ -629,7 +420,7 @@ export function DeviceSourcesSettings(props: {
         </p>
       ) : null}
       {rows.map((row) => (
-        <DeviceSourceRow key={row.key} row={row} />
+        <SourceRow key={row.key} row={row} actions={rowActions(row)} onRetry={retry} />
       ))}
       {editing?.kind === "ssh" ? (
         <DeviceHostEditor
@@ -692,7 +483,7 @@ const PLATFORMS = [
 ] as const satisfies ReadonlyArray<{ platform: DevicePlatform; label: string; Icon: unknown }>;
 
 /** The platforms a source offers: one icon each, solid where available, muted where not. */
-function SourcePlatforms(props: { row: SourceRow }) {
+function SourcePlatforms(props: { row: DeviceSourceRow }) {
   const added = props.row.environments.filter((environment) => environment.added);
   const known = added.filter((environment) => environment.platforms !== undefined);
   return PLATFORMS.filter(({ platform }) =>
@@ -706,8 +497,8 @@ function PlatformIcon(props: {
   platform: DevicePlatform;
   label: string;
   Icon: (typeof PLATFORMS)[number]["Icon"];
-  row: SourceRow;
-  known: ReadonlyArray<SourceEnvironment>;
+  row: DeviceSourceRow;
+  known: ReadonlyArray<DeviceSourceEnvironment>;
 }) {
   const gt = useGT();
   const headingLabels = {
@@ -716,7 +507,7 @@ function PlatformIcon(props: {
     "Not available": gt`Not available`,
     "Not added": gt`Not added`,
   };
-  const availability = (environment: SourceEnvironment) =>
+  const availability = (environment: DeviceSourceEnvironment) =>
     environment.platforms?.find((candidate) => candidate.platform === props.platform);
   const availableOn = props.known.filter((environment) => availability(environment)?.available);
   const several = props.row.environments.length > 1;
@@ -839,11 +630,16 @@ function PlatformIcon(props: {
   );
 }
 
-function DeviceSourceRow(props: { row: SourceRow }) {
+function SourceRow(props: {
+  row: DeviceSourceRow;
+  actions: ReactNode;
+  onRetry: (environmentId: EnvironmentId, hostId: string | undefined) => void;
+}) {
+  const gt = useGT();
   const { row } = props;
   const several = row.environments.length > 1;
   const issues = row.environments.filter(
-    (environment): environment is SourceEnvironment & { status: SourceStatus } =>
+    (environment): environment is DeviceSourceEnvironment & { status: DeviceSourceStatus } =>
       environment.status !== undefined,
   );
   const problems = issues.filter((environment) => environment.status.tone !== "pending");
@@ -853,9 +649,9 @@ function DeviceSourceRow(props: { row: SourceRow }) {
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <p className="truncate text-sm font-medium">{row.title}</p>
-          {row.kind ? (
+          {row.kind !== "local" ? (
             <span className="shrink-0 rounded border border-border px-1 text-3xs uppercase tracking-wide text-muted-foreground">
-              {row.kind}
+              {DEVICE_SOURCE_KIND_LABELS[row.kind]}
             </span>
           ) : null}
         </div>
@@ -887,9 +683,13 @@ function DeviceSourceRow(props: { row: SourceRow }) {
                 </PopoverPopup>
               </Popover>
             ) : null}
-            {environment.status.action ? (
-              <InlineButton onClick={environment.status.action.run}>
-                {environment.status.action.label}
+            {environment.status.retry ? (
+              <InlineButton
+                onClick={() =>
+                  props.onRetry(environment.environmentId, environment.status.retry?.hostId)
+                }
+              >
+                {row.kind === "local" ? gt`Refresh` : gt`Retry`}
               </InlineButton>
             ) : null}
           </p>
@@ -908,7 +708,9 @@ function DeviceSourceRow(props: { row: SourceRow }) {
           <SourcePlatforms row={row} />
         </div>
       )}
-      {row.actions ? <div className="flex shrink-0 items-center gap-1">{row.actions}</div> : null}
+      {props.actions ? (
+        <div className="flex shrink-0 items-center gap-1">{props.actions}</div>
+      ) : null}
     </div>
   );
 }

@@ -82,6 +82,8 @@ import { TextSettingScreen } from "./TextSettingScreen.tsx";
 import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
 import { SourceControlCredentialScreen } from "./SourceControlCredentials.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
+import { DevicesScreen } from "./DevicesScreen.tsx";
+import { DeviceSourceScreen } from "./DeviceSourceScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import { VoiceModelsScreen } from "./VoiceModelsScreen.tsx";
@@ -437,6 +439,17 @@ export function SettingsTab() {
         component={ScheduledTasksScreen}
         getId={() => "ScheduledTasks"}
         options={{ title: m(msg("Scheduled tasks")) }}
+      />
+      <SettingsStack.Screen
+        name="Devices"
+        component={DevicesScreen}
+        getId={() => "Devices"}
+        options={{ title: m(msg("Devices")) }}
+      />
+      <SettingsStack.Screen
+        name="DeviceSource"
+        component={DeviceSourceScreen}
+        options={{ title: m(msg("Device source")) }}
       />
       <SettingsStack.Screen
         name="Tools"

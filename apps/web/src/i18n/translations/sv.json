@@ -12846,5 +12846,17 @@
   "e52765b6de6e856c": "Tillämpa på alla",
   "12be08143e973c23": "Av",
   "e057f123111a678b": [["count", "plural", { "one": ["Varje minut"], "other": ["Var ", ["count"], ":e minut"] }]],
-  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Varje sekund"], "other": ["Var ", ["count"], ":e sekund"] }]]
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Varje sekund"], "other": ["Var ", ["count"], ":e sekund"] }]],
+  "9503817816455dfc": "Redan tillgänglig lokalt",
+  "69a884e0636c4ba8": ["Inloggad som ", ["account"]],
+  "31ae6ccffc84dfe6": "Ge värden ett namn.",
+  "cd9e0244cb526d6c": "Ange ett SSH-mål utan blanksteg och en port.",
+  "b6adeafddf4eecd0": "Av",
+  "49c4e2c6b9895f3d": "Gateway-URL",
+  "51f4daa534affc1d": "Okänd",
+  "d92ea7871de1c94e": "SSH-mål",
+  "030280ef1549ae49": "user@host eller alias",
+  "d0752907c2421fc5": "Identitetsfil",
+  "0105a7d56f6a9d6f": "Valfritt",
+  "7af89ea0e564f87a": "Port"
 }

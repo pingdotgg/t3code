@@ -148,6 +148,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTaskDeliveries":
     case "ScheduledTaskDelivery":
       return "scheduled-tasks";
+    case "Devices":
+    case "DeviceSource":
+      return "devices";
     case "Tools":
     case "ToolsServer":
     case "McpServer":
@@ -545,6 +548,23 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`connector`,
           ],
           open: openPage("Tools"),
+        },
+        {
+          id: "devices",
+          icon: "iphone",
+          title: m(msg("Devices")),
+          terms: [
+            msg("Use devices"),
+            msg("Agents can use devices"),
+            msg("Tool versions"),
+            msg("Device sources"),
+            msg({ context: "settings search keyword" })`simulator`,
+            msg({ context: "settings search keyword" })`emulator`,
+            "Expo",
+            "Simlock",
+            "SSH",
+          ],
+          open: openPage("Devices"),
         },
         {
           id: "home-widgets",

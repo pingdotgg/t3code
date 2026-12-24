@@ -63,7 +63,6 @@ export function useSettingsWriter() {
     reportFailure: true,
   });
 
-  /** Resolves whether every environment saved; it has said so when one did not. */
   return async (
     targets: readonly ScopedMobileSettingsTarget[],
     writes: readonly SettingsWrite[],

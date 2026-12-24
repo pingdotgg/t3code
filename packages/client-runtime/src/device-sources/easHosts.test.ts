@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  easDeviceHostRemoved,
-  newEasDeviceHost,
-  updateEasDeviceHosts,
-} from "./easDeviceHostsSettings.logic";
+import { easDeviceHostRemoved, newEasDeviceHost, updateEasDeviceHosts } from "./easHosts.ts";
 
 describe("Expo device host settings", () => {
   it("keeps each environment's own token when a save leaves the token unchanged", () => {

@@ -12346,5 +12346,17 @@
   "e52765b6de6e856c": "모두에 적용",
   "12be08143e973c23": "끔",
   "e057f123111a678b": [["count", "plural", { "one": [["count"], "분마다"], "other": [["count"], "분마다"] }]],
-  "f0dc72d44eabad5a": [["count", "plural", { "one": [["count"], "초마다"], "other": [["count"], "초마다"] }]]
+  "f0dc72d44eabad5a": [["count", "plural", { "one": [["count"], "초마다"], "other": [["count"], "초마다"] }]],
+  "9503817816455dfc": "이미 로컬에서 사용 가능",
+  "69a884e0636c4ba8": [["account"], "(으)로 로그인됨"],
+  "31ae6ccffc84dfe6": "호스트 이름을 입력하세요.",
+  "cd9e0244cb526d6c": "공백 없는 SSH 대상과 포트를 입력하세요.",
+  "b6adeafddf4eecd0": "꺼짐",
+  "49c4e2c6b9895f3d": "게이트웨이 URL",
+  "51f4daa534affc1d": "알 수 없음",
+  "d92ea7871de1c94e": "SSH 대상",
+  "030280ef1549ae49": "user@host 또는 별칭",
+  "d0752907c2421fc5": "ID 파일",
+  "0105a7d56f6a9d6f": "선택 사항",
+  "7af89ea0e564f87a": "포트"
 }

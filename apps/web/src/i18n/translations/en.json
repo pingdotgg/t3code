@@ -12572,5 +12572,17 @@
   "e52765b6de6e856c": "Apply to all",
   "12be08143e973c23": "Off",
   "e057f123111a678b": [["count", "plural", { "one": ["Every ", ["count"], " minute"], "other": ["Every ", ["count"], " minutes"] }]],
-  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Every ", ["count"], " second"], "other": ["Every ", ["count"], " seconds"] }]]
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Every ", ["count"], " second"], "other": ["Every ", ["count"], " seconds"] }]],
+  "9503817816455dfc": "Already available locally",
+  "69a884e0636c4ba8": ["Signed in as ", ["account"]],
+  "31ae6ccffc84dfe6": "Give the host a name.",
+  "cd9e0244cb526d6c": "Enter an SSH target without spaces, and a port.",
+  "b6adeafddf4eecd0": "Off",
+  "49c4e2c6b9895f3d": "Gateway URL",
+  "51f4daa534affc1d": "Unknown",
+  "d92ea7871de1c94e": "SSH target",
+  "030280ef1549ae49": "user@host or alias",
+  "d0752907c2421fc5": "Identity file",
+  "0105a7d56f6a9d6f": "Optional",
+  "7af89ea0e564f87a": "Port"
 }

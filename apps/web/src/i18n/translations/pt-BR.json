@@ -13066,5 +13066,17 @@
   "e52765b6de6e856c": "Aplicar a todos",
   "12be08143e973c23": "Desativado",
   "e057f123111a678b": [["count", "plural", { "one": ["A cada ", ["count"], " minuto"], "other": ["A cada ", ["count"], " minutos"] }]],
-  "f0dc72d44eabad5a": [["count", "plural", { "one": ["A cada ", ["count"], " segundo"], "other": ["A cada ", ["count"], " segundos"] }]]
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["A cada ", ["count"], " segundo"], "other": ["A cada ", ["count"], " segundos"] }]],
+  "9503817816455dfc": "Já disponível localmente",
+  "69a884e0636c4ba8": ["Conectado como ", ["account"]],
+  "31ae6ccffc84dfe6": "Dê um nome ao host.",
+  "cd9e0244cb526d6c": "Digite um destino SSH sem espaços e uma porta.",
+  "b6adeafddf4eecd0": "Desativado",
+  "49c4e2c6b9895f3d": "URL do gateway",
+  "51f4daa534affc1d": "Desconhecida",
+  "d92ea7871de1c94e": "Destino SSH",
+  "030280ef1549ae49": "usuário@host ou alias",
+  "d0752907c2421fc5": "Arquivo de identidade",
+  "0105a7d56f6a9d6f": "Opcional",
+  "7af89ea0e564f87a": "Porta"
 }

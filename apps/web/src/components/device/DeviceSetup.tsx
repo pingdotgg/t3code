@@ -1,3 +1,4 @@
+import { deviceHubReadiness, incompleteListings } from "@t3tools/client-runtime/device-sources";
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -27,36 +28,10 @@ const agentDeviceDescription = msg(
   "Allow new agent sessions in this environment to start and control local and remote devices, with required tools set up automatically.",
 );
 
-/** Platforms whose latest listing on a ready host may be missing devices. */
-export const incompleteListings = (
-  status: DeviceServiceState["hostStatuses"][string] | undefined,
-) =>
-  (["ios", "android"] as const).filter(
-    (platform) =>
-      status?.status === "ready" &&
-      (status.incompletePlatforms?.includes(platform) ||
-        (platform === "android" && status.androidDiscoveryIncomplete === true)),
-  );
-
 export const isAndroidDiscoveryUncertain = (state: DeviceServiceState) =>
   Object.values(state.hostStatuses).some((status) =>
     incompleteListings(status).includes("android"),
   );
-
-/**
- * `hostStatus` only tracks this machine. A machine without simulator tooling never
- * starts its own hub, so setup and the panel must also count remote device hosts.
- */
-export function deviceHubReadiness(state: DeviceServiceState) {
-  const statuses = Object.values(state.hostStatuses).map((host) => host.status);
-  const ready = state.hostStatus === "ready" || statuses.includes("ready");
-  const busy =
-    !ready &&
-    [state.hostStatus, ...statuses].some(
-      (status) => status === "installing" || status === "starting",
-    );
-  return { ready, busy };
-}
 
 /** A ready host keeps its devices usable but may still carry a discovery warning. */
 function deviceHostDiagnostics(

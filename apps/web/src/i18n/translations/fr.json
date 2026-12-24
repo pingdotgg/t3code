@@ -13165,5 +13165,17 @@
   "e52765b6de6e856c": "Appliquer à tous",
   "12be08143e973c23": "Désactivé",
   "e057f123111a678b": [["count", "plural", { "one": ["Toutes les ", ["count"], " minutes"], "other": ["Toutes les ", ["count"], " minutes"] }]],
-  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Toutes les ", ["count"], " secondes"], "other": ["Toutes les ", ["count"], " secondes"] }]]
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Toutes les ", ["count"], " secondes"], "other": ["Toutes les ", ["count"], " secondes"] }]],
+  "9503817816455dfc": "Déjà disponible localement",
+  "69a884e0636c4ba8": ["Connecté en tant que ", ["account"]],
+  "31ae6ccffc84dfe6": "Donnez un nom à l’hôte.",
+  "cd9e0244cb526d6c": "Saisissez une cible SSH sans espace et un port.",
+  "b6adeafddf4eecd0": "Désactivé",
+  "49c4e2c6b9895f3d": "URL de la passerelle",
+  "51f4daa534affc1d": "Inconnue",
+  "d92ea7871de1c94e": "Cible SSH",
+  "030280ef1549ae49": "user@hôte ou alias",
+  "d0752907c2421fc5": "Fichier d’identité",
+  "0105a7d56f6a9d6f": "Facultatif",
+  "7af89ea0e564f87a": "Port"
 }

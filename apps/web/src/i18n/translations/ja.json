@@ -13188,5 +13188,17 @@
   "e52765b6de6e856c": "すべてに適用",
   "12be08143e973c23": "オフ",
   "e057f123111a678b": [["count", "plural", { "one": [["count"], " 分ごと"], "other": [["count"], " 分ごと"] }]],
-  "f0dc72d44eabad5a": [["count", "plural", { "one": [["count"], " 秒ごと"], "other": [["count"], " 秒ごと"] }]]
+  "f0dc72d44eabad5a": [["count", "plural", { "one": [["count"], " 秒ごと"], "other": [["count"], " 秒ごと"] }]],
+  "9503817816455dfc": "すでにローカルで利用可能",
+  "69a884e0636c4ba8": [["account"], " としてサインイン済み"],
+  "31ae6ccffc84dfe6": "ホストに名前を付けてください。",
+  "cd9e0244cb526d6c": "空白のない SSH 接続先とポートを入力してください。",
+  "b6adeafddf4eecd0": "オフ",
+  "49c4e2c6b9895f3d": "ゲートウェイ URL",
+  "51f4daa534affc1d": "不明",
+  "d92ea7871de1c94e": "SSH 接続先",
+  "030280ef1549ae49": "user@host またはエイリアス",
+  "d0752907c2421fc5": "ID ファイル",
+  "0105a7d56f6a9d6f": "任意",
+  "7af89ea0e564f87a": "ポート"
 }

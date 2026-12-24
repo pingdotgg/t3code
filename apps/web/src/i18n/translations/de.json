@@ -13360,5 +13360,17 @@
   "e52765b6de6e856c": "Auf alle anwenden",
   "12be08143e973c23": "Aus",
   "e057f123111a678b": [["count", "plural", { "one": ["Jede Minute"], "other": ["Alle ", ["count"], " Minuten"] }]],
-  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Jede Sekunde"], "other": ["Alle ", ["count"], " Sekunden"] }]]
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Jede Sekunde"], "other": ["Alle ", ["count"], " Sekunden"] }]],
+  "9503817816455dfc": "Bereits lokal verfügbar",
+  "69a884e0636c4ba8": ["Angemeldet als ", ["account"]],
+  "31ae6ccffc84dfe6": "Gib dem Host einen Namen.",
+  "cd9e0244cb526d6c": "Gib ein SSH-Ziel ohne Leerzeichen und einen Port ein.",
+  "b6adeafddf4eecd0": "Aus",
+  "49c4e2c6b9895f3d": "Gateway-URL",
+  "51f4daa534affc1d": "Unbekannt",
+  "d92ea7871de1c94e": "SSH-Ziel",
+  "030280ef1549ae49": "user@host oder Alias",
+  "d0752907c2421fc5": "Identitätsdatei",
+  "0105a7d56f6a9d6f": "Optional",
+  "7af89ea0e564f87a": "Port"
 }

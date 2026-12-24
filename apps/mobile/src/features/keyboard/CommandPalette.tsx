@@ -401,6 +401,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsTools"),
       },
       {
+        key: "devices",
+        kind: "action",
+        title: gt`Devices`,
+        searchTerms: ["simulator", "emulator", "device hub"],
+        run: () => openSettings(navigation, "SettingsDevices"),
+      },
+      {
         key: "usage",
         kind: "action",
         title: gt({ context: "command, opens usage settings" })`Usage`,
