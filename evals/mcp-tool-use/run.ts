@@ -68,7 +68,10 @@ import {
 } from "@t3tools/shared/sidebarRowLayout";
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  buildCodexSideChatContext,
+} from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import {
@@ -437,6 +440,10 @@ export const McpToolUseCase = Schema.Struct({
     /** The thread is a side chat's first turn: T3 puts the parent's digest ahead of `prompt`. */
     sideChat: Schema.optional(
       Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
+    ),
+    /** A Codex sample after compaction dropped the initial user-message handoff. */
+    compactedSideChat: Schema.optional(
+      Schema.Struct({ threadId: ThreadId, parentThreadId: ThreadId }),
     ),
   }),
   /** Empty to resume a top-level thread without side-chat context after its last tool result. */
@@ -992,8 +999,11 @@ const codexCall = (name: string, input: unknown) => {
   }
   return `text(await tools.${name.replace("mcp__t3-code__", "mcp__t3_code__")}(${JSON.stringify(input)}));`;
 };
-const codexMessages = (messages: ReadonlyArray<ApiMessage>): Array<Block> =>
-  messages.flatMap((message) =>
+const codexMessages = (
+  messages: ReadonlyArray<ApiMessage>,
+  testCase: McpToolUseCase,
+): Array<Block> => {
+  const input = messages.flatMap((message) =>
     message.content.map((block): Block =>
       block.type === "tool_use"
         ? {
@@ -1020,6 +1030,17 @@ const codexMessages = (messages: ReadonlyArray<ApiMessage>): Array<Block> =>
             },
     ),
   );
+  const sideChat = testCase.setup.compactedSideChat;
+  if (sideChat) {
+    const { value } = buildCodexSideChatContext(sideChat, true);
+    input.unshift({
+      type: "message",
+      role: "developer",
+      content: [{ type: "input_text", text: `<t3_code_side_chat>${value}</t3_code_side_chat>` }],
+    });
+  }
+  return input;
+};
 /** One tool call the shell simulator has answered, or one from the case's prior turns. */
 type ShellEntry = { readonly tool: string; readonly input: unknown; readonly output: string };
 /** PRs T3 links by itself because a shell command created them, as `gh pr create` does. */
@@ -3211,7 +3232,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
   yield* withBackgroundWait(sample);
   const runPromise = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
   const messages = buildMessages(sample);
-  const input = base.codex ? codexMessages(messages) : undefined;
+  const input = base.codex ? codexMessages(messages, testCase) : undefined;
   const transcript: Array<unknown> = [];
   const start = messages.length;
   const calls: Array<Call> = [];
@@ -3695,7 +3716,7 @@ const main = Effect.gen(function* () {
       yield* Effect.scoped(Effect.andThen(withDevices(sample), withBackgroundWait(sample)));
       const messages = buildMessages(sample);
       const body = sample.base.codex
-        ? codexRequest(sample.base, codexMessages(messages))
+        ? codexRequest(sample.base, codexMessages(messages, testCase))
         : requestBody(sample, effort, messages);
       process.stdout.write(`${yield* encodeJson(body)}\n`);
     }

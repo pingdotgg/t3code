@@ -244,6 +244,7 @@ export const make = (input: {
           yield* calls.suspend("startTurn", {
             ...base,
             threadId: turn.threadId,
+            sideChatParentThreadId: turn.sideChatParentThreadId ?? null,
             runId: turn.runId,
             messageId: turn.message.messageId,
             text: turn.message.text,
