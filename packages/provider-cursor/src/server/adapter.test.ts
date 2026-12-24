@@ -1039,12 +1039,7 @@ describe("CursorAdapter", () => {
               },
             ),
             toolErr("ls-failed", "ls", { path: path.join(workspace, "missing") }, "ENOENT"),
-            toolErr(
-              "grep-failed",
-              "grep",
-              { pattern: "TODO", path: "src" },
-              { message: "timeout" },
-            ),
+            toolErr("grep-failed", "grep", { pattern: "TODO", path: "src" }, "search failed"),
             toolOk(
               "grep-counts",
               "grep",
@@ -1064,7 +1059,7 @@ describe("CursorAdapter", () => {
                 },
               },
             ),
-            toolErr("glob-failed", "glob", { globPattern: "*.ts" }, { error: "rg: denied" }),
+            toolErr("glob-failed", "glob", { globPattern: "*.ts" }, "search failed"),
             toolOk(
               "lints",
               "readLints",
@@ -1243,7 +1238,7 @@ describe("CursorAdapter", () => {
           {
             pattern: "TODO",
             status: "failed",
-            results: [{ fileName: "src", preview: "timeout" }],
+            results: [{ fileName: "src", preview: "search failed" }],
           },
           {
             pattern: "TODO",
@@ -1256,7 +1251,7 @@ describe("CursorAdapter", () => {
           {
             pattern: "*.ts",
             status: "failed",
-            results: [{ fileName: ".", preview: "rg: denied" }],
+            results: [{ fileName: ".", preview: "search failed" }],
           },
           {
             pattern: "src/a.ts, src/b.ts",
