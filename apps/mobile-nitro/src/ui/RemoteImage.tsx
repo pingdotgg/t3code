@@ -8,161 +8,14 @@ import { rasterizeSvg } from "./uikit.ts";
 
 // Nitro's Image takes no URL, only bytes or bundled images, so remote and data URLs are loaded here.
 // One loader per URL: rows that scroll back in reuse it, and native code caches its decode.
-interface PendingSvgRevalidation {
-  readonly url: string;
-  readonly cachedSvg: string;
-  readonly pixelSize: number;
-}
-
 const loaders = new Map<string, ImageLoader>();
 const svgLoaders = new Map<string, ImageLoader>();
-const svgTextInFlight = new Map<string, Promise<string>>();
-const svgDiskRevalidated = new Set<string>();
-const svgDiskRevalidationPending = new Map<string, PendingSvgRevalidation>();
 const ICO_URL =
   /^data:image\/(?:x-icon|vnd\.microsoft\.icon|ico)[;,]|^https?:[^?#]*\.ico(?:$|[?#])/i;
 const MAX_LOADERS = 300;
 const MAX_SVG_LOADERS = 100;
 // Enough for a full-width inline embed at 3x without blowing memory.
 const SVG_PIXEL_SIZE = 960;
-
-export interface SvgImageLoaderOptions {
-  /** Cache public remote SVG text in the app cache dir so cold restarts avoid a network fetch. */
-  readonly diskCache?: boolean;
-}
-
-/** Deterministic 64-bit FNV-1a hex path under the app cache directory for a public SVG URL. */
-function svgDiskCachePath(url: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < url.length; i += 1) {
-    const c = url.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 0x01000193);
-    h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x01000193);
-  }
-  const hex = `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
-  return `svg-icons/${hex}.svg`;
-}
-
-function fetchSvgText(url: string): Promise<string> {
-  const existing = svgTextInFlight.get(url);
-  if (existing !== undefined) return existing;
-  const request = fetch(url)
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
-      const svg = await response.text();
-      if (svg.trim().length === 0) throw new Error("Empty SVG response");
-      return svg;
-    })
-    .finally(() => {
-      svgTextInFlight.delete(url);
-    });
-  svgTextInFlight.set(url, request);
-  return request;
-}
-
-async function readCachedSvg(path: string): Promise<string | undefined> {
-  try {
-    const cached = await t3Platform().readCacheFile(path);
-    return cached && cached.trim().length > 0 ? cached : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function hasDiskSvgLoaderForUrl(url: string): boolean {
-  for (const entryKey of svgLoaders.keys()) {
-    if (!entryKey.startsWith("disk:")) continue;
-    const urlStart = entryKey.indexOf(":", 5);
-    if (urlStart !== -1 && entryKey.slice(urlStart + 1) === url) return true;
-  }
-  return false;
-}
-
-function markSvgDiskRevalidated(cachePath: string): void {
-  svgDiskRevalidated.delete(cachePath);
-  if (svgDiskRevalidated.size >= MAX_SVG_LOADERS) {
-    svgDiskRevalidated.delete(svgDiskRevalidated.values().next().value!);
-  }
-  svgDiskRevalidated.add(cachePath);
-}
-
-function recordPendingSvgRevalidation(cachePath: string, entry: PendingSvgRevalidation): void {
-  if (!hasDiskSvgLoaderForUrl(entry.url)) return;
-  svgDiskRevalidationPending.delete(cachePath);
-  if (svgDiskRevalidationPending.size >= MAX_SVG_LOADERS) {
-    svgDiskRevalidationPending.delete(svgDiskRevalidationPending.keys().next().value!);
-  }
-  svgDiskRevalidationPending.set(cachePath, entry);
-}
-
-/**
- * Stale-while-revalidate for persistent SVGs at mutable URLs (e.g. `/registry/v1/latest/*.svg`).
- * Runs at most once per cache path per app session without blocking the immediate cached decode.
- */
-function scheduleSvgDiskRevalidation(
-  url: string,
-  cachePath: string,
-  cachedSvg: string,
-  pixelSize: number,
-): void {
-  if (svgDiskRevalidated.has(cachePath)) return;
-  markSvgDiskRevalidated(cachePath);
-  svgDiskRevalidationPending.delete(cachePath);
-  void (async () => {
-    try {
-      const freshSvg = await fetchSvgText(url);
-      if (freshSvg === cachedSvg) return;
-      // Validate and rasterize in memory before persisting so a bad upstream response never
-      // replaces a good cached icon, and in-memory refresh stays independent of disk-write success.
-      const freshPng = await rasterizeSvg(freshSvg, pixelSize);
-      void t3Platform()
-        .writeCacheFile(cachePath, freshSvg)
-        .catch(() => undefined);
-      const targets: Array<{
-        readonly key: string;
-        readonly existing: ImageLoader;
-        readonly targetPixelSize: number;
-      }> = [];
-      for (const [entryKey, existing] of svgLoaders.entries()) {
-        if (!entryKey.startsWith("disk:")) continue;
-        const urlStart = entryKey.indexOf(":", 5);
-        if (urlStart === -1 || entryKey.slice(urlStart + 1) !== url) continue;
-        const targetPixelSize = Number(entryKey.slice(5, urlStart));
-        if (Number.isFinite(targetPixelSize) && targetPixelSize > 0) {
-          targets.push({ key: entryKey, existing, targetPixelSize });
-        }
-      }
-      let allWarmed = true;
-      await Promise.all(
-        targets.map(async ({ key, existing, targetPixelSize }) => {
-          const replacement = new ImageLoader(
-            async () =>
-              targetPixelSize === pixelSize ? freshPng : rasterizeSvg(freshSvg, targetPixelSize),
-            { allowCaching: true },
-          );
-          try {
-            await replacement.loadImage();
-          } catch {
-            allWarmed = false;
-            return;
-          }
-          // Retain the ready loader until its replacement is warm, then swap in place.
-          if (svgLoaders.get(key) === existing) {
-            svgLoaders.set(key, replacement);
-          }
-        }),
-      );
-      if (!allWarmed) {
-        svgDiskRevalidated.delete(cachePath);
-        recordPendingSvgRevalidation(cachePath, { url, cachedSvg, pixelSize });
-      }
-    } catch {
-      svgDiskRevalidated.delete(cachePath);
-      recordPendingSvgRevalidation(cachePath, { url, cachedSvg, pixelSize });
-    }
-  })();
-}
 
 const layoutBySize = new Map<
   number,
@@ -216,41 +69,58 @@ export function imageLoaderFor(url: string): ImageLoader {
   return loader;
 }
 
-/** UIImage and Android BitmapFactory cannot decode SVG, so SVG sources are rasterized first. */
+async function fetchSvg(url: string): Promise<string> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
+  return response.text();
+}
+
+/** Draws the saved copy at once and refreshes it for the next launch: these URLs are mutable. */
+async function rasterizeSavedSvg(url: string, pixelSize: number): Promise<ArrayBuffer> {
+  const path = `svg-icons/${url.replace(/[^a-zA-Z0-9.-]/g, "_")}`;
+  // Rasterized before it is saved, so a broken response never replaces a good copy.
+  const save = async (svg: string) => {
+    const png = await rasterizeSvg(svg, pixelSize);
+    void t3Platform()
+      .writeCacheFile(path, svg)
+      .catch(() => undefined);
+    return png;
+  };
+  const saved = await t3Platform()
+    .readCacheFile(path)
+    .catch(() => undefined);
+  if (saved !== undefined) {
+    try {
+      const png = await rasterizeSvg(saved, pixelSize);
+      void fetchSvg(url)
+        .then((svg) => (svg === saved ? undefined : save(svg)))
+        .catch(() => undefined);
+      return png;
+    } catch {
+      // An unreadable copy is downloaded again.
+    }
+  }
+  return save(await fetchSvg(url));
+}
+
+/**
+ * UIImage and Android BitmapFactory cannot decode SVG, so SVG sources are rasterized first.
+ * `saved` keeps the SVG in the app's cache folder: only for public images, never thread content.
+ */
 export function svgImageLoaderFor(
   url: string,
   pixelSize = SVG_PIXEL_SIZE,
-  options?: SvgImageLoaderOptions,
+  options?: { readonly saved: boolean },
 ): ImageLoader {
-  const diskCache = options?.diskCache === true && !isInlineSvgDataUrl(url);
-  const key = `${diskCache ? "disk:" : ""}${pixelSize}:${url}`;
+  const key = `${pixelSize}:${url}`;
   const cached = svgLoaders.get(key);
   if (cached !== undefined) {
-    // Refresh LRU order so frequently used icons (e.g. ACP providers) aren't evicted by thread SVGs.
+    // Most recently used last, so a thread full of SVGs does not evict the provider icons.
     svgLoaders.delete(key);
     svgLoaders.set(key, cached);
-    if (diskCache) {
-      const cachePath = svgDiskCachePath(url);
-      const pending = svgDiskRevalidationPending.get(cachePath);
-      if (pending !== undefined) {
-        scheduleSvgDiskRevalidation(pending.url, cachePath, pending.cachedSvg, pending.pixelSize);
-      }
-    }
     return cached;
   }
-  if (svgLoaders.size >= MAX_SVG_LOADERS) {
-    const evictedKey = svgLoaders.keys().next().value!;
-    svgLoaders.delete(evictedKey);
-    if (evictedKey.startsWith("disk:")) {
-      const urlStart = evictedKey.indexOf(":", 5);
-      if (urlStart !== -1) {
-        const evictedUrl = evictedKey.slice(urlStart + 1);
-        if (!hasDiskSvgLoaderForUrl(evictedUrl)) {
-          svgDiskRevalidationPending.delete(svgDiskCachePath(evictedUrl));
-        }
-      }
-    }
-  }
+  if (svgLoaders.size >= MAX_SVG_LOADERS) svgLoaders.delete(svgLoaders.keys().next().value!);
   const loader = new ImageLoader(
     async () => {
       if (isInlineSvgDataUrl(url)) {
@@ -260,30 +130,8 @@ export function svgImageLoaderFor(
         }
         return rasterizeSvg(svg, pixelSize);
       }
-      if (diskCache) {
-        const cachePath = svgDiskCachePath(url);
-        const cachedSvg = await readCachedSvg(cachePath);
-        if (cachedSvg !== undefined) {
-          try {
-            const png = await rasterizeSvg(cachedSvg, pixelSize);
-            scheduleSvgDiskRevalidation(url, cachePath, cachedSvg, pixelSize);
-            return png;
-          } catch {
-            await t3Platform()
-              .removeCacheFiles(cachePath)
-              .catch(() => undefined);
-          }
-        }
-        const svg = await fetchSvgText(url);
-        const png = await rasterizeSvg(svg, pixelSize);
-        markSvgDiskRevalidated(cachePath);
-        svgDiskRevalidationPending.delete(cachePath);
-        void t3Platform()
-          .writeCacheFile(cachePath, svg)
-          .catch(() => undefined);
-        return png;
-      }
-      return rasterizeSvg(await fetchSvgText(url), pixelSize);
+      if (options?.saved) return rasterizeSavedSvg(url, pixelSize);
+      return rasterizeSvg(await fetchSvg(url), pixelSize);
     },
     { allowCaching: true },
   );

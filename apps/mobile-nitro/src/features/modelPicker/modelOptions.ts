@@ -1,6 +1,5 @@
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import type { ModelCapabilities, ProviderOptionSelection } from "@t3tools/contracts/model";
@@ -255,33 +254,4 @@ export function isModelSelectionUnavailable(
       provider.availability === "unavailable" ||
       !findSelectedModel(provider, selection.model))
   );
-}
-
-// One shared 3x raster size covers every standard icon slot (12–24pt rail, rows, headers, chips)
-// so all views share a single ImageLoader, native decode cache entry, and network fetch.
-const ACP_ICON_MIN_PIXEL_SIZE = 72;
-
-export function acpIconPixelSize(size: number): number {
-  return Math.max(ACP_ICON_MIN_PIXEL_SIZE, Math.round(size * 3));
-}
-
-/** Collects unique official ACP registry icon URLs across all connected environments. */
-export function collectAcpIconUrls(
-  providersByEnvironment: Iterable<
-    ReadonlyArray<{ readonly driver: string; readonly iconUrl?: string | null }>
-  >,
-): ReadonlyArray<string> {
-  const urls: string[] = [];
-  const seen = new Set<string>();
-  for (const providers of providersByEnvironment) {
-    for (const provider of providers) {
-      if (provider.driver !== "acpRegistry") continue;
-      const resolved = resolveOfficialAcpRegistryIconUrl(provider.iconUrl);
-      if (resolved !== null && !seen.has(resolved)) {
-        seen.add(resolved);
-        urls.push(resolved);
-      }
-    }
-  }
-  return urls;
 }

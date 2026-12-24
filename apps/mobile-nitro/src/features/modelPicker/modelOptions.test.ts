@@ -2,12 +2,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  acpIconPixelSize,
-  buildModelOptions,
-  collectAcpIconUrls,
-  groupByProvider,
-} from "./modelOptions.ts";
+import { buildModelOptions, groupByProvider } from "./modelOptions.ts";
 
 const makeConfig = (hiddenModels: ReadonlyArray<string>) =>
   ({
@@ -95,29 +90,5 @@ describe("buildModelOptions", () => {
       ["acpRegistry_devin", iconUrl],
       ["codex", null],
     ]);
-  });
-
-  it("shares one raster size across standard ACP icon slots and collects unique official URLs", () => {
-    for (const size of [12, 14, 15, 16, 20, 22, 24]) {
-      expect(acpIconPixelSize(size)).toBe(72);
-    }
-    expect(acpIconPixelSize(32)).toBe(96);
-
-    const devin = "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg";
-    const cline = "https://cdn.agentclientprotocol.com/registry/v1/latest/cline.svg";
-    expect(
-      collectAcpIconUrls([
-        [
-          { driver: "acpRegistry", iconUrl: devin },
-          { driver: "acpRegistry", iconUrl: "https://untrusted.example.com/evil.svg" },
-          { driver: "codex", iconUrl: devin },
-        ],
-        [
-          { driver: "acpRegistry", iconUrl: devin },
-          { driver: "acpRegistry", iconUrl: cline },
-          { driver: "acpRegistry", iconUrl: null },
-        ],
-      ]),
-    ).toEqual([devin, cline]);
   });
 });

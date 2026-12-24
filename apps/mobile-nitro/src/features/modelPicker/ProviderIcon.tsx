@@ -1,3 +1,4 @@
+import { startAcpRegistryIconPrefetch } from "@t3tools/client-runtime/acp-registry-icons";
 import {
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
@@ -9,13 +10,13 @@ import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
+import { whenLaunchSettled } from "../../platform/startupTrace.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { providerIcons } from "./icons/index.ts";
-import { acpIconPixelSize, collectAcpIconUrls } from "./modelOptions.ts";
 
 const boxLayoutBySize = new Map<number, { readonly width: number; readonly height: number }>();
 function boxLayout(size: number) {
@@ -39,35 +40,22 @@ function isSvgIconUrl(url: string): boolean {
   }
 }
 
+// Icons up to 24pt share one raster, so prefetching it covers every slot.
+const ACP_ICON_MIN_PIXELS = 72;
+
 function acpIconLoaderFor(url: string, size: number): ImageLoader {
   // Official ACP registry icons are SVGs; Android BitmapFactory and UIImage cannot decode raw SVG.
-  // Share one 72px raster loader across standard icon slots (12–24pt) and persist SVG text on disk.
   return isSvgIconUrl(url)
-    ? svgImageLoaderFor(url, acpIconPixelSize(size), { diskCache: true })
+    ? svgImageLoaderFor(url, Math.max(ACP_ICON_MIN_PIXELS, Math.round(size * 3)), { saved: true })
     : imageLoaderFor(url);
 }
 
-const prefetchedAcpIconUrls = new Set<string>();
-
-/**
- * Prefetches and decodes official ACP registry icons into their shared ImageLoader cache as soon
- * as environment providers load, so the model picker draws them on frame 0 like bundled icons.
- */
-export function installAcpIconPrefetch(): () => void {
-  const warm = () => {
-    const providersByEnv = appAtomRegistry.get(environmentPresentations.providersByEnvironmentAtom);
-    for (const url of collectAcpIconUrls(providersByEnv.values())) {
-      if (prefetchedAcpIconUrls.has(url)) continue;
-      prefetchedAcpIconUrls.add(url);
-      void acpIconLoaderFor(url, 24)
-        .loadImage()
-        .catch(() => {
-          prefetchedAcpIconUrls.delete(url);
-        });
-    }
-  };
-  warm();
-  return appAtomRegistry.subscribe(environmentPresentations.providersByEnvironmentAtom, warm);
+export function installAcpRegistryIconPrefetch(): () => void {
+  return startAcpRegistryIconPrefetch({
+    registry: appAtomRegistry,
+    providersByEnvironmentAtom: environmentPresentations.providersByEnvironmentAtom,
+    prefetch: (url) => whenLaunchSettled().then(() => acpIconLoaderFor(url, 0).loadImage()),
+  });
 }
 
 function acpImageStyle(tintColor: string, opacity?: number): ImageStyleProps {
@@ -107,6 +95,7 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
     return (
       <Image
         image={acpIconLoaderFor(acpIconUrl, props.size)}
+        // The decode loadImage() caches; any other size misses the prefetched icon.
         decodeSize="original"
         resizeMode="contain"
         layout={sizeLayout}
