@@ -1,6 +1,9 @@
 /** Vite's proxy and the server's dev 404 handler must share prefixes to avoid index.html responses or redirect loops. */
 export const DEV_PROXIED_PATH_PREFIXES = ["/api", "/oauth", "/.well-known", "/ws", "/mcp"] as const;
 
+/** The browser's own port, which the dev proxy passes on so the server can tell which app it is. */
+export const DEV_PROXY_PEER_PORT_HEADER = "x-t3code-dev-peer-port";
+
 export const DESKTOP_FRONTEND_HEADER = "x-t3code-desktop-frontend";
 export const DESKTOP_FRONTEND_KEY = "x-t3code-frontend-key";
 export const DESKTOP_FRONTEND_PROOF = "x-t3code-frontend-proof";

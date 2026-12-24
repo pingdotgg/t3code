@@ -34,10 +34,11 @@ import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import {
   AuthAccessWriteScope,
-  AuthStandardClientScopes,
+  AuthBrowserHostServeScope,
   type AuthEnvironmentScope,
   type AuthGrantScope,
   type AuthPairingCredentialResult,
+  AuthStandardClientScopes,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
@@ -562,6 +563,11 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
             {clientSession.current ? (
               <span className="text-3xs text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
                 <T>This device</T>
+              </span>
+            ) : null}
+            {clientSession.scopes.includes(AuthBrowserHostServeScope) ? (
+              <span className="text-3xs text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
+                <T>Browser extension</T>
               </span>
             ) : null}
           </div>

@@ -8031,5 +8031,12 @@
   "bd119eaca90fe559": ["Se cerrará la sesión de: ", ["clients"], "."],
   "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar.",
   "bac62ec12d456c64": "Iniciar con cada sesión",
-  "18865b1ff5d8d40d": "Si no, los agentes lo inician la primera vez que usan una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto."
+  "18865b1ff5d8d40d": "Si no, los agentes lo inician la primera vez que usan una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto.",
+  "990bf87c57dceaf0": ["Esperándote en ", ["browser"], ": ", ["reason"]],
+  "77d16d33aab9e180": "El navegador que usa este hilo está desconectado.",
+  "b0cd94f0883e79c6": ["El agente quiere abrir ", ["origin"], " en ", ["browser"], "."],
+  "9bf24d5402b462ce": "Permitir",
+  "3fb87663d8f8e876": "Denegar",
+  "b0a959d075326d75": "Usar la vista previa integrada",
+  "b2aac709fba8e183": ["Usando ", ["browser"]]
 }

@@ -52,7 +52,11 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "select",
   "drag",
 ] as const;
-export const PreviewAutomationOperation = Schema.Literals(PREVIEW_AUTOMATION_SERVER_OPERATIONS);
+/** `handoff` is only for a browser of the user's own, where there is a person to hand the tab to. */
+export const PreviewAutomationOperation = Schema.Literals([
+  ...PREVIEW_AUTOMATION_SERVER_OPERATIONS,
+  "handoff",
+]);
 export type PreviewAutomationOperation = typeof PreviewAutomationOperation.Type;
 
 const PreviewAutomationTabTargetFields = {
@@ -141,6 +145,29 @@ export const PreviewAutomationStatus = Schema.Struct({
       }),
     ),
   ),
+  /** The user's own connected browsers; `clientId` is the `browserHostId` for `preview_open`. */
+  externalHosts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        clientId: TrimmedNonEmptyString,
+        label: Schema.String,
+        browserName: Schema.String,
+        os: Schema.String,
+        loopbackShared: Schema.Boolean,
+        /** Tabs of the user's own that they handed to an agent and no thread has taken. */
+        handedTabs: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              tabId: PreviewTabId,
+              url: Schema.NullOr(Schema.String),
+              title: Schema.NullOr(Schema.String),
+              note: Schema.String,
+            }),
+          ),
+        ),
+      }),
+    ),
+  ),
   profiles: Schema.optional(Schema.Array(PreviewAutomationProfile)),
   defaultProfileId: Schema.optional(BrowserProfileId),
 });
@@ -176,6 +203,10 @@ export const PreviewAutomationOpenInput = Schema.Struct({
   ),
   profileId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
     description: PROFILE_GUIDANCE,
+  }),
+  browserHostId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).annotate({
+    description:
+      "A `clientId` from `preview_status.externalHosts`: open in that browser of the user's. \"builtin\": T3's own preview. The thread keeps the choice.",
   }),
 }).check(
   Schema.makeFilter(
@@ -434,6 +465,12 @@ export const PreviewAutomationScrollInput = Schema.Struct({
 );
 export type PreviewAutomationScrollInput = typeof PreviewAutomationScrollInput.Type;
 
+export const PreviewAutomationHandoffInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  reason: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
+});
+export type PreviewAutomationHandoffInput = typeof PreviewAutomationHandoffInput.Type;
+
 /** Strict input for each `preview_act` action. */
 export const PreviewAutomationActInputs = {
   click: PreviewAutomationClickInput,
@@ -444,6 +481,7 @@ export const PreviewAutomationActInputs = {
   upload: PreviewAutomationUploadInput,
   press: PreviewAutomationPressInput,
   scroll: PreviewAutomationScrollInput,
+  handoff: PreviewAutomationHandoffInput,
 } as const;
 export type PreviewAutomationAction = keyof typeof PreviewAutomationActInputs;
 
@@ -458,6 +496,7 @@ export const PreviewAutomationActInput = Schema.Struct({
     "upload",
     "press",
     "scroll",
+    "handoff",
   ]),
   ...PreviewAutomationTabTargetFields,
   locator: Schema.optional(Locator),
@@ -476,6 +515,7 @@ export const PreviewAutomationActInput = Schema.Struct({
   modifiers: PreviewAutomationPressInput.fields.modifiers,
   deltaX: Schema.optional(Schema.Finite),
   deltaY: Schema.optional(Schema.Finite),
+  reason: Schema.optional(Schema.String),
   timeoutMs: Schema.optional(Schema.Int),
 });
 export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
@@ -636,6 +676,8 @@ export const PreviewAutomationRequest = Schema.Struct({
   tabIdExplicit: Schema.optional(Schema.Boolean),
   /** Supplied by the broker from authenticated scope, never from tool input. */
   agentSessionId: Schema.optional(Schema.String),
+  /** Sent to external browsers only: a full-access thread reaches new sites without asking. */
+  autoAllowOrigins: Schema.optional(Schema.Boolean),
   operation: PreviewAutomationOperation,
   input: Schema.Unknown,
   timeoutMs: Schema.Int.check(Schema.isGreaterThan(0)),

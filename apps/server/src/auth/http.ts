@@ -1,11 +1,13 @@
 import {
-  authScopeRequiredResponse,
   AuthAccessTokenType,
   AuthAccessWriteScope,
-  AuthStandardClientScopes,
-  AuthGrantScope,
-  mcpClientScopes,
   type AuthEnvironmentScope,
+  AuthGrantScope,
+  AuthStandardClientScopes,
+  type AuthWebSocketTicketUse,
+  authScopeDelegatedBy,
+  authScopeRequiredResponse,
+  mcpClientScopes,
 } from "@t3tools/contracts/auth";
 import type { DpopFailureReason } from "@t3tools/contracts/baseSchemas";
 import {
@@ -13,19 +15,19 @@ import {
   EnvironmentScopeRequiredError,
 } from "@t3tools/contracts/environmentConnectHttp";
 import {
+  type EnvironmentAuthCredentialFailureReason,
   EnvironmentAuthInvalidError,
+  type EnvironmentAuthInvalidReason,
+  EnvironmentAuthenticatedAuth,
+  EnvironmentAuthenticatedPrincipal,
   EnvironmentConnectApprovalPendingError,
   EnvironmentHttpApi,
   EnvironmentInternalError,
+  type EnvironmentInternalErrorReason,
   EnvironmentOperationForbiddenError,
   EnvironmentRequestInvalidError,
-  EnvironmentResourceNotFoundError,
-  EnvironmentAuthenticatedAuth,
-  EnvironmentAuthenticatedPrincipal,
-  type EnvironmentAuthCredentialFailureReason,
-  type EnvironmentAuthInvalidReason,
-  type EnvironmentInternalErrorReason,
   type EnvironmentRequestInvalidReason,
+  EnvironmentResourceNotFoundError,
   type EnvironmentResourceNotFoundReason,
 } from "@t3tools/contracts/environmentHttp";
 import { parseOAuthScope } from "@t3tools/shared/oauthScope";
@@ -178,10 +180,13 @@ export function failEnvironmentNotFound(reason: EnvironmentResourceNotFoundReaso
  */
 export const authenticateMediaRequest =
   /* Request instrumentation already owns the span; keep this helper in that context. */
-  Effect.fnUntraced(function* (requiredScope: AuthEnvironmentScope) {
+  Effect.fnUntraced(function* (
+    requiredScope: AuthEnvironmentScope,
+    use: AuthWebSocketTicketUse = "media",
+  ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "media").pipe(
+    const session = yield* serverAuth.authenticateWebSocketUpgrade(request, use).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
           if (EnvironmentAuth.isServerAuthCredentialError(error)) {
@@ -529,8 +534,9 @@ export const layer = HttpApiBuilder.group(
               return yield* failEnvironmentInvalidRequest("invalid_scope");
             }
             for (const delegatedScope of delegatedScopes) {
-              if (!session.scopes.has(delegatedScope)) {
-                return yield* failEnvironmentScopeRequired(delegatedScope);
+              const heldScope = authScopeDelegatedBy(delegatedScope);
+              if (!session.scopes.has(heldScope)) {
+                return yield* failEnvironmentScopeRequired(heldScope);
               }
             }
             const bindToSessionKey =

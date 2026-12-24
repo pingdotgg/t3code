@@ -70,6 +70,11 @@ export const DesktopPreviewImportCookiesInputSchema = Schema.Struct({
   targetProfileId: BrowserProfileId,
 });
 
+export const DesktopOpenUrlInBrowserInputSchema = Schema.Struct({
+  sourceId: BrowserImportSourceId,
+  url: TrimmedNonEmptyString,
+});
+
 export const BrowserImportResult = Schema.Struct({
   imported: Schema.Int,
   skipped: Schema.Int,
