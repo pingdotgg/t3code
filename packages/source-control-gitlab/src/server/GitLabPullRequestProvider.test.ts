@@ -232,6 +232,7 @@ it.effect(
       const cli = yield* GitLabPullRequestCli.make.pipe(
         Effect.provide(
           Layer.mock(GitLabCli.GitLabCli)({
+            projectPath: ({ repository }) => Effect.succeed(repository),
             execute: (input) => {
               const path = input.args[1] ?? "";
               if (path.includes("/jobs/")) {

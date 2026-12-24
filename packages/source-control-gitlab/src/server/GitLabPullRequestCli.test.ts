@@ -14,6 +14,7 @@ const layer = it.layer(
   GitLabPullRequestCli.layer.pipe(
     Layer.provide(
       Layer.mock(GitLabCli.GitLabCli)({
+        projectPath: ({ repository }) => Effect.succeed(repository),
         execute: mockedExecute,
       }),
     ),

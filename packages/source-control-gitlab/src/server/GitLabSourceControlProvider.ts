@@ -364,7 +364,7 @@ export const make = Effect.gen(function* () {
     // `createChangeRequest` posts to the project glab resolves `:fullpath` to: GITLAB_REPO, else
     // glab's pick among the checkout's remotes, which prefers upstream over origin.
     createsChangeRequestsIn: Effect.fn("GitLabSourceControlProvider.createsChangeRequestsIn")(
-      function* ({ cwd, repository }) {
+      function* ({ cwd, context, repository }) {
         if (repository === null) return true;
         const readProject = (project: string) =>
           gitlab.execute({ cwd, args: ["api", `projects/${project}`] }).pipe(
@@ -376,8 +376,11 @@ export const make = Effect.gen(function* () {
         if (target.value.path_with_namespace.toLowerCase() === repository.toLowerCase()) {
           return true;
         }
+        const path = yield* gitlab
+          .projectPath({ cwd, host: URL.parse(context.provider.baseUrl)?.host, repository })
+          .pipe(Effect.orElseSucceed(() => repository));
         // A remote that still names a renamed project reaches it through GitLab's redirect.
-        const remote = yield* readProject(encodeURIComponent(repository));
+        const remote = yield* readProject(encodeURIComponent(path));
         return Option.isSome(remote) && remote.value.id === target.value.id;
       },
     ),

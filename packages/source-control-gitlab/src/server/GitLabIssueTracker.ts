@@ -482,7 +482,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           decode: (raw) => decodeTemplateJson(entry, raw),
         });
 
-    return {
+    const tracker = {
       kind: KIND,
       capabilities: CAPABILITIES,
 
@@ -893,6 +893,33 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
             truncated: labels.length >= PAGE_SIZE || assignees.length >= PAGE_SIZE,
           })),
         ),
+    } satisfies IssueTrackerApi;
+
+    /** A scope from a web URL can start with the installation's URL prefix, which the API rejects. */
+    const onProject =
+      <I extends { readonly cwd: string; readonly host: string; readonly scope: string }, A>(
+        operation: string,
+        run: (input: I) => Effect.Effect<A, IssueTrackerError>,
+      ) =>
+      (input: I): Effect.Effect<A, IssueTrackerError> =>
+        gitlab.projectPath({ cwd: input.cwd, host: input.host, repository: input.scope }).pipe(
+          Effect.mapError(fail(operation)),
+          Effect.flatMap((scope) => run({ ...input, scope })),
+        );
+
+    return {
+      ...tracker,
+      listIssues: onProject("listIssues", tracker.listIssues),
+      getIssueSummaries: onProject("getIssueSummaries", tracker.getIssueSummaries),
+      getIssue: onProject("getIssue", tracker.getIssue),
+      getComments: onProject("getComments", tracker.getComments),
+      create: onProject("create", tracker.create),
+      comment: onProject("comment", tracker.comment),
+      update: onProject("update", tracker.update),
+      setState: onProject("setState", tracker.setState),
+      setReaction: onProject("setReaction", tracker.setReaction),
+      listTemplates: onProject("listTemplates", tracker.listTemplates),
+      listCandidates: onProject("listCandidates", tracker.listCandidates),
     };
   },
 );

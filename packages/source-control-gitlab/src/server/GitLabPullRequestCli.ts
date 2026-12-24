@@ -2156,7 +2156,15 @@ export const make = Effect.gen(function* () {
     return Effect.forEach(
       reads,
       (read) =>
-        mergeRequestStats({ cwd: input.cwd, host: input.host, ...read }).pipe(
+        gitlab.projectPath({ cwd: input.cwd, host: input.host, repository: read.repository }).pipe(
+          Effect.flatMap((repository) =>
+            mergeRequestStats({
+              cwd: input.cwd,
+              host: input.host,
+              repository,
+              numbers: read.numbers,
+            }),
+          ),
           Effect.map((stats) =>
             read.numbers.flatMap((number) => {
               const stat = stats.get(number);
@@ -2286,7 +2294,7 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  return GitLabPullRequestCli.of({
+  const cli = GitLabPullRequestCli.of({
     getViewerUsername: viewerUsername,
 
     readCheckLogs: Effect.fn("GitLabPullRequestCli.readCheckLogs")(function* (input) {
@@ -3247,6 +3255,56 @@ export const make = Effect.gen(function* () {
         }).pipe(Effect.asVoid);
       },
     ),
+  });
+
+  /** Callers name a project by its web path, which can start with the installation's URL prefix. */
+  const onProject =
+    <
+      I extends {
+        readonly cwd: string;
+        readonly host?: string | undefined;
+        readonly repository: string;
+      },
+      A,
+    >(
+      run: (input: I) => Effect.Effect<A, GitLabPullRequestCliError>,
+    ) =>
+    (input: I): Effect.Effect<A, GitLabPullRequestCliError> =>
+      gitlab.projectPath(input).pipe(Effect.flatMap((repository) => run({ ...input, repository })));
+
+  return GitLabPullRequestCli.of({
+    ...cli,
+    readCheckLogs: onProject(cli.readCheckLogs),
+    rerunChecks: onProject(cli.rerunChecks),
+    listMergeRequests: onProject(cli.listMergeRequests),
+    getMergeRequestDetail: onProject(cli.getMergeRequestDetail),
+    getListStates: onProject(cli.getListStates),
+    getMergeRequestFileStats: onProject(cli.getMergeRequestFileStats),
+    getMergeRequestWatchFingerprint: onProject(cli.getMergeRequestWatchFingerprint),
+    listNotes: onProject(cli.listNotes),
+    listReactions: onProject(cli.listReactions),
+    getFileRevisions: onProject(cli.getFileRevisions),
+    setReaction: onProject(cli.setReaction),
+    listCommits: onProject(cli.listCommits),
+    getMergeRequestDiff: onProject(cli.getMergeRequestDiff),
+    getMergeRequestDiffFileContents: onProject(cli.getMergeRequestDiffFileContents),
+    getProjectMergeCapabilities: onProject(cli.getProjectMergeCapabilities),
+    getMergeTrainEntry: onProject(cli.getMergeTrainEntry),
+    listProjectLabels: onProject(cli.listProjectLabels),
+    listLabelCandidates: onProject(cli.listLabelCandidates),
+    setLabels: onProject(cli.setLabels),
+    listProjectUsers: onProject(cli.listProjectUsers),
+    searchProjectReferences: onProject(cli.searchProjectReferences),
+    listReviewerCandidates: onProject(cli.listReviewerCandidates),
+    setReviewerRequest: onProject(cli.setReviewerRequest),
+    runMergeRequestAction: onProject(cli.runMergeRequestAction),
+    updateMergeRequest: onProject(cli.updateMergeRequest),
+    commentOnMergeRequest: onProject(cli.commentOnMergeRequest),
+    updateNote: onProject(cli.updateNote),
+    listDiscussions: onProject(cli.listDiscussions),
+    submitReview: onProject(cli.submitReview),
+    replyToDiscussion: onProject(cli.replyToDiscussion),
+    setDiscussionResolution: onProject(cli.setDiscussionResolution),
   });
 });
 

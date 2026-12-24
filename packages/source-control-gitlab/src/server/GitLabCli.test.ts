@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -291,15 +292,17 @@ layer("GitLabCli.layer", (it) => {
     },
   ])("looks up $repository by its project path", ({ repository, args, env }) =>
     Effect.gen(function* () {
-      mockedRun.mockReturnValueOnce(
+      mockedRun.mockImplementation((input) =>
         Effect.succeed(
           processOutput(
-            JSON.stringify({
-              path_with_namespace: "group/project",
-              web_url: "https://sourcecontrol.example.com/group/project",
-              http_url_to_repo: "https://sourcecontrol.example.com/group/project.git",
-              ssh_url_to_repo: "git@sourcecontrol.example.com:group/project.git",
-            }),
+            input.args[0] === "config"
+              ? ""
+              : JSON.stringify({
+                  path_with_namespace: "group/project",
+                  web_url: "https://sourcecontrol.example.com/group/project",
+                  http_url_to_repo: "https://sourcecontrol.example.com/group/project.git",
+                  ssh_url_to_repo: "git@sourcecontrol.example.com:group/project.git",
+                }),
           ),
         ),
       );
@@ -311,6 +314,55 @@ layer("GitLabCli.layer", (it) => {
         expect.objectContaining({ command: "glab", args, env }),
       );
     }),
+  );
+
+  it.effect.each([
+    { settings: { subfolder: "/gitlab/" }, projects: [], path: "team/project" },
+    { settings: { api_host: "code.example.com/gitlab" }, projects: [], path: "team/project" },
+    // A top-level group can be named like the prefix.
+    {
+      settings: { subfolder: "gitlab" },
+      projects: ["gitlab/team/project"],
+      path: "gitlab/team/project",
+    },
+    { settings: { subfolder: "forge" }, projects: [], path: "gitlab/team/project" },
+    { settings: {}, projects: [], path: "gitlab/team/project" },
+  ])(
+    "names gitlab/team/project $path with settings $settings and projects $projects",
+    ({ settings, projects, path }) =>
+      Effect.gen(function* () {
+        mockedRun.mockImplementation((input) => {
+          if (input.args[0] === "config")
+            return Effect.succeed(
+              processOutput(new Map(Object.entries(settings)).get(input.args[2]!) ?? ""),
+            );
+          return projects.some(
+            (project) => input.args[1] === `projects/${encodeURIComponent(project)}`,
+          )
+            ? Effect.succeed(processOutput("{}"))
+            : Effect.fail(
+                new VcsProcessExitError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  exitCode: 1,
+                  detail: "404 Project Not Found",
+                  failureKind: "not-found",
+                }),
+              );
+        });
+        const glab = yield* GitLabCli.make.pipe(
+          Effect.provide(TestSourceControlHost.layer({ process: { run: mockedRun } })),
+        );
+
+        const result = yield* glab.projectPath({
+          cwd: "/repo",
+          host: "code.example.com",
+          repository: "gitlab/team/project",
+        });
+
+        assert.strictEqual(result, path);
+      }),
   );
 
   it.effect.each([
