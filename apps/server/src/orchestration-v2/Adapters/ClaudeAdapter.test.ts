@@ -3817,6 +3817,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         yield* fileSystem.writeFileString(sourcePath, `${beforeCut[0]}\n`);
         yield* h.startTurn("Continue the steps");
         const pending = yield* prepare.pipe(Effect.forkScoped({ startImmediately: true }));
+        // Waiting for a long turn to end must not fail the attempt.
+        yield* TestClock.adjust("1 hour");
         yield* h.claude.emitTo(
           0,
           F.result({ uuid: uuid(199), sessionId: sourceSessionId, result: "step one done" }),
@@ -4028,7 +4030,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("compacts a copy whose cut still records a background task", () =>
+  it.effect("compacts a copy whose cut still records background tasks", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const configDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -4055,16 +4057,34 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         });
       const transcript = [
         entry(1, "user", [{ type: "text", text: "Start the build in the background" }]),
-        entry(2, "assistant", [{ type: "tool_use", id: "tool-1", name: "Bash", input: {} }]),
+        // Recorded from Claude Code 2.1.358: each of these makes a resumed copy answer for the task.
+        ...[
+          { status: "async_launched", agentId: "agent-1" },
+          { status: "async_launched", taskId: "workflow-1", runId: "wf_1" },
+          { success: true, resumedAgentId: "agent-1" },
+          { taskId: "monitor-1", timeoutMs: 0, persistent: true },
+        ].flatMap((toolUseResult, launch) => [
+          entry(2 * launch + 2, "assistant", [
+            { type: "tool_use", id: `tool-${launch}`, name: "Launch", input: {} },
+          ]),
+          encodeJsonString({
+            ...JSON.parse(
+              entry(2 * launch + 3, "user", [
+                { type: "tool_result", tool_use_id: `tool-${launch}`, content: "Running" },
+              ]),
+            ),
+            toolUseResult,
+          }),
+        ]),
         encodeJsonString({
-          ...JSON.parse(
-            entry(3, "user", [
-              { type: "tool_result", tool_use_id: "tool-1", content: "Running in background" },
-            ]),
-          ),
-          toolUseResult: { backgroundTaskId: "bg-build" },
+          ...JSON.parse(entry(10, "user", undefined)),
+          type: "attachment",
+          message: undefined,
+          attachment: { type: "task_status", taskId: "bg-build", status: "running" },
         }),
-        entry(4, "assistant", [{ type: "tool_use", id: "tool-2", name: "Bash", input: {} }]),
+        entry(11, "assistant", [{ type: "tool_use", id: "tool-done", name: "Bash", input: {} }]),
+        entry(12, "user", [{ type: "tool_result", tool_use_id: "tool-done", content: "ok" }]),
+        entry(13, "assistant", [{ type: "tool_use", id: "tool-open", name: "Bash", input: {} }]),
       ];
       yield* fileSystem.writeFileString(sourcePath, `${transcript[0]}\n`);
 
@@ -4093,6 +4113,23 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             Effect.gen(function* () {
               const copyId = input.options.resume;
               if (copyId === undefined) return;
+              const copied = yield* fileSystem.readFileString(
+                NodePath.join(projectDir, `${copyId}.jsonl`),
+              );
+              assert.deepEqual(
+                copied
+                  .trim()
+                  .split("\n")
+                  .map((line) => JSON.parse(line))
+                  .flatMap((row) => row.toolUseResult ?? row.attachment ?? []),
+                [
+                  { agentId: "agent-1" },
+                  { taskId: "workflow-1", runId: "wf_1" },
+                  { success: true },
+                  { timeoutMs: 0, persistent: true },
+                  { type: "task_status", status: "running" },
+                ],
+              );
               // Recorded from Claude Code 2.1.321: the copy first reports the inherited job,
               // settles that with its own result, and only then runs the queued /compact.
               yield* ctrl.emitAll(
@@ -4113,7 +4150,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                 processIndex,
               );
               yield* ctrl.endProcess(processIndex);
-            }),
+            }).pipe(Effect.orDie),
         },
       });
       yield* h.startTurn("Start the build in the background");

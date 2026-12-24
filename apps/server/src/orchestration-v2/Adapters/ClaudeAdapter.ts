@@ -18731,9 +18731,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const turn = live.lastTurn;
             if (
               turn === null ||
-              !(yield* Deferred.await(turn.canPrepareCompaction).pipe(
-                Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
-              )) ||
+              !(yield* Deferred.await(turn.canPrepareCompaction)) ||
               adoptedCompactions.has(sourceNativeThreadId) ||
               // The copy could not be applied while it runs, so do not pay for the summary.
               (yield* live.query.hasListeningServer) ||
