@@ -1636,17 +1636,26 @@ describe("local placement worker", () => {
       let now = start;
       let runsUntil = start + otherHours * hour;
       const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
-      // The profile's first model has spent its own weekly limit; the account's others have not.
+      // Of the account's other models, one spent its own weekly limit and one has a window running.
       const fable = claude("claude-david/claude-fable-5-1");
+      const other = claude("claude-david/claude-other");
       const reading = (checkedAt: number, resetsAt: number | null) =>
         hubAt(iso(checkedAt), [[david.model, 0]]).map((source) => ({
           ...source,
           accounts: source.accounts.map((account) => ({
             ...account,
-            models: [fable.model, david.model],
+            models: [fable.model, david.model, other.model],
             usageLimits: {
               ...account.usageLimits,
               windows: [
+                {
+                  id: "other_five_hour",
+                  kind: "session" as const,
+                  label: "Other",
+                  modelIds: ["claude-other"],
+                  usedPercent: 10,
+                  resetsAt: iso(start + 48 * hour),
+                },
                 ...account.usageLimits.windows.map(({ resetsAt: _, ...window }) =>
                   resetsAt === null ? window : { ...window, resetsAt: iso(resetsAt) },
                 ),
@@ -1673,7 +1682,7 @@ describe("local placement worker", () => {
           placementProfiles: {
             coding: {
               label: "Coding",
-              entries: [fable, david].map((selection) => ({ selection, enabled: true })),
+              entries: [fable, david, other].map((selection) => ({ selection, enabled: true })),
             },
           },
         },

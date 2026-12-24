@@ -443,15 +443,21 @@ export function placementReading(
 
 export const PLACEMENT_SESSION_MS = SESSION_HOURS * HOUR;
 
-/** Whether no session window runs as of the reading: the last one ended and nothing started another. */
-export function placementSessionIdle({ windows, checkedAt }: PlacementReading, now: number) {
+/**
+ * The session window of a reading, or null without one. It is idle once the last one ended and
+ * nothing started another.
+ */
+export function placementSession({ windows, checkedAt }: PlacementReading, now: number) {
   const session = windows.find(isPlacementSession);
-  if (session === undefined) return false;
-  if (session.resetsAt === undefined) return session.usedPercent === 0;
+  if (session === undefined) return null;
+  const { id } = session;
+  if (session.resetsAt === undefined) return { id, idle: session.usedPercent === 0 };
   const reset = Date.parse(session.resetsAt);
   const duration = (session.windowDurationMins ?? SESSION_HOURS * 60) * 60_000;
   // Codex reports an unstarted window as one that starts at each reading.
-  return reset <= now || (session.usedPercent === 0 && reset - checkedAt >= duration - 60_000);
+  const idle =
+    reset <= now || (session.usedPercent === 0 && reset - checkedAt >= duration - 60_000);
+  return { id, idle };
 }
 
 type ResettableWindow = "session" | "weekly" | "fable";
@@ -588,6 +594,9 @@ export function placementExpiringResets(
   return placementReadings(selection, providers, hubs, now).flatMap((reading) => {
     const credits = reading.resetCredits;
     if (credits === undefined) return [];
+    // Codex can report how many there are without naming one.
+    const named = credits.options !== undefined || credits.nextCreditId !== undefined;
+    if (credits.availableCount > 0 && !named) return [];
     const banked = credits.options ?? [
       {
         creditId: credits.nextCreditId,

@@ -473,12 +473,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       function* (creditId) {
         const current = yield* snapshot.getSnapshot;
         const credits = current.usageLimits?.resetCredits;
+        const listed = credits?.options?.some((option) => option.creditId === creditId);
+        // A reading without resets doesn't rule this one out, so Claude answers for it.
+        const unread = credits === undefined && (yield* usageAccess);
         const grantId =
-          creditId === undefined
-            ? credits?.nextCreditId
-            : credits?.options?.some((option) => option.creditId === creditId)
-              ? creditId
-              : undefined;
+          creditId === undefined ? credits?.nextCreditId : listed || unread ? creditId : undefined;
         if (!grantId || !current.version) return "noCredit" as const;
         const version = current.version;
         return yield* resetCreditCoordinator.redeem(

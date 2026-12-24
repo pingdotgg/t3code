@@ -36,7 +36,7 @@ import {
   placementProfileOfTags,
   placementReading,
   placementSelectionOutOfUsage,
-  placementSessionIdle,
+  placementSession,
   placementWaitsForReset,
   sameEntry,
 } from "@t3tools/shared/placement";
@@ -1009,7 +1009,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     return yield* registry.getProviders;
   });
 
-  /** When this server started each account's session window, until a reading shows it running. */
+  /** When this server started each session window of an account, until a reading shows it running. */
   const sessionStarts = new Map<string, number>();
   /** When a session window that did not start may be tried again. */
   const sessionStartRetries = new Map<string, number>();
@@ -1031,23 +1031,25 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       providers: ReadonlyArray<ServerProvider>,
       at: number,
     ) => {
-      const account = placementAccountKey(selection);
       const reading = placementReading(selection, providers, book.sources, at);
-      if (reading === null) return null;
-      if (!placementSessionIdle(reading, at)) {
-        sessionStarts.delete(account);
+      const session = reading === null ? null : placementSession(reading, at);
+      if (reading === null || session === null) return null;
+      // Models of one account can count against windows of their own.
+      const key = `${placementAccountKey(selection)}\n${session.id}`;
+      if (!session.idle) {
+        sessionStarts.delete(key);
         return null;
       }
       // The usage can show the window late, or never when a gateway sent the request elsewhere.
-      return at < (sessionStarts.get(account) ?? -Infinity) + PLACEMENT_SESSION_MS ||
+      return at < (sessionStarts.get(key) ?? -Infinity) + PLACEMENT_SESSION_MS ||
         placementLimitedUntil(book, selection, at) !== null ||
         placementSelectionOutOfUsage(selection, providers, book.sources, at)
         ? null
-        : reading;
+        : { ...reading, key };
     };
     const start = Effect.fnUntraced(function* (
       { instanceId, model }: ModelSelection,
-      known: PlacementReading,
+      known: PlacementReading & { readonly key: string },
     ) {
       const refresh = known.fromHub
         ? usageSources.refresh
@@ -1055,10 +1057,9 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       yield* refresh;
       book.sources = yield* usageSources.current;
       const selection = { instanceId, model };
-      const account = placementAccountKey(selection);
       const reading = idleReading(selection, yield* registry.getProviders, yield* currentTime);
       if (reading === null) {
-        sessionStartRetries.delete(account);
+        sessionStartRetries.delete(known.key);
         return;
       }
       // A failed refresh leaves the old reading, which can't tell whether the next window runs.
@@ -1070,17 +1071,18 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         message: "Hi",
         modelSelection: selection,
       });
-      sessionStarts.set(account, yield* currentTime);
-      yield* Effect.logInfo("placement.session-started", { account });
+      sessionStarts.set(known.key, yield* currentTime);
+      yield* Effect.logInfo("placement.session-started", {
+        account: placementAccountKey(selection),
+      });
       yield* refresh;
     });
     for (const selection of selections) {
       const account = placementAccountKey(selection);
       if (settings.placementRules[account]?.autoStartSession !== true) continue;
-      if (nowMs < (sessionStartRetries.get(account) ?? 0)) continue;
       const reading = idleReading(selection, loadedProviders, nowMs);
-      if (reading === null) continue;
-      sessionStartRetries.set(account, nowMs + SESSION_START_RETRY_MS);
+      if (reading === null || nowMs < (sessionStartRetries.get(reading.key) ?? 0)) continue;
+      sessionStartRetries.set(reading.key, nowMs + SESSION_START_RETRY_MS);
       yield* start(selection, reading).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("placement.session-start-failed", { account, cause }),
