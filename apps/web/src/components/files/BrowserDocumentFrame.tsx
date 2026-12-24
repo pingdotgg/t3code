@@ -642,10 +642,13 @@ export function HtmlRenderDocument(props: {
           onKeyUp={(event) => {
             const pending = pendingCite.current;
             if (!pending || !event.isTrusted || event.target !== event.currentTarget) return;
-            // Only a trusted release in the toolbar can account for a missing modifier.
+            // Both physical keys can release the same modifier before the trigger key.
             const modifier = normalizeModifierKey(event.key);
-            if (modifier && pending.held[modifier]) {
-              pendingCite.current = { ...pending, held: { ...pending.held, [modifier]: false } };
+            if (modifier && pending.chord[modifier]) {
+              pendingCite.current = {
+                ...pending,
+                held: { ...pending.held, [modifier]: event[modifier] },
+              };
               return;
             }
             pendingCite.current = null;
