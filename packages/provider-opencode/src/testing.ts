@@ -7,5 +7,5 @@ export {
   OPENCODE_2_STILL_STOPPING,
   t3McpServerName,
   t3McpSlotName,
-  userMcpServerName,
+  userMcpSlotPrefix,
 } from "./server/v2/adapter.ts";

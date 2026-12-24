@@ -34,7 +34,7 @@ import {
   OPENCODE_PROVIDER,
   t3McpServerName,
   t3McpSlotName,
-  userMcpServerName,
+  userMcpSlotPrefix,
 } from "@t3tools/provider-opencode/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
@@ -133,11 +133,6 @@ const externalMcpRules = mcpRulesFor("t3-code-c26f2f1fb6fbbcc2");
 const httpMcpServer = (name: string) => ({
   name,
   transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
-});
-/** The names OpenCode gets for user servers with these settings, whatever thread has them. */
-const userMcpNames = Effect.fnUntraced(function* (servers: ReadonlyArray<string>) {
-  const names = yield* Effect.forEach(servers, (name) => userMcpServerName(httpMcpServer(name)));
-  return (server: string) => names[servers.indexOf(server)]!;
 });
 const automationRules = [
   rule("automation_create", "*", "deny"),
@@ -3293,7 +3288,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   it.effect("numbers T3's MCP server per directory and passes a number on at unload", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
-      const docs = (yield* userMcpNames(["docs"]))("docs");
+      const docs = (number: number) => `${userMcpSlotPrefix(number)}-docs`;
       const sessions = [
         "ses_f148ca2deffeNumberedThreadA0",
         "ses_f148ca2deffeNumberedThreadB0",
@@ -3313,7 +3308,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const rules = (number: number) => [
         rule("*", "*", "allow"),
         ...mcpRulesFor(t3McpSlotName(number)),
-        rule(`${docs}_*`, "*", "allow"),
+        rule(`${docs(number)}_*`, "*", "allow"),
         ...automationRules,
       ];
       // A saved thread asks for the number in its rules; `expected` is the one it gets.
@@ -3348,11 +3343,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           // B is loaded beside A, so it cannot keep the number its rules name.
           ...resume(B, 0, 1),
           ...turn(B),
+          // A is unloaded and its two servers removed: C keeps the first number.
           ...req("mcp.remove", "<any>"),
-          // A is unloaded: C keeps the first number, and the user's server stays for B.
+          ...req("mcp.remove", "<any>"),
           ...resume(C, 0, 0),
           ...turn(C),
-          // Shutdown: B's and C's T3 servers, and the user's server once.
+          // Shutdown removes B's and C's servers.
+          ...req("mcp.remove", "<any>"),
           ...req("mcp.remove", "<any>"),
           ...req("mcp.remove", "<any>"),
           ...req("mcp.remove", "<any>"),
@@ -3387,16 +3384,42 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* load(1);
       yield* harness.session.unloadThread!({ providerThread: first.currentProviderThread() });
       yield* load(2);
-      // Each turn adds T3's server and the user's; between B and C, A's T3 server is removed.
-      assert.deepEqual(added, [
-        t3McpSlotName(0),
-        docs,
-        t3McpSlotName(1),
-        docs,
-        t3McpSlotName(0),
-        t3McpSlotName(0),
-        docs,
+      // Each turn adds T3's server and the user's; A's two are removed before C's turn.
+      assert.deepEqual(added.slice(0, 4), [t3McpSlotName(0), docs(0), t3McpSlotName(1), docs(1)]);
+      assert.sameMembers(added.slice(4, 6), [t3McpSlotName(0), docs(0)]);
+      assert.deepEqual(added.slice(6), [t3McpSlotName(0), docs(0)]);
+    }),
+  );
+
+  it.effect("gives a thread's number back when its provider session closes", () =>
+    Effect.gen(function* () {
+      const created = (sid: string) =>
+        reqData(
+          "session.create",
+          { location: { directory: WORK }, model: "<any>", permissions: t3Rules },
+          sessionInfo({ id: sid }),
+        );
+      const NEXT = "ses_f148ca2deffeAfterSessionClose";
+      // An idle provider session closes as a whole, without unloading its threads one by one.
+      const adapter = yield* openCode2ReplayAdapter([
+        ...opening,
+        ...created(SESSION),
+        ...opening,
+        ...created(NEXT),
       ]);
+      const create = (id: ThreadId) =>
+        AdapterHarness.open(adapter, {
+          threadId: id,
+          providerSessionId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        }).pipe(
+          Effect.flatMap((harness) => harness.ensureThread()),
+          Effect.map((thread) => thread.currentProviderThread().nativeThreadRef?.nativeId),
+          Effect.scoped,
+        );
+      assert.equal(yield* create(threadId), SESSION);
+      assert.equal(yield* create(ThreadId.make("thread:after-session-close")), NEXT);
     }),
   );
 
@@ -3471,7 +3494,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      const uMcp = yield* userMcpNames(["docs", "docs_wiki"]);
+      const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
       const setTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
         setMcpSession(mcp, {
           servers: servers.map((name) => ({
@@ -3573,7 +3596,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
-        const uMcp = yield* userMcpNames(["alpha", "beta", "gamma"]);
+        const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
         const servers = ["alpha", "beta", "gamma"];
         yield* setMcpSession(mcp, {
           servers: servers.map((name) => ({
@@ -3632,7 +3655,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           {
             external: true,
             beforeResponse: (path) =>
-              path.endsWith(`/${uMcp("alpha")}`) ? Deferred.await(addAlpha) : Effect.void,
+              path.endsWith("/t3u-c26f2f1f-alpha") ? Deferred.await(addAlpha) : Effect.void,
           },
         );
         const thread = yield* harness.ensureThread({
