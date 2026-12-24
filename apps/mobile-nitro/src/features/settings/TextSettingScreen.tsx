@@ -84,16 +84,16 @@ export function TextSettingScreen() {
         setProblem(m(msg("The environment is not connected. Reconnect it and try again.")));
         return;
       }
+      // One that connected since is left alone: its text was never shown here.
+      const shown = targets.filter((target) => opened.keys.includes(targetKeys([target])[0]!));
       if (
-        !targets.every(({ environment }) =>
+        !shown.every(({ environment }) =>
           readEnvironmentScope(environment.environmentId, AuthSettingsWriteScope),
         )
       ) {
         setProblem(m(msg("This connection can no longer change settings.")));
         return;
       }
-      // One that connected since is left alone: its text was never shown here.
-      const shown = targets.filter((target) => opened.keys.includes(targetKeys([target])[0]!));
       setSaving(true);
       setTried(true);
       setProblem(null);
