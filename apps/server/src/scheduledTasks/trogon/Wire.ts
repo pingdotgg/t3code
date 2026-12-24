@@ -14,6 +14,7 @@ import {
 } from "@bufbuild/protobuf/wkt";
 import { headers, Match, type NatsConnection } from "@nats-io/transport-node";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { CATCHUP_WINDOW_MS } from "../Schedule.ts";
@@ -28,6 +29,7 @@ import { PauseScheduleSchema } from "../../_generated/proto/trogonai/scheduler/s
 import { RemoveScheduleSchema } from "../../_generated/proto/trogonai/scheduler/schedules/v1/remove_schedule_pb.ts";
 import { ResumeScheduleSchema } from "../../_generated/proto/trogonai/scheduler/schedules/v1/resume_schedule_pb.ts";
 import type { ScheduleSchema } from "../../_generated/proto/trogonai/scheduler/schedules/v1/schedule_pb.ts";
+import * as Occurrence from "./Occurrence.ts";
 
 export type Timing =
   | { readonly type: "at"; readonly at: string }
@@ -81,6 +83,8 @@ function instant(timestamp?: Timestamp) {
       )
     : null;
 }
+
+const decodeScheduleId = Schema.decodeUnknownOption(Occurrence.ScheduleId);
 
 const contentType = "application/protobuf";
 const query = "ScheduleQueryService.GetSchedule";
@@ -155,7 +159,8 @@ export function makeWire(nc: Pick<NatsConnection, "request">, owner: string): Wi
       if (data === null) return null;
       const { schedule } = fromBinary(GetScheduleResponseSchema, data);
       if (
-        schedule?.scheduleId !== scheduleId ||
+        !schedule ||
+        Option.getOrUndefined(decodeScheduleId(schedule.scheduleId)) !== scheduleId ||
         !isFieldSet(schedule, ScheduleSummarySchema.field.enabled) ||
         !isFieldSet(schedule, ScheduleSummarySchema.field.completed)
       )

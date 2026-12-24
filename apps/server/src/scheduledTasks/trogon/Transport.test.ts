@@ -211,6 +211,7 @@ it("refuses broad or lossy pre-provisioned consumers", () => {
 it.effect("maintains the delivery lease until the occurrence has committed", () =>
   Effect.gen(function* () {
     const { message, outcome } = fixture();
+    message.headers.set("Trogon-Schedule-Id", "sch_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     message.headers.set("Trogon-Schedule-Occurrence-At", "2026-12-15T03:00:00.123999999Z");
     message.headers.set("Trogon-Schedule-Occurrence-Expired", "true");
     const commit = yield* Deferred.make<boolean>();
@@ -265,6 +266,8 @@ it.effect("terminates foreign, ambiguous or malformed deliveries without dispatc
     assert.deepEqual(outcome, ["term", "term"]);
     for (const [header, value] of [
       ["Id", "x".repeat(32)],
+      ["Id", "sch_01ARZ3NDEKTSV4RRFFQ69G5FAV"],
+      ["Id", `sch_${"a".repeat(32)}`],
       ["Occurrence-Sequence", "0"],
       ["Occurrence-Sequence", "18446744073709551616"],
       ["Occurrence-At", "2026-02-29T03:00:00Z"],
