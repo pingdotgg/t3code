@@ -295,12 +295,13 @@ export function detachClaudeCompactionTask(line: string, sourceSessionId: string
   if (field(field(entry, "forkedFrom"), "sessionId") !== sourceSessionId) return line;
   const attachment = field(entry, "attachment");
   const result = field(entry, "type") === "user" ? field(entry, "toolUseResult") : undefined;
-  const detached =
-    (field(attachment, "type") === "task_status" && drop(attachment, "taskId")) ||
-    (field(result, "status") === "async_launched" && drop(result, "status")) ||
-    (field(result, "timeoutMs") !== undefined && drop(result, "taskId")) ||
-    drop(result, "resumedAgentId") ||
-    drop(result, "backgroundTaskId");
+  const detached = [
+    field(attachment, "type") === "task_status" && drop(attachment, "taskId"),
+    field(result, "status") === "async_launched" && drop(result, "status"),
+    field(result, "timeoutMs") !== undefined && drop(result, "taskId"),
+    drop(result, "resumedAgentId"),
+    drop(result, "backgroundTaskId"),
+  ].includes(true);
   return detached ? JSON.stringify(entry) : line;
 }
 

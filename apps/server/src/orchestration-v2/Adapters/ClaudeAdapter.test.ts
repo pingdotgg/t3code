@@ -3944,9 +3944,11 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         // Moving to the copy would end the agent's dev server with process 0.
         serverListening = true;
         const closesBefore = h.claude.closeCount();
+        assert.isTrue(yield* h.runtime.preparedCompactionBlocked!(h.providerThread));
         assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
         assert.equal(h.claude.closeCount(), closesBefore);
         serverListening = false;
+        assert.isFalse(yield* h.runtime.preparedCompactionBlocked!(h.providerThread));
         const applied = yield* h.runtime.applyPreparedCompaction!(applyInput);
         assert.equal(applied?.nativeThreadRef?.nativeId, prepared.nativeThreadId);
         const retained = applied?.nativeMetadata?.claudeAttachmentBudget;
@@ -4101,6 +4103,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           ),
         ),
       );
+      const sessionScope = yield* Scope.make();
       const h = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir },
         backgroundCompaction: true,
@@ -4152,7 +4155,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
               yield* ctrl.endProcess(processIndex);
             }).pipe(Effect.orDie),
         },
-      });
+      }).pipe(Scope.provide(sessionScope));
       yield* h.startTurn("Start the build in the background");
       yield* h.claude.emitTo(
         0,
@@ -4184,6 +4187,12 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       assert.isNotNull(prepared);
       assert.equal(prepared.afterTokenCount, 8_000);
       assert.equal(prepared.tokensAtCut, 50_000);
+
+      // A session that closes during a turn never reports its end.
+      yield* h.startTurn("Keep building");
+      const waiting = yield* prepare.pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Scope.close(sessionScope, Exit.void);
+      assert.isNull(yield* Fiber.join(waiting));
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
