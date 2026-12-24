@@ -1,4 +1,4 @@
-import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";

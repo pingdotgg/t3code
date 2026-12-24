@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
   connection: { environmentId: "voice-host" },
   playback: { id: null, status: "idle" },
 }));
+vi.mock("../../state/environmentSymbol", () => ({
+  useEnvironmentSymbol: () => () => "server.rack",
+}));
 vi.mock("./components/SettingsSection", () => ({
   SettingsJumpTarget: (props: { children: ReactNode }) => props.children,
 }));

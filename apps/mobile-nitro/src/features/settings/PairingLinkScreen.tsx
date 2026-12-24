@@ -1,3 +1,4 @@
+import { environmentPresentations } from "../../state/environments.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -229,6 +230,7 @@ function usePairingLinkForm({
             : null,
         },
         DateTime.toEpochMillis(expiresAt) - toServerClock(environmentId, Date.now()),
+        environmentPresentations.presentationsAtom,
       );
       onCreated(id);
     } else if (!isAtomCommandInterrupted(result)) {

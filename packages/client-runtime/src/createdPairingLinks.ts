@@ -27,17 +27,25 @@ export const createdPairingLinksAtom = Atom.make<ReadonlyArray<CreatedPairingLin
   Atom.withLabel("created-pairing-links"),
 );
 
-/** Keeps a new link's code until `expiresInMs` at the latest, whether or not a page is open. */
+/**
+ * Keeps a new link's code until `expiresInMs` at the latest, whether or not a page is open. Removing
+ * the environment drops it at once.
+ */
 export function rememberCreatedPairingLink(
   registry: AtomRegistry.AtomRegistry,
   link: CreatedPairingLink,
   expiresInMs: number,
+  presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, unknown>>,
 ): void {
   registry.update(createdPairingLinksAtom, (links) => [...links, link]);
-  const forget = Effect.sync(() =>
-    registry.update(createdPairingLinksAtom, (links) => links.filter((kept) => kept !== link)),
-  );
-  Effect.runFork(Effect.delay(forget, Math.max(0, expiresInMs)));
+  const forget = () => {
+    release();
+    registry.update(createdPairingLinksAtom, (links) => links.filter((kept) => kept !== link));
+  };
+  const release = registry.subscribe(presentationsAtom, (presentations) => {
+    if (!presentations.has(link.environmentId)) forget();
+  });
+  Effect.runFork(Effect.delay(Effect.sync(forget), Math.max(0, expiresInMs)));
 }
 
 /** Drops the codes of links that ended. `serverNowMs` is the environment's clock. */

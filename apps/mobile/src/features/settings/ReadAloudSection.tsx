@@ -1,4 +1,4 @@
-import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
