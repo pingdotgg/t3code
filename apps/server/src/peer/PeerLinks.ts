@@ -322,15 +322,21 @@ const make = Effect.gen(function* () {
   });
 
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
+    const tokenLost = yield* secrets.get(row.secret_name).pipe(
+      Effect.map(Option.isNone),
+      Effect.orElseSucceed(() => false),
+    );
     return {
       environmentId: EnvironmentId.make(row.environment_id),
       label: row.label,
       urls: yield* decodeUrls(row.urls_json),
       access: yield* decodeAccess(row.access),
       linkedAt: DateTime.makeUnsafe(row.linked_at),
-      // Its token predates link fencing, so the peer would not fence its work:
-      // like an expired link, only a new pairing code brings it back.
-      expiresAt: DateTime.makeUnsafe(row.fenced === 1 ? row.expires_at : row.linked_at),
+      // Its token is gone, or predates link fencing so the peer would not fence
+      // its work: like an expired link, only a new pairing code brings it back.
+      expiresAt: DateTime.makeUnsafe(
+        row.fenced === 1 && !tokenLost ? row.expires_at : row.linked_at,
+      ),
       lastReachedAt: row.last_reached_at === null ? null : DateTime.makeUnsafe(row.last_reached_at),
       lastError: row.last_error,
     } satisfies PeerLink;
@@ -780,12 +786,6 @@ const make = Effect.gen(function* () {
       let link = yield* toLink(row.value);
       let stored: Option.Option<Uint8Array> = Option.none();
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (DateTime.isLessThanOrEqualTo(link.expiresAt, yield* DateTime.now)) {
-          return yield* new PeerLinkError({
-            reason: "expired",
-            message: `The link to ${link.label} expired. Link it again with a new pairing code from ${link.label}.`,
-          });
-        }
         stored = yield* secrets.get(row.value.secret_name).pipe(Effect.catch(failStorage));
         if (Option.isSome(stored)) break;
         const latest = yield* readRow(environmentId);
@@ -806,6 +806,12 @@ const make = Effect.gen(function* () {
         return yield* new PeerLinkError({
           reason: "unknown_link",
           message: `The link to ${link.label} lost its credential. Link it again.`,
+        });
+      }
+      if (DateTime.isLessThanOrEqualTo(link.expiresAt, yield* DateTime.now)) {
+        return yield* new PeerLinkError({
+          reason: "expired",
+          message: `The link to ${link.label} expired. Link it again with a new pairing code from ${link.label}.`,
         });
       }
       // The token goes only to an address that still answers as this peer,

@@ -533,6 +533,17 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
       });
       yield* probe(a);
 
+      yield* a.sql`UPDATE peer_environment_links SET secret_name = 'missing-secret'`;
+      expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
+      expect((yield* probe(a).pipe(Effect.flip)).message).toContain("lost its credential");
+      const relinked = yield* a.links.linkUnlessLinked({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "auto",
+      });
+      expect(relinked.alreadyLinked).toBe(false);
+      yield* probe(a);
+
       yield* TestClock.adjust(Duration.days(31));
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
       expect(yield* a.links.names).toEqual([]);
