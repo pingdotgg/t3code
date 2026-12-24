@@ -1,10 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
 import { parseThreadKey } from "@t3tools/client-runtime/state/entities";
 import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
-import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
-import { environmentThreadShells } from "../state/threads";
+import { useQuietThreadShell } from "../state/entities";
 
 /**
  * Whether tag hiding keeps a thread the lists leave out closed. Cached detail can predate a tag or
@@ -14,9 +12,9 @@ import { environmentThreadShells } from "../state/threads";
 export function useBlockedWhileHiding(
   unlistedRef: ScopedThreadRef | null,
   unlistedThread: Parameters<typeof visibilityParentKey>[1] | null,
+  hidingAnywhere: boolean,
+  hiddenKeys: ReadonlySet<string>,
 ): boolean {
-  const hidingAnywhere = useAnyEnvironmentHiding();
-  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const parentKey =
     unlistedRef === null || unlistedThread === null
       ? null

@@ -144,7 +144,9 @@ export function useThreadGitMenu(input: {
   const { threadRef, projection, navigation } = input;
   const m = useMessages();
   const git = useThreadGit(threadRef);
-  const { status, target, thread } = git;
+  const { status, target, shell } = git;
+  // The lists leave an archived thread out, so its branch and links come from the conversation.
+  const thread = shell ?? projection?.thread ?? null;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
   const supportsPullRequestLinks = useAtomValue(
     environmentServerConfigsAtom,

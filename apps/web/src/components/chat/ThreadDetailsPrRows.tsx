@@ -19,8 +19,8 @@ import {
 } from "@t3tools/client-runtime/change-request-links";
 
 import type { ComposerThreadTarget } from "~/composerDraftStore";
-import { useThreadShellOrDetail } from "~/hooks/useThreadShellOrDetail";
 import { useProjects } from "~/state/entities";
+import { useChatThreadShell } from "./unlistedThread";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
@@ -165,7 +165,7 @@ export function ThreadDetailsThreadPrRows({
   onActed?: () => void;
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
-  const { thread } = useThreadShellOrDetail(threadRef);
+  const thread = useChatThreadShell(threadRef);
   const displayed = useThreadDisplayedPullRequest(
     threadRef.environmentId,
     thread,

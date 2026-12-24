@@ -22,7 +22,7 @@ import {
   registerCommands,
   runMainWindowCommand,
 } from "../shortcuts/dispatcher";
-import { useQuietThreadShell } from "../state/entities";
+import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import {
@@ -132,19 +132,24 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
     shell === null ? threadRef.threadId : null,
   );
   const unlistedThread = Option.getOrUndefined(unlistedDetail.data)?.thread;
-  const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
-    threadKey(threadRef),
-  );
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const hidden = hiddenKeys.has(threadKey(threadRef));
+  // Only for an archived thread: the lists also leave out older settled ones, whose row comes and
+  // goes with the main window's route, and their window stays.
   const blockedWhileHiding = useBlockedWhileHiding(
-    shell === null ? threadRef : null,
+    shell === null && unlistedThread != null && unlistedThread.archivedAt !== null
+      ? threadRef
+      : null,
     unlistedThread ?? null,
+    useAnyEnvironmentHiding(),
+    hiddenKeys,
   );
   const live = isThreadRouteSnapshotAuthoritative(shellStatus);
   const closesWhenArchived = useClosesWhenArchived(threadRef, live && shell !== null);
   // The thread route leaves a thread for the same reasons.
   const gone =
     hidden ||
-    (live && blockedWhileHiding && unlistedThread !== undefined) ||
+    (live && blockedWhileHiding) ||
     resolveThreadRouteRenderState({
       bootstrapComplete: live,
       serverThreadExists: shell !== null,

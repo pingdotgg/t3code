@@ -151,7 +151,12 @@ export function ThreadRouteView({
   const hidingAnywhere = useAnyEnvironmentHiding();
   const draftRedirectShell = useQuietThreadShell(draftRedirect ?? null);
   const hiddenByTagFilter = serverThreadRef !== null && hiddenKeys.has(threadKey(serverThreadRef));
-  const offShellBlocked = useBlockedWhileHiding(unlistedThreadRef, unlistedThread);
+  const offShellBlocked = useBlockedWhileHiding(
+    unlistedThreadRef,
+    unlistedThread,
+    hidingAnywhere,
+    hiddenKeys,
+  );
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
     serverThreadExists: serverThreadShell !== null,

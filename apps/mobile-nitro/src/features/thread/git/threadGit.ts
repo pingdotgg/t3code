@@ -41,10 +41,10 @@ import {
   useEnvironmentScope,
 } from "../../../state/server.ts";
 import { workspaceConnections } from "../../../state/threadList.ts";
-import { useThreadShellOrDetail } from "../../../state/threadShellOrDetail.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
+  environmentThreadShells,
   projectAtomOrNone,
   threadEnvironment,
 } from "../../../state/threads.ts";
@@ -81,7 +81,7 @@ const statusRevalidation = createVcsStatusRevalidationAtomFamily({
 /** apps/mobile's selected-thread git state: the checkout, its live status and running action. */
 export function useThreadGit(threadRef: ScopedThreadRef) {
   const m = useMessages();
-  const { shell, thread } = useThreadShellOrDetail(threadRef);
+  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
   const worktreePath = detailWorktreePath ?? shell?.worktreePath ?? null;
@@ -121,8 +121,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   return {
     target,
-    /** The branch and links to show, which an archived thread has without its shell row. */
-    thread,
+    shell,
     status,
     statusError,
     refreshStatusQuery,
