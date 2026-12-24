@@ -55,7 +55,7 @@ import {
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {
-  it("quotes shell metacharacters in Forgejo repository URLs", () => {
+  it("keeps the Forgejo repository URL out of the fj checkout command", () => {
     expect(
       pullRequestCheckoutCommand(
         SourceControlProviderKind.make("forgejo"),
@@ -64,9 +64,7 @@ describe("pull request checkout commands", () => {
         null,
         "https://forgejo.local/maria/repo'$(echo nope)",
       ),
-    ).toBe(
-      "git fetch 'https://forgejo.local/maria/repo'\\''$(echo nope)' refs/pull/42/head && git checkout -B pulls/42 FETCH_HEAD",
-    );
+    ).toBe("fj pr checkout 42");
   });
 });
 
