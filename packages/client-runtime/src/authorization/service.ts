@@ -487,6 +487,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0],
+    connectionAttempt = false,
   ) {
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
@@ -521,6 +522,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           (owner?.accessToken !== token.accessToken || owner.identity === identity),
       );
     });
+    const key = pendingTokenKey(input.expectedEnvironmentId, input.directHttpBaseUrl);
     const selected = yield* tokenLock.withPermits(1)(
       Effect.gen(function* () {
         yield* assertSession(identity);
@@ -532,16 +534,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           });
           return {
             issued: Effect.succeed<IssuedDpopToken>({ token: cached.value }),
+            pendingId: undefined,
             fromCache: true,
           };
         }
         if (input.rejectedAccessToken !== undefined) {
           yield* removeRejectedToken(input.expectedEnvironmentId, input.rejectedAccessToken);
         }
-        const key = pendingTokenKey(input.expectedEnvironmentId, input.directHttpBaseUrl);
         const pending = pendingTokens.get(key);
         if (pending?.identity === identity && pending.thumbprint === thumbprint) {
-          return { issued: pending.issued, fromCache: false };
+          return { issued: pending.issued, pendingId: pending.id, fromCache: false };
         }
 
         const startVersion = tokenCacheVersions.get(input.expectedEnvironmentId) ?? 0;
@@ -557,12 +559,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               Effect.gen(function* () {
                 const { token } = issued;
                 yield* assertSession(identity);
-                if (pendingTokens.get(key)?.id === id) {
+                const abandoned = pendingTokens.get(key)?.id !== id;
+                if (!abandoned) {
                   pendingTokens.delete(key);
                 }
-                // Only a relay mint verifies the tunnel. A LAN mint must not undo a rotation or eviction.
+                // Only a relay mint verifies the tunnel. A LAN mint must not undo a rotation or eviction,
+                // nor may a renewal that a newer one replaced.
                 if (
-                  input.directHttpBaseUrl !== undefined &&
+                  (input.directHttpBaseUrl !== undefined || abandoned) &&
                   ((tokenCacheVersions.get(token.environmentId) ?? 0) !== startVersion ||
                     Option.isSome(yield* readUsableToken))
                 ) {
@@ -609,13 +613,23 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         );
         const issued = Fiber.join(fiber);
         pendingTokens.set(key, { id, identity, thumbprint, issued });
-        return { issued, fromCache: false };
+        return { issued, pendingId: id, fromCache: false };
       }),
     );
     yield* Effect.annotateCurrentSpan({
       "connection.remote_token_cache": selected.fromCache ? "hit" : "miss",
     });
-    const issued = yield* selected.issued;
+    const issued = yield* selected.issued.pipe(
+      // An attempt is interrupted because it may be stuck, so its replacement must not
+      // join the same renewal. Other waiters keep it.
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          if (connectionAttempt && pendingTokens.get(key)?.id === selected.pendingId) {
+            pendingTokens.delete(key);
+          }
+        }),
+      ),
+    );
     yield* assertSession(identity);
     return { ...issued, fromCache: selected.fromCache, identity };
   });
@@ -814,7 +828,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       expectedEnvironmentId: input.expectedEnvironmentId,
       ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
     };
-    let selected = yield* getDpopToken(request);
+    let selected = yield* getDpopToken(request, true);
     if (selected.fromCache) {
       const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
       if (Result.isSuccess(cachedSocket)) {
@@ -830,10 +844,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
       yield* assertSession(selected.identity);
-      selected = yield* getDpopToken({
-        ...request,
-        rejectedAccessToken: selected.token.accessToken,
-      });
+      selected = yield* getDpopToken(
+        { ...request, rejectedAccessToken: selected.token.accessToken },
+        true,
+      );
     }
     const socket = yield* openSocket(selected);
     if (Result.isFailure(socket)) {
