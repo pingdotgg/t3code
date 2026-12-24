@@ -11,7 +11,9 @@ import {
   accessSettingTarget,
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
+  accessSwitchWrites,
   createAccessSettingWriter,
+  type PendingAccessSwitch,
   tunnelOffQuestion,
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
@@ -53,6 +55,7 @@ import { Switch } from "../ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { accessEnvironmentsAtom } from "./accessEnvironments";
+import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -67,7 +70,7 @@ const settingsAtom = createAccessSettingsAtom({
   cloudConfigured: hasCloudPublicConfig,
 });
 
-const { write, refreshLink } = createAccessSettingWriter({
+const { write, refreshLink, refreshLinks } = createAccessSettingWriter({
   registry: appAtomRegistry,
   settingsAtom,
   linkStateAtom: cloudLinkStateAtom,
@@ -100,6 +103,7 @@ export function AccessSettingsSection() {
   const settings = useAtomValue(settingsAtom);
   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
   const [showsPermissions, setShowsPermissions] = useState(false);
+  useLiveRefresh(refreshLinks, { key: "access-settings", intervalMs: null, refreshOnShow: true });
   const environments = settings.map(({ environment }) => environment);
   const summary = permissionsSummary(environments);
   const descriptions: Record<AccessSettingId, string> = {
@@ -265,9 +269,7 @@ function AccessSwitch(props: {
   const gt = useGT();
   const m = useMessages();
   const { id, title, settings } = props;
-  const [pending, setPending] = useState<{ readonly on: boolean; readonly busy: boolean } | null>(
-    null,
-  );
+  const [pending, setPending] = useState<PendingAccessSwitch | null>(null);
   const state = scopedSwitch(
     settings.flatMap((entry) => accessSettingTarget(id, entry) ?? []),
     m,
@@ -276,12 +278,12 @@ function AccessSwitch(props: {
   if (pending !== null && !pending.busy && state.writes(pending.on).length === 0) setPending(null);
 
   const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
-    setPending({ on, busy: true });
+    setPending({ on, busy: true, environments });
     const outcome = await writeToEnvironments(environments, (environment) =>
       write(id, environment, on, m),
     );
     const failure = environmentWriteFailure(outcome, m);
-    setPending(failure === null ? { on, busy: false } : null);
+    setPending(failure === null ? { on, busy: false, environments } : null);
     if (failure === null) return;
     toastManager.add(
       stackedThreadToast({
@@ -300,11 +302,13 @@ function AccessSwitch(props: {
     );
   };
   const change = async (on: boolean) => {
-    const environments = state.writes(on);
+    const environments = accessSwitchWrites(state, pending, on);
     const question =
       id === "tunnel" && !on
         ? tunnelOffQuestion(
-            settings.filter(({ environment }) => environments.includes(environment)),
+            settings.filter(({ environment }) =>
+              environments.some(({ environmentId }) => environmentId === environment.environmentId),
+            ),
             m,
           )
         : null;

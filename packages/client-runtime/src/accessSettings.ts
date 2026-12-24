@@ -21,7 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, msg, type Msg } from "gt-i18n";
 
 import type { AccessEnvironment } from "./accessMatrix.ts";
@@ -36,7 +36,7 @@ import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { connectionRouteId, connectionRoutes, signsInThroughConnect } from "./connection/routes.ts";
 import type { RefusedWrite } from "./environmentMatrix.ts";
 import { managedRelaySessionAtom } from "./relay/index.ts";
-import type { SwitchTarget } from "./scopedSwitch.ts";
+import type { ScopedSwitch, SwitchTarget } from "./scopedSwitch.ts";
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
 import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState.ts";
 
@@ -336,7 +336,38 @@ export const tunnelProblems = (
     ];
   });
 
+/** A switch being saved, or saved and not reported back by every environment yet. */
+export interface PendingAccessSwitch {
+  readonly on: boolean;
+  readonly busy: boolean;
+  readonly environments: ReadonlyArray<AccessEnvironment>;
+}
+
+/**
+ * Where a tap writes. An environment that was just saved can still report its old value, so undoing
+ * the pick includes it.
+ */
+export function accessSwitchWrites(
+  state: ScopedSwitch<AccessEnvironment>,
+  pending: PendingAccessSwitch | null,
+  on: boolean,
+): ReadonlyArray<AccessEnvironment> {
+  const writes = state.writes(on);
+  if (pending === null || pending.on === on) return writes;
+  const ids = new Set(writes.map(({ environmentId }) => environmentId));
+  return [
+    ...writes,
+    ...pending.environments.filter(({ environmentId }) => !ids.has(environmentId)),
+  ];
+}
+
 const quiet = { reportFailure: false } as const;
+
+/** Resolves once the atom is no longer reading, whether that worked or not. */
+const settled = <A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+) => Effect.runPromiseExit(AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }));
 
 /** The writes behind the switches, each for one environment. */
 export function createAccessSettingWriter(app: {
@@ -367,7 +398,47 @@ export function createAccessSettingWriter(app: {
       .find(({ environment }) => environment.environmentId === environmentId);
   const refreshLink = (environmentId: EnvironmentId) =>
     registry.refresh(app.linkStateAtom(environmentId));
-  const write = async (
+  /** Reads the links again when the page is shown, unless a read is still on its way. */
+  const refreshLinks = () => {
+    for (const { environment, link, linkFailure } of registry.get(app.settingsAtom)) {
+      const { environmentId } = environment;
+      if (link === null && linkFailure === null) continue;
+      if (!registry.get(app.linkStateAtom(environmentId)).waiting) refreshLink(environmentId);
+    }
+  };
+  const linkWrites = new Map<EnvironmentId, Promise<unknown>>();
+  /**
+   * A link write sends the settings it doesn't change too, so it waits for the one before it and
+   * then for a fresh read. Otherwise it could put back what another switch or device changed.
+   */
+  const withFreshLink = <A>(environmentId: EnvironmentId, run: () => Promise<A>): Promise<A> => {
+    const next = (linkWrites.get(environmentId) ?? Promise.resolve()).then(async () => {
+      const atom = app.linkStateAtom(environmentId);
+      const release = registry.mount(atom);
+      try {
+        registry.refresh(atom);
+        await settled(registry, atom);
+        return await run();
+      } finally {
+        release();
+      }
+    });
+    linkWrites.set(
+      environmentId,
+      next.catch(() => undefined),
+    );
+    return next;
+  };
+  const write = (
+    id: AccessSettingId,
+    environment: Pick<AccessEnvironment, "environmentId" | "label">,
+    on: boolean,
+    resolve: M,
+  ) =>
+    id === "approval" || id === "preview"
+      ? writeNow(id, environment, on, resolve)
+      : withFreshLink(environment.environmentId, () => writeNow(id, environment, on, resolve));
+  const writeNow = async (
     id: AccessSettingId,
     { environmentId, label }: Pick<AccessEnvironment, "environmentId" | "label">,
     on: boolean,
@@ -434,5 +505,5 @@ export function createAccessSettingWriter(app: {
     const failure = cloudLinkChangeFailure(change, resolve);
     return failure === null ? AsyncResult.success(true) : { refused: failure };
   };
-  return { write, refreshLink };
+  return { write, refreshLink, refreshLinks };
 }
