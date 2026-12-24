@@ -34,9 +34,11 @@ import {
 import {
   draftPenClassName,
   draftSurfaceClassName,
+  focusSidebarRowButton,
   JUMP_HINT_SLOT_CLASS_NAME,
   JumpHintBadge,
   sidebarCardHeightRem,
+  SidebarRowButton,
 } from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
@@ -190,10 +192,6 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   });
   const handleActivate = () => onNavigate(draftId);
   const handleKeyDown = (event: ReactKeyboardEvent) => {
-    // Keys targeting the nested discard button belong to the button:
-    // preventDefault here would swallow Space's synthesized click and
-    // navigate instead of discarding.
-    if ((event.target as HTMLElement).closest("button")) return;
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       event.preventDefault();
       const rect = event.currentTarget.getBoundingClientRect();
@@ -221,24 +219,25 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   return (
     <li className="list-none py-0.5">
       <div
-        role="button"
-        tabIndex={0}
         data-sidebar-row={`draft:${draftId}`}
-        aria-label={accessibility.label}
-        aria-current={accessibility.current}
-        data-testid="sidebar-draft-row"
         className={cn(
-          "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "group/sidebar-row relative isolate w-full cursor-pointer overflow-hidden rounded-md text-left text-sidebar-foreground select-none",
           props.isActive
             ? "bg-sidebar-row-active forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
             : draftSurfaceClassName,
           isFileDragOver && "ring-1 ring-inset ring-primary/70",
         )}
         {...fileDropHandlers}
+        onMouseDown={focusSidebarRowButton}
         onClick={handleActivate}
         onContextMenu={handleContextMenu}
-        onKeyDown={handleKeyDown}
       >
+        <SidebarRowButton
+          data-testid="sidebar-draft-row"
+          aria-label={accessibility.label}
+          aria-current={accessibility.current}
+          onKeyDown={handleKeyDown}
+        />
         <div
           className="relative z-10 h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)"
           style={{ "--sidebar-card-height": props.cardHeight } as CSSProperties}
@@ -253,6 +252,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               />
             ) : null}
             <span
+              aria-hidden
               className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label"
               dir={props.projectDisplayName ? textDirection(props.projectDisplayName) : undefined}
             >
@@ -285,6 +285,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
             </span>
           </div>
           <div
+            aria-hidden
             className="mt-0.5 truncate text-start text-sm font-medium text-foreground/90"
             dir={markdownProseDirection(preview)}
           >

@@ -110,10 +110,9 @@ test(
     await issueList.waitFor();
 
     // Leave the thread for one without pull requests or issues, then come back.
-    const sidebar = browser.locator('[data-sidebar="sidebar"]');
-    await sidebar.getByRole("button", /^Other thread/).tap();
+    await browser.locator("[data-sidebar-row]").filter({ hasText: "Other thread" }).tap();
     await screen.getByText("Other thread prompt", { exact: true }).waitFor();
-    await sidebar.getByRole("button", /^Stacked pull requests/).tap();
+    await browser.locator("[data-sidebar-row]").filter({ hasText: "Stacked pull requests" }).tap();
     await detailsCard.getByText("#102: Second pull request", { exact: true }).waitFor();
     await detailsCard.getByText("First linked issue", { exact: true }).waitFor();
 
@@ -150,9 +149,9 @@ test(
     // Collapsing again persists too.
     await detailsCard.getByRole("button", "Show less", { exact: true }).nth(0).tap();
     await prList.waitFor({ state: "detached" });
-    await sidebar.getByRole("button", /^Other thread/).tap();
+    await browser.locator("[data-sidebar-row]").filter({ hasText: "Other thread" }).tap();
     await screen.getByText("Other thread prompt", { exact: true }).waitFor();
-    await sidebar.getByRole("button", /^Stacked pull requests/).tap();
+    await browser.locator("[data-sidebar-row]").filter({ hasText: "Stacked pull requests" }).tap();
     await detailsCard.getByText("#102: Second pull request", { exact: true }).waitFor();
     expect(
       await prList.isVisible(),

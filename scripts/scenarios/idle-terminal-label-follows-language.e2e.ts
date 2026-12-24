@@ -23,8 +23,8 @@ test(
     await screen.getByRole("button", /^新しいターミナル(?: \(|$)/).tap();
     const secondTerminal = screen.getByRole("button", /^(?:Terminal 2|ターミナル 2)$/);
     await secondTerminal.waitFor();
-    await screen.getByRole("button", "Other work", { exact: false }).tap();
-    await screen.getByRole("button", "Terminal work", { exact: false }).tap();
+    await browser.locator("[data-sidebar-row]").filter({ hasText: "Other work" }).tap();
+    await browser.locator("[data-sidebar-row]").filter({ hasText: "Terminal work" }).tap();
 
     // Wait for a real process label so the idle assertion reads server metadata, not the fallback
     // shown while the second terminal is opening.

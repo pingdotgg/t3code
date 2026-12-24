@@ -6,7 +6,7 @@ test("Find highlights a row with 200,000 matches", WEB, async ({ t3, app, screen
   const project = await t3.project("find-proof");
   await t3.thread({ project, title: "Large row proof", messages: ["go"] });
   await t3.open();
-  const thread = screen.getByRole("button", /^Large row proof,/);
+  const thread = browser.locator("[data-sidebar-row]").filter({ hasText: "Large row proof" });
   await expect(thread).toBeVisible({ timeout: 120_000 });
   await thread.tap();
   await expect(screen.getByText("first fixture turn complete", { exact: false })).toBeVisible();

@@ -283,7 +283,9 @@ describe("sidebar numbered jumps", () => {
     await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
     await userEvent.keyboard("{Control>}");
     await expect.element(screen.getByText("Ctrl+1")).toBeVisible();
-    await expect.element(draftRow.getByText("Ctrl+1")).toBeVisible();
+    expect(
+      screen.container.querySelector(`[data-sidebar-row="draft:${draftId}"]`)?.textContent,
+    ).toContain("Ctrl+1");
     await expect.element(screen.getByText("Ctrl+2")).toBeVisible();
     await userEvent.keyboard("{/Control}");
 
@@ -674,12 +676,16 @@ describe("sidebar render isolation", () => {
       vi.mocked(useThreadRunningTerminalIds).mock.calls.filter(([ref]) => {
         return ref.threadId === threads[2]!.id || ref.threadId === threads[3]!.id;
       }).length;
-    await expect.element(row(0)).toHaveAttribute("aria-current", "page");
+    await expect
+      .element(row(0).getByRole("button", { name: /^Thread 0/ }))
+      .toHaveAttribute("aria-current", "page");
     const beforeSwitch = unaffectedRowRenders();
     expect(beforeSwitch).toBeGreaterThan(0);
 
     await userEvent.click(screen.getByText("Thread 1", { exact: true }));
-    await expect.element(row(1)).toHaveAttribute("aria-current", "page");
+    await expect
+      .element(row(1).getByRole("button", { name: /^Thread 1/ }))
+      .toHaveAttribute("aria-current", "page");
     expect(unaffectedRowRenders() - beforeSwitch, "unaffected row renders").toBe(0);
 
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
@@ -695,7 +701,9 @@ describe("sidebar render isolation", () => {
       environmentId: settledThread.environmentId,
       input: { threadId: settledThread.id },
     });
-    await expect.element(row(2)).toHaveAttribute("aria-current", "page");
+    await expect
+      .element(row(2).getByRole("button", { name: /^Thread 2/ }))
+      .toHaveAttribute("aria-current", "page");
   });
 
   it("only re-renders the search results whose highlight changes", async () => {

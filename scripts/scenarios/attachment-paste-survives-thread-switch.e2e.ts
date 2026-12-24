@@ -87,7 +87,7 @@ test(
       return null;
     });
 
-    await screen.getByRole("button", "Other work", { exact: false }).tap();
+    await browser.locator("[data-sidebar-row]").filter({ hasText: "Other work" }).tap();
     await screen.getByText("Other thread prompt", { exact: true }).waitFor();
     await browser.evaluate(() => window.attachmentPaste.finish().then(() => null));
     await screen.getByRole("button", "Screenshot work, demo", { exact: true }).press("Enter");

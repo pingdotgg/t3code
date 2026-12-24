@@ -55,7 +55,7 @@ test(
     }, input);
     await expectHeldImageCompressions(browser, 1);
 
-    await screen.getByRole("button", "Other work", { exact: false }).tap();
+    await browser.locator("[data-sidebar-row]").filter({ hasText: "Other work" }).tap();
     await screen.getByText("Second thread prompt", { exact: true }).tap();
     const focusedComposer = browser.locator(
       '[data-chat-composer-form="true"] [contenteditable="true"]:focus',

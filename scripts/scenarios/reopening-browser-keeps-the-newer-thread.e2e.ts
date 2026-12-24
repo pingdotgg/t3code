@@ -88,7 +88,7 @@ test(
       await window.reopenGate.requested;
       return null;
     });
-    await screen.getByRole("button", "Newer conversation", { exact: false }).tap();
+    await browser.locator("[data-sidebar-row]").filter({ hasText: "Newer conversation" }).tap();
     const newerMessage = screen.getByText("Stay in this conversation", { exact: true });
     await newerMessage.waitFor();
     const newerUrl = await browser.url();

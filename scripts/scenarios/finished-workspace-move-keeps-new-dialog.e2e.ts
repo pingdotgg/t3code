@@ -56,7 +56,7 @@ test(
     });
 
     await t3.open(next);
-    await screen.getByRole("button", "First work", { exact: false }).first().tap();
+    await browser.locator("[data-sidebar-row]").filter({ hasText: "First work" }).first().tap();
     const dialog = screen.getByRole("dialog", "Move thread to project");
     const openMoveDialog = async (thread: string) => {
       await screen.getByRole("button", `Thread actions for ${thread}`).tap();

@@ -1,5 +1,14 @@
 const ROW = "[data-sidebar-row]";
 
+/** What a row focuses: the button inside it when the row also holds actions, else the row itself. */
+const rowControl = (row: HTMLElement) =>
+  row.querySelector<HTMLElement>("[data-sidebar-row-button]") ?? row;
+
+const rowOfControl = (element: Element) => {
+  const row = element.closest<HTMLElement>(ROW);
+  return row && rowControl(row) === element ? row : null;
+};
+
 /** Ref callback for a sidebar list; installs its keyboard navigation and returns its cleanup. */
 export function attachSidebarTree(element: HTMLElement | null) {
   return element ? installSidebarTree(element) : undefined;
@@ -14,7 +23,7 @@ export function installSidebarTree(root: HTMLElement) {
   let focusedParent: string | undefined;
   let focusedIndex = -1;
   let ownsFocus = false;
-  let contextMenuRow: HTMLElement | undefined;
+  let contextMenuControl: HTMLElement | undefined;
 
   const isVisibleRow = (row: HTMLElement) => {
     const hidden = row.closest('[hidden], [inert], [aria-hidden="true"]');
@@ -37,19 +46,15 @@ export function installSidebarTree(root: HTMLElement) {
   const focusRow = (row: HTMLElement) => {
     // Revealing before focusing also materializes content-visibility:auto descendants.
     row.scrollIntoView({ block: "nearest" });
-    row.focus({ preventScroll: true });
+    rowControl(row).focus({ preventScroll: true });
   };
 
   // A row that moves shelves remounts and drops focus to the body; follow it.
   const restoreFocus = () => {
     if (!ownsFocus || focusedId === undefined) return;
     const active = document.activeElement;
-    const lost =
-      active === document.body ||
-      (active instanceof HTMLElement &&
-        root.contains(active) &&
-        active.matches(ROW) &&
-        !isVisibleRow(active));
+    const activeRow = active && root.contains(active) ? rowOfControl(active) : null;
+    const lost = active === document.body || (activeRow !== null && !isVisibleRow(activeRow));
     if (!lost) return;
     const rows = visibleRows();
     const target =
@@ -57,7 +62,7 @@ export function installSidebarTree(root: HTMLElement) {
       rows.find((row) => row.dataset.sidebarRow === focusedParent) ??
       rows[Math.min(Math.max(focusedIndex, 0), rows.length - 1)];
     // A settled row moves to the bottom shelf; scrolling after it fights the route reveal.
-    target?.focus({ preventScroll: true });
+    if (target) rowControl(target).focus({ preventScroll: true });
   };
 
   // Clicking non-focusable content, including empty list space, drops focus to the body
@@ -79,20 +84,21 @@ export function installSidebarTree(root: HTMLElement) {
     focusedIndex = visibleRows().indexOf(row);
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    const row = event.target;
+    const control = event.target;
+    if (!(control instanceof HTMLElement)) return;
+    const row = rowOfControl(control);
+    if (!row) return;
     if (
       !event.defaultPrevented &&
       !event.isComposing &&
       !event.altKey &&
       !event.ctrlKey &&
       !event.metaKey &&
-      (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) &&
-      row instanceof HTMLElement &&
-      row.matches(ROW)
+      (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
     ) {
       event.preventDefault();
       event.stopPropagation();
-      contextMenuRow = row;
+      contextMenuControl = control;
       return;
     }
     if (
@@ -104,7 +110,6 @@ export function installSidebarTree(root: HTMLElement) {
       event.shiftKey
     )
       return;
-    if (!(row instanceof HTMLElement) || !row.matches(ROW)) return;
     const rows = visibleRows();
     const index = rows.indexOf(row);
     if (index < 0) return;
@@ -145,16 +150,16 @@ export function installSidebarTree(root: HTMLElement) {
     if (target) focusRow(target);
   };
   const onKeyUp = (event: KeyboardEvent) => {
-    if (!contextMenuRow || (event.key !== "ContextMenu" && event.key !== "F10")) return;
-    const row = contextMenuRow;
-    contextMenuRow = undefined;
+    if (!contextMenuControl || (event.key !== "ContextMenu" && event.key !== "F10")) return;
+    const control = contextMenuControl;
+    contextMenuControl = undefined;
     event.preventDefault();
     event.stopPropagation();
-    if (document.activeElement !== row || !row.isConnected) return;
-    const rect = row.getBoundingClientRect();
+    if (document.activeElement !== control || !control.isConnected) return;
+    const rect = control.getBoundingClientRect();
     // Like VS Code's list, suppress keydown and open on release. Reuse the row's
     // selection-aware handler, including its Electron native menu route.
-    row.dispatchEvent(
+    control.dispatchEvent(
       // A PointerEvent, as Chromium sends, keeps button -1 (a MouseEvent clamps it to 0),
       // which contextMenuSourceOf reads as a keyboard-opened menu.
       new PointerEvent("contextmenu", {

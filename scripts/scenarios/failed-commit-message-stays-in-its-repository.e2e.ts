@@ -54,7 +54,7 @@ test(
     await screen.getByText("Action failed", { exact: true }).waitFor();
 
     // Navigate in the running app so the shared thread view stays mounted.
-    await screen.getByRole("button", /^Second checkout(?:,|$)/).tap();
+    await browser.locator("[data-sidebar-row]").filter({ hasText: "Second checkout" }).tap();
     await openCommit("second.txt");
     await app.screenshot("commit-message-in-second-repository");
     const message = await browser.evaluate(

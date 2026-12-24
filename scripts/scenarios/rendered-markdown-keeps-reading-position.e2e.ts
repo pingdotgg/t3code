@@ -68,7 +68,8 @@ test(
     await expect.poll(reading).toBe(firstLong);
 
     // Switch in the app: opening a thread by link reloads the page.
-    const switchTo = (title: string) => screen.getByRole("button", title, { exact: false }).tap();
+    const switchTo = (title: string) =>
+      browser.locator("[data-sidebar-row]").filter({ hasText: title }).tap();
     await switchTo("Second reading");
     await expandMessage();
     await openFile("long.md");

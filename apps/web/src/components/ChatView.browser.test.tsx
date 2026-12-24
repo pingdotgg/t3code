@@ -1198,9 +1198,7 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   const betaKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, beta.id));
   const betaRow = page.elementLocator(
     await vi.waitFor(() => {
-      const row = document.querySelector<HTMLElement>(
-        `[role="button"][data-sidebar-row="${betaKey}"]`,
-      );
+      const row = document.querySelector<HTMLElement>(`[data-sidebar-row="${betaKey}"]`);
       expect(row).not.toBeNull();
       return row!;
     }),
@@ -1225,9 +1223,7 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   const betaKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, beta.id));
   const betaRow = page.elementLocator(
     await vi.waitFor(() => {
-      const row = document.querySelector<HTMLElement>(
-        `[role="button"][data-sidebar-row="${betaKey}"]`,
-      );
+      const row = document.querySelector<HTMLElement>(`[data-sidebar-row="${betaKey}"]`);
       expect(row).not.toBeNull();
       return row!;
     }),
@@ -1261,9 +1257,7 @@ it("a confirmed sidebar rename shows the new title while the server is saving it
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
   const row = await vi.waitFor(() => {
-    const element = document.querySelector<HTMLElement>(
-      `[role="button"][data-sidebar-row="${threadKey}"]`,
-    );
+    const element = document.querySelector<HTMLElement>(`[data-sidebar-row="${threadKey}"]`);
     expect(element).not.toBeNull();
     return element!;
   });

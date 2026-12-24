@@ -66,6 +66,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -875,6 +876,34 @@ export function ThreadTopStatusLabel(props: {
   );
 }
 
+const SIDEBAR_ROW_ACTION_SELECTOR = "button:not([data-sidebar-row-button]), a, input";
+
+/** Row content covers the row's button, so a press on it moves focus there. */
+export function focusSidebarRowButton(event: ReactMouseEvent<HTMLElement>) {
+  const target = event.target as HTMLElement;
+  // React also bubbles presses from the row's portaled menus.
+  if (!event.currentTarget.contains(target) || target.closest(SIDEBAR_ROW_ACTION_SELECTOR)) return;
+  event.preventDefault();
+  event.currentTarget
+    .querySelector<HTMLElement>("[data-sidebar-row-button]")
+    ?.focus({ preventScroll: true, focusVisible: false });
+}
+
+/**
+ * Opens the row. Screen readers drop everything inside a button, so it fills the row behind the
+ * content and the row's actions stay outside it.
+ */
+export function SidebarRowButton(props: Omit<ComponentProps<"button">, "type" | "className">) {
+  return (
+    <button
+      {...props}
+      type="button"
+      data-sidebar-row-button=""
+      className="absolute inset-0 -z-1 cursor-pointer rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    />
+  );
+}
+
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
@@ -1189,7 +1218,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
   const handleKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.target !== event.currentTarget) return;
     if (
       event.key === "F2" &&
       !isRenaming &&
@@ -1214,7 +1242,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) {
       return;
     }
-    if ((event.target as HTMLElement).closest("button, a, input")) return;
+    if ((event.target as HTMLElement).closest(SIDEBAR_ROW_ACTION_SELECTOR)) return;
     event.preventDefault();
     onStartRename(threadRef, thread.title);
   };
@@ -1306,7 +1334,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const groupTint =
     variant === "outline" && props.dragInGroup == null ? props.groupTint : undefined;
   const rowSurfaceClassName = cn(
-    "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    "group/sidebar-row relative isolate w-full cursor-pointer overflow-hidden rounded-md text-left select-none",
     variantAction === "unsettle" &&
       !props.isActive &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
@@ -1371,6 +1399,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
   });
 
+  // Its label already says the title, status and project, so the visible copies are aria-hidden.
+  const rowButton = (
+    <SidebarRowButton
+      aria-label={accessibility.label}
+      aria-current={accessibility.current}
+      aria-busy={isRegeneratingTitle || undefined}
+      onKeyDown={handleKeyDown}
+    />
+  );
+
   // A spacer on the title's line takes the free space, so the title keeps its natural width.
   const titleStretches =
     variant !== "card" ||
@@ -1400,6 +1438,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     />
   ) : (
     <span
+      aria-hidden
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
@@ -1411,7 +1450,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ? cn(
                 titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
                 shouldRecede
-                  ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
+                  ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-has-[[data-sidebar-row-button]:focus-visible]/sidebar-row:text-sidebar-foreground"
                   : status === "failed" && !isUnread && !isWoke
                     ? "text-sidebar-foreground/95"
                     : "text-sidebar-foreground",
@@ -1658,6 +1697,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "projectName":
         return props.projectDisplayName ? (
           <span
+            aria-hidden
             className={cn(
               "truncate font-normal text-secondary-label text-xs",
               sidebarRowItemFlexClassName(token, titleStretches),
@@ -1726,7 +1766,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "time":
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
-          <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
+          <span
+            aria-hidden={statusNode !== null || undefined}
+            className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5"
+          >
             {statusNode ?? activityTime}
           </span>
         );
@@ -1951,12 +1994,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           render={
             <div
               ref={rowRef}
-              role="button"
-              tabIndex={0}
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
-              aria-label={accessibility.label}
-              aria-current={accessibility.current}
               data-testid={
                 outline
                   ? "sidebar-row-outline"
@@ -1964,7 +2003,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     ? "sidebar-row-folder"
                     : "sidebar-row-slim"
               }
-              aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
                 outline && skipOffscreenClassName,
@@ -1974,16 +2012,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 // Lines titles up with the folder name, past its chevron and icon.
                 outline ? "ps-3" : inFolder && "ps-9",
               )}
+              onMouseDown={focusSidebarRowButton}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
               onPointerLeave={intentPrefetch.onPointerLeave}
               onPointerDown={intentPrefetch.onPointerDown}
               onDoubleClick={handleDoubleClick}
-              onKeyDown={handleKeyDown}
               onContextMenu={handleContextMenu}
             />
           }
         >
+          {rowButton}
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
             {inFolder || !shows("projectIcon") ? null : (
@@ -2048,7 +2087,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   )}
                 >
                   {pendingSync ? (
-                    <span className="text-xs">
+                    <span aria-hidden className="text-xs">
                       <PendingSyncLabel />
                     </span>
                   ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
@@ -2061,6 +2100,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     // Folder rows have no status line, so the status takes the time slot.
                     // Outline rows keep the room for the title and show the icon alone.
                     <span
+                      aria-hidden
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",
                         topStatus.className,
@@ -2192,25 +2232,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         render={
           <div
             ref={rowRef}
-            role="button"
-            tabIndex={0}
             data-sidebar-row={threadKey}
             data-sidebar-parent={props.navigationParent}
-            aria-label={accessibility.label}
-            aria-current={accessibility.current}
             data-testid="sidebar-row-card"
-            aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}
+            onMouseDown={focusSidebarRowButton}
             onClick={handleClick}
             onPointerEnter={intentPrefetch.onPointerEnter}
             onPointerLeave={intentPrefetch.onPointerLeave}
             onPointerDown={intentPrefetch.onPointerDown}
             onDoubleClick={handleDoubleClick}
-            onKeyDown={handleKeyDown}
             onContextMenu={handleContextMenu}
           />
         }
       >
+        {rowButton}
         {/* Set through a class, not an inline height: without app CSS (browser tests), the
             unstyled contents would overflow a fixed height onto the next card. */}
         <div
@@ -2253,6 +2289,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 )}
               >
                 <span
+                  aria-hidden={(statusInSlot && statusNode !== null) || undefined}
                   className={cn(
                     // With no controls to swap in, the label stays put and hover cannot reflow the title.
                     !hasStatusSlotControls

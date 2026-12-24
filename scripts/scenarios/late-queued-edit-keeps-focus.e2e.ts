@@ -87,7 +87,7 @@ test(
       await screen.getByRole("textbox").fill("Edited queued message");
       await screen.getByRole("button", "Update queued message", { exact: false }).tap();
       await browser.evaluate(() => window.pendingQueueEdit.requested.then(() => null));
-      await screen.getByRole("button", "Other work", { exact: false }).tap();
+      await browser.locator("[data-sidebar-row]").filter({ hasText: "Other work" }).tap();
       await screen.getByText("Second thread prompt", { exact: true }).tap();
       const focusedComposer = browser.locator(
         '[data-chat-composer-form="true"] [contenteditable="true"]:focus',
