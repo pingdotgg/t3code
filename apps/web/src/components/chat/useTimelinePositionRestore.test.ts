@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { measuredEndOffset, settleListScroll } from "./useTimelinePositionRestore";
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+import {
+  measuredEndOffset,
+  resolveTimelineOpeningTarget,
+  settleListScroll,
+} from "./useTimelinePositionRestore";
 
 describe("settleListScroll", () => {
   it("hands off when a streaming reply keeps moving the end", async () => {
@@ -27,5 +32,20 @@ describe("settleListScroll", () => {
     vi.unstubAllGlobals();
 
     expect(settled).toBe(true);
+  });
+});
+
+describe("resolveTimelineOpeningTarget", () => {
+  it("opens at the user's own last message, not a later one another agent sent", () => {
+    const messageRow = (id: string, message: object) =>
+      ({ kind: "message", id, message: { id, text: id, ...message } }) as MessagesTimelineRow;
+    const rows = [
+      messageRow("own", { role: "user", createdBy: "user", creationSource: "web" }),
+      messageRow("own-reply", { role: "assistant" }),
+      messageRow("from-agent", { role: "user", createdBy: "agent", creationSource: "mcp" }),
+      messageRow("agent-reply", { role: "assistant" }),
+    ];
+
+    expect(resolveTimelineOpeningTarget(rows, undefined, true)?.rowId).toBe("own");
   });
 });
