@@ -100,7 +100,7 @@ const TEST_DIRS = new Set([
 ]);
 
 // .NET keeps tests in a project beside the code, such as `Shop.Tests/` or `Shop.Api.IntegrationTests/`.
-const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z]*)?Tests?$/;
+const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
 
 const DOCS_NAME =
   /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|txt)$/i;
