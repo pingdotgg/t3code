@@ -162,20 +162,52 @@ describe("attachment upload registry", () => {
       const refused = queue.current(uploadKey(environmentId, "waiting"))!;
       runs[3]!.reject(new Error("Upload rejected (413)"));
       yield* Fiber.await(refused);
-      // The other transfer still sends to the address that is gone. It stays for a waiting send.
+      // The other transfer still sends to the address that is gone. A waiting send gets the new one.
       address = "http://relay";
       const send = yield* Effect.forkChild(queue.upload(requests[1]!), { startImmediately: true });
       queue.sync(requests);
-      expect(runs).toHaveLength(4);
-      yield* Fiber.interrupt(send);
-      queue.sync(requests);
+      yield* Effect.yieldNow;
       expect(runs.slice(4).map((run) => run.id)).toEqual(["broken"]);
       runs[4]!.resolve("uploaded");
+      expect(yield* Fiber.join(send)).toBe("uploaded");
       yield* Effect.promise(() => queue.settled());
       expect(aborted).toEqual(["broken"]);
       expect(statuses()).toEqual(["ready", "ready", "failed"]);
       queue.dispose();
     }),
+  );
+
+  it.effect("starts a stalled upload over after a live session moves to another address", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const pass = (ms: number) => Effect.promise(() => vi.advanceTimersByTimeAsync(ms));
+      const runs: Array<PromiseWithResolvers<string> & { report: (progress: number) => void }> = [];
+      let address = "http://relay";
+      const queue = createQueue({
+        upload: (_request, _signal, report) => {
+          const run = { ...Promise.withResolvers<string>(), report };
+          runs.push(run);
+          return run.promise;
+        },
+        onChange: () => {},
+        address: () => address,
+      });
+      const local = request("video");
+      queue.sync([local]);
+      const send = yield* Effect.forkChild(queue.upload(local), { startImmediately: true });
+      address = "http://lan";
+      queue.sync([local]);
+      // The old route still carries the bytes, so the transfer goes on.
+      yield* pass(9_000);
+      runs[0]!.report(0.5);
+      yield* pass(9_000);
+      expect(runs).toHaveLength(1);
+      yield* pass(11_000);
+      expect(runs).toHaveLength(2);
+      runs[1]!.resolve("uploaded");
+      expect(yield* Fiber.join(send)).toBe("uploaded");
+      queue.dispose();
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers()))),
   );
 
   it("retries a failed attachment when the worker restores requests after reconnect", async () => {
