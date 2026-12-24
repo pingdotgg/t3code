@@ -21,6 +21,7 @@ import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import {
   DiffColorScheme,
   EffortDisplay,
+  ScreenReaderAnnouncements,
   SidebarProjectGroupingMode,
   TimestampFormat,
   ToolCallVisibility,
@@ -300,6 +301,8 @@ const Preferences = Schema.Struct({
   composerEnterBehavior: ComposerEnterBehavior,
   /** Whether the `/` menu also lists skills. */
   showSkillsInSlashMenu: Schema.Boolean,
+  /** What VoiceOver and TalkBack hear from the open thread. */
+  screenReaderAnnouncements: ScreenReaderAnnouncements,
   projectGroupingMode: SidebarProjectGroupingMode,
   /** Rules of single checkouts, by `derivePhysicalProjectKey`. */
   projectGroupingOverrides: Schema.Record(Schema.String, SidebarProjectGroupingMode),
@@ -397,6 +400,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
   showSkillsInSlashMenu: true,
+  screenReaderAnnouncements: "status",
   projectGroupingMode: "repository",
   projectGroupingOverrides: {},
   threadListFilters: { environmentId: null, projectKey: null },
@@ -583,6 +587,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
     showSkillsInSlashMenu: boolOr(
       record.showSkillsInSlashMenu,
       DEFAULT_PREFERENCES.showSkillsInSlashMenu,
+    ),
+    screenReaderAnnouncements: fieldOr(
+      ScreenReaderAnnouncements,
+      record.screenReaderAnnouncements,
+      DEFAULT_PREFERENCES.screenReaderAnnouncements,
     ),
     composerEnterBehavior: fieldOr(
       ComposerEnterBehavior,

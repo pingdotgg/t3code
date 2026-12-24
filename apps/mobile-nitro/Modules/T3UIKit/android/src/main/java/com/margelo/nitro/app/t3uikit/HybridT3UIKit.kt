@@ -1335,6 +1335,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun updateImageViewer(index: Double, url: String) {}
 
+  override fun announce(text: String) {
+    mainHandler.post {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
+      activity.window.decorView.announceForAccessibility(text)
+    }
+  }
+
   override fun impactHaptic() {
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post

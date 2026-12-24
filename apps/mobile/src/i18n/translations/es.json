@@ -8732,5 +8732,15 @@
   "3da1d993be0e661e": "Se compactan los hilos de Claude con más de 200.000 tokens.",
   "488894c9b68517b1": "Actualizaciones automáticas",
   "0636e5ba7d87a000": "Mientras no trabaja ningún agente",
-  "47df001126c2c3d8": "Comprobaciones de estado"
+  "47df001126c2c3d8": "Comprobaciones de estado",
+  "85ac30df7483e3fa": "Solo el estado",
+  "f3941fb9826ff5bc": "Estado y mensajes",
+  "a6256e93c82bea1a": "Todo",
+  "4e134dc2bc567a98": "VoiceOver",
+  "18c2b061f4c2dbfa": "TalkBack",
+  "42f51f3ddf0d05fa": ["Buscando ", ["label"], " en la web"],
+  "d5e49858274cf431": ["Buscando ", ["label"]],
+  "d68b45e475008816": [["text"], " Más en el hilo."],
+  "67ade6d93560c517": "Lector de pantalla",
+  "c33341d8363814e9": "El estado avisa cuando un turno empieza, te necesita o termina. Todo también lee cada paso."
 }

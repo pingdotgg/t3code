@@ -8492,5 +8492,15 @@
   "3da1d993be0e661e": "Claude-trådar över 200 000 tokens komprimeras.",
   "488894c9b68517b1": "Automatiska uppdateringar",
   "0636e5ba7d87a000": "När ingen agent arbetar",
-  "47df001126c2c3d8": "Statuskontroller"
+  "47df001126c2c3d8": "Statuskontroller",
+  "85ac30df7483e3fa": "Endast status",
+  "f3941fb9826ff5bc": "Status och meddelanden",
+  "a6256e93c82bea1a": "Allt",
+  "4e134dc2bc567a98": "VoiceOver",
+  "18c2b061f4c2dbfa": "TalkBack",
+  "42f51f3ddf0d05fa": ["Söker på webben efter ", ["label"]],
+  "d5e49858274cf431": ["Söker efter ", ["label"]],
+  "d68b45e475008816": [["text"], " Mer i tråden."],
+  "67ade6d93560c517": "Skärmläsare",
+  "c33341d8363814e9": "Status säger när en tur börjar, behöver dig eller slutar. Allt läser även upp varje steg."
 }

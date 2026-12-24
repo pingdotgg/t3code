@@ -8892,5 +8892,15 @@
   "3da1d993be0e661e": "Komprimiert werden Claude-Threads mit über 200.000 Tokens.",
   "488894c9b68517b1": "Automatische Updates",
   "0636e5ba7d87a000": "Während kein Agent arbeitet",
-  "47df001126c2c3d8": "Statusprüfungen"
+  "47df001126c2c3d8": "Statusprüfungen",
+  "85ac30df7483e3fa": "Nur Status",
+  "f3941fb9826ff5bc": "Status und Nachrichten",
+  "a6256e93c82bea1a": "Alles",
+  "4e134dc2bc567a98": "VoiceOver",
+  "18c2b061f4c2dbfa": "TalkBack",
+  "42f51f3ddf0d05fa": ["Sucht im Web nach ", ["label"]],
+  "d5e49858274cf431": ["Sucht nach ", ["label"]],
+  "d68b45e475008816": [["text"], " Mehr im Thread."],
+  "67ade6d93560c517": "Screenreader",
+  "c33341d8363814e9": "Der Status sagt, wann ein Turn beginnt, dich braucht oder endet. Alles liest auch jeden Schritt vor."
 }

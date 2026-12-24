@@ -289,6 +289,12 @@ export const hitchRecorder = {
   clear: (): void => (native ??= new T3UIKit()).clearHitches(),
 };
 
+/** Speaks through VoiceOver or TalkBack, after what it is reading. */
+export function announce(text: string): void {
+  native ??= new T3UIKit();
+  native.announce(text);
+}
+
 export function impactHaptic(): void {
   native ??= new T3UIKit();
   native.impactHaptic();

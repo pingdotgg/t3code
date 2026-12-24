@@ -8752,5 +8752,15 @@
   "3da1d993be0e661e": "Seuls les fils Claude de plus de 200 000 tokens sont compactés.",
   "488894c9b68517b1": "Mises à jour automatiques",
   "0636e5ba7d87a000": "Quand aucun agent ne travaille",
-  "47df001126c2c3d8": "Vérifications d’état"
+  "47df001126c2c3d8": "Vérifications d’état",
+  "85ac30df7483e3fa": "Statut uniquement",
+  "f3941fb9826ff5bc": "Statut et messages",
+  "a6256e93c82bea1a": "Tout",
+  "4e134dc2bc567a98": "VoiceOver",
+  "18c2b061f4c2dbfa": "TalkBack",
+  "42f51f3ddf0d05fa": ["Recherche web de ", ["label"]],
+  "d5e49858274cf431": ["Recherche de ", ["label"]],
+  "d68b45e475008816": [["text"], " Plus de détails dans le fil."],
+  "67ade6d93560c517": "Lecteur d’écran",
+  "c33341d8363814e9": "Le statut annonce quand un tour commence, a besoin de vous ou se termine. Tout lit aussi chaque étape."
 }

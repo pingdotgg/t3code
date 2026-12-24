@@ -1727,6 +1727,7 @@ function ThreadRouteContent(
             <ThreadBranchControl thread={selectedThread} gitStatus={gitStatus.data} />
           ) : null
         }
+        detailBehindShell={composer.selectedThreadDetailBehindShell}
         selectedThreadQueueCount={composer.selectedThreadQueueCount}
         promptSuggestion={composer.promptSuggestion}
         queuedMessages={

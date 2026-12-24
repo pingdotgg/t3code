@@ -7,6 +7,7 @@ import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
   type DiffColorScheme,
   type EffortDisplay,
+  ScreenReaderAnnouncements,
   SidebarProjectGroupingMode,
   TimestampFormat,
   ToolCallVisibility,
@@ -222,6 +223,8 @@ export interface Preferences {
   readonly followUpBehavior?: FollowUpBehavior;
   /** Unset means on: the `/` menu also lists skills. */
   readonly showSkillsInSlashMenu?: boolean;
+  /** What VoiceOver and TalkBack hear from the open thread. Unset means status only. */
+  readonly screenReaderAnnouncements?: ScreenReaderAnnouncements;
   readonly reviewDefaultSection?: ReviewDefaultSection;
   /** Unset means off: haptic ticks stay silent until opted in. */
   readonly streamingHapticsEnabled?: boolean;
@@ -313,6 +316,7 @@ export class MobilePreferencesStore extends Context.Service<
 >()("@t3tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
 
 const isReadAloudSettings = Schema.is(ReadAloudSettings);
+const isScreenReaderAnnouncements = Schema.is(ScreenReaderAnnouncements);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isTimestampFormat = Schema.is(TimestampFormat);
 const isHomeProjectSortOrder = Schema.is(HomeProjectSortOrder);
@@ -374,6 +378,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
     showSkillsInSlashMenu?: boolean;
+    screenReaderAnnouncements?: ScreenReaderAnnouncements;
     reviewDefaultSection?: ReviewDefaultSection;
     streamingHapticsEnabled?: boolean;
     resizeImageAttachments?: boolean;
@@ -577,6 +582,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.showSkillsInSlashMenu === "boolean") {
     preferences.showSkillsInSlashMenu = parsed.showSkillsInSlashMenu;
+  }
+  if (isScreenReaderAnnouncements(parsed.screenReaderAnnouncements)) {
+    preferences.screenReaderAnnouncements = parsed.screenReaderAnnouncements;
   }
   if (parsed.followUpBehavior === "queue" || parsed.followUpBehavior === "steer") {
     preferences.followUpBehavior = parsed.followUpBehavior;

@@ -8240,5 +8240,15 @@
   "3da1d993be0e661e": "Compacting applies to Claude threads over 200,000 tokens.",
   "488894c9b68517b1": "Automatic updates",
   "0636e5ba7d87a000": "While no agent is working",
-  "47df001126c2c3d8": "Status checks"
+  "47df001126c2c3d8": "Status checks",
+  "85ac30df7483e3fa": "Status only",
+  "f3941fb9826ff5bc": "Status and messages",
+  "a6256e93c82bea1a": "Everything",
+  "4e134dc2bc567a98": "VoiceOver",
+  "18c2b061f4c2dbfa": "TalkBack",
+  "42f51f3ddf0d05fa": ["Searching the web for ", ["label"]],
+  "d5e49858274cf431": ["Searching for ", ["label"]],
+  "d68b45e475008816": [["text"], " More in the thread."],
+  "67ade6d93560c517": "Screen reader",
+  "c33341d8363814e9": "Status says when a turn starts, needs you, or ends. Everything also reads each step."
 }

@@ -1,5 +1,5 @@
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EffortDisplay } from "@t3tools/contracts/settings";
+import type { EffortDisplay, ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -156,6 +156,13 @@ export const persistComposerContextAtom = Atom.make((get): boolean => {
 export const showSkillsInSlashMenuAtom = Atom.make((get): boolean => {
   const preferences = get(mobilePreferencesAtom);
   return !AsyncResult.isSuccess(preferences) || preferences.value.showSkillsInSlashMenu !== false;
+});
+
+export const screenReaderAnnouncementsAtom = Atom.make((get): ScreenReaderAnnouncements => {
+  const preferences = get(mobilePreferencesAtom);
+  return (
+    (AsyncResult.isSuccess(preferences) && preferences.value.screenReaderAnnouncements) || "status"
+  );
 });
 
 export function resizeImageAttachmentsFromPreferences(

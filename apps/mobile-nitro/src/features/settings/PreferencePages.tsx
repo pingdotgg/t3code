@@ -8,6 +8,7 @@ import {
 import { type SidebarProjectGroupingMode, TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { PROJECT_GROUPING_MODE_LABELS } from "@t3tools/client-runtime/state/project-grouping";
+import type { ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -281,6 +282,15 @@ const FOLLOW_UP_OPTIONS: ReadonlyArray<{
   },
 ];
 
+const SCREEN_READER_OPTIONS: ReadonlyArray<{
+  readonly level: ScreenReaderAnnouncements;
+  readonly title: string;
+}> = [
+  { level: "status", title: msg("Status only") },
+  { level: "messages", title: msg("Status and messages") },
+  { level: "everything", title: msg("Everything") },
+];
+
 export function ChatScreen() {
   const m = useMessages();
   const preferences = useAtomValue(preferencesAtom);
@@ -339,6 +349,23 @@ export function ChatScreen() {
           disabled={!preferencesLoaded}
           onChange={(resizeImageAttachments) => void savePreferences({ resizeImageAttachments })}
         />
+      </GroupedSection>
+      <GroupedSection
+        title={m(msg("Screen reader"))}
+        footer={m(
+          msg(
+            "Status says when a turn starts, needs you, or ends. Everything also reads each step.",
+          ),
+        )}
+      >
+        {SCREEN_READER_OPTIONS.map((option) => (
+          <ChoiceRow
+            key={option.level}
+            title={m(option.title)}
+            selected={preferences.screenReaderAnnouncements === option.level}
+            onPress={() => void savePreferences({ screenReaderAnnouncements: option.level })}
+          />
+        ))}
       </GroupedSection>
       <GroupedSection title={m(msg({ context: "settings section for haptic feedback" })`Feedback`)}>
         <ToggleRow

@@ -9374,5 +9374,15 @@
   "3da1d993be0e661e": "Kompaktowane są wątki Claude powyżej 200 000 tokenów.",
   "488894c9b68517b1": "Automatyczne aktualizacje",
   "0636e5ba7d87a000": "Gdy żaden agent nie pracuje",
-  "47df001126c2c3d8": "Sprawdzanie stanu"
+  "47df001126c2c3d8": "Sprawdzanie stanu",
+  "85ac30df7483e3fa": "Tylko status",
+  "f3941fb9826ff5bc": "Status i komunikaty",
+  "a6256e93c82bea1a": "Wszystko",
+  "4e134dc2bc567a98": "VoiceOver",
+  "18c2b061f4c2dbfa": "TalkBack",
+  "42f51f3ddf0d05fa": ["Wyszukiwanie ", ["label"], " w internecie"],
+  "d5e49858274cf431": ["Wyszukiwanie ", ["label"]],
+  "d68b45e475008816": [["text"], " Więcej w wątku."],
+  "67ade6d93560c517": "Czytnik ekranu",
+  "c33341d8363814e9": "Status informuje, gdy tura się zaczyna, wymaga Ciebie lub się kończy. Wszystko odczytuje też każdy krok."
 }

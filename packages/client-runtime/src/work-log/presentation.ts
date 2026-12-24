@@ -1258,6 +1258,15 @@ const plainText = (unlinked: string) =>
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ");
 
+/** A message's Markdown as one spoken line, without marks, fences or link targets. */
+export function spokenMarkdownText(markdown: string): string {
+  return plainText(
+    unlinkedText(
+      markdown.replace(/^[ \t]*(?:`{3,}|~{3,}).*$/gm, "").replace(/^[ \t]*>[ \t]?/gm, ""),
+    ),
+  ).trim();
+}
+
 const maxThoughtPrefix = 1024;
 
 function firstSentence(text: string): string | undefined {

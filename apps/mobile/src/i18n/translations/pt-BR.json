@@ -8696,5 +8696,15 @@
   "3da1d993be0e661e": "A compactação vale para threads do Claude com mais de 200.000 tokens.",
   "488894c9b68517b1": "Atualizações automáticas",
   "0636e5ba7d87a000": "Enquanto nenhum agente trabalha",
-  "47df001126c2c3d8": "Verificações de status"
+  "47df001126c2c3d8": "Verificações de status",
+  "85ac30df7483e3fa": "Só status",
+  "f3941fb9826ff5bc": "Status e mensagens",
+  "a6256e93c82bea1a": "Tudo",
+  "4e134dc2bc567a98": "VoiceOver",
+  "18c2b061f4c2dbfa": "TalkBack",
+  "42f51f3ddf0d05fa": ["Pesquisando ", ["label"], " na web"],
+  "d5e49858274cf431": ["Pesquisando ", ["label"]],
+  "d68b45e475008816": [["text"], " Mais na thread."],
+  "67ade6d93560c517": "Leitor de tela",
+  "c33341d8363814e9": "O status avisa quando um turno começa, precisa de você ou termina. Tudo também lê cada etapa."
 }
