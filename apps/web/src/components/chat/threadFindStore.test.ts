@@ -51,6 +51,12 @@ describe("thread find store", () => {
       navigationId: 2,
       requestId: 2,
     });
+
+    // The message a search result opened stops being the target once the reader searches.
+    openThreadFindOnQuery(threadKey, { query: "hit", start: { entryId: "hit-1", occurrence: 0 } });
+    expect(useThreadFindStore.getState().openedEntryId).toBe("hit-1");
+    setThreadFindQuery(threadKey, "needle");
+    expect(useThreadFindStore.getState().openedEntryId).toBeNull();
     detach();
   });
 

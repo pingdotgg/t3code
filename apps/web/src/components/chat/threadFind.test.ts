@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildThreadFindInput,
   nextThreadFindAnnouncement,
+  threadFindTarget,
   type ThreadFindAnnouncement,
 } from "./threadFind";
 
@@ -34,6 +35,20 @@ describe("nextThreadFindAnnouncement", () => {
         { navigationId: 2, text: "2/5", settled: true },
       ]),
     ).toEqual(["Searching…", "1/3", "2/4"]);
+  });
+});
+
+describe("threadFindTarget", () => {
+  it("shows the message a search result opened when find matches nothing in it", () => {
+    const inOpened = { entryId: "opened", runId: null, occurrence: 2 };
+    const inLater = { entryId: "later", runId: null, occurrence: 0 };
+    const opened = { entryId: "opened", runId: null, occurrence: null };
+    expect(threadFindTarget(null, "opened")).toEqual(opened);
+    expect(threadFindTarget(inLater, "opened")).toEqual(opened);
+    expect(threadFindTarget(inOpened, "opened")).toEqual(inOpened);
+    // A query typed into find goes to its nearest match, or nowhere.
+    expect(threadFindTarget(inLater, null)).toEqual(inLater);
+    expect(threadFindTarget(null, null)).toBeNull();
   });
 });
 

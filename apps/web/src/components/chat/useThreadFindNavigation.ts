@@ -11,6 +11,8 @@ type FindEntries = readonly { readonly id: string }[];
 
 interface RevealInputs {
   readonly matchKey: string | null;
+  /** The entry to show whole when find has no match to highlight in it. */
+  readonly wholeEntryId: string | null;
   readonly rowIndex: number;
   readonly entries: FindEntries;
   readonly listReady: boolean;
@@ -30,12 +32,20 @@ interface RevealState {
   positionedEntries: FindEntries | null;
 }
 
+function timelineRowRange(container: HTMLElement, rowId: string): Range | null {
+  const row = container.querySelector(`[data-timeline-row-id="${CSS.escape(rowId)}"]`);
+  if (!row) return null;
+  const range = container.ownerDocument.createRange();
+  range.selectNodeContents(row);
+  return range;
+}
+
 /**
  * Brings the active match into view. Async continuations re-enter with the
  * inputs current by then, and stop once the match changes or the list unmounts.
  */
 function revealThreadFindMatch(
-  range: Range | null,
+  matchRange: Range | null,
   inputs: RevealInputs,
   context: {
     readonly state: RevealState;
@@ -46,6 +56,7 @@ function revealThreadFindMatch(
   const { state, listRef, readInputs } = context;
   const {
     matchKey,
+    wholeEntryId,
     rowIndex,
     entries,
     listReady,
@@ -54,6 +65,8 @@ function revealThreadFindMatch(
     contentInsetEndAdjustment,
     container,
   } = inputs;
+  const range =
+    wholeEntryId === null ? matchRange : container && timelineRowRange(container, wholeEntryId);
   state.activeRange = range;
   if (!matchKey) {
     state.positioning = null;
@@ -221,6 +234,7 @@ export function useThreadFindNavigation({
   deferredTurnKey?: string | null;
 }) {
   const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
+  const wholeEntryId = match?.occurrence === null ? match.entryId : null;
   const historyLoading = historyControls?.loading ?? false;
   const historyError = historyControls?.error ?? null;
   const stateRef = useRef<RevealState>({
@@ -233,6 +247,7 @@ export function useThreadFindNavigation({
   });
   const readInputs = useEffectEvent((): RevealInputs => ({
     matchKey,
+    wholeEntryId,
     rowIndex,
     entries,
     listReady,
@@ -313,6 +328,7 @@ export function useThreadFindNavigation({
   useEffect(() => {
     reveal(stateRef.current.activeRange, {
       matchKey,
+      wholeEntryId,
       rowIndex,
       entries,
       listReady,
@@ -324,6 +340,7 @@ export function useThreadFindNavigation({
   }, [
     container,
     matchKey,
+    wholeEntryId,
     rowIndex,
     entries,
     listReady,

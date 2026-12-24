@@ -1,5 +1,8 @@
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2SearchThreadInput } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2SearchThreadInput,
+  OrchestrationV2SearchThreadResult,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 export type ThreadFindStart = NonNullable<OrchestrationV2SearchThreadInput["start"]>;
@@ -52,7 +55,21 @@ export function buildThreadFindInput({
 export interface ThreadFindMatch {
   readonly entryId: string;
   readonly runId: RunId | null;
-  readonly occurrence: number;
+  /** Null shows the entry itself, as find has nothing to highlight in it. */
+  readonly occurrence: number | null;
+}
+
+/**
+ * Where find brings the view. Search reads a message's source and find the text on screen, so the
+ * message a search result opened can hold no match, as with a code block's language.
+ */
+export function threadFindTarget(
+  match: OrchestrationV2SearchThreadResult["match"] | undefined,
+  openedEntryId: string | null,
+): ThreadFindMatch | null {
+  if (openedEntryId !== null && match?.entryId !== openedEntryId)
+    return { entryId: openedEntryId, runId: null, occurrence: null };
+  return match ? { ...match, runId: match.runId ?? null } : null;
 }
 
 function clampThreadFindIndex(index: number, total: number): number {

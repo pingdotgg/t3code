@@ -25,7 +25,8 @@ interface ThreadFindBarProps {
   readonly counting?: boolean;
   readonly status: "loading" | "error" | null;
   readonly onRetry: () => void;
-  readonly activeIndex: number;
+  /** Null while the view shows a search result's message that holds no match. */
+  readonly activeIndex: number | null;
   /** Bumped by each user search or step; background refreshes keep it. */
   readonly navigationId: number;
   /** Whether the label shows the outcome of `navigationId`: a count or a failure. */
@@ -58,7 +59,10 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   const hasQuery = props.query.trim().length > 0;
   const noResults = hasQuery && !props.status && props.matchCount === 0;
   let label = "";
-  if (hasQuery) {
+  if (props.activeIndex === null) {
+    // A search result filled in the query, so a red 0/0 would report a find nobody asked for.
+    if (props.matchCount > 0 && !props.counting) label = `0/${props.matchCount}`;
+  } else if (hasQuery) {
     label = props.counting ? "1/…" : formatThreadFindCount(props.activeIndex, props.matchCount);
   }
   if (props.status === "loading") label = gt`Searching…`;

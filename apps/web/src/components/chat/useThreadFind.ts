@@ -19,6 +19,7 @@ import {
   type ThreadFindMatch,
   type ThreadFindStart,
   stepThreadFindIndex,
+  threadFindTarget,
 } from "./threadFind";
 import {
   CLOSED_THREAD_FIND,
@@ -103,21 +104,19 @@ export function useThreadFind({
   const count = remote.data?.totalMatches ?? 0;
   const activeIndex = localSelection?.activeIndex ?? remote.data?.activeIndex ?? 0;
   const selectedMatch = localSelection?.match ?? remote.data?.match;
-  const entryId = selectedMatch?.entryId;
-  const runId = selectedMatch?.runId;
-  const occurrence = selectedMatch?.occurrence;
   const counting = remote.data?.complete === false;
   const navigationId = localSelection?.navigationId ?? remote.navigationId;
   const findExpanded = isOpen && state.query.trim().length > 0;
-  const findQuery = isOpen && remote.data?.match ? state.query : "";
+  const openedEntryId =
+    remote.data && navigationId === state.navigationId ? state.openedEntryId : null;
+  const target = threadFindTarget(selectedMatch, openedEntryId);
+  const showsOpenedEntry = target?.occurrence === null;
+  const findQuery = isOpen && (remote.data?.match || showsOpenedEntry) ? state.query : "";
   const nextTimeline: TimelineFields = {
     findOpen: isOpen,
     findExpanded,
     findQuery,
-    activeFindMatch:
-      entryId !== undefined && occurrence !== undefined
-        ? { entryId, runId: runId ?? null, occurrence }
-        : null,
+    activeFindMatch: target,
     findNavigationId: navigationId,
   };
   // Keep timeline identity stable during count and response updates to avoid extra jumps.
@@ -128,8 +127,10 @@ export function useThreadFind({
     setTimeline(timeline);
   }
   const match = timeline.activeFindMatch;
-  const step = (delta: number) => {
+  const step = (direction: number) => {
     if (count === 0 || counting) return;
+    // The match selected behind the opened message is already the next one after it.
+    const delta = showsOpenedEntry && direction > 0 ? direction - 1 : direction;
     setState((previous) => {
       const local = rebaseLocalSelection(
         previous.localSelection,
@@ -165,6 +166,7 @@ export function useThreadFind({
         return {
           ...previous,
           navigationId: nextNavigationId,
+          openedEntryId: null,
           localSelection: {
             theme,
             base: remote.data,
@@ -188,6 +190,7 @@ export function useThreadFind({
         offset: pending ? previous.offset + delta : delta,
         navigationId: nextNavigationId,
         requestId: nextNavigationId,
+        openedEntryId: null,
       };
     });
   };
@@ -205,7 +208,7 @@ export function useThreadFind({
       remote.refresh();
       return;
     }
-    const start = { entryId: match.entryId, occurrence: match.occurrence };
+    const start = { entryId: match.entryId, occurrence: match.occurrence ?? 0 };
     if (
       state.offset === 0 &&
       state.start?.entryId === start.entryId &&
@@ -268,7 +271,7 @@ export function useThreadFind({
       query: state.query,
       matchCount: count,
       counting,
-      activeIndex,
+      activeIndex: showsOpenedEntry ? null : activeIndex,
       status,
       navigationId: state.navigationId,
       settled:

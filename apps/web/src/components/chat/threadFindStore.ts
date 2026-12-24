@@ -37,6 +37,8 @@ export interface ThreadFindState {
   readonly navigationId: number;
   readonly requestId: number;
   readonly localSelection: ThreadFindLocalSelection | null;
+  /** The message a search result opened, until the reader steps or searches again. */
+  readonly openedEntryId: string | null;
 }
 
 export const CLOSED_THREAD_FIND: ThreadFindState = {
@@ -49,6 +51,7 @@ export const CLOSED_THREAD_FIND: ThreadFindState = {
   navigationId: 0,
   requestId: 0,
   localSelection: null,
+  openedEntryId: null,
 };
 
 /** The main window's find. */
@@ -134,6 +137,7 @@ export function openThreadFind(threadKey: string): void {
           localSelection: null,
           navigationId: current.navigationId + 1,
           requestId: current.navigationId + 1,
+          openedEntryId: null,
         }
       : {}),
   });
@@ -166,6 +170,7 @@ export function openThreadFindOnQuery(threadKey: string, find: PendingThreadFind
     focusRequestId: previous.focusRequestId + 1,
     navigationId: previous.navigationId + 1,
     requestId: previous.navigationId + 1,
+    openedEntryId: find.start?.entryId ?? null,
   });
 }
 
@@ -185,6 +190,7 @@ export function setThreadFindQuery(threadKey: string, query: string): void {
     localSelection: null,
     navigationId: previous.navigationId + 1,
     requestId: previous.navigationId + 1,
+    openedEntryId: null,
   }));
 }
 
