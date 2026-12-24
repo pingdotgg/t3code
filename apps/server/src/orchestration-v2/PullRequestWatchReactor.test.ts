@@ -1395,6 +1395,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           seconds: 40,
           input: `echo '{"body":"Done"}' | gh api --input - repos/o/r/issues/7/comments`,
         },
+        { seconds: 50, input: "gh pr -R o/r comment 7 --body Done" },
         { seconds: 60, input: "gh pr review 7 --comment --body-file review.md" },
         { seconds: 120, input: `./post.sh "Fixed the \\"rename\\" in the latest push."` },
         { seconds: 180, input: "vp test run && gh api repos/o/r/pulls/7/comments" },
@@ -1440,7 +1441,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         path: null,
         reviewState: null,
       });
-      let comments = [remark("own-reaction", 31, "👍"), remark("own-short-cli", 41, "Done")];
+      let comments = [
+        remark("own-reaction", 31, "👍"),
+        remark("own-short-cli", 41, "Done"),
+        remark("own-repo-flag", 51, "Done"),
+      ];
       const wakesOf = Effect.map(
         orchestrator.getThreadRecords(threadId, ["messages"]),
         ({ messages }) => messages.filter((message) => message.notification !== undefined),
