@@ -1721,6 +1721,7 @@ function ThreadRouteContent(
         environmentId={selectedThread.environmentId}
         projectWorkspaceRoot={selectedThreadProject?.workspaceRoot ?? null}
         threadCwd={selectedThreadCwd}
+        detailBehindShell={composer.selectedThreadDetailBehindShell}
         selectedThreadQueueCount={composer.selectedThreadQueueCount}
         promptSuggestion={composer.promptSuggestion}
         queuedMessages={

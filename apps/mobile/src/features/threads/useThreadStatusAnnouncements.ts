@@ -1,6 +1,9 @@
 import { useIsFocused } from "@react-navigation/native";
 import {
+  nextThreadActivitySnapshot,
   nextThreadAnnouncement,
+  type ThreadActivityInput,
+  type ThreadActivityMemory,
   type ThreadAnnouncementMemory,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { useEffect, useRef } from "react";
@@ -9,11 +12,6 @@ import { AccessibilityInfo } from "react-native";
 import { useMessages } from "gt-react-native";
 
 import { useAppActive } from "../../lib/appState";
-import {
-  nextThreadActivitySnapshot,
-  type ThreadActivityInput,
-  type ThreadActivityMemory,
-} from "./threadStatusAnnouncement";
 
 /** Tells VoiceOver and TalkBack when the open thread starts working, needs the user, or finishes. */
 export function useThreadStatusAnnouncements({
