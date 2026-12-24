@@ -221,9 +221,10 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
   nonisolated private static func startsLikeMarkup(_ file: URL) throws -> Bool {
     let handle = try FileHandle(forReadingFrom: file)
     defer { try? handle.close() }
-    let start = String(decoding: try handle.read(upToCount: 1024) ?? Data(), as: UTF8.self)
-    let first = start.unicodeScalars.first { !$0.properties.isWhitespace && $0 != "\u{FEFF}" }
-    return first == nil || first == "<"
+    // Compare bytes: the read can split a character, and the page may not be UTF-8.
+    let byteOrderMarkAndWhitespace: [UInt8] = [0xEF, 0xBB, 0xBF, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20]
+    let first = try handle.read(upToCount: 1024)?.first { !byteOrderMarkAndWhitespace.contains($0) }
+    return first == nil || first == UInt8(ascii: "<")
   }
 
   /// Writes the bytes behind a file, data or http(s) URL to `destination`, returning the MIME type it declares.
