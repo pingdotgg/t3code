@@ -3002,6 +3002,10 @@ it.effect("reopens a session that cannot switch modes, but never ends its backgr
       const replacement = yield* manager.open(supervised);
       assert.notStrictEqual(replacement, original);
       assert.strictEqual(yield* manager.open(supervised), replacement);
+      assert.deepEqual(yield* manager.fixedModes(providerSessionId, threadId), {
+        runtimeMode: "approval-required",
+        interactionMode: runtimePolicy.interactionMode,
+      });
     }).pipe(
       Effect.provide(
         layerTest({

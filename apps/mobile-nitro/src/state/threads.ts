@@ -21,7 +21,9 @@ import {
   resolveListedAncestorThreadRef,
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { startTurnsInMode } from "@t3tools/client-runtime/state/start-turns-in-mode";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
@@ -347,7 +349,7 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
   reconcile();
 }
 
-/** The permissions the next message runs with; the server records them on the turn. */
+/** The permissions the next message runs with; `sendMessage` saves them on the thread first. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
@@ -364,7 +366,7 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
  */
-export function sendMessage(
+export async function sendMessage(
   input: ThreadRef & {
     readonly text: string;
     /** Uploaded attachment references, in composer order. */
@@ -385,7 +387,7 @@ export function sendMessage(
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
-  if (thread === null) return Promise.resolve(null);
+  if (thread === null) return null;
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
@@ -404,61 +406,55 @@ export function sendMessage(
         });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
-  const compaction = input.compactFirst
-    ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-        environmentId: input.environmentId,
-        input: {
-          threadId: input.threadId,
-          message: {
-            messageId: MessageId.make(randomUUID()),
-            role: "user",
-            text: "/compact",
-            attachments: [],
-            idleCompaction: "onReturn",
-          },
-          ...(modelSelection ? { modelSelection } : {}),
-          runtimeMode,
-          interactionMode,
-          dispatchMode: "queue",
-          waitForSession: input.onSent !== undefined,
-        },
-      })
-    : null;
-  const send = () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-      environmentId: input.environmentId,
-      input: {
-        threadId: input.threadId,
-        message: {
-          messageId: MessageId.make(randomUUID()),
-          role: "user",
-          text: restoreAttachmentOnlyBootstrapPrompt(
-            input.text,
-            (input.attachments ?? []).length > 0,
-          ),
-          attachments: input.attachments ?? [],
-          ...(input.context === undefined ? {} : { context: input.context }),
-        },
-        ...(modelSelection ? { modelSelection } : {}),
-        runtimeMode,
-        interactionMode,
-        dispatchMode,
-        ...(input.freshContext ? { freshContext: true } : {}),
-        ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
-      },
-    });
-  return (
-    compaction === null
-      ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
-  ).then((result) => {
-    if (result._tag === "Success" && pick !== undefined) {
-      updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-        current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-      );
-    }
-    return result;
+  const waitForSession = input.onSent !== undefined;
+  const message: StartThreadTurnInput = {
+    threadId: input.threadId,
+    message: {
+      messageId: MessageId.make(randomUUID()),
+      role: "user",
+      text: restoreAttachmentOnlyBootstrapPrompt(input.text, (input.attachments ?? []).length > 0),
+      attachments: input.attachments ?? [],
+      ...(input.context === undefined ? {} : { context: input.context }),
+    },
+    ...(modelSelection ? { modelSelection } : {}),
+    runtimeMode,
+    interactionMode,
+    dispatchMode,
+    ...(input.freshContext ? { freshContext: true } : {}),
+    ...(input.onSent ? { waitForSession, onSent: input.onSent } : {}),
+  };
+  const compaction: StartThreadTurnInput = {
+    threadId: input.threadId,
+    message: {
+      messageId: MessageId.make(randomUUID()),
+      role: "user",
+      text: "/compact",
+      attachments: [],
+      idleCompaction: "onReturn",
+    },
+    ...(modelSelection ? { modelSelection } : {}),
+    runtimeMode,
+    interactionMode,
+    dispatchMode: "queue",
+    waitForSession,
+  };
+  const result = await startTurnsInMode({
+    environmentId: input.environmentId,
+    savedRuntimeMode: thread.projection.thread.runtimeMode,
+    turns: input.compactFirst ? [compaction, message] : [message],
+    setRuntimeMode: (request) =>
+      runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, request),
+    startTurn: (request) => runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, request),
   });
+  if (result._tag === "Success") {
+    // The thread has both picks now, so a later change from another client shows and is kept.
+    updateComposerSettings(input, ({ modelSelection: model, runtimeMode: mode, ...rest }) => ({
+      ...rest,
+      ...(model === undefined || model === pick ? {} : { modelSelection: model }),
+      ...(mode === undefined || mode === settings.runtimeMode ? {} : { runtimeMode: mode }),
+    }));
+  }
+  return result;
 }
 
 /** Marks the thread seen so its row stops showing an unseen completion. */

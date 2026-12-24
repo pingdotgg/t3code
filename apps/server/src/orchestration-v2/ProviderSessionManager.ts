@@ -26,7 +26,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -312,6 +312,11 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /** The modes a live session that cannot switch them is in for this thread. */
+  readonly fixedModes: (
+    providerSessionId: ProviderSessionId,
+    threadId: ThreadId,
+  ) => Effect.Effect<SessionModes | undefined>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -386,6 +391,16 @@ export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2Shape
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
+interface SessionModes {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+}
+
+const sessionModes = ({ runtimeMode, interactionMode }: SessionModes): SessionModes => ({
+  runtimeMode,
+  interactionMode,
+});
+
 interface LiveSessionEntry {
   readonly openedCwd: string | null;
   readonly openedRuntimeMode: RuntimeMode;
@@ -415,6 +430,8 @@ interface LiveSessionEntry {
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
   readonly internetAddressByThread: Map<ThreadId, string | undefined>;
+  /** The modes each attached thread last opened this session with. */
+  readonly modesByThread: Map<ThreadId, SessionModes>;
   /** Scopes of the starts and rollbacks using this session, which do not count as busy turns. */
   readonly openScopes: Set<Scope.Scope>;
 }
@@ -2857,6 +2874,7 @@ export const layerWithOptions = (
                     const attachedThreadIds = new Set(latest.attachedThreadIds);
                     if (detach) attachedThreadIds.delete(input.threadId);
                     if (detach) latest.internetAddressByThread.delete(input.threadId);
+                    if (detach) latest.modesByThread.delete(input.threadId);
                     return [
                       detach,
                       new Map(current).set(key, {
@@ -4060,6 +4078,7 @@ export const layerWithOptions = (
                 yield* touchActivity(input.providerSessionId);
                 const live = (yield* Ref.get(sessions)).get(key);
                 if (live?.runtime === existing.runtime) {
+                  live.modesByThread.set(input.threadId, sessionModes(input.runtimePolicy));
                   yield* holdOpen(live);
                   return existing.exposedRuntime;
                 }
@@ -4205,6 +4224,7 @@ export const layerWithOptions = (
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
                 internetAddressByThread: new Map(),
+                modesByThread: new Map([[input.threadId, sessionModes(input.runtimePolicy)]]),
                 openScopes: new Set(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
@@ -4273,6 +4293,16 @@ export const layerWithOptions = (
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
+          ),
+        fixedModes: (providerSessionId, threadId) =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) => {
+              const entry = current.get(sessionKey(providerSessionId));
+              return entry?.runtime.providerSession.capabilities.sessions
+                .supportsRuntimeModeSwitchInSession === false
+                ? entry.modesByThread.get(threadId)
+                : undefined;
+            }),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId, options) {
@@ -4504,6 +4534,7 @@ export const layerWithOptions = (
               const attachedThreadIds = new Set(entry.attachedThreadIds);
               attachedThreadIds.delete(input.threadId);
               entry.internetAddressByThread.delete(input.threadId);
+              entry.modesByThread.delete(input.threadId);
               const loadedProviderThreadKeyByThread = new Map(
                 entry.loadedProviderThreadKeyByThread,
               );

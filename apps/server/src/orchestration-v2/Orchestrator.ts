@@ -9702,20 +9702,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
     // A restarted run, or a promoted steer its turn never read, continues a message that already
     // waited in the queue, so it keeps the modes that message was sent with.
-    const continuesSentMessage = (sent: OrchestrationV2Run) =>
-      sent.id === command.restartContinuationOfRunId ||
-      (command.steerFollowUpOfRunId !== undefined &&
-        sent.id !== command.steerFollowUpOfRunId &&
-        sent.userMessageId === command.messageId);
+    const sentRunId =
+      command.restartContinuationOfRunId ??
+      (command.steerFollowUpOfRunId === undefined
+        ? undefined
+        : projection.runs.findLast(
+            (sent) =>
+              sent.id !== command.steerFollowUpOfRunId && sent.userMessageId === command.messageId,
+          )?.id);
     const sentModes =
-      command.restartContinuationOfRunId === undefined && command.steerFollowUpOfRunId === undefined
+      sentRunId === undefined
         ? undefined
         : projection.attempts.findLast(
-            (candidate) =>
-              candidate.requestedModes !== undefined &&
-              projection.runs.some(
-                (sent) => sent.id === candidate.runId && continuesSentMessage(sent),
-              ),
+            (candidate) => candidate.runId === sentRunId && candidate.requestedModes !== undefined,
           )?.requestedModes;
     const deferred = rewindStarts.get(command.threadId);
     const deferredRun =
@@ -14992,16 +14991,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if ((yield* DispatchModeLimit) !== undefined) {
       // The new text runs in the modes the message was sent with, which can exceed the thread's.
       const { attempts } = yield* projectionStore
-        .getThreadRecords(command.threadId, ["attempts"])
+        .getThreadRecords(command.threadId, ["attempts"], {
+          attemptIds: queuedRun.activeAttemptId === null ? [] : [queuedRun.activeAttemptId],
+        })
         .pipe(mapDispatchError(command));
       yield* refuseAboveDispatchModeLimit(
         command,
         command.threadId,
-        attemptModes(
-          projection.thread,
-          attempts.find((candidate) => candidate.id === queuedRun.activeAttemptId),
-          runtimeModeCeiling?.maxRuntimeMode,
-        ),
+        attemptModes(projection.thread, attempts[0], runtimeModeCeiling?.maxRuntimeMode),
       );
     }
     // The agent text and the shown text of a guest message must stay the guest's words.

@@ -1022,35 +1022,14 @@ export const layer: Layer.Layer<
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === run.providerThreadId,
       );
-      const boundSession = projection.providerSessions.find(
-        (candidate) => candidate.id === providerThread?.providerSessionId,
-      );
       // A wake belongs to work in the live process, which can still be in a queued message's mode.
-      const staysInSessionMode =
-        message !== undefined &&
-        isAutomaticWake(message) &&
-        boundSession !== undefined &&
-        !boundSession.capabilities.sessions.supportsRuntimeModeSwitchInSession &&
-        (yield* providerSessions.isLive(boundSession.id));
-      const lastStarted = staysInSessionMode
-        ? projection.attempts
-            .filter(
-              (candidate) =>
-                candidate.providerThreadId === providerThread?.id &&
-                candidate.startedAt !== null &&
-                candidate.startedModes !== undefined,
-            )
-            .toSorted(
-              (left, right) =>
-                DateTime.toEpochMillis(left.startedAt!) - DateTime.toEpochMillis(right.startedAt!),
-            )
-            .at(-1)
-        : undefined;
+      const sessionModes =
+        message !== undefined && isAutomaticWake(message) && providerThread?.providerSessionId
+          ? yield* providerSessions.fixedModes(providerThread.providerSessionId, threadId)
+          : undefined;
       const startedModes = RuntimePolicy.attemptModes(
         projection.thread,
-        lastStarted?.startedModes === undefined
-          ? attempt
-          : { requestedModes: lastStarted.startedModes },
+        sessionModes === undefined ? attempt : { requestedModes: sessionModes },
         serverSettings.managedPolicy?.limits?.maxRuntimeMode,
       );
       const resolvePolicy = runtimePolicy
