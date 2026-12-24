@@ -5839,8 +5839,8 @@ const isClaudeBlockedAssistantRateLimit = Schema.is(
         rateLimitType: Schema.optionalKey(Schema.Unknown),
         resetsAt: Schema.optionalKey(Schema.Unknown),
         overageStatus: Schema.optionalKey(Schema.String),
-        overageDisabledReason: Schema.optionalKey(Schema.String),
-        errorCode: Schema.optionalKey(Schema.String),
+        overageDisabledReason: Schema.optionalKey(Schema.Unknown),
+        errorCode: Schema.optionalKey(Schema.Unknown),
         isUsingOverage: Schema.optionalKey(Schema.Boolean),
         overageInUse: Schema.optionalKey(Schema.Boolean),
       }),
@@ -5953,7 +5953,7 @@ function providerFailureFromResult(
       class: failureClass,
     });
   }
-  if (!message.is_error && structuredError === undefined) {
+  if (!message.is_error && !creditsRequired && structuredError === undefined) {
     return null;
   }
   const apiErrorStatus = message.api_error_status ?? null;
@@ -13263,9 +13263,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               rateLimitInfo.overageStatus === "allowed_warning" ||
               rateLimitInfo.isUsingOverage === true ||
               rateLimitInfo.overageInUse === true;
-            const nonResettingLimit = isClaudeNonResettingRateLimit(rateLimitInfo);
             const blocked =
-              rateLimitInfo.status === "rejected" && !overageAllowed && !nonResettingLimit;
+              rateLimitInfo.status === "rejected" &&
+              !overageAllowed &&
+              !isClaudeNonResettingRateLimit(rateLimitInfo);
             const limitType = rateLimitInfo.rateLimitType ?? "unknown";
             if (blocked) {
               context.rejectedRateLimitTypes.add(limitType);
@@ -13276,8 +13277,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             } else if (
               rateLimitInfo.status === "allowed" ||
               rateLimitInfo.status === "allowed_warning" ||
-              overageAllowed ||
-              nonResettingLimit
+              overageAllowed
             ) {
               context.rejectedRateLimitTypes.delete(limitType);
               context.rateLimitResetTimes.delete(limitType);
@@ -13848,13 +13848,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // Subagent uuids exist only in the sidechain transcript, so resume and fork cannot target them.
               context.nativeMessageCursor = message.uuid;
               context.latestAssistantRateLimit =
-                message.error === "rate_limit" &&
-                !message.message.content.some(
-                  (b) => b.type === "text" && CLAUDE_CREDITS_REQUIRED_ERROR.test(b.text.trim()),
-                )
-                  ? { type: null, resetAt: null }
-                  : null;
-              if (context.latestAssistantRateLimit && isClaudeBlockedAssistantRateLimit(message)) {
+                message.error === "rate_limit" ? { type: null, resetAt: null } : null;
+              if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
                 const info = message.api_error_params.rate_limit_info;
                 const overageAllowed =
                   info.overageStatus === "allowed" ||
