@@ -63,11 +63,16 @@ function ThreadDetailsPrLinkRow({
   const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
   const summary = linked?.summary;
+  const snapshot = link.snapshot;
+  const fallback =
+    summary && snapshot && summary.updatedAt !== snapshot.updatedAt
+      ? { isDraft: snapshot.isDraft, checksState: snapshot.checksState }
+      : snapshot;
   return (
     <ThreadDetailsPrRow
       environmentId={environmentId}
       pr={pr}
-      summary={summary ? { ...link.snapshot, ...summary } : link.snapshot}
+      summary={summary ? { ...fallback, ...summary } : snapshot}
       number={link.number}
       reference={link}
       status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
