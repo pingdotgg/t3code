@@ -262,13 +262,13 @@ describe("scoreThreadSearch", () => {
         { number: 7, branch: "fix/planning-overlap" },
       ],
     });
-    const branchFor = (query: string) =>
-      scoreThreadSearch(foldSearchQuery(query), subject, NOW)?.explain?.()?.text;
+    const search = (query: string) => scoreThreadSearch(foldSearchQuery(query), subject, NOW);
+    const branchFor = (query: string) => search(query)?.explain?.()?.text;
     expect(branchFor("feat/cancellation-turnover")).toBe("feat/cancellation-turnover");
     expect(branchFor("turnover")).toBe("feat/cancellation-turnover");
     expect(branchFor("fix/planning-overlap")).toBe("fix/planning-overlap");
-    expect(branchFor("overlap")).toBeUndefined();
-    expect(branchFor("fix/planning-overlap-2")).toBeUndefined();
+    expect(search("overlap")).toBeNull();
+    expect(search("fix/planning-overlap-2")).toBeNull();
   });
 
   it("forgives one typo only when nothing matches exactly", () => {
