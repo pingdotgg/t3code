@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ProjectId,
   ProviderSessionId,
@@ -10,13 +11,17 @@ import type { McpAppRequestError } from "@t3tools/contracts/mcpApps";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import {
   makeProviderSession,
   makeProviderThread,
@@ -131,8 +136,13 @@ const makeLayer = (options?: { readonly mcpApps?: ProviderAdapter.ProviderAdapte
     Layer.provideMerge(layerSettings),
   );
   const layerModelContext = McpAppModelContext.layer.pipe(Layer.provide(layerDb));
-  const layerRequests = McpAppRequests.layer.pipe(
+  const layerFiles = ServerConfig.ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-mcp-app-requests-",
+  }).pipe(Layer.provideMerge(NodeServices.layer));
+  // The replay harness also builds this layer with its own attachments directory.
+  const layerRequests = Layer.fresh(McpAppRequests.layer).pipe(
     Layer.provide(Layer.mergeAll(layerCore, layerThreads, layerModelContext)),
+    Layer.provideMerge(layerFiles),
   );
   return Layer.mergeAll(layerCore, layerProjection, layerThreads, layerModelContext, layerRequests);
 };
@@ -222,6 +232,61 @@ describe("McpAppRequests", () => {
     };
     return { calls, mcpApps };
   };
+
+  it.effect("refreshes only a changed UI on the original server without replaying the tool", () => {
+    const { calls, mcpApps } = makeMcpApps();
+    const reads: string[] = [];
+    let resourceUri = app.resourceUri;
+    let ui: Record<string, unknown> = {};
+    const provider: ProviderAdapter.ProviderAdapterMcpApps = {
+      ...mcpApps,
+      listTools: () =>
+        Effect.succeed([{ name: app.tool, inputSchema: {}, _meta: { ui: { resourceUri } } }]),
+      readResource: ({ server, uri }) => {
+        reads.push(`${server} ${uri}`);
+        return Effect.succeed({
+          contents: [
+            { uri, mimeType: MCP_APP_MIME_TYPE, text: "<p>new viewer</p>", _meta: { ui } },
+          ],
+        });
+      },
+    };
+    return Effect.gen(function* () {
+      yield* seedAppThread();
+      const requests = yield* McpAppRequests.McpAppRequests;
+      const fs = yield* FileSystem.FileSystem;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const original = `${attachmentsDir}/${app.attachmentId}.html`;
+      yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+      yield* fs.writeFileString(original, "saved viewer");
+      const target = { threadId, itemId, name: app.tool };
+      const open = () => requests.toolInfo({ ...target, resolveDocument: true });
+      assert.isUndefined((yield* open()).refreshedAttachmentId);
+      resourceUri = "ui://other/v2";
+      assert.isUndefined((yield* open()).refreshedAttachmentId);
+      resourceUri = "ui://weather/v2";
+      yield* requests.toolInfo(target);
+      assert.deepEqual(reads, []);
+
+      const { refreshedAttachmentId } = yield* open();
+      assert.isDefined(refreshedAttachmentId);
+      assert.deepEqual(reads, ["weather ui://weather/v2"]);
+      const html = yield* fs.readFileString(`${attachmentsDir}/${refreshedAttachmentId}.html`);
+      assert.include(html, "Content-Security-Policy");
+      assert.include(html, "<p>new viewer</p>");
+      assert.deepEqual(threadHtmlRenderAttachmentIds(threadId, [appItem]), [
+        app.attachmentId,
+        refreshedAttachmentId,
+      ]);
+
+      ui = { csp: { connectDomains: ["https://other.example"] } };
+      assert.isUndefined((yield* open()).refreshedAttachmentId);
+      ui = { permissions: { camera: {} } };
+      assert.isUndefined((yield* open()).refreshedAttachmentId);
+      assert.equal(yield* fs.readFileString(original), "saved viewer");
+      assert.deepEqual(calls, []);
+    }).pipe(Effect.provide(makeLayer({ mcpApps: provider })));
+  });
 
   it.effect("calls tools on the app's own server and reports their read-only hint", () => {
     const { calls, mcpApps } = makeMcpApps();

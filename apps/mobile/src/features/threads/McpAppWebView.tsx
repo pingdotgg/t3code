@@ -1,3 +1,5 @@
+import { mcpAppDocument } from "@t3tools/client-runtime/state/mcp-apps";
+import { useAtomValue } from "@effect/atom-react";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
@@ -21,7 +23,6 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   mcpAppAllowAttribute,
-  mcpAppFileName,
   mcpAppReferencesEqual,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
@@ -52,7 +53,6 @@ import {
 } from "../../state/entities";
 import { mcpAppEnvironment } from "../../state/mcpApps";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { useEnvironmentQuery } from "../../state/query";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
@@ -159,16 +159,23 @@ export function ThreadMcpApp(props: {
     systemColors: systemColorsActive,
     platform: Platform.OS,
   });
-  const resource = {
-    _tag: "attachment" as const,
-    attachmentId: app.attachmentId,
-    fileName: mcpAppFileName(app),
-    mimeType: "text/html",
-    disposition: "inline" as const,
-    renderIntent: "mcp-app" as const,
-    mcpAppDocumentId: documentIdentity.id,
-  };
-  const asset = useAssetUrlState(props.environmentId, resource);
+  const documentInfo = useAtomValue(
+    mcpAppEnvironment.toolInfoQuery({
+      environmentId: props.environmentId,
+      input: {
+        threadId: props.threadId,
+        itemId: props.itemId,
+        name: app.tool,
+        documentId: documentIdentity.id,
+      },
+    }),
+  );
+  const { pending, resource, toolDefinition } = mcpAppDocument(
+    app,
+    documentIdentity.id,
+    documentInfo,
+  );
+  const asset = useAssetUrlState(pending ? null : props.environmentId, resource);
   if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
     setAppDocument({ uri: asset.url, proof: asset.mcpAppDocumentProof });
   }
@@ -207,13 +214,6 @@ export function ThreadMcpApp(props: {
     environmentId: props.environmentId,
     input: { threadId: props.threadId, itemId: props.itemId, revision: props.revision },
   });
-  const toolInfo = useEnvironmentQuery(
-    mcpAppEnvironment.toolInfoQuery({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
-    }),
-  );
-  const toolDefinition = toolInfo.data?.tool;
 
   const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
   const toolInfoCommand = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });

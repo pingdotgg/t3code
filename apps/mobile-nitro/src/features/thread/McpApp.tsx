@@ -1,3 +1,4 @@
+import { mcpAppDocument } from "@t3tools/client-runtime/state/mcp-apps";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeMcpAppHost,
@@ -15,7 +16,6 @@ import { type EnvironmentId, type TurnItemId, ThreadId } from "@t3tools/contract
 import {
   clampMcpAppHeight,
   mcpAppAllowAttribute,
-  mcpAppFileName,
   mcpAppReferencesEqual,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
@@ -161,16 +161,23 @@ export function McpAppFrame(props: {
   const [presentedFullscreen, setPresentedFullscreen] = useState(false);
   const htmlTheme = useHtmlRenderTheme();
 
-  const resource = {
-    _tag: "attachment" as const,
-    attachmentId: app.attachmentId,
-    fileName: mcpAppFileName(app),
-    mimeType: "text/html",
-    disposition: "inline" as const,
-    renderIntent: "mcp-app" as const,
-    mcpAppDocumentId: documentIdentity.id,
-  };
-  const asset = useAssetUrlState(props.environmentId, resource);
+  const documentInfo = useAtomValue(
+    mcpAppEnvironment.toolInfoQuery({
+      environmentId: props.environmentId,
+      input: {
+        threadId: props.threadId,
+        itemId: props.itemId,
+        name: app.tool,
+        documentId: documentIdentity.id,
+      },
+    }),
+  );
+  const { pending, resource, toolDefinition } = mcpAppDocument(
+    app,
+    documentIdentity.id,
+    documentInfo,
+  );
+  const asset = useAssetUrlState(pending ? null : props.environmentId, resource);
   if (source === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
     setSource({
       html: mcpAppRelayDocument(
@@ -217,13 +224,6 @@ export function McpAppFrame(props: {
     environmentId: props.environmentId,
     input: { threadId: props.threadId, itemId: props.itemId, revision: props.revision },
   });
-  const toolInfo = useAtomValue(
-    mcpAppEnvironment.toolInfoQuery({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
-    }),
-  );
-  const toolDefinition = AsyncResult.isSuccess(toolInfo) ? toolInfo.value.tool : undefined;
   // Read per message, so the host and its session are not rebuilt.
   const conversation = useAtomValue(
     environmentThreadShells.threadShellAtom({
