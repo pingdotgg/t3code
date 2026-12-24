@@ -1104,7 +1104,7 @@ export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
   const digest = yield* Digest.Digest;
 
-  const projects = yield* GitLabProjectPath.make(gitlab.execute);
+  const projects = yield* GitLabProjectPath.make(gitlab);
 
   const send = (input: {
     readonly cwd: string;
@@ -1149,28 +1149,9 @@ export const make = Effect.gen(function* () {
                 path: `projects/${projectPath(repository)}${input.path.slice(named[0].length)}`,
               },
         ),
-      {
-        write: input.method !== undefined && input.method !== "GET",
-        missed: (result) =>
-          Result.isFailure(result) && GitLabProjectPath.isNotFound(result.failure),
-      },
+      { write: input.method !== undefined && input.method !== "GET" },
     );
   };
-
-  // Job ids and a fork's path come from an earlier read, so a write by them never reaches
-  // `onProject`. It goes ahead only where that read cannot have been another project's.
-  const requireProjectAsRead = (input: GitLabProjectPath.GitLabProjectTarget) =>
-    projects.readsAreCertain(input).pipe(
-      Effect.flatMap((certain) =>
-        certain
-          ? Effect.void
-          : send({
-              cwd: input.cwd,
-              host: input.host,
-              path: `projects/${projectPath(input.repository)}?license=false`,
-            }).pipe(Effect.asVoid),
-      ),
-    );
 
   const listPage = (input: {
     readonly cwd: string;
@@ -1902,14 +1883,7 @@ export const make = Effect.gen(function* () {
           { cwd: input.cwd, host: input.host, repository: input.variables[key] },
           (repository) =>
             graphqlRequest({ ...input, variables: { ...input.variables, [key]: repository } }),
-          {
-            write,
-            // GraphQL answers a project it does not know with null, not with an error.
-            missed: (result) =>
-              !write &&
-              Result.isSuccess(result) &&
-              result.success.stdout.includes('"project":null'),
-          },
+          { write },
         );
 
   const graphqlRead = <A>(input: {
@@ -2143,7 +2117,6 @@ export const make = Effect.gen(function* () {
           number: input.number,
           reason,
         });
-      yield* requireProjectAsRead(input);
       const source = yield* sourceBranch(input);
       if (source === null) {
         return yield* new GitLabMergeRequestReadError({
@@ -2159,7 +2132,8 @@ export const make = Effect.gen(function* () {
         return yield* refuse("source-unavailable");
       }
       const path = `projects/${projectPath(source.sourceProject)}/repository/branches/${encodeURIComponent(source.branch)}`;
-      const branch = yield* api({ cwd: input.cwd, host: input.host, path }).pipe(
+      // GitLab named the source project itself, so `path` is an API path already.
+      const branch = yield* send({ cwd: input.cwd, host: input.host, path }).pipe(
         Effect.flatMap((result) => {
           const decoded = decodeBranchJson(result.stdout.trim());
           return Result.isSuccess(decoded)
@@ -2181,7 +2155,7 @@ export const make = Effect.gen(function* () {
       // not a force-push of an older-dated commit (a rebase keeps author dates).
       const authoredAt =
         branch.headAuthoredDate === null ? Option.none() : DateTime.make(branch.headAuthoredDate);
-      yield* api({
+      yield* send({
         cwd: input.cwd,
         host: input.host,
         path,
@@ -2403,7 +2377,6 @@ export const make = Effect.gen(function* () {
     }),
 
     rerunChecks: Effect.fn("GitLabPullRequestCli.rerunChecks")(function* (input) {
-      yield* requireProjectAsRead(input);
       const located = input.checks.map((check) => ({
         check,
         path: checkJobPath(check),
@@ -3061,11 +3034,16 @@ export const make = Effect.gen(function* () {
         }
         if (input.action === "revert") return yield* revertMergeRequest(input);
         const executeMr = (subcommand: string, ...flags: ReadonlyArray<string>) =>
-          gitlab.execute({
-            cwd: input.cwd,
-            host: input.host,
-            args: ["mr", subcommand, String(input.number), "--repo", input.repository, ...flags],
-          });
+          projects.onProject(
+            input,
+            (repository) =>
+              gitlab.execute({
+                cwd: input.cwd,
+                host: input.host,
+                args: ["mr", subcommand, String(input.number), "--repo", repository, ...flags],
+              }),
+            { write: true },
+          );
         const [subcommand, ...flags] = actionArgs(
           input.action,
           input.mergeMethod,

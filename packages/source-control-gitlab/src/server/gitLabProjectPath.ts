@@ -1,6 +1,7 @@
 import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -12,20 +13,16 @@ import * as GitLabCli from "./GitLabCli.ts";
 
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 const isCommandError = Schema.is(GitLabCli.GitLabCliCommandError);
-const decodeNamespaceExists = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ exists: Schema.Boolean })),
+const decodeProject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ path_with_namespace: Schema.String, web_url: Schema.String }),
+  ),
 );
 
 export interface GitLabProjectTarget {
   readonly cwd: string;
   readonly host?: string | undefined;
   readonly repository: string;
-}
-
-interface Installation {
-  readonly prefix: string;
-  /** No namespace has the prefix's name, so no project path can start with it. */
-  readonly certain: boolean;
 }
 
 // One lookup per host, run from whichever checkout asked first.
@@ -44,37 +41,41 @@ class HostLookup implements Equal.Equal {
   }
 }
 
-const trimSlashes = (path: string) => path.trim().replace(/^\/+|\/+$/gu, "");
+const withoutOuterSlashes = (path: string) =>
+  path
+    .trim()
+    .split("/")
+    .filter((part) => part.length > 0)
+    .join("/");
 
-/** GitLab answered that the project, or something in it, does not exist. */
-export function isNotFound(error: unknown): boolean {
-  if (!isCommandError(error) || !isVcsProcessExitError(error.cause)) {
-    return false;
-  }
+function isNotFound(error: GitLabCli.GitLabCliError): boolean {
+  if (!isCommandError(error) || !isVcsProcessExitError(error.cause)) return false;
   return error.cause.failureKind === undefined
     ? /\bnot found\b/iu.test(error.cause.detail)
     : error.cause.failureKind === "not-found";
 }
 
 /**
- * A link copied from a GitLab installed below a URL prefix (glab's `subfolder`, or a path in
- * `api_host`) names its project by browser path, prefix included, which the API does not know.
- * Nothing is looked up until GitLab misses the path as written.
+ * Below a URL prefix (glab's `subfolder`, or a path in `api_host`) a link or an HTTP remote names
+ * a project by its browser path, prefix included, and an SSH remote by its API path. A group named
+ * like the prefix makes the two read alike, so glab resolves the browser URL.
  */
 export const make = Effect.fnUntraced(function* (
-  execute: GitLabCli.GitLabCli["Service"]["execute"],
+  gitlab: Pick<GitLabCli.GitLabCli["Service"], "execute" | "sshRemotePaths">,
 ) {
   const configValue = (lookup: HostLookup, name: string) =>
-    execute({
-      cwd: lookup.cwd,
-      host: lookup.host,
-      args: ["config", "get", name, "--host", lookup.host],
-    }).pipe(
-      Effect.map((result) => result.stdout.trim()),
-      Effect.orElseSucceed(() => ""),
-    );
+    gitlab
+      .execute({
+        cwd: lookup.cwd,
+        host: lookup.host,
+        args: ["config", "get", name, "--host", lookup.host],
+      })
+      .pipe(
+        Effect.map((result) => result.stdout.trim()),
+        Effect.orElseSucceed(() => null),
+      );
 
-  const installations = yield* Cache.makeWith(
+  const prefixes = yield* Cache.makeWith(
     Effect.fnUntraced(function* (lookup: HostLookup) {
       const [subfolder, apiHost] = yield* Effect.all(
         [configValue(lookup, "subfolder"), configValue(lookup, "api_host")],
@@ -82,24 +83,41 @@ export const make = Effect.fnUntraced(function* (
       );
       // glab drops `api_host`'s own path when `subfolder` is set.
       const prefix =
-        trimSlashes(subfolder) ||
-        trimSlashes(apiHost.replace(/^(?:[a-z][a-z0-9+.-]*:\/\/)?[^/]*/iu, ""));
-      if (prefix.length === 0) return null;
-      // A group or user may share the prefix's name. This endpoint also answers for namespaces
-      // the account cannot see, unlike a project read, which says 404 for both.
-      const certain = yield* execute({
-        cwd: lookup.cwd,
-        host: lookup.host,
-        args: ["api", `namespaces/${encodeURIComponent(prefix.split("/")[0]!)}/exists`],
-      }).pipe(
-        Effect.map((result) =>
-          Option.exists(decodeNamespaceExists(result.stdout.trim()), (name) => !name.exists),
-        ),
-        Effect.orElseSucceed(() => false),
-      );
-      return { prefix, certain } satisfies Installation;
+        withoutOuterSlashes(subfolder ?? "") ||
+        withoutOuterSlashes((apiHost ?? "").replace(/^(?:[a-z][a-z0-9+.-]*:\/\/)?[^/]*/iu, ""));
+      return { prefix, read: subfolder !== null && apiHost !== null };
     }),
-    { capacity: 64, timeToLive: () => "5 minutes" },
+    {
+      capacity: 64,
+      timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value.read ? "1 hour" : "1 minute"),
+    },
+  );
+
+  const apiPaths = yield* Cache.makeWith(
+    Effect.fnUntraced(function* (key: string) {
+      const [host = "", cwd = "", repository = ""] = key.split("\n");
+      const written = repository.toLowerCase();
+      if ((yield* gitlab.sshRemotePaths({ cwd })).includes(written)) return repository;
+      const view = yield* gitlab
+        .execute({
+          cwd,
+          host,
+          args: ["repo", "view", `https://${host}/${repository}`, "--output", "json"],
+        })
+        .pipe(Effect.result);
+      if (Result.isFailure(view)) {
+        // No project is served at that URL, which leaves the path as written, as before.
+        return isNotFound(view.failure) ? repository : yield* view.failure;
+      }
+      return Option.match(decodeProject(view.success.stdout.trim()), {
+        onNone: () => repository,
+        onSome: (project) =>
+          URL.parse(project.web_url)?.pathname.replace(/\/$/u, "").toLowerCase() === `/${written}`
+            ? project.path_with_namespace
+            : repository,
+      });
+    }),
+    { capacity: 256, timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 hour" : 0) },
   );
 
   const hostLookup = (target: GitLabProjectTarget) => {
@@ -111,72 +129,37 @@ export const make = Effect.fnUntraced(function* (
       : new HostLookup(host, target.cwd);
   };
 
-  const belowPrefix = (installation: Installation | null, repository: string) => {
-    if (installation === null) return null;
-    const path = repository.trim();
-    if (!path.startsWith(`${installation.prefix}/`)) return null;
-    const below = path.slice(installation.prefix.length + 1);
-    return below.includes("/") ? below : null;
-  };
-
   /**
-   * Sends `request` for the project's path as written, and for the path below the installation
-   * prefix once GitLab misses that. A write only follows a prefix no namespace is named like:
-   * otherwise the path as written may be a real project this account cannot reach.
+   * Sends `request` for the project's API path. Only the first read on a host goes out before
+   * glab's config has answered, beside it, and is repeated when the path turns out to differ.
    */
-  const onProject = <A, E>(
+  const onProject = <A>(
     target: GitLabProjectTarget,
-    request: (repository: string) => Effect.Effect<A, E>,
-    options: {
-      readonly write: boolean;
-      readonly missed: (result: Result.Result<A, E>) => boolean;
-    },
-  ): Effect.Effect<A, E> => {
+    request: (repository: string) => Effect.Effect<A, GitLabCli.GitLabCliError>,
+    options: { readonly write: boolean },
+  ): Effect.Effect<A, GitLabCli.GitLabCliError> => {
     const lookup = hostLookup(target);
     if (lookup === null) return request(target.repository);
-    const resolve = (installation: Installation | null) =>
-      installation !== null && (installation.certain || !options.write)
-        ? belowPrefix(installation, target.repository)
-        : null;
-    return Cache.getOption(installations, lookup).pipe(
-      Effect.flatMap((known) => {
-        const settled =
-          Option.isSome(known) && known.value?.certain === true ? resolve(known.value) : null;
-        if (settled !== null) return request(settled);
-        return request(target.repository).pipe(
-          Effect.result,
-          Effect.flatMap((result) =>
-            options.missed(result)
-              ? Cache.get(installations, lookup).pipe(
-                  Effect.flatMap((installation) => {
-                    const path = resolve(installation);
-                    return path === null ? Effect.fromResult(result) : request(path);
-                  }),
-                )
-              : Effect.fromResult(result),
-          ),
-        );
-      }),
+    const written = target.repository.trim();
+    const apiPath = Cache.get(prefixes, lookup).pipe(
+      Effect.flatMap(({ prefix }) =>
+        prefix.length > 0 && written.toLowerCase().startsWith(`${prefix.toLowerCase()}/`)
+          ? Cache.get(apiPaths, `${lookup.host}\n${target.cwd}\n${written}`)
+          : Effect.succeed(written),
+      ),
+    );
+    return Cache.getOption(prefixes, lookup).pipe(
+      Effect.flatMap((known) =>
+        options.write || Option.isSome(known)
+          ? apiPath.pipe(Effect.flatMap(request))
+          : Effect.all([request(written).pipe(Effect.result), apiPath], { concurrency: 2 }).pipe(
+              Effect.flatMap(([asWritten, path]) =>
+                path === written ? Effect.fromResult(asWritten) : request(path),
+              ),
+            ),
+      ),
     );
   };
 
-  /**
-   * False when reads of this project may have been answered by the project below a prefix that
-   * could also be a group, so a write by an id taken from them needs the path as written checked.
-   */
-  const readsAreCertain = (target: GitLabProjectTarget): Effect.Effect<boolean> => {
-    const lookup = hostLookup(target);
-    return lookup === null
-      ? Effect.succeed(true)
-      : Cache.get(installations, lookup).pipe(
-          Effect.map(
-            (installation) =>
-              installation === null ||
-              installation.certain ||
-              belowPrefix(installation, target.repository) === null,
-          ),
-        );
-  };
-
-  return { onProject, readsAreCertain };
+  return { onProject };
 });

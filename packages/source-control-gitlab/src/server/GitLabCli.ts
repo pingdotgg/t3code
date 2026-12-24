@@ -315,6 +315,14 @@ export class GitLabCli extends Context.Service<
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
+    /**
+     * The lowercased project paths the checkout's SSH remotes name. Such a path is the project's
+     * API path; an HTTP remote's may sit below the prefix its GitLab is installed under.
+     */
+    readonly sshRemotePaths: (input: {
+      readonly cwd: string;
+    }) => Effect.Effect<ReadonlyArray<string>>;
+
     readonly listMergeRequests: (input: {
       readonly cwd: string;
       readonly headSelector: string;
@@ -523,6 +531,17 @@ export const hasEnvironmentToken = (environment: NodeJS.ProcessEnv) =>
 export const defaultHost = (environment: NodeJS.ProcessEnv) =>
   hostOf(environment.GITLAB_HOST?.trim() || "gitlab.com");
 
+function sshRemotePath(url: string): string | null {
+  if (/^https?:\/\//iu.test(url)) return null;
+  const path =
+    /^[a-z][a-z0-9+.-]*:\/\/[^/]+\/(.+)$/iu.exec(url)?.[1] ?? /^[^/:]+:(.+)$/u.exec(url)?.[1];
+  if (path === undefined) return null;
+  return path
+    .replace(/^\/+/u, "")
+    .replace(/\.git$/u, "")
+    .toLowerCase();
+}
+
 export const hostOf = (value: string) =>
   value
     .trim()
@@ -667,6 +686,22 @@ export const make = Effect.gen(function* () {
 
   return GitLabCli.of({
     execute,
+    sshRemotePaths: Effect.fn("GitLabCli.sshRemotePaths")(function* ({ cwd }) {
+      const remotes = yield* process
+        .run({
+          operation: "GitLabCli.remotes",
+          command: "git",
+          args: ["remote", "-v"],
+          cwd,
+          allowNonZeroExit: true,
+        })
+        .pipe(Effect.option);
+      if (Option.isNone(remotes)) return [];
+      return remotes.value.stdout.split("\n").flatMap((line) => {
+        const path = sshRemotePath(line.trim().split(/\s+/)[1] ?? "");
+        return path === null ? [] : [path];
+      });
+    }),
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
       let pageSize = limit;
