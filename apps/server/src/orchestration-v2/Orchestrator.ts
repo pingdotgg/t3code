@@ -116,7 +116,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
-import { answersToParent, isPersonalFollowUp, releasableQuestions } from "./questionRelease.ts";
+import { isPersonalFollowUp, releasableQuestions } from "./questionRelease.ts";
 import {
   contextBoundaryOrdinal,
   isScheduledFreshRun,
@@ -8753,7 +8753,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly message: OrchestrationV2ConversationMessage;
   }) {
     const { command, projection } = input;
-    if (isPersonalFollowUp(input.message) || answersToParent(projection.thread)) return;
+    // A delegated task settles when its turn ends, and its parent is already woken to answer its
+    // question. Released, the task would report a result while the question is still open.
+    if (isPersonalFollowUp(input.message) || isDelegatedAppThread(projection.thread)) return;
     const questions = releasableQuestions(projection);
     if (questions.length === 0) return;
     const waiting = yield* projectionStore

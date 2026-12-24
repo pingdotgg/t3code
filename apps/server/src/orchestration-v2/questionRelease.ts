@@ -1,6 +1,5 @@
 import {
   liveQuestionRequestIds,
-  type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
@@ -40,10 +39,3 @@ export function releasableQuestions(records: {
 export const isPersonalFollowUp = (
   message: Pick<OrchestrationV2ConversationMessage, "createdBy" | "scheduledTaskId">,
 ) => message.createdBy === "user" && message.scheduledTaskId === undefined;
-
-/**
- * A delegated task settles when its turn ends, and its parent is already woken to answer its
- * question. Released, the task would report a result while the question is still open.
- */
-export const answersToParent = (thread: Pick<OrchestrationV2AppThread, "lineage">) =>
-  thread.lineage.relationshipToParent === "subagent";

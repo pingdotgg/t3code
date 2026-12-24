@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { UNANSWERED_QUESTION } from "../src/orchestration-v2/questionRelease.ts";
@@ -81,34 +81,55 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  it.effect("a delegated task's question keeps its turn while messages queue behind it", () => {
-    const story = Story.make({ name: "queue-question-task" });
-    const parent = Thread.ref("queue-question-parent");
-    const child = Thread.ref("queue-question-child");
-    const ask = (id: string) =>
-      Provider.userInputRequest(child, {
-        id,
-        questions: [{ id: "db", header: "db", question: "Use Postgres?", options: [] }],
+  it.effect.each(["local", "linked environment"] as const)(
+    "a %s delegated task's question keeps its turn while messages queue behind it",
+    (origin) => {
+      const story = Story.make({ name: "queue-question-task" });
+      const parent = Thread.ref("queue-question-parent");
+      const child = Thread.ref("queue-question-child");
+      const ask = (id: string) =>
+        Provider.userInputRequest(child, {
+          id,
+          questions: [{ id: "db", header: "db", question: "Use Postgres?", options: [] }],
+        });
+      const staysLive = Story.projection(child, (p) => {
+        assert.isNotEmpty(p.runtimeRequests);
+        for (const request of p.runtimeRequests) {
+          assert.equal(request.responseCapability.type, "live");
+        }
+        assert.equal(p.runs[0]?.status, "running");
       });
-    const staysLive = Story.projection(child, (p) => {
-      assert.isNotEmpty(p.runtimeRequests);
-      for (const request of p.runtimeRequests) {
-        assert.equal(request.responseCapability.type, "live");
-      }
-      assert.equal(p.runs[0]?.status, "running");
-    });
-    // Released, the task would settle with the reply to the queued message as its result.
-    return story(
-      Story.runningTurn(parent, "delegate the schema"),
-      Story.when(Thread.delegate(parent, "design the schema", { as: child })),
-      Story.turnStarts(child),
-      Story.emit(ask("q-task")),
-      Story.when(Thread.queue(child, "worker one", { createdBy: "agent", creationSource: "mcp" })),
-      staysLive,
-      Story.emit(ask("q-task-second")),
-      staysLive,
-    );
-  });
+      // Released, the task would settle with the reply to the queued message as its result.
+      return story(
+        ...(origin === "local"
+          ? [
+              Story.runningTurn(parent, "delegate the schema"),
+              Story.when(Thread.delegate(parent, "design the schema", { as: child })),
+              Story.turnStarts(child),
+            ]
+          : [
+              Story.when(
+                Thread.create(child, {
+                  delegatedFrom: {
+                    environmentId: EnvironmentId.make("environment:linked"),
+                    threadId: parent,
+                    title: "Coordinator",
+                  },
+                }),
+              ),
+              Story.when(Thread.send(child, "design the schema")),
+              Story.turnStarts(child),
+            ]),
+        Story.emit(ask("q-task")),
+        Story.when(
+          Thread.queue(child, "worker one", { createdBy: "agent", creationSource: "mcp" }),
+        ),
+        staysLive,
+        Story.emit(ask("q-task-second")),
+        staysLive,
+      );
+    },
+  );
 
   it.effect.each(["provider_error", "usage_limit"] as const)(
     "holds a queued message after a %s failure until resumed or reset passes",

@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
@@ -44,7 +45,7 @@ import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { answersToParent, isPersonalFollowUp, isReleasableQuestion } from "./questionRelease.ts";
+import { isPersonalFollowUp, isReleasableQuestion } from "./questionRelease.ts";
 import { isLaunchNoticeItem } from "./NotificationMailbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -998,7 +999,8 @@ export const layer: Layer.Layer<
           runStatuses: ["queued"],
         });
         const waiting = runs.filter((run) => run.queueHeld !== true);
-        if (waiting.length === 0 || answersToParent(thread)) return;
+        // A delegated task would settle with its question still open.
+        if (waiting.length === 0 || isDelegatedAppThread(thread)) return;
         const messages = yield* projections.getMessagesById(
           threadId,
           waiting.map((run) => run.userMessageId),
