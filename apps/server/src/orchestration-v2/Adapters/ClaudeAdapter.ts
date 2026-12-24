@@ -18860,8 +18860,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           source: string,
           providerThread: OrchestrationV2ProviderThread,
         ) {
+          const live = yield* Ref.get(queryContext);
           return (
             (yield* Ref.get(activeTurn)) !== null ||
+            // A subagent reported during the last request; Claude has not started the wake for it.
+            (live?.nativeThreadId === source && live.lastTurn?.owesSubagentWake === true) ||
             scheduledWakeupsByNativeThread.has(source) ||
             sessionCronsByNativeThread.has(source) ||
             // An idle rate limit report starts no wake, so it would stay buffered and block for good.

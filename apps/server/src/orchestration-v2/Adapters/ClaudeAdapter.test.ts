@@ -9915,6 +9915,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             yield* h.awaitTerminal(1);
             assert.equal(yield* h.hasPendingBackgroundWork, isCommand);
             assert.isFalse(yield* h.runtime.releaseOnNetworkChange!);
+            // Moving to a compacted copy now would lose the report.
+            assert.isTrue(yield* h.runtime.preparedCompactionBlocked!(h.lastProviderThread()));
             assert.deepStrictEqual(
               h.publishedRoster().map((t) => t.taskId),
               isCommand ? [WAKE_TASK_ID] : [],
@@ -9929,6 +9931,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             assert.isFalse(yield* h.hasPendingBackgroundWork);
             assert.isTrue(yield* h.runtime.releaseOnNetworkChange!);
             assert.deepStrictEqual(h.publishedRoster(), []);
+            assert.isFalse(yield* h.runtime.preparedCompactionBlocked!(h.lastProviderThread()));
           }),
         );
 
