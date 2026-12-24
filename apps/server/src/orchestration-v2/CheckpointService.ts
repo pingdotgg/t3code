@@ -188,7 +188,8 @@ export interface CheckpointServiceV2Shape {
   /**
    * One scope per tracked Git folder the thread reaches now, under its root scope. Ids depend only
    * on the thread and the tracked path, so every run names the same scope. Empty when the folders
-   * cannot be read: the thread then runs with its root scope alone.
+   * cannot be read: the thread then runs with its root scope alone. Unreadable submodules are left
+   * out without losing the other repositories.
    */
   readonly repositoryScopes: (input: {
     readonly rootScope: OrchestrationV2CheckpointScope;
@@ -1077,10 +1078,20 @@ export const layer: Layer.Layer<
       Effect.fn("CheckpointService.repositoryScopes")(
         function* (input: Parameters<CheckpointServiceV2Shape["repositoryScopes"]>[0]) {
           const workspace = yield* workspaceFolders.forThread({ ...input, requireScan });
-          const submodules = yield* workspaceFolders.submodules({
+          const readSubmodules = workspaceFolders.submodules({
             ...input,
             folders: workspace.folders,
           });
+          const submodules = yield* requireScan
+            ? readSubmodules
+            : readSubmodules.pipe(
+                Effect.catchTags({
+                  WorkspaceFoldersError: (cause) =>
+                    Effect.logWarning("Checkpointing without the thread's submodules.", cause).pipe(
+                      Effect.as([]),
+                    ),
+                }),
+              );
           return yield* Effect.forEach(
             [...workspace.folders.filter((folder) => folder.isGitRepository), ...submodules],
             (folder) =>

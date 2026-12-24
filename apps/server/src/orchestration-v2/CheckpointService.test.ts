@@ -15,6 +15,7 @@ import {
   VcsProcessTimeoutError,
   VcsUnsupportedOperationError,
 } from "@t3tools/contracts/vcs";
+import { WorkspaceFoldersError } from "@t3tools/contracts/workspaceFolders";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -464,6 +465,46 @@ it.effect(
         );
       }).pipe(Effect.provide(layerTest));
     }),
+);
+
+it.effect(
+  "keeps checkpointing repositories whose submodules cannot be read, but not a rewind",
+  () =>
+    Effect.gen(function* () {
+      const input = {
+        rootScope: scopeFor("unreadable-submodules", "/wrapper"),
+        projectId: ProjectId.make("project:unreadable-submodules"),
+        worktreePath: null,
+      };
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      assert.deepEqual(
+        (yield* checkpoints.repositoryScopes(input)).map((repository) => repository.cwd),
+        ["/wrapper/api"],
+      );
+      assert.isNull(yield* checkpoints.repositoryScopesIfReadable(input));
+    }).pipe(
+      Effect.provide(
+        CheckpointService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              NodeServices.layer,
+              workspaceFoldersTestLayer({
+                forThread: () =>
+                  Effect.succeed({
+                    folders: [{ name: "api", path: "/wrapper/api", isGitRepository: true }],
+                    extraRoots: [],
+                  }),
+                submodules: () =>
+                  Effect.fail(new WorkspaceFoldersError({ operation: "list", detail: "stalled" })),
+              }),
+              checkpointStoreTestLayer({}),
+            ),
+          ),
+          Layer.provideMerge(NodeCrypto.layer),
+        ),
+      ),
+    ),
 );
 
 // A project can hold dozens of repositories with work in progress that a turn never touches.
