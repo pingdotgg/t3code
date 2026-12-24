@@ -8,12 +8,15 @@ import {
 } from "@pierre/diffs/react";
 /* oxlint-enable eslint/no-restricted-imports */
 import { useGT } from "gt-react";
-import type { Ref } from "react";
+import { type Ref, useEffect, useState } from "react";
 
 import diffThemeCss from "~/lib/diffTheme.css?inline";
 import diffLineLabelsCss from "./diffLineLabels.css?inline";
+import { DiffTextSelection } from "./diffTextSelection";
 import styledDiffCodeViewCss from "./styledDiffCodeView.css?inline";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
+import { isScopedSelectAllEvent } from "../files/fileSurfaceChrome";
+import { isEditableOrSearchTarget } from "../files/sourceSelection";
 
 export const DIFF_VIEW_UNSAFE_CSS = diffThemeCss + "\n" + styledDiffCodeViewCss;
 
@@ -76,42 +79,55 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   const noteLongLines = useLongLineNotes({ "change-deletion": removed, "change-addition": added });
   // Typed once for files and once for diffs, and a wrapper is called with either.
   const onPostRender = options?.onPostRender as ((...args: unknown[]) => unknown) | undefined;
+  const [selection] = useState(() => new DiffTextSelection<LAnnotation>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the document listeners a press added
+  useEffect(() => () => selection.stop(), [selection]);
   return (
-    <DiffWorkerPoolProvider>
-      <CodeView<LAnnotation>
-        {...props}
-        style={{
-          ...props.style,
-          ["--diff-removed-label" as string]: JSON.stringify(removed),
-          ["--diff-added-label" as string]: JSON.stringify(added),
-        }}
-        {...(viewerRef ? { ref: viewerRef } : {})}
-        className={
-          className
-            ? `diff-render-surface [--code-background:var(--background)] outline-none ${className}`
-            : "diff-render-surface [--code-background:var(--background)] outline-none"
-        }
-        options={{
-          ...options,
-          onPostRender: (container, ...rest) => {
-            noteLongLines(container);
-            return onPostRender?.(container, ...rest);
-          },
-          unsafeCSS: unsafeCSSExtra ? codeViewCss + "\n" + unsafeCSSExtra : codeViewCss,
-          itemMetrics: {
-            diffHeaderHeight: 32,
-            hunkSeparatorHeight: 24,
-            // Zero both spacing and paddingTop; Pierre's expanded-file fallback otherwise adds an 8px header
-            // gap.
-            spacing: 0,
-            paddingTop: 0,
-            // Include Pierre's 8px --diffs-gap-fallback in metrics or each expanded file loses a scrollable
-            // row.
-            paddingBottom: 8,
-          },
-          layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
-        }}
-      />
-    </DiffWorkerPoolProvider>
+    <div
+      className="contents"
+      onKeyDown={(event) => {
+        if (!isScopedSelectAllEvent(event) || isEditableOrSearchTarget(event.nativeEvent)) return;
+        if (selection.selectAll(event.currentTarget)) event.preventDefault();
+      }}
+      onPointerDown={(event) => selection.press(event.currentTarget, event.nativeEvent)}
+    >
+      <DiffWorkerPoolProvider>
+        <CodeView<LAnnotation>
+          {...props}
+          style={{
+            ...props.style,
+            ["--diff-removed-label" as string]: JSON.stringify(removed),
+            ["--diff-added-label" as string]: JSON.stringify(added),
+          }}
+          {...(viewerRef ? { ref: viewerRef } : {})}
+          className={
+            className
+              ? `diff-render-surface [--code-background:var(--background)] outline-none ${className}`
+              : "diff-render-surface [--code-background:var(--background)] outline-none"
+          }
+          options={{
+            ...options,
+            onPostRender: (container, instance, phase) => {
+              noteLongLines(container);
+              if ("fileDiff" in instance) selection.onPostRender(container, instance, phase);
+              return onPostRender?.(container, instance, phase);
+            },
+            unsafeCSS: unsafeCSSExtra ? codeViewCss + "\n" + unsafeCSSExtra : codeViewCss,
+            itemMetrics: {
+              diffHeaderHeight: 32,
+              hunkSeparatorHeight: 24,
+              // Zero both spacing and paddingTop; Pierre's expanded-file fallback otherwise adds an 8px header
+              // gap.
+              spacing: 0,
+              paddingTop: 0,
+              // Include Pierre's 8px --diffs-gap-fallback in metrics or each expanded file loses a scrollable
+              // row.
+              paddingBottom: 8,
+            },
+            layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
+          }}
+        />
+      </DiffWorkerPoolProvider>
+    </div>
   );
 }
