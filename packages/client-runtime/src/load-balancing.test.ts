@@ -5,7 +5,12 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it } from "vite-plus/test";
 
-import { balanceNewThread, newThreadPlacementAtom } from "./load-balancing.ts";
+import {
+  adoptNewThreadPlacement,
+  balanceDraft,
+  keepDraftMachine,
+  newThreadPlacementAtom,
+} from "./load-balancing.ts";
 import type { EnvironmentProject } from "./state/models.ts";
 
 const project = (environment: string) =>
@@ -21,7 +26,8 @@ const [busy, free, idle] = [project("busy"), project("free"), project("idle")];
 const utilization: Record<string, number> = { busy: 0.9, free: 0.4, idle: 0 };
 
 const balance = (registry: AtomRegistry.AtomRegistry) =>
-  balanceNewThread({
+  balanceDraft({
+    draftId: "draft",
     registry,
     server: {
       hostResources: ({ environmentId }) =>
@@ -43,12 +49,16 @@ const balance = (registry: AtomRegistry.AtomRegistry) =>
     now: () => 1_000,
   });
 
-it("moves a placed draft to the freest machine, unless the user picks one while it checks", async () => {
+it("moves a draft the app placed to the freest machine, until the user picks one", async () => {
   const registry = AtomRegistry.make();
+  expect(await balance(registry)).toBeNull();
+
+  registry.set(newThreadPlacementAtom, { environmentId: busy.environmentId, projectId: busy.id });
+  expect(adoptNewThreadPlacement(registry, "draft", busy)).toBe(true);
   // The idle machine is set to Manual only.
   expect(await balance(registry)).toBe(free);
 
   const pending = balance(registry);
-  registry.set(newThreadPlacementAtom, null);
+  keepDraftMachine(registry, "draft");
   expect(await pending).toBeNull();
 });

@@ -1,4 +1,4 @@
-import { newThreadPlacementAtom } from "@t3tools/client-runtime/load-balancing";
+import { draftBalanceAtom, keepDraftMachine } from "@t3tools/client-runtime/load-balancing";
 import { useAtomValue } from "@effect/atom-react";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -10,16 +10,24 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
-import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import {
+  balanceNewChat,
+  offersAutoBalance,
+  type NewChatDraft,
+  newChatDraftAtom,
+  updateNewChat,
+} from "../../state/newChat.ts";
+import { readDraftAttachments } from "../../state/composerAttachments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import {
   ConnectionDiagnosisDetails,
@@ -161,11 +169,31 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
-  const { targets, allProjects, environmentId, project, workspaceMode } = useNewChatContext(
-    props.draft,
-  );
+  const { targets, allProjects, environmentId, project, workspaceMode, isScratchDraft } =
+    useNewChatContext(props.draft);
+  const balance = useAtomValue(draftBalanceAtom(props.draft.threadId));
+  const offersAuto = project !== null && !isScratchDraft && offersAutoBalance(project);
+  const auto = offersAuto && balance.auto;
+  const chooseAuto = () => {
+    if (project === null) return;
+    const { threadId } = props.draft;
+    if (readDraftAttachments(`${project.environmentId}:${threadId}`).length > 0) {
+      void showAlert(
+        m(msg("Keep attachments on this machine")),
+        m(
+          msg(
+            "Remove attachments before choosing automatic routing, then attach them on the selected machine.",
+          ),
+        ),
+      );
+      return;
+    }
+    appAtomRegistry.set(draftBalanceAtom(threadId), { auto: true, checking: false });
+    void balanceNewChat(threadId, project);
+    navigation.goBack();
+  };
   const select = (chosen: EnvironmentId) => {
-    appAtomRegistry.set(newThreadPlacementAtom, null);
+    keepDraftMachine(appAtomRegistry, props.draft.threadId);
     if (chosen !== environmentId) {
       // The same project on the other machine, matched by title as apps/mobile falls back to.
       const match = allProjects.find(
@@ -210,7 +238,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         environmentId={target.environmentId}
         title={target.label}
         pinned={target.pinned}
-        selected={target.environmentId === environmentId}
+        selected={!auto && target.environmentId === environmentId}
         onPress={() => select(target.environmentId)}
       />
     ));
@@ -218,6 +246,24 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Environment")) }} />
       <ScrollPage paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+        {offersAuto ? (
+          <View key="auto" layout={{ paddingBottom: 20 }}>
+            <GroupedSection>
+              <GroupedRow
+                icon="point.3.connected.trianglepath.dotted"
+                title={m(msg("Auto balance"))}
+                subtitle={
+                  balance.checking ? m(msg("Checking machines…")) : m(msg("Least busy machine"))
+                }
+                subtitleLines={1}
+                accessory={
+                  auto ? <Icon name="checkmark" size={16} color={theme.foreground} /> : undefined
+                }
+                onPress={chooseAuto}
+              />
+            </GroupedSection>
+          </View>
+        ) : null}
         {pinnedTargets.length > 0 ? (
           <View layout={{ gap: 20 }}>
             <GroupedSection

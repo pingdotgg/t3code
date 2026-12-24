@@ -8101,11 +8101,18 @@
   "c9cef4440eaf38d6": [["count", "plural", { "one": [["count"], " thread adicionada"], "other": [["count"], " threads adicionadas"] }]],
   "b93f87aed0f7e667": [["number"], " selecionados"],
   "4bfcc5874edbfbc4": "Balanceamento de carga",
-  "f0c9f014a895f63b": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina.",
   "7cbf6648fc51999c": "Balancear carga automaticamente",
   "9920fdb274a59504": "Preferir",
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Com menos frequência",
   "830cff6cd71685a3": "Só manualmente",
-  "a31fa8f2c8cf4c54": "Não foi possível salvar o balanceamento de carga"
+  "a31fa8f2c8cf4c54": "Não foi possível salvar o balanceamento de carga",
+  "c9cebcbb002b8170": "Manter os anexos nesta máquina",
+  "57c5c4fe882f1167": "Remova os anexos antes de escolher o roteamento automático e depois anexe-os na máquina selecionada.",
+  "e7fa4b36cd271dda": "Balanceamento automático",
+  "36a3e7febd54104c": "Verificando as máquinas…",
+  "8dd709b3f5480f2a": "Máquina menos ocupada",
+  "4d30492b2a57572e": "Movido para uma máquina menos ocupada",
+  "87acec7c6a16d463": "O projeto ainda está carregando. Envie de novo para começar lá.",
+  "22058f3072bf495b": "Novas threads começam na máquina do projeto com mais CPU e memória livres."
 }

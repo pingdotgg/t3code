@@ -8297,11 +8297,18 @@
   "c9cef4440eaf38d6": [["count", "plural", { "one": [["count"], " Thread importiert"], "other": [["count"], " Threads importiert"] }]],
   "b93f87aed0f7e667": [["number"], " ausgewählt"],
   "4bfcc5874edbfbc4": "Lastverteilung",
-  "f0c9f014a895f63b": "Neue Threads in gemeinsamen Projekten starten auf dem Rechner mit der meisten freien CPU und dem meisten freien Speicher, gewichtet nach der Präferenz jedes Rechners.",
   "7cbf6648fc51999c": "Last automatisch verteilen",
   "9920fdb274a59504": "Bevorzugen",
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Seltener",
   "830cff6cd71685a3": "Nur manuell",
-  "a31fa8f2c8cf4c54": "Lastverteilung konnte nicht gespeichert werden"
+  "a31fa8f2c8cf4c54": "Lastverteilung konnte nicht gespeichert werden",
+  "c9cebcbb002b8170": "Anhänge auf diesem Rechner behalten",
+  "57c5c4fe882f1167": "Entferne die Anhänge, bevor du automatisches Routing wählst, und hänge sie dann auf dem ausgewählten Rechner an.",
+  "e7fa4b36cd271dda": "Automatisch verteilen",
+  "36a3e7febd54104c": "Rechner werden geprüft…",
+  "8dd709b3f5480f2a": "Am wenigsten ausgelasteter Rechner",
+  "4d30492b2a57572e": "Auf einen freieren Rechner verschoben",
+  "87acec7c6a16d463": "Das Projekt wird dort noch geladen. Sende erneut, um dort zu starten.",
+  "22058f3072bf495b": "Neue Threads starten auf dem Rechner des Projekts mit der meisten freien Leistung."
 }

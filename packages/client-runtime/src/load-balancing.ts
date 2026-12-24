@@ -117,68 +117,110 @@ export async function pickLoadBalancedEnvironment<E>(input: {
   return chooseLoadBalancedEnvironment(candidates, input.now()) as EnvironmentId | null;
 }
 
-interface NewThreadPlacement {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly checking?: true;
-}
-
 /**
  * Where the app itself put the next new thread, with load balancing on. The draft that opens there
- * may still move to a less busy machine; picking a machine by hand clears this.
+ * takes this over with `adoptNewThreadPlacement`.
  */
-export const newThreadPlacementAtom = Atom.make<NewThreadPlacement | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("new-thread-placement"),
+export const newThreadPlacementAtom = Atom.make<{
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+} | null>(null).pipe(Atom.keepAlive, Atom.withLabel("new-thread-placement"));
+
+interface DraftBalance {
+  /** The app picks this draft's machine; false once the user picked one. */
+  readonly auto: boolean;
+  readonly checking: boolean;
+}
+
+const MANUAL: DraftBalance = { auto: false, checking: false };
+
+/** Who picks a new-thread draft's machine, by the draft's id. */
+export const draftBalanceAtom = Atom.family((draftId: string) =>
+  Atom.make(MANUAL).pipe(Atom.keepAlive, Atom.withLabel(`draft-balance:${draftId}`)),
 );
 
-/**
- * The checkout of `project` on the machine with the most room, for a draft the app placed. Null
- * keeps the draft where it is: no other machine can take it, or the user picked one meanwhile.
- */
-export async function balanceNewThread<E>(input: {
-  readonly registry: AtomRegistry.AtomRegistry;
-  readonly server: HostLoadAtoms<E>;
+/** Whether `project` is where the app put a new thread, which then balances from there on. */
+export function adoptNewThreadPlacement(
+  registry: AtomRegistry.AtomRegistry,
+  draftId: string,
+  project: Pick<EnvironmentProject, "environmentId" | "id">,
+): boolean {
+  const placement = registry.get(newThreadPlacementAtom);
+  if (placement?.environmentId !== project.environmentId || placement.projectId !== project.id)
+    return false;
+  registry.set(newThreadPlacementAtom, null);
+  registry.set(draftBalanceAtom(draftId), { auto: true, checking: false });
+  return true;
+}
+
+/** The user picked the machine: nothing moves this draft any more. */
+export function keepDraftMachine(registry: AtomRegistry.AtomRegistry, draftId: string): void {
+  registry.set(newThreadPlacementAtom, null);
+  registry.set(draftBalanceAtom(draftId), MANUAL);
+}
+
+interface BalanceScope {
   readonly project: EnvironmentProject;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly grouping: ProjectGroupingSettings;
-  readonly weights: Readonly<Record<string, number>>;
-  /** Whether that checkout's machine can run the thread's provider. */
-  readonly isReady: (project: EnvironmentProject) => boolean;
-  readonly now: () => number;
-}): Promise<EnvironmentProject | null> {
-  const { project, registry } = input;
-  const checking: NewThreadPlacement = {
-    environmentId: project.environmentId,
-    projectId: project.id,
-    checking: true,
-  };
-  registry.set(newThreadPlacementAtom, checking);
-  const groupKey = deriveLogicalProjectKeyFromSettings(project, input.grouping);
-  const targets = new Map<EnvironmentId, EnvironmentProject>();
-  for (const candidate of [project, ...input.projects]) {
+}
+
+/** `project`'s checkouts, one for each machine, its own first. */
+export function projectMachines({
+  grouping,
+  project,
+  projects,
+}: BalanceScope): ReadonlyMap<EnvironmentId, EnvironmentProject> {
+  const groupKey = deriveLogicalProjectKeyFromSettings(project, grouping);
+  const machines = new Map([[project.environmentId, project]]);
+  for (const candidate of projects) {
     if (
-      !targets.has(candidate.environmentId) &&
-      (input.weights[candidate.environmentId] ?? DEFAULT_LOAD_WEIGHT) > 0 &&
-      (candidate === project ||
-        (isPickableProjectMember(candidate) &&
-          deriveLogicalProjectKeyFromSettings(candidate, input.grouping) === groupKey)) &&
-      input.isReady(candidate)
+      !machines.has(candidate.environmentId) &&
+      isPickableProjectMember(candidate) &&
+      deriveLogicalProjectKeyFromSettings(candidate, grouping) === groupKey
     ) {
-      targets.set(candidate.environmentId, candidate);
+      machines.set(candidate.environmentId, candidate);
     }
   }
-  const others = [...targets.keys()].some((id) => id !== project.environmentId);
-  const picked = others
-    ? await pickLoadBalancedEnvironment({
-        registry,
-        server: input.server,
-        environmentIds: [...targets.keys()],
-        weights: input.weights,
-        now: input.now,
-      })
-    : null;
-  if (registry.get(newThreadPlacementAtom) !== checking) return null;
-  registry.set(newThreadPlacementAtom, null);
+  return machines;
+}
+
+/**
+ * The checkout of `project` on the machine with the most room, for a draft whose machine the app
+ * picks. Null keeps the draft where it is: no other machine can take it, or the user picked one
+ * meanwhile.
+ */
+export async function balanceDraft<E>(
+  input: BalanceScope & {
+    readonly draftId: string;
+    readonly registry: AtomRegistry.AtomRegistry;
+    readonly server: HostLoadAtoms<E>;
+    readonly weights: Readonly<Record<string, number>>;
+    /** Whether that checkout's machine can run the thread's provider. */
+    readonly isReady: (project: EnvironmentProject) => boolean;
+    readonly now: () => number;
+  },
+): Promise<EnvironmentProject | null> {
+  const { project, registry } = input;
+  const atom = draftBalanceAtom(input.draftId);
+  if (!registry.get(atom).auto) return null;
+  const targets = new Map(
+    [...projectMachines(input)].filter(
+      ([environmentId, candidate]) =>
+        (input.weights[environmentId] ?? DEFAULT_LOAD_WEIGHT) > 0 && input.isReady(candidate),
+    ),
+  );
+  if (![...targets.keys()].some((id) => id !== project.environmentId)) return null;
+  const checking: DraftBalance = { auto: true, checking: true };
+  registry.set(atom, checking);
+  const picked = await pickLoadBalancedEnvironment({
+    registry,
+    server: input.server,
+    environmentIds: [...targets.keys()],
+    weights: input.weights,
+    now: input.now,
+  });
+  if (registry.get(atom) !== checking) return null;
+  registry.set(atom, { auto: true, checking: false });
   return picked === null || picked === project.environmentId ? null : (targets.get(picked) ?? null);
 }

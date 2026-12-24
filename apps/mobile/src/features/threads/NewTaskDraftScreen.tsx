@@ -34,7 +34,7 @@ import {
   usePreventRemove,
   useRoute,
 } from "@react-navigation/native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
@@ -158,6 +158,8 @@ function NewTaskWorkspaceIcon(props: {
     </View>
   );
 }
+
+const MACHINE_READY_TIMEOUT_MS = 8_000;
 
 export function NewTaskDraftScreen(props: {
   readonly initialProjectRef?: {
@@ -612,7 +614,41 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
-  async function handleStart(): Promise<import("@t3tools/contracts/baseSchemas").MessageId | null> {
+  // A send that moved the draft to a less busy machine goes on once that machine's branches are here.
+  const resumeRef = useRef<{ readonly projectKey: string; readonly timer: number } | null>(null);
+  const machineReady =
+    environmentConnected &&
+    flow.isWorkspaceSettled &&
+    flow.isGitRepoKnown &&
+    flow.selectedModel !== null &&
+    (flow.workspaceMode !== "worktree" || !flow.isGitRepo || flow.selectedBranchName !== null);
+  const resumeStart = useEffectEvent((projectKey: string | null, submitting: boolean) => {
+    if (resumeRef.current === null || resumeRef.current.projectKey !== projectKey) return;
+    // The unlock renders first, so the send below reads an unlocked draft.
+    if (submitting) {
+      flow.setSubmitting(false);
+      return;
+    }
+    clearTimeout(resumeRef.current.timer);
+    resumeRef.current = null;
+    void handleStart(true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a send waits here for the new machine's repository state, which only arrives by rendering its project
+  useEffect(() => {
+    if (machineReady) resumeStart(flow.selectedProjectKey, flow.submitting);
+  }, [machineReady, flow.selectedProjectKey, flow.submitting]);
+  const abandonResume = useEffectEvent(() => {
+    if (resumeRef.current === null) return;
+    clearTimeout(resumeRef.current.timer);
+    resumeRef.current = null;
+    flow.setSubmitting(false);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving the draft gives up a send that still waits, and unlocks it
+  useEffect(() => () => abandonResume(), []);
+
+  async function handleStart(
+    balanced = false,
+  ): Promise<import("@t3tools/contracts/baseSchemas").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
     if (
@@ -703,6 +739,28 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
+    if (!balanced && environmentConnected && flow.autoBalance.auto) {
+      flow.setSubmitting(true);
+      const target = await flow.pickBalancedProject();
+      if (target !== null) {
+        const projectKey = scopedProjectKey(target.environmentId, target.id);
+        resumeRef.current = {
+          projectKey,
+          timer: setTimeout(() => {
+            if (resumeRef.current?.projectKey !== projectKey) return;
+            resumeRef.current = null;
+            flow.setSubmitting(false);
+            Dialog.alert(
+              gt`Moved to a less busy machine`,
+              gt`It is still loading the project. Send again to start there.`,
+            );
+          }, MACHINE_READY_TIMEOUT_MS) as unknown as number,
+        };
+        setProject(target);
+        return null;
+      }
+      flow.setSubmitting(false);
+    }
     // Asked before the message is built, so a yes sends the draft as it is then.
     if (workspaceMode === "worktree" && environmentConnected) {
       flow.setSubmitting(true);
@@ -1184,7 +1242,7 @@ export function NewTaskDraftScreen(props: {
         onRemoveDraftImage={flow.removeAttachment}
         onStopThread={() => {}}
         onResumeQueue={null}
-        onSendMessage={handleStart}
+        onSendMessage={() => handleStart()}
         offersSideChat={false}
         onSendCommand={async () => null}
         onReconnectEnvironment={() => onReconnectEnvironment(selectedProject.environmentId)}
