@@ -21,7 +21,9 @@ const LANGUAGE_FILLER_WORDS: Readonly<Record<string, readonly string[]>> = {
   pl: ["yyy", "yyyy", "eee", "eeee"],
 };
 
-const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Match both spellings of German hesitations and their correction cues without rewriting the transcript.
+const wordPattern = (value: string) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ä|a\u0308/giu, "(?:ä|a\u0308)");
 
 const WORD_CHARACTER = "[\\p{L}\\p{M}\\p{N}_]";
 const COMMA = ",，،、､";
@@ -41,7 +43,7 @@ function getFillerPattern(baseLanguage: string | undefined, cuePattern: string |
     ];
     const cue = `(?:${cuePattern || "(?!)"})(?!${WORD_CHARACTER})`;
     // A dot inside a name such as hmm.ai is not a sentence end.
-    const filler = `(?!${cue})(?:${words.map(escapeRegex).join("|")})(?!\\.?${WORD_CHARACTER})`;
+    const filler = `(?!${cue})(?:${words.map(wordPattern).join("|")})(?!\\.?${WORD_CHARACTER})`;
     const notCue = `(?!(?<!${WORD_CHARACTER})${cue})`;
     const comma = `${notCue}[${COMMA}]`;
     // An ASCII mark glued to what follows starts the next token: !important, :root, !=, :).
@@ -65,7 +67,7 @@ export function removeSpeechFillerWords(
   correctionCue?: string,
 ): string {
   const baseLanguage = language?.split(/[-_]/, 1)[0]?.toLowerCase();
-  const cuePattern = correctionCue?.trim().split(/\s+/).map(escapeRegex).join("\\s+");
+  const cuePattern = correctionCue?.trim().split(/\s+/).map(wordPattern).join("\\s+");
   const pattern = getFillerPattern(baseLanguage, cuePattern);
   const filtered = text.replace(
     pattern,
