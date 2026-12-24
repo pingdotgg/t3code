@@ -538,7 +538,7 @@ describe("ThreadTitleRegenerationService", () => {
   it.effect("keeps the title when the title model declines", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
-        generateTitle: () => Effect.succeed({ title: "Title withheld" }),
+        generateTitle: () => Effect.succeed({ title: "Title withheld", declined: true }),
       });
       yield* Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
