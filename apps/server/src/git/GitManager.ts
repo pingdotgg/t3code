@@ -101,6 +101,7 @@ import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -827,9 +828,15 @@ function headBranchProbe(
   headSelectors: ReadonlyArray<string>,
   state: "open" | "all",
   ownerHeadSelector?: string,
+  sweep = false,
 ) {
   return (
-    provider.headBranchProbe?.({ headSelectors, state, ownerHeadSelector }) ?? {
+    provider.headBranchProbe?.({
+      headSelectors,
+      state,
+      ownerHeadSelector,
+      ...(sweep ? { sweep } : {}),
+    }) ?? {
       headSelectors,
       limit: state === "open" ? 1 : 20,
     }
@@ -2719,6 +2726,7 @@ export const make = Effect.gen(function* () {
     const parsedByNumber = new Map<number, PullRequestInfo>();
 
     const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
+    const sweep = yield* VcsProcess.ScheduledSweep;
     const probe = headBranchProbe(
       provider,
       headContext.headSelectors,
@@ -2726,8 +2734,8 @@ export const make = Effect.gen(function* () {
       headContext.headBranch === defaultBranch && headContext.headRepositoryOwnerLogin
         ? `${headContext.headRepositoryOwnerLogin}:${defaultBranch}`
         : undefined,
+      sweep,
     );
-    const background = yield* GitVcsDriver.BackgroundGitWork;
     let pageWasFull = false;
     for (const headSelector of probe.headSelectors) {
       const read = provider.listChangeRequests({
@@ -2735,7 +2743,7 @@ export const make = Effect.gen(function* () {
         headSelector,
         state: "all",
         limit: probe.limit,
-        ...(background ? { background } : {}),
+        ...(sweep ? { sweep } : {}),
       });
       const pullRequests = yield* probe.batches ? read : withBackgroundPermit(read);
       pageWasFull ||= pullRequests.length >= probe.limit;

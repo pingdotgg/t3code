@@ -622,7 +622,7 @@ it.effect("sweeps open pull requests with one listing and leaves settled checks 
             repository: "web",
             host: "dev.azure.com",
             number,
-            background: true,
+            sweep: true,
           }),
         { concurrency: "unbounded" },
       );
@@ -638,6 +638,9 @@ it.effect("sweeps open pull requests with one listing and leaves settled checks 
     expect(yield* sweep).toEqual({ states, reads: [...everyCheck, ...pullRequestReads] });
     expect(yield* sweep).toEqual({ states, reads: [...everyCheck, ...pullRequestReads] });
     expect(yield* sweep).toEqual({ states, reads: ["checks 2", ...pullRequestReads] });
+    // A requested refresh reads settled checks again.
+    yield* provider.forgetChangeRequestReads!({ repository: "web", number: 3 });
+    expect(yield* sweep).toEqual({ states, reads: ["checks 2", "checks 3", ...pullRequestReads] });
     commits = "pushed base merge";
     expect(yield* sweep).toEqual({ states, reads: [...everyCheck, ...pullRequestReads] });
   }),

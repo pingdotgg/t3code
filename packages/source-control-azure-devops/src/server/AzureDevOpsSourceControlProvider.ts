@@ -107,10 +107,10 @@ export const make = Effect.gen(function* () {
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("azure-devops"),
     // Azure lists fork pull requests by source branch with no owner filter, so read a full page.
-    headBranchProbe: ({ headSelectors }) => ({
+    headBranchProbe: ({ headSelectors, sweep }) => ({
       headSelectors: headSelectors.filter((selector) => !selector.includes(":")),
       limit: 100,
-      batches: true,
+      batches: sweep === true,
     }),
     readChangeRequestTemplate: Effect.fn(
       "AzureDevOpsSourceControlProvider.readChangeRequestTemplate",
@@ -144,10 +144,11 @@ export const make = Effect.gen(function* () {
         });
         const branch = SourceControlProvider.sourceBranch(input);
         return (
-          input.background === true
+          input.sweep === true
             ? shareListing({
                 // Worktrees of one repository share a listing.
                 repository: input.context?.remoteUrl ?? input.cwd,
+                subject: branch,
                 list: azure.listOpenPullRequests({ cwd: input.cwd, ...remoteOf(input) }),
                 pick: (open) => {
                   const own = open.filter((pullRequest) => pullRequest.headRefName === branch);

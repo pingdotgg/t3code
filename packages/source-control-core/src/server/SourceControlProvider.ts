@@ -143,6 +143,8 @@ export class SourceControlProvider extends Context.Service<
       readonly state: "open" | "all";
       /** `owner:branch` to read instead of bare names, when the caller knows the head's owner. */
       readonly ownerHeadSelector?: string | undefined;
+      /** The listings will carry `sweep`. */
+      readonly sweep?: boolean;
     }) => {
       readonly headSelectors: ReadonlyArray<string>;
       readonly limit: number;
@@ -227,10 +229,10 @@ export class SourceControlProvider extends Context.Service<
        */
       readonly repository?: string;
       /**
-       * A sweep looking for the branch's latest change request. The host may answer it from a read
+       * A scheduled sweep looking for the branch's latest change request. The host may answer it from a read
        * shared with others, and leave out closed ones when the branch has an open one.
        */
-      readonly background?: boolean;
+      readonly sweep?: boolean;
     }) => Effect.Effect<ReadonlyArray<ChangeRequest>, SourceControlProviderError>;
     readonly getChangeRequest: (input: {
       readonly cwd: string;

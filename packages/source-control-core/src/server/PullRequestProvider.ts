@@ -533,8 +533,8 @@ export interface PullRequestProviderApi {
   readonly getChangeRequestSummary?: (
     input: ProviderRepositoryRef & {
       readonly number: number;
-      /** A sweep's read, which may share a request with others and reuse checks that settled. */
-      readonly background?: boolean;
+      /** A scheduled sweep's read, which may share a request and reuse checks that settled. */
+      readonly sweep?: boolean;
     },
   ) => Effect.Effect<ProviderChangeRequestSummary, PullRequestProviderError>;
 

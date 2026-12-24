@@ -534,7 +534,9 @@ export const make = Effect.gen(function* () {
   const worker = yield* makeDrainableWorker((request: RefreshRequest) =>
     Effect.suspend(() => {
       if (request.threadId !== null) queuedThreadRequests.delete(request.threadId);
-      return synchronize(request);
+      // The startup backfill reads mostly finished branches, which no listing of open ones answers.
+      const scheduled = request.threadId === null && request.backfill !== true;
+      return synchronize(request).pipe(Effect.provideService(VcsProcess.ScheduledSweep, scheduled));
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
       Effect.provideService(VcsProcess.Background, true),

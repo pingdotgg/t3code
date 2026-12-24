@@ -80,6 +80,14 @@ export const Background = Context.Reference<boolean>("t3/vcs/VcsProcess/Backgrou
   defaultValue: () => false,
 });
 
+/**
+ * A full pass that runs on a schedule, so its forge reads may wait to share a request. Work an
+ * event or a person started is not one, even when it runs in the background.
+ */
+export const ScheduledSweep = Context.Reference<boolean>("t3/vcs/VcsProcess/ScheduledSweep", {
+  defaultValue: () => false,
+});
+
 /** Set by background discovery so its Git commands run in their own small lane, not the user's. */
 export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGitWork", {
   defaultValue: () => false,

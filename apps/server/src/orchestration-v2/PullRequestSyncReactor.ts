@@ -871,7 +871,9 @@ export const make = Effect.gen(function* () {
   const worker = yield* makeDrainableWorker((scope: "all" | "requested") =>
     Effect.suspend(() => {
       if (scope === "requested") requestedSweepQueued = false;
-      return pullRequests.withSharedProjectReads(sweep(scope));
+      return pullRequests
+        .withSharedProjectReads(sweep(scope))
+        .pipe(Effect.provideService(VcsProcess.ScheduledSweep, scope === "all"));
     }).pipe(
       Effect.provideService(VcsProcess.Background, true),
       Effect.catchCause(logSkipped("pull request sync sweep failed", {})),

@@ -61,6 +61,8 @@ const CHECKS_START_WITHIN_MS = 60_000;
 const SETTLED_CHECKS_REREAD_MS = 5 * 60_000;
 
 interface ChecksRead {
+  readonly repository: string;
+  readonly number: number;
   readonly revision: string;
   readonly firstReadAtMs: number;
   readonly readAtMs: number;
@@ -301,6 +303,7 @@ export const make = Effect.gen(function* () {
   }) =>
     shareListing({
       repository: `${input.cwd} ${input.repository}`,
+      subject: String(input.number),
       list: cli
         .listPullRequests({
           cwd: input.cwd,
@@ -324,7 +327,7 @@ export const make = Effect.gen(function* () {
     `${pullRequest.mergedCommits} ${pullRequest.baseBranch} ${pullRequest.isDraft}`;
 
   const readPolicies = Effect.fnUntraced(function* (
-    input: { readonly cwd: string },
+    input: { readonly cwd: string; readonly repository: string },
     pullRequest: AzureDevOpsPullRequest,
   ) {
     const policies = yield* cli.readPolicies({
@@ -337,6 +340,8 @@ export const make = Effect.gen(function* () {
     const revision = checksRevision(pullRequest);
     const previous = checksReads.get(key);
     remember(checksReads, CHECKS_CACHE_CAPACITY, key, {
+      repository: input.repository.toLowerCase(),
+      number: pullRequest.number,
       revision,
       firstReadAtMs: previous?.revision === revision ? previous.firstReadAtMs : readAtMs,
       readAtMs,
@@ -523,11 +528,11 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestSummary: Effect.fn("AzureDevOpsPullRequestProvider.getChangeRequestSummary")(
       function* (input) {
-        const pullRequest = yield* input.background === true
+        const pullRequest = yield* input.sweep === true
           ? readSweptPullRequest(input)
           : readPullRequest(input);
         const settled =
-          input.background === true
+          input.sweep === true
             ? settledChecks(input, pullRequest, yield* Clock.currentTimeMillis)
             : undefined;
         if (settled !== undefined) {
@@ -639,6 +644,15 @@ export const make = Effect.gen(function* () {
           ),
         ),
       ),
+
+    forgetChangeRequestReads: (scope) =>
+      Effect.sync(() => {
+        const repository = scope?.repository.toLowerCase();
+        for (const [key, read] of checksReads) {
+          if (repository !== undefined && read.repository !== repository) continue;
+          if (scope?.number === undefined || read.number === scope.number) checksReads.delete(key);
+        }
+      }),
 
     getViewerPermissions: () => Effect.succeed(AZURE_DEVOPS_VIEWER_PERMISSIONS),
 

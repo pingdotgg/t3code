@@ -840,6 +840,10 @@ export const make = Effect.gen(function* () {
     sweep(mergedPullRequest, threadId).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
       Effect.provideService(VcsProcess.Background, true),
+      Effect.provideService(
+        VcsProcess.ScheduledSweep,
+        mergedPullRequest === null && threadId === undefined,
+      ),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>

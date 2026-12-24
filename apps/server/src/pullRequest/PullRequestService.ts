@@ -2434,8 +2434,8 @@ const make = Effect.gen(function* () {
   });
 
   const summaryUncached: PullRequestService["Service"]["summary"] = (input) =>
-    Effect.all([requireProject(input), VcsProcess.Background]).pipe(
-      Effect.flatMap(([project, background]) => {
+    Effect.all([requireProject(input), VcsProcess.ScheduledSweep]).pipe(
+      Effect.flatMap(([project, sweep]) => {
         const providerInput = {
           cwd: project.project.workspaceRoot,
           repository: project.repository,
@@ -2450,7 +2450,7 @@ const make = Effect.gen(function* () {
             ? project.api.getChangeRequest(providerInput)
             : project.api.getChangeRequestSummary({
                 ...providerInput,
-                ...(background ? { background } : {}),
+                ...(sweep ? { sweep } : {}),
               });
         return read.pipe(
           Effect.mapError(toPullRequestError("summary")),
