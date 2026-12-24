@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -812,6 +813,8 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   };
 });
 
+const missingClaudeBinary = "Error: claude native binary not installed.";
+
 const isExecFormatError = (cause: unknown) =>
   Predicate.hasProperty(cause, "code") && cause.code === "ENOEXEC";
 
@@ -871,7 +874,14 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     // Node can throw ENOEXEC synchronously before the launcher produces any stderr.
     Effect.catchDefect((cause) =>
       isExecFormatError(cause)
-        ? Effect.fail({ _tag: "ExecFormatError" } as const)
+        ? Effect.fail(
+            PlatformError.systemError({
+              _tag: "BadResource",
+              module: "ChildProcess",
+              method: "spawn",
+              cause,
+            }),
+          )
         : Effect.die(cause),
     ),
     Effect.result,
@@ -879,9 +889,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   if (Result.isFailure(versionProbe)) {
     const error = versionProbe.failure;
-    const invalidLauncher =
-      error._tag === "ExecFormatError" ||
-      (error._tag === "PlatformError" && isExecFormatError(error.reason.cause));
+    const invalidLauncher = error._tag === "PlatformError" && isExecFormatError(error.reason.cause);
     yield* Effect.logWarning("Claude Agent CLI health check failed.", {
       errorTag: invalidLauncher ? "ENOEXEC" : error._tag,
     });
@@ -925,7 +933,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const parsedVersion = parseCliVersionResult(version);
   if (version.code !== 0) {
     // Wrapper output can contain secrets. Recognize the npm stub without copying its text.
-    const missingBinary = /^Error: claude native binary not installed\.\r?$/m.test(version.stderr);
+    const missingBinary = version.stderr.split(/\r?\n/, 1)[0] === missingClaudeBinary;
     yield* Effect.logWarning("Claude Agent CLI version probe exited with a non-zero status.", {
       exitCode: version.code,
       missingBinary,
@@ -943,7 +951,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         status: "error",
         auth: { status: "unknown" },
         message: missingBinary
-          ? "Claude Code's native binary is missing. Reinstall Claude Code with optional dependencies and install scripts enabled."
+          ? `${missingClaudeBinary} Reinstall Claude Code with optional dependencies and install scripts enabled.`
           : "Claude Agent CLI is installed but failed to run.",
       },
     });

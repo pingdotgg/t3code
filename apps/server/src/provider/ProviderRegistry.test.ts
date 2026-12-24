@@ -3484,7 +3484,10 @@ it.layer(
             Effect.provide(layerMockSpawner(() => ({ stdout: "", stderr, code: 1 }))),
           );
           assert.strictEqual(status.status, "error");
-          assert.strictEqual(status.message?.includes("native binary"), missing);
+          assert.strictEqual(
+            status.message?.startsWith("Error: claude native binary not installed."),
+            missing,
+          );
           assert.ok(!status.message?.includes("private-token"));
         }
       }),
