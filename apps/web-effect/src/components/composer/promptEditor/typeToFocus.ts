@@ -90,6 +90,8 @@ const LAYER_BLOCKED_COMMANDS: ReadonlySet<string> = new Set([
   "rightPanel.toggle",
   "rightPanel.toggleMaximized",
   "terminal.toggle",
+  "diff.toggle",
+  "threadPanel.toggle",
 ]);
 
 /** An open confirmation on screen: apps/web's `blockConfirmationShortcut` holds keys for it. */

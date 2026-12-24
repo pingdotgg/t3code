@@ -330,6 +330,7 @@ import {
 } from "../lib/keybindings.ts";
 import {
   openEscapeLayer,
+  isShortcutBlockedByOpenLayer,
   openFloatingLayer,
   queryOnScreen,
 } from "./composer/promptEditor/typeToFocus.ts";
@@ -4126,6 +4127,7 @@ const ThreadViewBase = Html.component({
                 threadShortcutValues(props, snapshot),
               ),
             });
+            if (command !== null && isShortcutBlockedByOpenLayer(command)) return undefined;
             switch (command) {
               case "threadPanel.toggle":
                 return ThreadViewMessage.ToggledDetailsCard();
