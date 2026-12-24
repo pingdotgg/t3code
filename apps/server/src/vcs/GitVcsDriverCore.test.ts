@@ -10139,15 +10139,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* writeTextFile(cwd, ".env", "KEY=old\n");
         yield* writeTextFile(cwd, "dist/out.js", "old\n");
         yield* writeTextFile(cwd, "dist/kept.js", "old\n");
+        yield* writeTextFile(cwd, "dist/[id].js", "old\n");
+        yield* writeTextFile(cwd, "dist/i.js", "old\n");
         yield* git(cwd, ["add", "-A"]);
         yield* git(cwd, ["commit", "-m", "Track too much"]);
         yield* writeTextFile(cwd, ".gitignore", "/.env\n/dist\n");
         yield* git(cwd, ["rm", "-r", "--cached", ".env", "dist"]);
+        yield* git(cwd, ["add", "-f", "dist/i.js"]);
         yield* writeTextFile(cwd, ".env", "KEY=new-secret\n");
         yield* writeTextFile(root, "README.md", "staged for later\n");
         yield* git(root, ["add", "README.md"]);
-        const filePaths = ["app/.env", "app/.gitignore", "app/dist/out.js"];
-        const removed = "D\tapp/.env\nA\tapp/.gitignore\nD\tapp/dist/out.js";
+        const filePaths = ["app/.env", "app/.gitignore", "app/dist/[id].js", "app/dist/out.js"];
+        const removed = "D\tapp/.env\nA\tapp/.gitignore\nD\tapp/dist/[id].js\nD\tapp/dist/out.js";
 
         const context = yield* driver.prepareCommitContext(cwd, filePaths);
         assert.equal(context?.stagedSummary, removed);

@@ -5788,16 +5788,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         if (removals.size === 0) return removals;
         const top = ":(top)";
-        const { stdout: ignored } = yield* executeGit(
-          operation,
-          cwd,
-          ["check-ignore", "-z", "--stdin"],
-          {
-            ...options,
-            stdin: [...removals.keys()].map((file) => `${top}${file}\0`).join(""),
-            allowNonZeroExit: true,
-          },
-        );
+        // Without --no-index, git globs each path against the index and can miss an ignored one.
+        const args = ["check-ignore", "--no-index", "-z", "--stdin"];
+        const { stdout: ignored, exitCode } = yield* executeGit(operation, cwd, args, {
+          ...options,
+          stdin: [...removals.keys()].map((file) => `${top}${file}\0`).join(""),
+          allowNonZeroExit: true,
+        });
+        // Exit 1 means nothing is ignored; anything higher leaves later paths unchecked.
+        if (exitCode !== 0 && exitCode !== 1) {
+          return yield* new GitCommandError({
+            ...gitCommandContext({ operation, cwd, args }),
+            detail: "Could not check which files are ignored.",
+            exitCode,
+          });
+        }
         const ignoredPaths = new Set(ignored.split("\0").map((file) => file.slice(top.length)));
         return new Map([...removals].filter(([file]) => ignoredPaths.has(file)));
       });
