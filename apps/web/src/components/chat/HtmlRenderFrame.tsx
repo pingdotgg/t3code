@@ -54,6 +54,7 @@ function ExpandedHtmlRender(
 }
 
 export function HtmlRenderFrame(props: {
+  readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
@@ -111,6 +112,7 @@ export function HtmlRenderFrame(props: {
             src={previewSrc(src, false)}
             title={title}
             threadRef={props.threadRef}
+            onAskInSideChat={props.onAskInSideChat}
             onCite={props.onCite}
             className="block size-full"
             containScroll
@@ -165,6 +167,7 @@ export function HtmlRenderFrame(props: {
               src={expandedSrc}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}
+              onAskInSideChat={props.onAskInSideChat}
               onCite={props.onCite}
               onClose={() => setExpandedSrc(null)}
             />

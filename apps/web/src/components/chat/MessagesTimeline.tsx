@@ -1492,6 +1492,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     canOperateThread,
     onRespondToApproval,
     onCiteAssistantText,
+    onAskAssistantTextInSideChat,
     citationRequest: readyCitationRequest,
     onReplyToResponse,
     listRef,

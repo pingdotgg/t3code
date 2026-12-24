@@ -437,6 +437,12 @@ export function HtmlRenderTimelineRow({
   const { onAppFullscreenChange } = ctx;
   const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
 
+  const { threadRef } = ctx;
+  const selectionAction = (action: typeof ctx.onCiteAssistantText) =>
+    threadRef && action
+      ? (text: string) => action(htmlRenderCitation(threadRef, row.id, text))
+      : undefined;
+
   if (ctx.renderHtmlRender) {
     return <div className="min-w-0 px-1">{ctx.renderHtmlRender(row)}</div>;
   }
@@ -450,13 +456,8 @@ export function HtmlRenderTimelineRow({
         listRef={ctx.listRef}
       >
         <HtmlRenderFrame
-          onCite={
-            ctx.threadRef && ctx.onCiteAssistantText
-              ? (text) =>
-                  ctx.onCiteAssistantText?.(htmlRenderCitation(ctx.threadRef!, row.id, text)) ??
-                  false
-              : undefined
-          }
+          onCite={selectionAction(ctx.onCiteAssistantText)}
+          onAskInSideChat={selectionAction(ctx.onAskAssistantTextInSideChat)}
           key={row.htmlRender.attachmentId}
           environmentId={ctx.activeThreadEnvironmentId}
           htmlRender={row.htmlRender}

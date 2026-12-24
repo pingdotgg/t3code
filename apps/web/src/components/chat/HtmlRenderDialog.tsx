@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 export function HtmlRenderDialog(props: {
+  readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly src: string;
   readonly htmlRender: HtmlRenderReference;
@@ -75,14 +76,9 @@ export function HtmlRenderDialog(props: {
                   awaitingHeight={contentHeight === undefined}
                   onContentHeight={(height) => setContentHeight(height)}
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
-                  onCite={
-                    props.onCite &&
-                    ((text) => {
-                      if (!props.onCite?.(text)) return false;
-                      props.onClose();
-                      return true;
-                    })
-                  }
+                  onCite={props.onCite}
+                  onAskInSideChat={props.onAskInSideChat}
+                  onSelectionHandled={props.onClose}
                   onUnhandledEscape={props.onClose}
                 />
               </div>

@@ -55,6 +55,7 @@ export interface TimelineRowSharedState {
   onCiteAssistantText:
     | ((citation: import("@t3tools/contracts/assistantCitations").AssistantCitation) => boolean)
     | undefined;
+  onAskAssistantTextInSideChat: TimelineRowSharedState["onCiteAssistantText"];
   citationRequest: AssistantCitationTarget | null;
   /** Absent hides "Reply", as in the guest view. */
   onReplyToResponse: ((response: ResponseContextRecord) => boolean) | undefined;

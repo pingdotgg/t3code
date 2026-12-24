@@ -1,7 +1,5 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
-import { useGT } from "gt-react";
-import { QuoteIcon } from "lucide-react";
-import { Button } from "../ui/button";
+import { AssistantSelectionMenu } from "../chat/AssistantSelectionMenu";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -364,6 +362,8 @@ function FileDocument(props: {
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
+  readonly onSelectionHandled?: () => void;
+  readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly src: string;
   readonly title: string;
@@ -385,10 +385,16 @@ export function HtmlRenderDocument(props: {
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
 }) {
   const theme = useHtmlRenderTheme();
-  const gt = useGT();
   const [selection, setSelection] = useState<ReturnType<typeof readHtmlRenderSelection>>(null);
   const tooLong = selection && selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
-  const citeButtonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const selectionAction = (action: ((text: string) => boolean) | undefined) =>
+    action &&
+    (() => {
+      if (!selection || !action(selection.text)) return;
+      setSelection(null);
+      props.onSelectionHandled?.();
+    });
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
   const frameRef = props.frameRef ?? internalFrameRef;
   const [src] = useState(
@@ -508,7 +514,7 @@ export function HtmlRenderDocument(props: {
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
-    if (props.onCite) {
+    if (props.onCite || props.onAskInSideChat) {
       const selected = readHtmlRenderSelection(event.data);
       if (selected !== undefined) {
         setSelection(selected);
@@ -566,8 +572,7 @@ export function HtmlRenderDocument(props: {
         // Lets a page's video or image viewer take the screen.
         allow="fullscreen"
         onBlur={(event) => {
-          if (!citeButtonRef.current || event.relatedTarget !== citeButtonRef.current)
-            setSelection(null);
+          if (!menuRef.current?.contains(event.relatedTarget)) setSelection(null);
         }}
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
@@ -590,30 +595,27 @@ export function HtmlRenderDocument(props: {
         className={cn("border-0 scheme-light", reveal, props.className)}
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
-      {props.onCite && selection ? (
-        <Button
-          ref={citeButtonRef}
-          className="absolute z-10"
+      {(props.onCite || props.onAskInSideChat) && selection ? (
+        <AssistantSelectionMenu
+          ref={(menu) => {
+            menuRef.current = menu;
+            if (!menu) return;
+            menu.style.left = `clamp(0px, ${selection.x}px, 100% - ${menu.offsetWidth}px)`;
+            menu.style.top = `clamp(0px, ${selection.y + 4}px, 100% - ${menu.offsetHeight}px)`;
+          }}
+          style={{ position: "absolute", width: "max-content", maxWidth: "100%" }}
           onBlur={(event) => {
-            if (event.relatedTarget !== frameRef.current) setSelection(null);
+            if (
+              event.relatedTarget !== frameRef.current &&
+              !event.currentTarget.contains(event.relatedTarget)
+            )
+              setSelection(null);
           }}
-          style={{
-            left: `clamp(0px, ${selection.x}px, 100% - 6rem)`,
-            top: `clamp(0px, ${selection.y + 4}px, 100% - 2rem)`,
-          }}
-          size="sm"
-          disabled={!!tooLong}
-          aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            if (props.onCite?.(selection.text)) setSelection(null);
-          }}
-        >
-          <QuoteIcon />
-          {tooLong
-            ? gt`Shorten selection`
-            : gt({ context: "verb, button that quotes the selected text" })`Cite`}
-        </Button>
+          tooLong={!!tooLong}
+          onCite={selectionAction(props.onCite)}
+          onAskInSideChat={selectionAction(props.onAskInSideChat)}
+          dismiss={() => setSelection(null)}
+        />
       ) : null}
       {expandedImage !== null ? (
         <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />

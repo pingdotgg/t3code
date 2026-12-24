@@ -48,7 +48,7 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
-  it("offers the selected preview text for citation only after a reader clicks Cite", async () => {
+  it("offers the same selection toolbar for preview text as for replies", async () => {
     const html = injectHtmlRenderBootstrap(
       "<!doctype html><html><body><span>Revenue</span></body></html>",
     );
@@ -57,13 +57,27 @@ describe("HtmlRenderDocument", () => {
     );
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
     const onCite = vi.fn(() => true);
+    const onAskInSideChat = vi.fn(() => true);
     await using screen = await render(
-      <HtmlRenderDocument src={src} title="Chart" onCite={onCite} />,
+      <HtmlRenderDocument
+        src={src}
+        title="Chart"
+        onCite={onCite}
+        onAskInSideChat={onAskInSideChat}
+      />,
     );
-    await page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue").dblClick();
+    const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
+    await revenue.dblClick();
     const cite = screen.getByRole("button", { name: "Cite selection in composer" });
     await expect.element(cite).toBeVisible();
+    const menu = screen.getByRole("toolbar", { name: "Selection actions" });
+    await menu.getByRole("button", { name: "Ask in side chat" }).click();
+    expect(onAskInSideChat).toHaveBeenCalledWith("Revenue");
     expect(onCite).not.toHaveBeenCalled();
+    await expect.element(menu).not.toBeInTheDocument();
+    await revenue.click();
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
     screen
       .getByTitle("Chart")
       .element()
