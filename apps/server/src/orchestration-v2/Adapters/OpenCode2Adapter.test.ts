@@ -32,6 +32,7 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import {
   OPENCODE_2_STILL_STOPPING,
   OPENCODE_PROVIDER,
+  externalMcpSlot,
   t3McpServerName,
 } from "@t3tools/provider-opencode/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -135,6 +136,12 @@ const automationRules = [
 const mcpRules = [...externalMcpRules, ...automationRules];
 const externalT3Rules = [rule("*", "*", "allow"), ...externalMcpRules];
 const t3Rules = [rule("*", "*", "allow"), ...mcpRules];
+/** The rules a session gets when it is created, before another thread holds a server name. */
+const inSlot = <R extends { readonly action: string }>(rules: ReadonlyArray<R>, slot = "0") =>
+  rules.map((entry) => ({
+    ...entry,
+    action: entry.action.replace("c26f2f1fb6fbbcc2", slot),
+  }));
 const buildPaths = [
   rule("external_directory", "/home/.local/share/opencode/tool-output/*", "allow"),
 ];
@@ -804,7 +811,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         rule("*", "*", "allow"),
         rule("edit", "*", "deny"),
         ...planPaths,
-        ...mcpRules,
+        ...inSlot(mcpRules),
       ];
       const planAgents = {
         ...agentList,
@@ -844,7 +851,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { sessionID: SESSION },
             sessionInfo({ permissions: planRules }),
           ),
-          ...req("session.update", { sessionID: SESSION, permissions: t3Rules }),
+          ...req("session.update", { sessionID: SESSION, permissions: inSlot(t3Rules) }),
           ...req("session.switchAgent", { sessionID: SESSION, agent: "build" }),
           ...promptSeq(),
           execOk(),
@@ -1896,7 +1903,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const permissions = [
         ...supervisedRules.slice(0, 3),
         rule("external_directory", "/repos/api/*", "allow"),
-        ...supervisedRules.slice(3),
+        ...inSlot(supervisedRules.slice(3)),
       ];
       const h = yield* openHarness([
         ...opening,
@@ -3191,15 +3198,67 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "thread:project:ce04e4e2-6c29-4ff0-a1d7-b089dd63e258:d3b2d715-c4a1-4b63-bb65-1634c3a3a8c5",
           "d4ecfe87-382d-47a5-80cc-e86859fc985e",
         ];
-        const names = yield* Effect.forEach(ids, t3McpServerName);
+        const names = (yield* Effect.forEach(ids, externalMcpSlot)).map(t3McpServerName);
         for (const name of names) {
           assert.match(name, /^t3-code-[0-9a-f]{16}$/);
           for (const tool of T3_MCP_TOOL_NAMES) assert.isAtMost(`${name}_${tool}`.length, 64);
         }
         assert.equal(new Set(names).size, ids.length);
         assert.equal(names[0], "t3-code-63abb5df2b188bdd");
-        assert.equal(yield* t3McpServerName(threadId), server);
+        assert.equal(t3McpServerName(yield* externalMcpSlot(threadId)), server);
       }),
+  );
+
+  it.effect("reuses an MCP server name in a folder only once its thread is unloaded", () =>
+    Effect.gen(function* () {
+      const other = "/work/opencode2-other";
+      const session = (index: number) => `ses_slot${index}`;
+      const create = (index: number, slot: string, directory = WORK) =>
+        reqData(
+          "session.create",
+          { location: { directory }, model: "<any>", permissions: inSlot(t3Rules, slot) },
+          sessionInfo({ id: session(index), permissions: inSlot(t3Rules, slot) }),
+        );
+      const harness = yield* openHarness([
+        ...opening,
+        ...create(0, "0"),
+        ...create(1, "1"),
+        ...dirModels(other),
+        ...create(2, "0", other),
+        ...create(3, "0"),
+        // Its stored name went to thread 3, whose credential the server now carries.
+        ...reqData(
+          "session.get",
+          { sessionID: session(0) },
+          sessionInfo({ id: session(0), permissions: inSlot(t3Rules) }),
+        ),
+        ...openRequests([], [], session(0)),
+        ...activeSeq(),
+        // OpenCode could prompt this subagent again, so it must not keep thread 3's server.
+        ...req(
+          "session.list",
+          { parentID: session(0) },
+          { data: [sessionInfo({ id: CHILD, permissions: inSlot(t3Rules) })], cursor: {} },
+        ),
+        ...req("session.update", { sessionID: CHILD, permissions: inSlot(t3Rules, "2") }),
+        ...req("session.list", { parentID: CHILD }, { data: [], cursor: {} }),
+        ...req("session.update", { sessionID: session(0), permissions: inSlot(t3Rules, "2") }),
+      ]);
+      const open = (index: number, directory = WORK) =>
+        harness.ensureThread({
+          threadId: ThreadId.make(`thread:slot:${index}`),
+          runtimePolicy: policy("full-access", directory),
+        });
+      const first = yield* open(0);
+      yield* open(1);
+      yield* open(2, other);
+      yield* harness.session.unloadThread!({ providerThread: first.currentProviderThread() });
+      yield* open(3);
+      yield* harness.session.resumeThread({
+        providerThread: first.currentProviderThread(),
+        runtimePolicy: policy(),
+      });
+    }),
   );
 
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
@@ -4090,7 +4149,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             permissions: [
               rule("*", "*", "allow"),
               rule("t3-code-*", "*", "deny"),
-              rule("t3-code-7c81f4ba96860743_*", "*", "allow"),
+              rule("t3-code-0_*", "*", "allow"),
               rule("t3u-*", "*", "deny"),
               ...automationRules,
             ],

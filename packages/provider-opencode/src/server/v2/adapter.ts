@@ -330,8 +330,16 @@ interface ThreadState {
   readonly strandedSteers: Set<string>;
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
+  /** Names this thread's MCP servers; null for a session without an app thread. */
+  mcpSlot: string | null;
+  /** Tracked before the add, so a registration whose answer got lost is removed too. */
   mcp:
-    | { readonly name: string; readonly directory: string; readonly credential: string }
+    | {
+        readonly name: string;
+        readonly directory: string;
+        readonly credential: string;
+        added: boolean;
+      }
     | undefined;
   /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
   userMcp: Array<{
@@ -344,6 +352,12 @@ interface ThreadState {
     };
   }>;
   instructions: string | undefined;
+}
+
+/** A loaded thread and the provider sessions it is loaded in. */
+interface McpSlotHolder {
+  readonly threadId: string;
+  readonly sessions: Set<Scope.Scope>;
 }
 
 type AskedRequest =
@@ -382,28 +396,35 @@ interface PendingRequest {
 
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
 
-/** OpenCode names tools `<server>_<tool>` and models reject names over 64 chars; a short hashed
- * server name leaves room for the longest T3 tool name. */
-export const t3McpServerName = Effect.fn("t3McpServerName")(function* (threadId: string) {
+/**
+ * OpenCode registers MCP servers per directory and lists their names early in the system prompt,
+ * so a name of its own per thread would keep new threads from reusing the provider's prompt cache.
+ * Names carry a slot instead: the lowest number no other loaded thread of the directory holds.
+ *
+ * OpenCode names tools `<server>_<tool>` and models reject names over 64 chars, so slots stay short.
+ */
+export const t3McpServerName = (slot: string) => `t3-code-${slot}`;
+
+/** At most 61 characters with the server's name, under OpenCode's 64. */
+const userMcpServerName = (slot: string, server: string) => `t3u-${slot.slice(0, 8)}-${server}`;
+
+/** Other T3 installs can use an external server too, so slots counted here could clash there. */
+export const externalMcpSlot = Effect.fn("externalMcpSlot")(function* (threadId: string) {
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
     .digest(Digest.sha256, new TextEncoder().encode(threadId))
     .pipe(Effect.orDie);
-  return `t3-code-${Hex.encode(digest).slice(0, 16)}`;
+  return Hex.encode(digest).slice(0, 16);
 });
 
-/**
- * The user's servers are registered per directory like T3's own, so each
- * thread registers its own copies under `t3u-<thread digest>-<name>` (at most
- * 61 characters, under OpenCode's 64) and its rules allow only those.
- */
-const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId: string) {
-  const crypto = yield* Digest.Digest;
-  const digest = yield* crypto
-    .digest(Digest.sha256, new TextEncoder().encode(threadId))
-    .pipe(Effect.orDie);
-  return `t3u-${Hex.encode(digest).slice(0, 8)}`;
-});
+/** The slot a session's rules were written for. Keeping it keeps the thread's own prompt cache. */
+const storedMcpSlot = (rules: ReadonlyArray<Rule> | undefined) => {
+  for (const { action, effect } of rules ?? []) {
+    const slot = effect === "allow" ? /^t3-code-([0-9a-f]{1,16})_\*$/.exec(action)?.[1] : undefined;
+    if (slot !== undefined) return slot;
+  }
+  return undefined;
+};
 
 /**
  * The rules that keep T3's MCP servers to their own thread, after the mode's:
@@ -852,10 +873,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const latestLoads = new Map<string, DateTime.Utc>();
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
-  const mcpServerNameFor = (threadId: string) =>
-    t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
-  const userMcpPrefixFor = (threadId: string) =>
-    userMcpServerPrefix(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
+  /** By directory, then slot. */
+  const mcpSlots = new Map<string, Map<string, McpSlotHolder>>();
 
   const borrow = Effect.gen(function* () {
     const lent = yield* Deferred.make<
@@ -901,6 +920,38 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         platform === "win32" ? directory.replaceAll("\\", "/").toLowerCase() : directory;
       const trimmed = normalized.replace(/\/+$/, "");
       return trimmed.length === 0 ? "/" : trimmed;
+    };
+    const claimMcpSlot = Effect.fnUntraced(function* (
+      threadId: string,
+      directory: string,
+      rules?: ReadonlyArray<Rule>,
+    ) {
+      if (connection.external) {
+        return yield* externalMcpSlot(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
+      }
+      const key = directoryKey(paths.resolve(directory));
+      const held = mcpSlots.get(key) ?? new Map<string, McpSlotHolder>();
+      mcpSlots.set(key, held);
+      for (const [slot, holder] of held) {
+        if (holder.threadId !== threadId) continue;
+        holder.sessions.add(sessionScope);
+        return slot;
+      }
+      let slot = storedMcpSlot(rules);
+      for (let next = 0; slot === undefined || held.has(slot); next++) slot = String(next);
+      held.set(slot, { threadId, sessions: new Set([sessionScope]) });
+      return slot;
+    });
+    /** Only once OpenCode no longer holds the servers: they carry the thread's credential. */
+    const releaseMcpSlots = (threadId?: string) => {
+      for (const [key, held] of mcpSlots) {
+        for (const [slot, holder] of held) {
+          if (threadId !== undefined && holder.threadId !== threadId) continue;
+          holder.sessions.delete(sessionScope);
+          if (holder.sessions.size === 0) held.delete(slot);
+        }
+        if (held.size === 0) mcpSlots.delete(key);
+      }
     };
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
@@ -1080,6 +1131,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       stoppedChildren: new Set(),
       strandedSteers: new Set(),
       externalPrompts: new Map(),
+      mcpSlot: null,
       mcp: undefined,
       userMcp: [],
       instructions: undefined,
@@ -1640,8 +1692,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : status;
       yield* emitNode(state, turn, nativeId, "tool_call", settled, startedAt, completedAt);
       const mcpOwnerThreadId = rootOf(state).providerThread.appThreadId ?? turn.input.threadId;
+      const mcpSlot = rootOf(state).mcpSlot;
       const mcpServerName =
-        status === "running" ? undefined : yield* mcpServerNameFor(mcpOwnerThreadId);
+        status === "running" || mcpSlot === null ? undefined : t3McpServerName(mcpSlot);
       const nestedSentMessages: Array<{
         readonly index: number;
         readonly messageId: string;
@@ -4645,6 +4698,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       thread: Pick<ThreadState, "directory" | "agent" | "grants">,
       policy: RulesPolicy,
       appThreadId: string | null,
+      mcpSlot: string | null,
       registered: ReadonlyArray<{ readonly name: string }> = [],
     ) {
       const plan = policy.interactionMode === "plan";
@@ -4656,18 +4710,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         appThreadId === null
           ? undefined
           : (yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools;
-      const servers = tools?.servers ?? [];
-      const prefix =
-        appThreadId === null || servers.length === 0
-          ? undefined
-          : yield* userMcpPrefixFor(appThreadId);
       const mcpServers =
-        prefix === undefined ? [] : servers.map((server) => `${prefix}-${server.name}`);
+        mcpSlot === null
+          ? []
+          : (tools?.servers ?? []).map((server) => userMcpServerName(mcpSlot, server.name));
       return sessionRules(
         policy,
         paths,
         policy.runtimeMode === "full-access" ? [] : thread.grants,
-        appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
+        appThreadId === null || mcpSlot === null ? null : t3McpServerName(mcpSlot),
         {
           // External servers never receive T3's scheduler. A temporary MCP failure on a managed
           // server must not silently send a follow-up outside the thread.
@@ -4683,7 +4734,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
       const root = rootOf(state);
-      const rules = yield* rulesFor(state, policy, root.providerThread.appThreadId, root.userMcp);
+      const rules = yield* rulesFor(
+        state,
+        policy,
+        root.providerThread.appThreadId,
+        root.mcpSlot,
+        root.userMcp,
+      );
       if (!sameRules(state.rules, rules)) {
         yield* client.session.update({
           sessionID: Session.ID.make(state.sessionId),
@@ -4692,6 +4749,42 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.rules = rules;
       }
       state.policy = policy;
+    });
+
+    /**
+     * OpenCode can prompt an old subagent session before T3 hears of it. When the thread's slot
+     * changed, that session's rules would allow a server another thread may hold by now.
+     */
+    const moveSubagentsToSlot = Effect.fnUntraced(function* (state: ThreadState, slot: string) {
+      const stored = storedMcpSlot(state.rules);
+      if (stored === undefined || stored === slot) return;
+      const parents = [state.sessionId];
+      for (const parent of parents) {
+        const query: NonNullable<Parameters<typeof client.session.list>[0]> = {
+          parentID: Session.ID.make(parent),
+        };
+        const children = yield* OpenCode2Client.paginate(query, client.session.list).pipe(
+          Stream.runCollect,
+        );
+        for (const child of children) {
+          parents.push(child.id);
+          const previous = storedMcpSlot(child.permissions);
+          if (previous === undefined || previous === slot) continue;
+          const names = [
+            [`${t3McpServerName(previous)}_`, `${t3McpServerName(slot)}_`],
+            [userMcpServerName(previous, ""), userMcpServerName(slot, "")],
+          ] as const;
+          const permissions = (child.permissions ?? []).map((entry) => {
+            const name = names.find(([from]) => entry.action.startsWith(from));
+            return name === undefined
+              ? entry
+              : { ...entry, action: name[1] + entry.action.slice(name[0].length) };
+          });
+          yield* client.session.update({ sessionID: child.id, permissions });
+          const loaded = threads.get(child.id);
+          if (loaded !== undefined) loaded.rules = permissions;
+        }
+      }
     });
 
     const writeTitle = Effect.fnUntraced(function* (state: ThreadState, title: string) {
@@ -4712,6 +4805,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         readonly permissions?: ReadonlyArray<Rule> | undefined;
       },
       directory: string,
+      mcpSlot: string | null,
     ) => {
       providerThread = withReportedModel(providerThread, native.model);
       const existing = threads.get(native.id);
@@ -4722,6 +4816,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         existing.agent = native.agent ?? existing.agent;
         existing.title = native.title;
         existing.rules = native.permissions;
+        existing.mcpSlot = mcpSlot;
         return existing;
       }
       const state = newThreadState(native.id, providerThread, directory, undefined);
@@ -4729,6 +4824,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.agent = native.agent ?? state.agent;
       state.title = native.title;
       state.rules = native.permissions;
+      state.mcpSlot = mcpSlot;
       threads.set(native.id, state);
       return state;
     };
@@ -5015,8 +5111,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
 
-    // User servers an unloaded thread failed to remove, retried at shutdown.
-    const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
+    // Servers a thread failed to remove, retried at shutdown. Until then the thread keeps its slot.
+    const strandedMcp: Array<{
+      readonly name: string;
+      readonly directory: string;
+      readonly threadId: string | null;
+    }> = [];
+
+    const releaseUnusedMcpSlots = (threadId: string) => {
+      if (
+        !strandedMcp.some((mcp) => mcp.threadId === threadId) &&
+        ![...threads.values()].some((state) => state.providerThread.appThreadId === threadId)
+      ) {
+        releaseMcpSlots(threadId);
+      }
+    };
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
@@ -5025,11 +5134,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ...(state.mcp === undefined ? [] : [state.mcp]),
             ...state.userMcp,
           ]),
-          ...strandedUserMcp,
+          ...strandedMcp,
         ],
         removeMcp,
         { concurrency: 8, discard: true },
-      ),
+      ).pipe(Effect.ensuring(Effect.sync(() => releaseMcpSlots()))),
     );
 
     /**
@@ -5039,7 +5148,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
      */
     const prepareUserMcp = Effect.fnUntraced(function* (
       state: ThreadState,
-      threadId: ThreadId,
+      mcpSlot: string,
       directory: string,
       mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
     ) {
@@ -5047,8 +5156,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // T3, so an external OpenCode server gets them too.
       const servers = mcpSession?.tools?.servers ?? [];
       if (servers.length === 0 && state.userMcp.length === 0) return;
-      const prefix = yield* userMcpPrefixFor(threadId);
-      const wanted = new Set(servers.map((server) => `${prefix}-${server.name}`));
+      const wanted = new Set(servers.map((server) => userMcpServerName(mcpSlot, server.name)));
       // One whose removal fails stays tracked, so the next turn or Stop retries it.
       state.userMcp = yield* Effect.filter(
         state.userMcp,
@@ -5060,7 +5168,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       let fresh = false;
       const toAdd = servers.map((server) => {
-        const name = `${prefix}-${server.name}`;
+        const name = userMcpServerName(mcpSlot, server.name);
         let mcp = state.userMcp.find(
           (entry) => entry.name === name && entry.directory === directory,
         );
@@ -5143,10 +5251,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
       turnInput: ProviderAdapter.ProviderAdapterTurnInput,
       variant: string | undefined,
+      mcpSlot: string,
     ) {
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
-      const name = yield* mcpServerNameFor(turnInput.threadId);
+      const name = t3McpServerName(mcpSlot);
       // An external server may not reach T3's MCP endpoint, as with 1.x.
       const wanted =
         mcpSession === undefined || connection.external
@@ -5158,14 +5267,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.mcp.directory !== wanted.directory ||
           state.mcp.credential !== wanted.credential)
       ) {
-        yield* removeMcp(state.mcp);
+        if (!(yield* removeMcp(state.mcp))) {
+          strandedMcp.push({ ...state.mcp, threadId: turnInput.threadId });
+        }
         state.mcp = undefined;
       }
       // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
       // Re-adding an unchanged config keeps its existing connection.
       let mcpAvailable = false;
       if (wanted !== undefined) {
-        const fresh = state.mcp === undefined;
+        state.mcp ??= { ...wanted, added: false };
+        const fresh = !state.mcp.added;
         mcpAvailable = yield* client.mcp
           .add({
             server: name,
@@ -5186,7 +5298,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ),
             ),
           );
-        if (mcpAvailable) state.mcp = wanted;
+        if (mcpAvailable) state.mcp.added = true;
         // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
         if (mcpAvailable && fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
           yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
@@ -5194,7 +5306,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       yield* prepareUserMcp(
         state,
-        turnInput.threadId,
+        mcpSlot,
         directory,
         connection.external
           ? mcpSession
@@ -5676,17 +5788,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           const directory = threadInput.runtimePolicy.cwd ?? host.paths.cwd;
           const policy = threadInput.runtimePolicy;
+          const mcpSlot = yield* claimMcpSlot(threadInput.threadId, directory);
           const permissions = yield* rulesFor(
             { directory, agent: "build", grants: [] },
             policy,
             threadInput.threadId,
+            mcpSlot,
           );
           // A session created with a title is never titled by OpenCode's own model, so leave it unset.
-          const created = yield* client.session.create({
-            location: Location.PublicRef.make({ directory: AbsolutePath.make(directory) }),
-            model,
-            permissions,
-          });
+          const created = yield* client.session
+            .create({
+              location: Location.PublicRef.make({ directory: AbsolutePath.make(directory) }),
+              model,
+              permissions,
+            })
+            .pipe(
+              Effect.onError(() => Effect.sync(() => releaseUnusedMcpSlots(threadInput.threadId))),
+            );
           const createdAt = yield* DateTime.now;
           const providerThread: OrchestrationV2ProviderThread = {
             ...(threadInput.existingProviderThread ?? {
@@ -5717,6 +5835,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               permissions,
             },
             directory,
+            mcpSlot,
           );
           state.policy = policy;
           return state.providerThread;
@@ -5749,7 +5868,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           };
           const cwd = threadInput.runtimePolicy?.cwd;
           const loaded = threads.has(sessionId);
-          const state = register(providerThread, native, cwd ?? native.location.directory);
+          const directory = cwd ?? native.location.directory;
+          const state = register(
+            providerThread,
+            native,
+            directory,
+            providerThread.appThreadId === null
+              ? null
+              : yield* claimMcpSlot(providerThread.appThreadId, directory, native.permissions),
+          );
           if (!loaded) {
             state.loadedAt = providerThread.updatedAt;
             latestLoads.set(sessionId, state.loadedAt);
@@ -5768,6 +5895,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.pendingScriptDiscovery = new Set();
           }
           if (state.pendingScriptDiscovery !== undefined) yield* recoverScripts(state);
+          if (state.mcpSlot !== null) yield* moveSubagentsToSlot(state, state.mcpSlot);
           yield* writeRules(state, threadInput.runtimePolicy ?? state.policy);
           if (cwd != null && native.location.directory !== cwd) {
             yield* client.session.move({
@@ -5874,6 +6002,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 state.agent = agent;
               }
               // Refresh stale mode rules; running subagent updates are best effort because they outlive this turn.
+              const mcpSlot = yield* claimMcpSlot(
+                turnInput.threadId,
+                turnInput.runtimePolicy.cwd ?? host.paths.cwd,
+                state.rules,
+              );
+              state.mcpSlot = mcpSlot;
+              yield* moveSubagentsToSlot(state, mcpSlot);
               yield* writeRules(state, turnInput.runtimePolicy);
               // A root thread's seed or generated title is left to OpenCode, which titles the session itself.
               if (
@@ -5899,7 +6034,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               // Old undelivered steers would run first; failed rollback stages would commit on this prompt.
               yield* cancelStrandedSteers(state);
               if (stagedReverts.has(sessionId)) yield* clearRevert(sessionId);
-              yield* prepareTurn(sessionId, state, turnInput, model.variant);
+              yield* prepareTurn(sessionId, state, turnInput, model.variant, mcpSlot);
               const turn = yield* begin;
               turn.unsent = true;
               yield* lock.withPermit(takeRunningWake(state));
@@ -6234,14 +6369,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.delete(child);
           threads.delete(child);
         }
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
-        strandedUserMcp.push(
-          ...(yield* Effect.filter(
-            state.userMcp,
-            (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
-            { concurrency: 8 },
-          )),
+        const threadId = state.providerThread.appThreadId;
+        const stranded = yield* Effect.filter(
+          [...(state.mcp === undefined ? [] : [state.mcp]), ...state.userMcp],
+          (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
+          { concurrency: 8 },
         );
+        strandedMcp.push(...stranded.map((mcp) => ({ ...mcp, threadId })));
+        if (threadId !== null) releaseUnusedMcpSlots(threadId);
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {
@@ -6444,7 +6579,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           };
           // Forks inherit source worktrees and skip initial resume; relocate to the destination now.
           const cwd = forkInput.runtimePolicy?.cwd;
-          const state = register(providerThread, forked, cwd ?? forked.location.directory);
+          const directory = cwd ?? forked.location.directory;
+          const state = register(
+            providerThread,
+            forked,
+            directory,
+            yield* claimMcpSlot(forkInput.targetThreadId, directory),
+          );
           yield* writeRules(state, forkInput.runtimePolicy ?? state.policy);
           if (cwd != null && forked.location.directory !== cwd) {
             yield* client.session.move({
