@@ -3013,16 +3013,19 @@ export const layerWithOptions = (
           Parameters<ProviderAdapter.ProviderAdapterMcpSignIn["start"]>[0],
           "providerThread" | "server"
         >;
+        /** A start in flight has its own hold, which finishing an earlier sign-in leaves alone. */
+        type McpSignInPhase = "starting" | "started";
         /** Succeeds with false when the session was released, so it has no holds to change. */
         const changeMcpSignInHold = (
           input: McpSignInTarget,
+          phase: McpSignInPhase,
           change: (current: McpSignInHold | undefined) => McpSignInHold | undefined,
         ) =>
           Ref.modify(sessions, (current) => {
             const entry = current.get(sessionKey(providerSessionId));
             if (entry?.runtime !== runtime) return [false, current] as const;
             const mcpSignInHolds = new Map(entry.mcpSignInHolds);
-            const key = `${input.providerThread.id}\u0000${input.server}`;
+            const key = `${phase}\u0000${input.providerThread.id}\u0000${input.server}`;
             const next = change(mcpSignInHolds.get(key));
             if (next === undefined) mcpSignInHolds.delete(key);
             else mcpSignInHolds.set(key, next);
@@ -3043,9 +3046,12 @@ export const layerWithOptions = (
             Effect.uninterruptible,
           );
         // The adapter would start an agent process that nothing closes on a released session.
-        const holdForMcpSignIn = Effect.fnUntraced(function* (input: McpSignInTarget) {
+        const holdForMcpSignIn = Effect.fnUntraced(function* (
+          input: McpSignInTarget,
+          phase: McpSignInPhase,
+        ) {
           const hold = { until: (yield* Clock.currentTimeMillis) + MCP_SIGN_IN_HOLD_MS };
-          if (!(yield* changeMcpSignInHold(input, () => hold))) {
+          if (!(yield* changeMcpSignInHold(input, phase, () => hold))) {
             return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
               driver: runtime.driver,
             });
@@ -3053,8 +3059,12 @@ export const layerWithOptions = (
           return hold;
         });
         /** A newer start to the same server replaces the hold, and then keeps it. */
-        const dropMcpSignInHold = (input: McpSignInTarget, hold: McpSignInHold) =>
-          changeMcpSignInHold(input, (current) => (current === hold ? undefined : current));
+        const dropMcpSignInHold = (
+          input: McpSignInTarget,
+          phase: McpSignInPhase,
+          hold: McpSignInHold,
+        ) =>
+          changeMcpSignInHold(input, phase, (current) => (current === hold ? undefined : current));
         const turnMetrics = (operation: string, model?: string) =>
           withMetrics({
             counter: providerTurnsTotal,
@@ -3263,18 +3273,19 @@ export const layerWithOptions = (
                   ...mcpSignIn,
                   // Held from before the start: a slow agent launch can outlast the idle timeout.
                   start: Effect.fnUntraced(function* (input) {
-                    const hold = yield* holdForMcpSignIn(input);
-                    const started = yield* mcpSignIn
-                      .start(input)
-                      .pipe(Effect.onError(() => dropMcpSignInHold(input, hold)));
-                    if (started.authorizationUrl === null) yield* dropMcpSignInHold(input, hold);
-                    else yield* holdForMcpSignIn(input);
-                    return started;
+                    const hold = yield* holdForMcpSignIn(input, "starting");
+                    return yield* Effect.gen(function* () {
+                      const started = yield* mcpSignIn.start(input);
+                      if (started.authorizationUrl === null) {
+                        yield* changeMcpSignInHold(input, "started", () => undefined);
+                      } else yield* holdForMcpSignIn(input, "started");
+                      return started;
+                    }).pipe(Effect.ensuring(dropMcpSignInHold(input, "starting", hold)));
                   }),
                   complete: Effect.fnUntraced(function* (input) {
-                    const hold = yield* holdForMcpSignIn(input);
+                    const hold = yield* holdForMcpSignIn(input, "started");
                     yield* mcpSignIn.complete(input);
-                    yield* dropMcpSignInHold(input, hold);
+                    yield* dropMcpSignInHold(input, "started", hold);
                   }),
                 },
               }),

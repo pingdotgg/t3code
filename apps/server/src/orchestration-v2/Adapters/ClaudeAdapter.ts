@@ -16242,6 +16242,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
           );
 
+        // A sign-in's process until it is installed: a cancelled request has to close it itself.
+        let uninstalledSignInQuery: ClaudeAgentSdkQuerySession | undefined;
         const openQuery = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput | ClaudeSignInOpenInput,
           nativeThreadId: string,
@@ -16668,7 +16670,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
                 })
                 .pipe(
-                  Effect.map((querySession) => ({ program, querySession })),
+                  Effect.map((querySession) => {
+                    if (signInOnly) uninstalledSignInQuery = querySession;
+                    return { program, querySession };
+                  }),
                   Effect.ensuring(Effect.suspend(() => reportStartupPhase(openPhase))),
                 ),
             ),
@@ -16793,6 +16798,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               },
               ClaudeLiveQueryContext | null,
             ] => {
+              if (signInOnly) uninstalledSignInQuery = undefined;
               const other = openedMeanwhile(replaced);
               if (signInOnly && other !== null) return [{ kept: other, closes: null }, replaced];
               if (replaced !== null) {
@@ -17050,8 +17056,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return yield* liveQueryForThread(providerThread);
               }
               return opened.signInOnly ? opened : yield* liveQueryForThread(providerThread);
-            }),
+            }).pipe(
+              Effect.onInterrupt(() =>
+                Effect.suspend(
+                  () => uninstalledSignInQuery?.close.pipe(Effect.ignore) ?? Effect.void,
+                ),
+              ),
+              Effect.ensuring(Effect.sync(() => (uninstalledSignInQuery = undefined))),
+            ),
           );
+        const signInStartedOn = new Map<string, ClaudeLiveQueryContext>();
 
         const startTurn = Effect.fn("ClaudeAdapter.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
@@ -18890,6 +18904,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     }),
                 ),
               );
+              signInStartedOn.set(server, liveQuery);
               return { authorizationUrl };
             }),
             reconnect: Effect.fn("ClaudeAdapter.mcpSignIn.reconnect")(function* ({
@@ -18914,7 +18929,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               callbackUrl,
             }) {
               const fail = (detail: string) => new ProviderMcpSignInError({ server, detail });
-              // Only the process that started the sign-in can finish it.
               const liveQuery = yield* liveQueryForThread(providerThread);
               const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
                 Effect.mapError(() => fail(`Claude couldn't finish the sign-in to ${server}.`)),
@@ -18923,6 +18937,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (statuses.find((status) => status.name === server)?.status === "connected") {
                 stalledMcpServers.delete(startupKey(liveQuery.options, liveQuery.program, server));
                 return;
+              }
+              // Only the process that started the sign-in can finish it.
+              if (signInStartedOn.get(server) !== liveQuery) {
+                return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
+                  driver: CLAUDE_PROVIDER,
+                });
               }
               const pasted = yield* Effect.try({
                 try: () => pastedUrl(callbackUrl).toString(),

@@ -2106,6 +2106,22 @@ it.effect("ProviderSessionManagerV2 keeps a session loaded while an MCP sign-in 
       const last = yield* complete("linear");
       yield* TestClock.adjust("20 seconds");
       yield* Fiber.join(last);
+
+      // Finishing the earlier sign-in to a server leaves the time of one still starting.
+      const slow = yield* runtime
+        .mcpSignIn!.start({ providerThread, server: "slow" })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("5 seconds");
+      const earlier = yield* complete("slow");
+      yield* TestClock.adjust("20 seconds");
+      yield* Fiber.join(earlier);
+      yield* TestClock.adjust("5 seconds");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(slow);
+      const finished = yield* complete("slow");
+      yield* TestClock.adjust("20 seconds");
+      yield* Fiber.join(finished);
       yield* TestClock.adjust("2 seconds");
       assert.isFalse(yield* manager.isLive(providerSessionId));
 
@@ -2124,8 +2140,8 @@ it.effect("ProviderSessionManagerV2 keeps a session loaded while an MCP sign-in 
           hasPendingBackgroundWork: Ref.get(backgroundWork),
           runtime: {
             mcpSignIn: {
-              start: () =>
-                Effect.sleep("10 seconds").pipe(
+              start: ({ server }) =>
+                Effect.sleep(server === "slow" ? "40 seconds" : "10 seconds").pipe(
                   Effect.as({ authorizationUrl: "https://mcp.example/authorize" }),
                 ),
               complete: () => Effect.sleep("20 seconds"),
