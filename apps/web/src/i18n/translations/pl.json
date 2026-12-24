@@ -4742,6 +4742,7 @@
   "ee22957b5fbb641a": "To połączenie nie może przeszukiwać plików hosta.",
   "41641060bcd240e1": ["Wyszukiwanie jest ograniczone do ", ["count"], " znaków."],
   "78d84dfb70888176": "Żądanie środowiska nie powiodło się.",
+  "95b073613e3f05cc": "Sesja bez tytułu",
   "4167f1bf8f061fad": "Nie udało się zapisać ustawień.",
   "e2b87d2ef6a9ce0d": [["count", "plural", { "few": ["Nie zapisano w ", ["count"], " środowiskach"], "many": ["Nie zapisano w ", ["count"], " środowiskach"], "one": ["Nie zapisano w ", ["count"], " środowisku"], "other": ["Nie zapisano w ", ["count"], " środowiska"] }]],
   "a01dd5f8cb988636": ["Zapisano w: ", ["environments"]],

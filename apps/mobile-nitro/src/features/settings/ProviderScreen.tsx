@@ -427,6 +427,22 @@ function ProviderDetail(props: {
         provider={provider}
       />
     ) : null,
+    provider?.nativeSessions?.canList === true ? (
+      <GroupedSection key="sessions">
+        <GroupedRow
+          icon="bubble.left.and.bubble.right"
+          title={m(msg("Native sessions"))}
+          chevron
+          onPress={() =>
+            navigation.push("ProviderSessions", {
+              environmentId,
+              instanceId,
+              ...(projectIds?.[0] === undefined ? {} : { projectId: projectIds[0] }),
+            })
+          }
+        />
+      </GroupedSection>
+    ) : null,
     managedCodex ? null : (
       <ProviderProgramSection
         key="program"

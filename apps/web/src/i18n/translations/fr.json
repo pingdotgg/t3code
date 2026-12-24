@@ -4275,6 +4275,7 @@
   "ee22957b5fbb641a": "Cette connexion ne peut pas rechercher dans les fichiers de l’hôte.",
   "41641060bcd240e1": ["La recherche est limitée à ", ["count"], " caractères."],
   "78d84dfb70888176": "La requête à l’environnement a échoué.",
+  "95b073613e3f05cc": "Session sans titre",
   "4167f1bf8f061fad": "Les paramètres n’ont pas pu être enregistrés.",
   "e2b87d2ef6a9ce0d": [["count", "plural", { "one": ["Non enregistré sur ", ["count"], " environnement"], "other": ["Non enregistré sur ", ["count"], " environnements"] }]],
   "a01dd5f8cb988636": ["Enregistré sur : ", ["environments"]],

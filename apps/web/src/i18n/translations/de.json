@@ -4409,6 +4409,7 @@
   "ee22957b5fbb641a": "Diese Verbindung kann keine Host-Dateien durchsuchen.",
   "41641060bcd240e1": ["Die Suche ist auf ", ["count"], " Zeichen begrenzt."],
   "78d84dfb70888176": "Die Anfrage an die Umgebung ist fehlgeschlagen.",
+  "95b073613e3f05cc": "Unbenannte Sitzung",
   "4167f1bf8f061fad": "Die Einstellungen konnten nicht gespeichert werden.",
   "e2b87d2ef6a9ce0d": [["count", "plural", { "one": ["Auf ", ["count"], " Umgebung nicht gespeichert"], "other": ["Auf ", ["count"], " Umgebungen nicht gespeichert"] }]],
   "a01dd5f8cb988636": ["Gespeichert auf: ", ["environments"]],

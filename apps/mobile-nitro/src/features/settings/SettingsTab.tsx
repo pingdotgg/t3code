@@ -50,6 +50,7 @@ import {
 import { ProviderSecretScreen, ProviderVariableScreen } from "./ProviderSecretScreens.tsx";
 import { ProviderEnvironmentsScreen } from "./ProviderEnvironmentsScreen.tsx";
 import { ProviderScreen } from "./ProviderScreen.tsx";
+import { ProviderSessionsScreen } from "./ProviderSessionsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
@@ -247,6 +248,11 @@ export function SettingsTab() {
         options={{
           title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
         }}
+      />
+      <SettingsStack.Screen
+        name="ProviderSessions"
+        component={ProviderSessionsScreen}
+        options={{ title: m(msg("Native sessions")) }}
       />
       <SettingsStack.Screen
         name="ProviderSecret"

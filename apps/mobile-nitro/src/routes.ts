@@ -352,6 +352,11 @@ export type SettingsRoutes = {
   ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };
   Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
   /** Forms over the Provider page, which holds the instance they save to. */
+  ProviderSessions: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly projectId?: ProjectId;
+  };
   ProviderSecret: {
     readonly environmentId: EnvironmentId;
     readonly instanceId: ProviderInstanceId;

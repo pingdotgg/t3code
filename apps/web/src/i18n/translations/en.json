@@ -3750,6 +3750,7 @@
   "ee22957b5fbb641a": "This connection cannot search host files.",
   "41641060bcd240e1": ["Search is limited to ", ["count"], " characters."],
   "78d84dfb70888176": "The environment request failed.",
+  "95b073613e3f05cc": "Untitled session",
   "4167f1bf8f061fad": "The settings could not be saved.",
   "e2b87d2ef6a9ce0d": [["count", "plural", { "one": ["Not saved on ", ["count"], " environment"], "other": ["Not saved on ", ["count"], " environments"] }]],
   "a01dd5f8cb988636": ["Saved on: ", ["environments"]],

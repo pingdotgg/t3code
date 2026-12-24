@@ -109,6 +109,7 @@ export type SettingsLinkScreen =
         | "ProviderEnvironments"
         | "Provider"
         | "ProviderSecret"
+        | "ProviderSessions"
         | "ProviderVariable"
         | "AddProvider"
         | "AddProviderEnvironments"
