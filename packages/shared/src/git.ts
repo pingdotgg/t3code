@@ -21,7 +21,10 @@ const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
 );
 
 export function sanitizeBranchFragment(raw: string): string {
-  const normalized = foldLatinDiacritics(raw).trim().toLowerCase().replace(/['"`]/g, "");
+  const normalized = foldLatinDiacritics(raw)
+    .trim()
+    .toLowerCase()
+    .replace(/['‘’"`]/g, "");
 
   const branchFragment = normalized
     .replace(/[^a-z0-9/_-]+/g, "-")
