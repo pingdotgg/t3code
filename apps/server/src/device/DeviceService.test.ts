@@ -525,7 +525,7 @@ describe("device setup consent", () => {
     }),
   );
 
-  it.effect("opens a listed simulator without listing again and names one that is gone", () =>
+  it.effect("lists once to boot a simulator and names one that is gone", () =>
     Effect.gen(function* () {
       const { service, devices, listing, requests } = yield* fixture();
       const simulator = {
@@ -553,6 +553,7 @@ describe("device setup consent", () => {
       });
       yield* open;
       expect(requests.map((url) => new URL(url).pathname)).toEqual([
+        "/api/devices",
         "/api/devices/boot",
         "/vendor/serve-sim/grid/api/start",
       ]);
@@ -1593,6 +1594,134 @@ describe("agent session release on close", () => {
       expect(yield* service.releaseIdleClaim(reopened, idle)).toBe(true);
       expect((yield* service.state).sessions).toEqual([]);
       expect(closedSessions).toHaveLength(2);
+    }),
+  );
+});
+
+describe("closing a settled thread's devices", () => {
+  const shutdowns = (requests: ReadonlyArray<string>) =>
+    requests.filter((url) => url.endsWith("/shutdown")).length;
+
+  it.effect.each(["local", "ssh"] as const)(
+    "shuts down an emulator the thread booted, also after a reopen, on a %s host",
+    (kind) =>
+      Effect.gen(function* () {
+        const { service, requests, connection } = yield* fixture();
+        connection.kind = kind;
+        yield* service.configure({ enabled: true, agentAccessEnabled: true });
+        const threadId = ThreadId.make("booter");
+        const session = yield* service.open({
+          threadId,
+          deviceId: "Pixel_API_35",
+          platform: "android",
+        });
+        yield* service.open({ threadId, deviceId: session.deviceId, platform: "android" });
+        yield* service.close({
+          threadId,
+          deviceId: session.deviceId,
+          shutdown: "booted-by-thread",
+        });
+        expect(shutdowns(requests)).toBe(1);
+        const state = yield* service.state;
+        expect(state.sessions).toEqual([]);
+        expect(state.devices.some((device) => device.booted)).toBe(false);
+      }),
+  );
+
+  it.effect("keeps an emulator another thread holds or that was running before the open", () =>
+    Effect.gen(function* () {
+      const { service, requests } = yield* fixture();
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      const booter = ThreadId.make("booter");
+      const holder = ThreadId.make("holder");
+      const later = ThreadId.make("later");
+      const { deviceId } = yield* service.open({
+        threadId: booter,
+        deviceId: "Pixel_API_35",
+        platform: "android",
+      });
+      yield* service.open({ threadId: holder, deviceId, platform: "android" });
+      yield* service.close({ threadId: booter, deviceId, shutdown: "booted-by-thread" });
+      expect((yield* service.state).sessions.map((session) => session.threadId)).toEqual([holder]);
+      // The holder attached to a running emulator, so it never owned the boot.
+      yield* service.close({ threadId: holder, deviceId, shutdown: "booted-by-thread" });
+      yield* service.open({ threadId: later, deviceId, platform: "android" });
+      yield* service.close({ threadId: later, shutdown: "booted-by-thread" });
+      expect(shutdowns(requests)).toBe(0);
+      const state = yield* service.state;
+      expect(state.sessions).toEqual([]);
+      expect(state.devices.find((device) => device.id === deviceId)?.booted).toBe(true);
+    }),
+  );
+
+  it.effect("keeps an emulator another thread is still opening", () =>
+    Effect.gen(function* () {
+      const { service, requests, listing } = yield* fixture();
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      const booter = ThreadId.make("booter");
+      const opener = ThreadId.make("opener");
+      const { deviceId } = yield* service.open({
+        threadId: booter,
+        deviceId: "Pixel_API_35",
+        platform: "android",
+      });
+      listing.afterNextResult = service
+        .close({ threadId: booter, deviceId, shutdown: "booted-by-thread" })
+        .pipe(Effect.orDie);
+      yield* service.open({ threadId: opener, deviceId, platform: "android" });
+      expect(shutdowns(requests)).toBe(0);
+      expect((yield* service.state).sessions.map((session) => session.threadId)).toEqual([opener]);
+    }),
+  );
+
+  it.effect("keeps a simulator someone else started since the last listing", () =>
+    Effect.gen(function* () {
+      const { service, requests, devices } = yield* fixture();
+      const simulator = {
+        id: DeviceId.make("iphone"),
+        name: "iPhone",
+        platform: "ios",
+        version: "iOS 26",
+        booted: false,
+        physical: false,
+      } as const;
+      devices.push(simulator);
+      yield* service.configure({ enabled: true });
+      yield* service.list;
+      devices[devices.length - 1] = { ...simulator, booted: true };
+      const threadId = ThreadId.make("later");
+      yield* service.open({ threadId, deviceId: simulator.id, platform: "ios" });
+      yield* service.close({ threadId, shutdown: "booted-by-thread" });
+      expect(shutdowns(requests)).toBe(0);
+    }),
+  );
+
+  // Open waits on the lifecycle lock in readiness before it lists devices.
+  it.effect("an open that starts during the shutdown waits and boots the emulator again", () =>
+    Effect.gen(function* () {
+      const { service, requests, connection, shutdownRequested } = yield* fixture();
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      const booter = ThreadId.make("booter");
+      const opener = ThreadId.make("opener");
+      const { deviceId } = yield* service.open({
+        threadId: booter,
+        deviceId: "Pixel_API_35",
+        platform: "android",
+      });
+      connection.shutdownDelay = Duration.seconds(1);
+      const closing = yield* service
+        .close({ threadId: booter, deviceId, shutdown: "booted-by-thread" })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(shutdownRequested);
+      const opening = yield* service
+        .open({ threadId: opener, deviceId: "Pixel_API_35", platform: "android" })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* Fiber.join(closing);
+      const reopened = yield* Fiber.join(opening);
+      expect(shutdowns(requests)).toBe(1);
+      expect(requests.filter((url) => url.endsWith("/boot"))).toHaveLength(2);
+      expect(reopened.bootedByThread).toBe(true);
     }),
   );
 });

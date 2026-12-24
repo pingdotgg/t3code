@@ -2,12 +2,21 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, EventId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  EventId,
+  GitRefName,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { PLACEMENT_INSTANCE_ID } from "@t3tools/contracts/placement";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -21,6 +30,7 @@ import * as ThreadImportService from "../../../orchestration-v2/ThreadImportServ
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
@@ -44,6 +54,9 @@ const clientLaunchHarness = (input: {
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
   readonly defaultAutoPull?: boolean;
+  readonly placementProfiles?: ServerSettings["placementProfiles"];
+  /** Collects the tags set on launched threads. */
+  readonly tagged?: Array<string>;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
@@ -55,6 +68,8 @@ const clientLaunchHarness = (input: {
   readonly isScratchProject?: (projectId: ProjectId) => boolean;
   readonly onDeleteProject?: (projectId: ProjectId) => void;
   readonly importThread?: ThreadImportService.ThreadImportService["Service"]["importThread"];
+  readonly launchOnLeastBusy?: RemoteDelegation.RemoteDelegation["Service"]["launchOnLeastBusy"];
+  readonly placeForClient?: RemoteDelegation.RemoteDelegation["Service"]["placeForClient"];
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -77,6 +92,9 @@ const clientLaunchHarness = (input: {
     settings: {
       fallbackModelSelection: input.fallbackModel ?? null,
       ...(input.defaultAutoPull === undefined ? {} : { defaultAutoPull: input.defaultAutoPull }),
+      ...(input.placementProfiles === undefined
+        ? {}
+        : { placementProfiles: input.placementProfiles }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
         : { defaultRuntimeMode: input.defaultRuntimeMode }),
@@ -126,6 +144,12 @@ const clientLaunchHarness = (input: {
     Effect.map(ThreadManagement.ThreadManagementService, (real) =>
       ThreadManagement.ThreadManagementService.of({
         ...real,
+        dispatch: (command) => {
+          if (command.type !== "thread.tag.set" || input.tagged === undefined)
+            return real.dispatch(command);
+          input.tagged.push(command.tag);
+          return Effect.succeed({ sequence: 1, storedEvents: [] });
+        },
         // A thread exists once a launch started it.
         getThreadShell: (threadId) => {
           if (threadId === input.callerThread?.id) return Effect.succeed(input.callerThread);
@@ -151,6 +175,7 @@ const clientLaunchHarness = (input: {
       ThreadLaunch.ThreadLaunchService.of({
         ...real,
         checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
+        isSingleRepository: () => Effect.succeed(true),
         launch: (launch) => {
           input.launched.push(launch);
           if (input.refusedByCeiling) {
@@ -231,6 +256,19 @@ const clientLaunchHarness = (input: {
           ),
         ).pipe(Layer.provide(layerSupport));
 
+  const layerWrappedDelegation = Layer.effect(
+    RemoteDelegation.RemoteDelegation,
+    Effect.map(RemoteDelegation.RemoteDelegation, (real) =>
+      RemoteDelegation.RemoteDelegation.of({
+        ...real,
+        ...(input.launchOnLeastBusy === undefined
+          ? {}
+          : { launchOnLeastBusy: input.launchOnLeastBusy }),
+        ...(input.placeForClient === undefined ? {} : { placeForClient: input.placeForClient }),
+      }),
+    ),
+  ).pipe(Layer.provide(layerSupport));
+
   const layerDependencies = Layer.mergeAll(
     layerSupport,
     ProviderRegistryMock.layer(input.providers ?? []),
@@ -239,6 +277,7 @@ const clientLaunchHarness = (input: {
     layerWrappedProjects,
     layerWrappedManagedFolders,
     layerWrappedImport,
+    layerWrappedDelegation,
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId,
       requestNamespace: "client:session-1",
@@ -1074,4 +1113,206 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
       expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
     }),
   ),
+);
+
+it.effect("a thread an agent launches joins the agent's profile, unless it names a model", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const account = { instanceId, model: "claude-opus" };
+      const callerThread = {
+        ...liveThreadShell(ThreadId.make("thread:caller")),
+        tags: ["placement:review"],
+      };
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const tagged: Array<string> = [];
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        tagged,
+        callerThread,
+        placementProfiles: {
+          review: { label: "Review", entries: [{ selection: account, enabled: true }] },
+        },
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: [{ slug: account.model, name: "Opus", isCustom: false, capabilities: null }],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+      const launch = (params: object = {}) =>
+        call("t3_thread_launch", { title: "Fix", projectId, message: "Fix the bug", ...params });
+
+      yield* launch();
+      expect(launched.at(-1)?.modelSelection).toEqual(account);
+      expect(tagged).toEqual(["placement:review"]);
+
+      const pinned = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-pinned" };
+      yield* launch({ modelSelection: pinned });
+      expect(launched.at(-1)?.modelSelection).toEqual(pinned);
+      yield* launch({ placementProfile: "" });
+      expect(launched.at(-1)?.modelSelection).toEqual(callerThread.modelSelection);
+      expect(launched).toHaveLength(3);
+      expect(tagged).toEqual(["placement:review"]);
+
+      // On the caller's own account it keeps the effort picked there, as a subagent does.
+      const raised = { ...account, options: [{ id: "effort", value: "max" }] };
+      callerThread.modelSelection = raised;
+      yield* launch();
+      expect(launched.at(-1)?.modelSelection).toEqual(raised);
+    }),
+  ),
+);
+
+it.effect("a client asks where Auto puts its thread, and Auto may move the one it starts", () =>
+  Effect.gen(function* () {
+    const there = {
+      environmentId: EnvironmentId.make("box"),
+      label: "box",
+      projectId: ProjectId.make("project:box"),
+    };
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const asked: Array<unknown> = [];
+    const placeForClient: RemoteDelegation.RemoteDelegation["Service"]["placeForClient"] = (
+      _scope,
+      thread,
+    ) => {
+      asked.push(thread);
+      return Effect.succeed(thread.message === "Auto is off" ? null : there);
+    };
+    const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      placeForClient,
+    });
+    const place = (message: string) =>
+      call("t3_thread_place", { projectId, message }).pipe(
+        Effect.map((results) => results.at(-1)?.result),
+      );
+    expect(yield* place("Fix the flake")).toEqual({ ...there, modelSelection, autoPlaced: true });
+    expect(asked).toEqual([{ projectId, message: "Fix the flake", runs: { modelSelection } }]);
+    expect(yield* place("Auto is off")).toEqual({
+      environmentId,
+      projectId,
+      modelSelection,
+      autoPlaced: false,
+    });
+
+    const launch = (message: string, params: object) =>
+      call("t3_thread_launch", { title: "Fix", projectId, message, ...params });
+    yield* launch("Fix the flake", { autoPlaced: true });
+    yield* launch("Fix the flake", {});
+    yield* launch("Fix the iOS build", { autoPlaced: true });
+    expect(launched.map((input) => input.autoPlaced)).toEqual([true, undefined, undefined]);
+
+    // The default model can be a profile, which another machine knows by its id only.
+    const account = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" };
+    const profiled = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      overrideModel: { instanceId: PLACEMENT_INSTANCE_ID, model: "coding" },
+      placementProfiles: {
+        coding: { label: "Coding", entries: [{ selection: account, enabled: true }] },
+      },
+      placeForClient,
+    });
+    const placed = yield* profiled.call("t3_thread_place", { projectId, message: "Add a test" });
+    expect(asked.at(-1)).toMatchObject({ runs: { placementProfile: "coding" } });
+    expect(placed.at(-1)?.result).toEqual({
+      ...there,
+      placementProfile: "coding",
+      autoPlaced: true,
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("an agent's thread goes where Auto puts it, unless only this machine will do", () =>
+  Effect.gen(function* () {
+    const box = EnvironmentId.make("box");
+    const fileSystem = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-auto-launch-" });
+    const callerThread = liveThreadShell(ThreadId.make("thread:caller"));
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const placed: Array<string> = [];
+    const { projectId, built, call } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      workspaceRoot,
+      callerThread,
+      launchOnLeastBusy: (_scope, launch) => {
+        placed.push(launch.message);
+        if (launch.message !== "independent") return Effect.succeed("here" as const);
+        return Effect.succeed({
+          environmentId: box,
+          threadId: ThreadId.make("thread:there"),
+          projectId: launch.projectId,
+          modelSelection: launch.modelSelection,
+          runId: null,
+          status: null,
+        });
+      },
+    });
+    const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
+    for (const args of [["init"], ["remote", "add", "origin", "git@github.com:me/app.git"]]) {
+      yield* git.execute({ operation: "test.setupRepo", cwd: workspaceRoot, args });
+    }
+    const fromRemote = {
+      type: "worktree",
+      baseRef: GitRefName.make("origin/main"),
+      startFromOrigin: true,
+    } as const;
+    const launch = (message: string, params: object = {}) =>
+      call("t3_thread_launch", {
+        title: "Fix",
+        projectId,
+        message,
+        workspaceStrategy: fromRemote,
+        ...params,
+      }).pipe(Effect.map((results) => results.at(-1)?.result));
+
+    expect(yield* launch("independent")).toMatchObject({
+      environmentId: box,
+      threadId: "thread:there",
+    });
+    expect(launched).toEqual([]);
+
+    yield* launch("named here", { environmentId });
+    yield* launch("local base", {
+      workspaceStrategy: { ...fromRemote, startFromOrigin: false },
+    });
+    yield* launch("local commit", {
+      workspaceStrategy: { ...fromRemote, baseRef: GitRefName.make("HEAD~1") },
+    });
+    yield* launch("project checkout", { workspaceStrategy: { type: "root" } });
+    expect(launched.map((input) => input.initialMessage?.text)).toEqual([
+      "named here",
+      "local base",
+      "local commit",
+      "project checkout",
+    ]);
+    expect(placed).toEqual(["independent"]);
+    expect(launched.filter((input) => input.autoPlaced)).toEqual([]);
+
+    // Auto picked this machine, so it may pick another later, unless a move would do harm.
+    yield* launch("best here");
+    yield* launch("awaited here", { notifyOnCompletion: true });
+    yield* launch("asked for data", { outputSchema: { type: "object" } });
+    yield* launch("Fix the iOS build");
+    expect(launched.slice(4).map((input) => input.autoPlaced)).toEqual([
+      true,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

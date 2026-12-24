@@ -4779,6 +4779,30 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("resumes a run beside its background shell without ending the shell", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Build it in the background.");
+      const originalOpts = h.claude.latestOptions();
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.claude.emitAndWait(
+        F.result({ result: "API Error", isError: true, terminalReason: "api_error" }),
+      );
+      assert.equal((yield* h.awaitTerminal(1)).status, "failed");
+
+      const resumed = yield* h.buildTurnInput("", { nativeThreadHasTurns: true });
+      yield* h.runtime.startTurn({ ...resumed, resume: true });
+      assert.equal(h.claude.closeCount(), 0);
+      assert.strictEqual(h.claude.latestOptions(), originalOpts);
+      assert.include(
+        encodeJsonString(h.claude.offers().at(-1)),
+        "Continue from where you left off.",
+      );
+      yield* h.finishTurn();
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #40477 a changed repository list must not fail as a model/setting change
   it.effect.each(["running", "finished before notification"] as const)(
     "keeps background shell work when the project's repositories change (%s)",
@@ -12424,5 +12448,17 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         assert.equal(goals.at(-1)?.status, "active");
       }).pipe(Effect.provide(layerAdapterTest)),
     );
+  });
+});
+
+describe("claudeCompactCommand", () => {
+  it("tells Claude that a placement interrupt was not the user's stop", () => {
+    const command = ClaudeAdapter.claudeCompactCommand("placement-compact:thr-1:run-1");
+    assert.match(command, /^\/compact The last interruption came from T3 Code/);
+    assert.include(command, "not from the user");
+  });
+
+  it("leaves other compactions unchanged", () => {
+    assert.strictEqual(ClaudeAdapter.claudeCompactCommand("message-1"), "/compact");
   });
 });

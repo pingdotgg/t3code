@@ -144,6 +144,11 @@ The code runs in one window and the nodes live in another, so:
 - A desktop-hosted browser page is a webview in the main document, and Electron destroys a
   webview that moves. `BrowserSurfaceSlot` does not present it in a pop-out; it offers the way
   back instead.
+- When a thread moves to another machine, its new browser tab adopts the live webview under the old
+  tab's runtime id, because a new id would load the page again. The page also keeps the old
+  machine's browser profile and `localhost` tunnel, which Electron fixes when a webview attaches.
+  A tab therefore drops an adopted page that goes to a `localhost` address and loads it on the
+  new machine.
 
 ## React Compiler
 

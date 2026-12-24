@@ -45,8 +45,10 @@ import {
 } from "@t3tools/contracts/auth";
 import { EnvironmentId, MessageId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import { isPlacementPick } from "@t3tools/contracts/placement";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { placementProfileOfTags, sameEntry } from "@t3tools/shared/placement";
 import {
   projectScriptCwd,
   projectScriptRuntimeEnv,
@@ -251,6 +253,8 @@ type ThreadRouteScreenRouteProps = StaticScreenProps<{
   readonly threadId?: string;
   readonly draft?: NewTaskDraftRouteParams;
   readonly inspector?: ThreadInspectorTarget;
+  /** The inspector pane it opens on, as the thread had it on the machine it moved from. */
+  readonly inspectorMode?: ThreadInspectorMode;
   readonly prompt?: string | string[];
 }>;
 
@@ -908,7 +912,9 @@ function ThreadRouteContent(
     environmentIdRaw !== null && threadId !== null ? `${environmentIdRaw}:${threadId}` : null;
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
-  const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
+  const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(
+    params.inspectorMode ?? null,
+  );
   const previewTarget = props.inspectorPresentation ? undefined : params.inspector;
   const inspectorMode = (() => {
     if (previewTarget) return "preview";
@@ -935,9 +941,21 @@ function ThreadRouteContent(
   const routeConnectionError = routeEnvironmentRuntime
     ? runtimeConnectionErrorText(routeEnvironmentRuntime, m)
     : null;
+  // A pending pick of another model takes the thread out of its placement profile when
+  // sent, so the composer shows that model rather than the profile.
+  const picksOutOfProfile =
+    selectedThread !== null &&
+    selectedThread !== undefined &&
+    composer.modelSelection !== undefined &&
+    composer.modelSelection !== null &&
+    !isPlacementPick(composer.modelSelection) &&
+    !sameEntry(composer.modelSelection, selectedThread.modelSelection);
   const selectedThreadWithDraftSettings = selectedThread
     ? {
         ...selectedThread,
+        ...(picksOutOfProfile
+          ? { tags: selectedThread.tags?.filter((tag) => placementProfileOfTags([tag]) === null) }
+          : {}),
         modelSelection: composer.modelSelection ?? selectedThread.modelSelection,
         runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
         interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
@@ -1679,6 +1697,7 @@ function ThreadRouteContent(
         }
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
+        sidePanel={{ mode: chosenInspectorMode, target: previewTarget ?? null }}
         selectedThreadDetailRef={selectedThreadDetailRef}
         sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
         onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}

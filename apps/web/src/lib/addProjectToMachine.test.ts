@@ -29,6 +29,7 @@ vi.mock("../state/projectClones", async () => {
 });
 vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: {} }));
 vi.mock("../state/projects", () => ({ projectEnvironment: {} }));
+vi.mock("../state/environments", () => ({ readEnvironment: () => undefined }));
 vi.mock("../components/sourceControlAppAccessToast", () => ({
   suggestAppAccessForRemote: vi.fn(() => startHandled.resolve()),
 }));
@@ -79,6 +80,7 @@ describe("addProjectToMachine", () => {
         projectId: ProjectId.make("project-requested"),
         title: "repo",
         remoteUrl: "https://github.com/acme/repo.git",
+        ssh: false,
         destinationPath: "/work/repo",
         files: [],
       },

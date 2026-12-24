@@ -322,6 +322,15 @@ interface RightPanelStoreState {
   ) => void;
   toggleThreadPanel: (ref: ScopedThreadRef, presentation: ThreadPanelPresentation) => void;
   removeThread: (ref: ScopedThreadRef) => void;
+  /** Takes the panel along to the machine a thread moved to, without the tabs only `from` can show. */
+  moveThread: (from: ScopedThreadRef, to: ScopedThreadRef, move: MovedPanelContext) => void;
+}
+
+export interface MovedPanelContext {
+  readonly fromProjectId: string | null;
+  readonly toProjectId: string | null;
+  /** The browser tab there that continues each one here. */
+  readonly tabIds: ReadonlyMap<string, string>;
 }
 
 interface PanelTerminalObservation {
@@ -609,6 +618,90 @@ const automaticUpdate = (
 ): Partial<RightPanelStoreState> => ({
   ...updateThread(state, threadKey, updater),
 });
+
+const isAbsoluteFilePath = (path: string) => /^(?:[\\/~]|[A-Za-z]:)/.test(path);
+
+/**
+ * The tab as it continues on another machine, or null for one that shows something of the machine
+ * the thread left: its processes, its devices, its uploads, or a file outside the project.
+ */
+function movedSurface(
+  surface: RightPanelSurface,
+  from: ScopedThreadRef,
+  to: ScopedThreadRef,
+  move: MovedPanelContext,
+): RightPanelSurface | null {
+  switch (surface.kind) {
+    case "diff":
+    case "files":
+    case "pull-requests":
+    case "subagents":
+    case "linked-thread":
+      return surface;
+    case "file":
+      return surface.attachment !== undefined || isAbsoluteFilePath(surface.relativePath)
+        ? null
+        : surface;
+    case "preview": {
+      const tabId = surface.resourceId === null ? undefined : move.tabIds.get(surface.resourceId);
+      return tabId === undefined ? null : browserSurface(tabId);
+    }
+    case "pull-request":
+    case "issue": {
+      const { environmentId = from.environmentId, ...rest } = surface;
+      // Another project's item keeps naming the machine whose project id it holds.
+      const target =
+        environmentId === from.environmentId &&
+        surface.projectId === move.fromProjectId &&
+        move.toProjectId !== null
+          ? { ...rest, projectId: move.toProjectId }
+          : { ...rest, environmentId };
+      return target.kind === "issue"
+        ? issueSurface(target)
+        : { ...target, id: pullRequestSurfaceId(target) };
+    }
+    case "device":
+    case "terminal":
+    case "thread":
+    case "workflow-run":
+      return null;
+    default:
+      return surface satisfies never;
+  }
+}
+
+function movedPanel(
+  current: ThreadRightPanelState,
+  there: ThreadRightPanelState,
+  from: ScopedThreadRef,
+  to: ScopedThreadRef,
+  move: MovedPanelContext,
+): ThreadRightPanelState {
+  let activeSurfaceId: string | null = null;
+  const surfaces = current.surfaces.flatMap((surface) => {
+    const moved = movedSurface(surface, from, to, move);
+    if (moved === null) return [];
+    if (surface.id === current.activeSurfaceId) activeSurfaceId = moved.id;
+    return [moved];
+  });
+  const {
+    dismissedDeviceSurfaceIds: _devices,
+    proactiveDiffTurnId: _turn,
+    maximized,
+    ...kept
+  } = current;
+  return {
+    ...kept,
+    surfaces: [
+      ...surfaces,
+      ...there.surfaces.filter((surface) => !surfaces.some(({ id }) => id === surface.id)),
+    ],
+    activeSurfaceId: activeSurfaceId ?? there.activeSurfaceId ?? surfaces[0]?.id ?? null,
+    isOpen: there.isOpen || (current.isOpen && surfaces.length > 0),
+    // A maximized panel whose tab stayed behind would hide the chat behind another one.
+    ...(maximized && activeSurfaceId !== null ? { maximized } : {}),
+  };
+}
 
 // A side chat pane has no panel of its own, so its panel actions open in its parent's panel.
 const panelHosts = new Map<string, ScopedThreadRef>();
@@ -1787,6 +1880,30 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 : { ...visibility, popoverOpen: !visibility.popoverOpen },
           ),
         })),
+      moveThread: (from, to, move) => {
+        const fromKey = scopedThreadKey(from);
+        const toKey = scopedThreadKey(to);
+        set((state) => {
+          const panel = state.byThreadKey[fromKey];
+          const visibility = state.threadPanelVisibilityByThreadKey[fromKey];
+          // Browser tabs join a panel by themselves, so only another tab shows it was used there.
+          const used =
+            (state.userActionRevisionByThreadKey[toKey] ?? 0) > 0 ||
+            state.byThreadKey[toKey]?.surfaces.some((surface) => surface.kind !== "preview");
+          if (used) return state;
+          return {
+            byThreadKey: panel
+              ? updateThreadStateMap(state.byThreadKey, toKey, (there) =>
+                  movedPanel(panel, there, from, to, move),
+                )
+              : state.byThreadKey,
+            threadPanelVisibilityByThreadKey: visibility
+              ? { ...state.threadPanelVisibilityByThreadKey, [toKey]: visibility }
+              : state.threadPanelVisibilityByThreadKey,
+          };
+        });
+        get().removeThread(from);
+      },
       removeThread: (ref) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);

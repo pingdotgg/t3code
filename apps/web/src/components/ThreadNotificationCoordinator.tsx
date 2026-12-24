@@ -11,6 +11,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { PLACEMENT_MINIMUM_FAILURE_CODE } from "@t3tools/contracts/placement";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -271,7 +272,9 @@ export function startThreadNotifications(
         : status === "approval"
           ? m(msg("Approval needed"))
           : status === "limited"
-            ? m(msg("Usage limit reached"))
+            ? thread.runtime?.lastErrorCode === PLACEMENT_MINIMUM_FAILURE_CODE
+              ? m(msg("Account minimum reached"))
+              : m(msg("Usage limit reached"))
             : status === "failed"
               ? m(msg("Thread failed"))
               : status === "request"

@@ -2770,6 +2770,43 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     (drop) => Effect.ignore(drop),
   );
 
+  const rebindTabUnlocked = Effect.fn("PreviewManager.rebindTabUnlocked")(function* (
+    tabId: string,
+    serverTab: NonNullable<PreviewTabState["serverTab"]> | null,
+  ) {
+    const updatedAt = yield* currentIso;
+    const previous = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
+      const current = tabs.get(tabId);
+      if (!current) return [undefined, tabs] as const;
+      const { serverTab: _serverTab, ...unbound } = current;
+      return [
+        current,
+        replaceMap(tabs, (copy) => {
+          copy.set(tabId, { ...unbound, ...(serverTab === null ? {} : { serverTab }), updatedAt });
+        }),
+      ] as const;
+    });
+    if (!previous) return yield* new PreviewTabNotFoundError({ tabId });
+    if (previous.serverTab) {
+      browserHost.setShown(previous.serverTab, undefined);
+      browserHost.setCaptureDrawn(previous.serverTab, undefined);
+    }
+    if (previous.webContentsId === null) return;
+    // The old server can hold the page's requests through the debugger; only a new session ends that.
+    yield* detachControlSession(previous.webContentsId, previous.serverTab);
+    const wc = webContents.fromId(previous.webContentsId);
+    if (!wc || wc.isDestroyed()) return;
+    yield* restoreControlSession(tabId, wc);
+    yield* assertTabAudioMuted(tabId).pipe(Effect.ignore);
+  });
+
+  const rebindTab = Effect.fn("PreviewManager.rebindTab")(function* (
+    tabId: string,
+    serverTab: NonNullable<PreviewTabState["serverTab"]> | null,
+  ) {
+    return yield* withTabLifecycleLock(tabId, rebindTabUnlocked(tabId, serverTab));
+  });
+
   const setColorScheme = Effect.fn("PreviewManager.setColorScheme")(function* (
     tabId: string,
     colorScheme: DesktopPreviewColorScheme,
@@ -3962,6 +3999,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     updateAnnotationVoice,
     prepareWebview,
     reapplyZoom,
+    rebindTab,
     refresh,
     stopLoading,
     registerWebview,
@@ -4173,6 +4211,11 @@ export class PreviewManager extends Context.Service<
       defaults?: DesktopPreviewTabDefaults,
     ) => Effect.Effect<PreviewTabState, PreviewManagerError>;
     readonly closeTab: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    /** Keeps the tab's page and changes which server tab drives it; null leaves it to the desktop. */
+    readonly rebindTab: (
+      tabId: string,
+      serverTab: { readonly threadId: string; readonly tabId: string } | null,
+    ) => Effect.Effect<void, PreviewManagerError>;
     readonly registerWebview: (
       tabId: string,
       webContentsId: number,
@@ -4356,6 +4399,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     isBrowserPartition: browserSession.isPartition,
     createTab: operations.createTab,
     closeTab: operations.closeTab,
+    rebindTab: operations.rebindTab,
     registerWebview: operations.registerWebview,
     prepareWebview: operations.prepareWebview,
     navigate: operations.navigate,

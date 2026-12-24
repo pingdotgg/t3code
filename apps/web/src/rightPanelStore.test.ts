@@ -1104,4 +1104,47 @@ describe("rightPanelStore", () => {
       "file:src/next.ts",
     ]);
   });
+
+  it("takes along the tabs a moved thread can still show, and leaves a used panel alone", () => {
+    const moved = scopeThreadRef("env-2" as EnvironmentId, ThreadId.make("thread-moved"));
+    const move = {
+      fromProjectId: "project-1",
+      toProjectId: "project-2",
+      tabIds: new Map([["tab_1", "tab_9"]]),
+    };
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "src/app.ts");
+    store.openFile(refA, "/etc/hosts");
+    store.openTerminal(refA, "terminal-1");
+    store.openBrowser(refA, "tab_2");
+    store.openBrowser(refA, "tab_1");
+    store.moveThread(refA, moved, move);
+
+    const panels = () => useRightPanelStore.getState().byThreadKey;
+    expect(selectThreadRightPanelState(panels(), moved)).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "browser:tab_9",
+    });
+    expect(selectThreadRightPanelState(panels(), moved).surfaces.map(({ id }) => id)).toEqual([
+      "file:src/app.ts",
+      "browser:tab_9",
+    ]);
+    expect(selectThreadRightPanelState(panels(), refA).surfaces).toEqual([]);
+
+    store.openFile(refB, "README.md");
+    store.moveThread(refB, moved, move);
+    expect(selectActiveRightPanelSurface(panels(), moved)?.id).toBe("browser:tab_9");
+
+    // A tab that stayed behind joins the old panel again, which can then move once more.
+    const browsing = scopeThreadRef("env-2" as EnvironmentId, ThreadId.make("thread-browsing"));
+    store.openBrowser(refA, "tab_2");
+    store.openBrowser(refA, "tab_1");
+    store.moveThread(refA, browsing, move);
+    store.reconcileBrowserSurfaces(refA, ["tab_2"], new Set(), new Map());
+    store.moveThread(refA, browsing, { ...move, tabIds: new Map() });
+    expect(selectThreadRightPanelState(panels(), browsing)).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "browser:tab_9",
+    });
+  });
 });
