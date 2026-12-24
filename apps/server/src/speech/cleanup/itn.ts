@@ -570,6 +570,8 @@ const hour = (word: string) => {
 function time(words: ReadonlyArray<string>, timeLead: boolean, next: string | undefined) {
   if (words.length < 2) return undefined;
   let core = [...words];
+  const takeAnchor = () => (isClockZone(core.at(-1)!, next) ? core.pop()! : "");
+  const trailingZone = core.at(-1) === "hours" ? "" : takeAnchor();
   let ampm = "";
   const tail = core.at(-1);
   if (tail === "am" || tail === "pm" || tail === "a.m" || tail === "p.m") {
@@ -582,7 +584,7 @@ function time(words: ReadonlyArray<string>, timeLead: boolean, next: string | un
     }
   }
   if (core.length === 0) return undefined;
-  const anchor = isClockZone(core.at(-1)!, next) ? core.pop()! : "";
+  const anchor = trailingZone || takeAnchor();
   const clockAnchor = anchor !== "";
   const zone = anchor === "hours" || anchor === "local" ? anchor : anchor.toUpperCase();
   const suffixed = (text: string) => [text, ampm, zone].filter((part) => part !== "").join(" ");
