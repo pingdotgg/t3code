@@ -26,6 +26,7 @@ import {
   makeProfile,
   ROOT,
   transcriptLines,
+  workflowStep,
 } from "./AntigravityChildWork.testkit.ts";
 
 const read = (
@@ -1476,6 +1477,100 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         rootSessionId: ROOT,
       });
       expect(children.map((child) => child.childSessionId)).toEqual([CHILD]);
+    }),
+  );
+
+  it.effect("follows a workflow's agents by its tool call until the workflow ends", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const solo = "d67c4bff-836f-4515-ab30-199e4508eb23";
+      const script = 'await agent("Reply with OK", role="Solo (x): running (y)")';
+      const { profile } = yield* makeProfile({
+        steps: () => [
+          [2, 132, workflowStep("call-w", JSON.stringify({ Description: "Edge", Script: script }))],
+        ],
+      });
+      const write = (segments: ReadonlyArray<string>, body: string) => {
+        const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+        return fs
+          .makeDirectory(path.dirname(file), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(file, body)));
+      };
+      // Recorded from agy 1.6.4; a role can hold any text, and an unstarted agent has no id.
+      yield* write(
+        [ROOT, ".system_generated", "tasks", "task-2.log"],
+        `- [phase] Fan out\n- [agent:self] Reader: done (${CHILD}): "OK: running (${ROOT})"\n- [agent:self] Solo (x): running (y): running (${solo})\n- [agent:self] Next: running\n`,
+      );
+      yield* write(
+        [solo, ".system_generated", "logs", "transcript.jsonl"],
+        [
+          {
+            step_index: 0,
+            type: "USER_INPUT",
+            status: "DONE",
+            content:
+              "<USER_REQUEST>\nReply with OK\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nLocal time.\n</ADDITIONAL_METADATA>",
+          },
+          { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "OK" },
+        ]
+          .map((step) => JSON.stringify(step))
+          .join("\n"),
+      );
+
+      const { entries } = yield* readAntigravitySubagentTranscript({
+        profileDirectory: profile,
+        rootSessionId: ROOT,
+        nativeTaskId: "call-w",
+        launch: { title: "Edge", prompt: script },
+        siblings: [],
+      });
+      expect(new Set(entries.map((entry) => entry.childKey))).toEqual(new Set([CHILD, solo]));
+      expect(entries.filter((entry) => entry.childKey === solo)).toMatchObject([
+        { kind: "user_message", text: "Reply with OK" },
+        { kind: "assistant_message", text: "**Solo (x): running (y)**\n\nOK" },
+      ]);
+
+      const atWork = Effect.gen(function* () {
+        const known = yield* readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call-w", "call-other"],
+        });
+        const adopted = yield* readAntigravityDetachedChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+        });
+        return { known: known.atWork, adopted };
+      });
+      const running = {
+        known: ["call-w"],
+        adopted: [
+          {
+            nativeTaskId: "call-w",
+            childSessionId: solo,
+            title: "Edge",
+            prompt: `Edge\n\n${script}`,
+            parked: false,
+          },
+        ],
+      };
+      const inbox = (name: string, body: unknown) =>
+        write([ROOT, ".system_generated", "messages", name], JSON.stringify(body));
+      const notice = stopNotice("stopped due to server restart");
+      yield* inbox("notice.json", notice);
+      expect(yield* atWork).toEqual(running);
+
+      // A killed agy never rewrites the log, so its agents read as running forever.
+      yield* inbox("notice.json", { ...notice, timestamp: "2999-01-01T00:00:00Z" });
+      expect(yield* atWork).toEqual({ known: [], adopted: [] });
+
+      yield* inbox("notice.json", notice);
+      yield* inbox("end.json", {
+        sender: `${ROOT}/task-2`,
+        content: `Task id "${ROOT}/task-2" failed with result:\nboom`,
+      });
+      expect(yield* atWork).toEqual({ known: [], adopted: [] });
     }),
   );
 

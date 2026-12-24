@@ -34,6 +34,7 @@ import {
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
+  antigravityWorkflowLaunch,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
   readAntigravityDetachedChildrenAtWork,
@@ -60,6 +61,7 @@ import {
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   isAntigravityForwardedChildToolUpdate,
+  isAntigravityWorkflowToolCall,
   makeAntigravityReadRepair,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
@@ -158,6 +160,21 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
 ) => {
   if (classifyAntigravitySubagentToolCall(toolCall) !== "subagent") {
     return undefined;
+  }
+  if (isAntigravityWorkflowToolCall(toolCall)) {
+    return {
+      nativeTaskId: toolCall.toolCallId,
+      ...antigravityWorkflowLaunch(toolCall.data.rawInput),
+      model: null,
+      status:
+        toolCall.status === "completed" || toolCall.status === "failed"
+          ? toolCall.status
+          : toolCall.status === "pending"
+            ? "pending"
+            : "running",
+      childSessionId: null,
+      result: toolCall.status === "failed" ? (antigravitySubagentOutput(toolCall) ?? null) : null,
+    };
   }
   const status =
     toolCall.status === "failed" ? "failed" : toolCall.status === "pending" ? "pending" : "running";

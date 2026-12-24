@@ -52,6 +52,8 @@ const MAX_MESSAGE_FILES = 8_192;
 const MAX_INBOX_DIRECTORY_FILES = 16_384;
 const MAX_DETACHED_CHILDREN = 1_024;
 const INBOX_READ_CONCURRENCY = 32;
+const MAX_WORKFLOW_AGENTS = 64;
+const MAX_TASK_LOGS = 256;
 
 /** T3's title for a batch whose launch text it never saw. */
 export const ANTIGRAVITY_SUBAGENT_BATCH_TITLE = "Antigravity subagent batch";
@@ -130,6 +132,25 @@ export function antigravitySubagentLaunches(
   return classic ?? swarmAddLaunches(input);
 }
 
+const decodeWorkflowInput = Schema.decodeUnknownOption(
+  Schema.Struct({
+    Description: Schema.optional(Schema.String),
+    Script: Schema.optional(Schema.String),
+    ScriptPath: Schema.optional(Schema.String),
+  }),
+);
+
+/** Title and prompt of a `run_workflow` call. */
+export function antigravityWorkflowLaunch(input: unknown) {
+  const decoded = Option.getOrUndefined(decodeWorkflowInput(input));
+  const title = decoded?.Description?.trim() || "Antigravity workflow";
+  const script = decoded?.Script?.trim() || decoded?.ScriptPath?.trim();
+  return {
+    title,
+    prompt: script ? `${title}\n\n${script}` : title,
+  };
+}
+
 /** Batch title and prompt; reads match permission-prompt tool call ids against this exact text. */
 export function describeAntigravitySubagentLaunches(
   launches: ReadonlyArray<AntigravityChildLaunch>,
@@ -161,6 +182,8 @@ interface InvokeRecord {
     readonly conversationId: string;
     readonly logUri?: string | undefined;
   }>;
+  /** A workflow can start more agents later, so even a lone one is labelled. */
+  readonly isWorkflow?: boolean;
 }
 
 const NATIVE_ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -441,6 +464,13 @@ function deliveredSystemMessageBody(content: string): string | undefined {
     return content.slice(start, close === -1 ? undefined : close).trim();
   }
   return undefined;
+}
+
+/** The request inside the envelope agy puts around a workflow agent's prompt. */
+function userRequestText(content: string): string {
+  const open = "<USER_REQUEST>";
+  const end = content.startsWith(open) ? content.indexOf("</USER_REQUEST>") : -1;
+  return end === -1 ? content : content.slice(open.length, end).trim();
 }
 
 /** Extracts the delivered body from an inter-agent `<SYSTEM_MESSAGE>[Message] ... content=...</SYSTEM_MESSAGE>`. */
@@ -822,7 +852,7 @@ export function transcriptToSubagentEntries(
     }
 
     if (step.type === "USER_INPUT") {
-      const text = step.content?.trim();
+      const text = userRequestText(step.content?.trim() ?? "");
       if (text) {
         entries.push({
           kind: "user_message",
@@ -1075,6 +1105,8 @@ async function resolveAntigravityInvokeRecord(
     input.nativeTaskId,
   );
   if (detached !== undefined) return detached;
+  const workflow = await findWorkflowRecord(profileRoot, input.rootSessionId, input.nativeTaskId);
+  if (workflow !== undefined) return workflow;
   if (input.childSessionId != null && NATIVE_ID.test(input.childSessionId)) {
     return {
       toolCallId: input.nativeTaskId,
@@ -1139,7 +1171,7 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
         TRANSCRIPT_BYTE_CAP,
         Math.floor(BATCH_TRANSCRIPT_BYTES / Math.max(1, children.length)),
       );
-      const multiChild = children.length > 1;
+      const multiChild = children.length > 1 || record.isWorkflow === true;
       const perChild = await Promise.all(
         children.map(async (child, index) => {
           const raw = await readChildTranscriptRaw(profileRoot, child, byteCap).catch(
@@ -1418,6 +1450,170 @@ type ParentInbox = Awaited<ReturnType<typeof readParentInbox>>;
 function parentInboxReader(profileRoot: string, rootSessionId: string) {
   let inbox: Promise<ParentInbox | null> | undefined;
   return () => (inbox ??= readParentInbox(profileRoot, rootSessionId).catch(() => null));
+}
+
+interface WorkflowCall {
+  readonly taskNumber: number;
+  readonly toolCallId: string;
+  readonly launch: ReturnType<typeof antigravityWorkflowLaunch>;
+}
+
+const decodeWorkflowStep = safely((payload) => {
+  const call = message(message(payload, STEP_METADATA), METADATA_TOOL_CALL);
+  const id = text(call, 1);
+  if (id === undefined || text(call, 2) !== "run_workflow") return undefined;
+  return {
+    toolCallId: id,
+    launch: antigravityWorkflowLaunch(Option.getOrUndefined(decodeArgument(text(call, 3) ?? ""))),
+  };
+});
+
+/**
+ * The session's `run_workflow` calls, newest first. agy logs each background task to
+ * `tasks/task-<step>.log`, and that step's row holds the tool call that started the task.
+ */
+async function readWorkflowCalls(
+  profileRoot: string,
+  rootSessionId: string,
+): Promise<ReadonlyArray<WorkflowCall>> {
+  const tasks = await antigravityManagedPath(
+    profileRoot,
+    ["antigravity-acp", "brain", rootSessionId, ".system_generated", "tasks"],
+    "directory",
+  );
+  if (tasks === undefined) return [];
+  const taskNumbers = (await NodeFSP.readdir(tasks.path).catch(() => []))
+    .flatMap((name) => /^task-(\d{1,9})\.log$/.exec(name)?.[1] ?? [])
+    .map(Number)
+    .sort((left, right) => right - left)
+    .slice(0, MAX_TASK_LOGS);
+  if (taskNumbers.length === 0) return [];
+  const databasePath = (
+    await antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "conversations", `${rootSessionId}.db`],
+      "file",
+    )
+  )?.path;
+  if (databasePath === undefined) {
+    // Without the session database the task id stands in; only a workflow's log lists agents.
+    return taskNumbers.map((taskNumber) => ({
+      taskNumber,
+      toolCallId: `${rootSessionId}/task-${taskNumber}`,
+      launch: antigravityWorkflowLaunch(undefined),
+    }));
+  }
+  try {
+    const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
+    try {
+      return database
+        .prepare(
+          "SELECT idx, step_payload FROM steps WHERE idx IN (SELECT value FROM json_each(?)) AND step_format = 0 AND length(step_payload) <= ? AND instr(step_payload, CAST('run_workflow' AS BLOB)) > 0 ORDER BY idx DESC",
+        )
+        .all(JSON.stringify(taskNumbers), MAX_STEP_BYTES)
+        .flatMap((row) => {
+          const payload = payloadOf(row);
+          const call = payload === undefined ? undefined : decodeWorkflowStep(payload);
+          return call === undefined ? [] : [{ taskNumber: Number(row.idx), ...call }];
+        });
+    } finally {
+      database.close();
+    }
+  } catch {
+    return [];
+  }
+}
+
+const WORKFLOW_AGENT_PREFIX = "- [agent:";
+const WORKFLOW_AGENT_STATE = /: ([a-z]+) \(([0-9a-f-]{32,36})\)(?=$|: )/;
+
+/**
+ * The agents a workflow's log lists as `- [agent:<type>] <role>: <state> (<conversation>)`, with
+ * `: <result>` behind a finished one. A role can hold any text, so the state is the first one
+ * followed by a conversation id. An agent that has not started yet has no id.
+ */
+function workflowAgents(log: string) {
+  const agents = new Map<string, { readonly role: string; readonly running: boolean }>();
+  for (const line of log.split("\n")) {
+    if (!line.startsWith(WORKFLOW_AGENT_PREFIX)) continue;
+    const roleStart = line.indexOf("] ") + 2;
+    const match = WORKFLOW_AGENT_STATE.exec(line);
+    if (match === null || match.index < roleStart) continue;
+    const [, state, id] = match;
+    const previous = agents.get(id!);
+    agents.set(id!, {
+      role: previous?.role ?? line.slice(roleStart, match.index).trim(),
+      running: state === "running" || previous?.running === true,
+    });
+  }
+  return [...agents].map(([conversationId, agent]) => ({ conversationId, ...agent }));
+}
+
+async function readWorkflowLog(profileRoot: string, rootSessionId: string, taskNumber: number) {
+  const file = await antigravityManagedPath(
+    profileRoot,
+    [
+      "antigravity-acp",
+      "brain",
+      rootSessionId,
+      ".system_generated",
+      "tasks",
+      `task-${taskNumber}.log`,
+    ],
+    "file",
+  );
+  if (file === undefined) return undefined;
+  const log = await readManagedChildFile(NodePath.dirname(file.path), NodePath.basename(file.path));
+  return log === undefined
+    ? undefined
+    : { agents: workflowAgents(log), changedAt: file.info.mtimeMs };
+}
+
+async function findWorkflowRecord(
+  profileRoot: string,
+  rootSessionId: string,
+  nativeTaskId: string,
+): Promise<InvokeRecord | undefined> {
+  const call = (await readWorkflowCalls(profileRoot, rootSessionId)).find(
+    (candidate) => candidate.toolCallId === nativeTaskId,
+  );
+  if (call === undefined) return undefined;
+  const log = await readWorkflowLog(profileRoot, rootSessionId, call.taskNumber);
+  const agents = log?.agents.slice(-MAX_WORKFLOW_AGENTS) ?? [];
+  return {
+    toolCallId: nativeTaskId,
+    // The log names no prompts; each agent's own transcript opens with its prompt.
+    launches: agents.map(({ role }) => ({ role, prompt: "" })),
+    children: agents.map(({ conversationId }) => ({ conversationId })),
+    isWorkflow: true,
+  };
+}
+
+/**
+ * Workflows that have not ended. The task itself messages the parent when it ends. After a
+ * restart only the stop notice does, and the log lists its agents as running forever.
+ */
+async function readRunningWorkflows(
+  profileRoot: string,
+  rootSessionId: string,
+  getParent: () => Promise<ParentInbox | null>,
+) {
+  const calls = await readWorkflowCalls(profileRoot, rootSessionId);
+  if (calls.length === 0) return [];
+  const parent = await getParent();
+  if (parent === null) return [];
+  const running: Array<WorkflowCall & { readonly runningAgentId: string | undefined }> = [];
+  for (const call of calls) {
+    if (parent.reported.has(`${rootSessionId}/task-${call.taskNumber}`)) continue;
+    const log = await readWorkflowLog(profileRoot, rootSessionId, call.taskNumber);
+    if (log === undefined) continue;
+    if (parent.stoppedAt !== undefined && log.changedAt <= parent.stoppedAt) continue;
+    running.push({
+      ...call,
+      runningAgentId: log.agents.find((agent) => agent.running)?.conversationId,
+    });
+  }
+  return running;
 }
 
 /**
@@ -1980,7 +2176,16 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         profileRoot,
         input.rootSessionId,
       );
-      if (detachedChildIds === undefined && swarmMembers.size === 0) return nothing;
+      const getParent = parentInboxReader(profileRoot, input.rootSessionId);
+      const workflows =
+        input.parkedChildrenOnly === true
+          ? []
+          : (await readRunningWorkflows(profileRoot, input.rootSessionId, getParent)).flatMap(
+              ({ toolCallId }) => (input.toolCallIds.includes(toolCallId) ? [toolCallId] : []),
+            );
+      if (detachedChildIds === undefined && swarmMembers.size === 0) {
+        return { ...nothing, atWork: workflows };
+      }
       const taskIdsByChildSessionId = new Map<string, Array<string>>();
       const workerIds = new Map<string, Array<string>>();
       const dead = new Set<string>();
@@ -2045,8 +2250,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       for (const convId of detachedChildIds ?? []) {
         childIds.add(convId);
       }
-      const getParent = parentInboxReader(profileRoot, input.rootSessionId);
-      const atWork = new Set<string>();
+      const atWork = new Set<string>(workflows);
       const parked = new Set<string>();
       for (const childId of childIds) {
         const swarmMember = swarmMembers.get(childId);
@@ -2144,7 +2348,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
 );
 
 /**
- * `invoke_subagent` children and swarm workers of the session still alive, keyed by their launching
+ * `invoke_subagent` children, workflows and swarm workers of the session still alive, keyed by their launching
  * tool call id. Children outlive T3's process and the run that launched them; agy resumes them after
  * a restart and wakes them on `send_message` or a board post, so a later run adopts them from these
  * records. `parked` marks a launch whose workers all wait on `swarm_wait`.
@@ -2163,6 +2367,20 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
     }> = [];
     const profileRoot = await antigravityProfileRoot(input.profileDirectory);
     if (profileRoot === undefined) return children;
+    const getParent = parentInboxReader(profileRoot, input.rootSessionId);
+    for (const workflow of await readRunningWorkflows(
+      profileRoot,
+      input.rootSessionId,
+      getParent,
+    )) {
+      if (workflow.runningAgentId === undefined) continue;
+      children.push({
+        nativeTaskId: workflow.toolCallId,
+        childSessionId: workflow.runningAgentId,
+        ...workflow.launch,
+        parked: false,
+      });
+    }
     const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
     if (childIds === undefined || childIds.length === 0) return children;
     const swarmMembers = await readDiskSwarmMembersByConversationId(
@@ -2170,7 +2388,6 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       input.rootSessionId,
     );
     const launchIds = new Map<string, (typeof children)[number]>();
-    const getParent = parentInboxReader(profileRoot, input.rootSessionId);
     for (const childId of childIds) {
       const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;

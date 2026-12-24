@@ -26,6 +26,16 @@ const field = (number: number, value: string | Uint8Array) => {
 const proto = (...parts: number[][]) => Uint8Array.from(parts.flat());
 const toolCall = (id: string) => proto(field(1, id), field(2, "invoke_subagent"));
 
+/** A background tool step of agy 1.6.4, whose tool call also carries its arguments as JSON. */
+export const workflowStep = (callId: string, argumentsJson: string) =>
+  proto(
+    [...varint(1 * 8), ...varint(132)],
+    field(
+      5,
+      proto(field(4, proto(field(1, callId), field(2, "run_workflow"), field(3, argumentsJson)))),
+    ),
+  );
+
 export const invokeStep = (input: {
   readonly callId: string;
   readonly launches: ReadonlyArray<typeof LAUNCH>;

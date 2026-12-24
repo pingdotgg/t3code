@@ -2057,6 +2057,39 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("shows a workflow as a running subagent until its tool call ends", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-workflow-");
+      const workflow = {
+        toolCallId: "call_workflow",
+        kind: "other",
+        title: "Run run_workflow",
+        rawInput: { Description: "Audit the modules", Script: "await agent('Audit')" },
+      } as const;
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          initialToolCalls: [{ sessionUpdate: "tool_call", ...workflow, status: "in_progress" }],
+        },
+      );
+      const turn = yield* agy.thread.startTurn("audit");
+      yield* agy.awaitPromptSettled();
+      yield* TestClock.adjust("1 minute");
+      const subagents = () => agy.harness.eventsOf("subagent.updated").map((e) => e.subagent);
+      assert.equal(subagents().at(-1)?.title, "Audit the modules");
+      assert.deepEqual([...new Set(subagents().map((s) => s.status))], ["running"]);
+
+      yield* agy.send({ sessionUpdate: "tool_call_update", ...workflow, status: "completed" });
+      yield* agy.send(u.msg("DONE"));
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.include(agy.harness.assistantText(turn), "DONE");
+      assert.equal(subagents().at(-1)?.status, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("steers a running prompt with the next one and leaves its work running", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({}, { agentVersion: "1.5.11", holdsFirstPrompt: true });
