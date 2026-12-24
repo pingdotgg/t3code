@@ -47,14 +47,14 @@ const NO_HISTORY_ATOM = Atom.make(AsyncResult.initial<ResourceTelemetryHistory>(
   Atom.withLabel("mobile:diagnostics:no-history"),
 );
 
-type Params = { readonly environmentId: EnvironmentId; readonly title: string };
+type Params = { readonly environmentId: EnvironmentId };
 
 /** One environment's use of its machine: over time, now, and by what. */
 export function SettingsServerResourcesRouteScreen({ route }: StaticScreenProps<Params>) {
   const gt = useGT();
   const m = useMessages();
   const text = useDiagnosticsText();
-  const { environmentId, title } = route.params;
+  const { environmentId } = route.params;
   const { readings, refreshing, refresh } = useResourceReadings([environmentId]);
   const reading = readings[0];
   const snapshot = reading?.data ?? null;
@@ -107,7 +107,8 @@ export function SettingsServerResourcesRouteScreen({ route }: StaticScreenProps<
 
   return (
     <DiagnosticsPage
-      title={title}
+      title={gt`Resources`}
+      subtitle={reading?.label}
       refreshing={refreshing}
       onRefresh={() => {
         refresh();

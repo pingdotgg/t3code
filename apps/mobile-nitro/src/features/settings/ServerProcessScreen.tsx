@@ -91,13 +91,21 @@ export function ServerProcessScreen() {
     if (confirmed) await send(asked ? "SIGKILL" : "SIGINT");
   };
 
+  const stopTitle = asked
+    ? m(msg("Force stop"))
+    : m(msg({ context: "verb, stops a process" })`Stop`);
   const footer = !canStop
     ? m(msg("This connection can’t stop processes."))
     : asked && !busy
       ? m(msg("It was asked to stop and is still running."))
       : undefined;
   return (
-    <DiagnosticsPage title={title} refreshing={refreshing && !busy} onRefresh={refresh}>
+    <DiagnosticsPage
+      title={title}
+      subtitle={reading?.label}
+      refreshing={refreshing && !busy}
+      onRefresh={refresh}
+    >
       {entry === undefined ? (
         <Note key="gone">
           {reading?.data
@@ -116,10 +124,8 @@ export function ServerProcessScreen() {
           <GroupedSection key="stop" {...(footer === undefined ? {} : { footer })}>
             <ActionRow
               icon="stop.fill"
-              title={
-                asked ? m(msg("Force stop")) : m(msg({ context: "verb, stops a process" })`Stop`)
-              }
-              busyTitle={m(msg("Stopping…"))}
+              title={stopTitle}
+              busyTitle={stopTitle}
               busy={busy}
               spinner
               destructive

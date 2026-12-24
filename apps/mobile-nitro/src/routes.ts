@@ -391,7 +391,7 @@ export type SettingsRoutes = {
     readonly startTimeMs: number;
     readonly title: string;
   };
-  ServerResources: { readonly environmentId: EnvironmentId; readonly title: string };
+  ServerResources: { readonly environmentId: EnvironmentId };
   ServerTraces: undefined;
   TelemetryExport: undefined;
   /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */

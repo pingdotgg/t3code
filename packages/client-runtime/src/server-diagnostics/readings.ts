@@ -1,5 +1,7 @@
 import type { AuthSessionState } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -13,6 +15,7 @@ import { resolveUsageAccess } from "../state/usageAccess.ts";
 export interface DiagnosticsReading<A> {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly machine: EnvironmentMachineKind;
   readonly isPending: boolean;
   /** Why this client may not read it, in the source language. */
   readonly denied: string | null;
@@ -45,6 +48,7 @@ export function createDiagnosticsReadingsAtom<A>(options: {
         const reading = {
           environmentId,
           label: presentation.entry.target.label,
+          machine: resolveEnvironmentMachineKind(presentation.serverConfig),
           isPending: access.isPending,
           denied: access.error,
           cause: null,
