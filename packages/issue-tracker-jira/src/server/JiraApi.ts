@@ -1,6 +1,6 @@
 /**
- * Jira's REST API. An account email in the credential means Cloud (v3, basic auth); without one
- * it is Data Center (v2, bearer, no redirect followed) and answers are read into Cloud's shapes.
+ * Jira's REST API: Cloud (v3, basic auth), or Data Center (v2, bearer, no redirect followed) when
+ * the account was saved as one. Data Center's answers are read into Cloud's shapes.
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -14,7 +14,11 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { type IssueCommentAudience, IssueTrackerKind } from "@t3tools/contracts/issue";
+import {
+  ISSUE_TRACKER_CONNECTION_TYPE,
+  type IssueCommentAudience,
+  IssueTrackerKind,
+} from "@t3tools/contracts/issue";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
@@ -238,37 +242,43 @@ export function serverOrigin(server: string): string | null {
   return `${url.origin}${url.pathname.replace(/\/+$/u, "")}`;
 }
 
-/** An account email makes the site Jira Cloud; without one it is a Data Center server. */
-const toSite = (operation: string, credential: IssueTrackerCredential) => {
-  const email = credential.fields["email"]?.trim() ?? "";
-  if (email.length === 0) {
-    const origin = serverOrigin(credential.fields["site"] ?? "");
+/** The connection type saved with an account. Without one it is Jira Cloud. */
+export const DATA_CENTER = "datacenter";
+
+const isDataCenter = ({ fields }: IssueTrackerCredential) =>
+  fields[ISSUE_TRACKER_CONNECTION_TYPE] === DATA_CENTER;
+
+/** Where a credential's requests go. */
+export const credentialOrigin = (credential: IssueTrackerCredential) =>
+  isDataCenter(credential)
+    ? serverOrigin(credential.fields["server"] ?? "")
+    : siteOrigin(credential.fields["site"] ?? "");
+
+const toSite = Effect.fn("JiraApi.toSite")(function* (
+  operation: string,
+  credential: IssueTrackerCredential,
+): Effect.fn.Return<JiraSite, IssueTrackerError> {
+  const { token } = credential;
+  const refusal = (detail: string) => fail(operation, "unauthenticated", detail);
+  const origin = credentialOrigin(credential);
+  if (isDataCenter(credential)) {
     if (origin === null) {
-      return Effect.fail(
-        fail(
-          operation,
-          "unauthenticated",
-          "Enter the Data Center server as https://jira.example.com, or add the account email for Jira Cloud.",
-        ),
-      );
+      return yield* refusal("Enter the Jira server's address as https://jira.example.com.");
     }
     if (URL.parse(origin)?.hostname.endsWith(".atlassian.net") === true) {
-      return Effect.fail(fail(operation, "unauthenticated", "Jira Cloud needs the account email."));
+      return yield* refusal("That address is a Jira Cloud site. Choose Jira Cloud to connect it.");
     }
-    return Effect.succeed<JiraSite>({ deployment: "datacenter", origin, token: credential.token });
+    return { deployment: "datacenter", origin, token };
   }
-  const origin = siteOrigin(credential.fields["site"] ?? "");
-  if (origin === null) {
-    return Effect.fail(
-      fail(operation, "unauthenticated", "Enter the Jira site as yourteam.atlassian.net."),
+  if (origin === null) return yield* refusal("Enter the Jira site as yourteam.atlassian.net.");
+  const email = credential.fields["email"]?.trim() ?? "";
+  if (email.length === 0) {
+    return yield* refusal(
+      "Jira Cloud needs the account email. For your own server, choose Jira Data Center / Server.",
     );
   }
-  return Effect.succeed<JiraSite>({ deployment: "cloud", origin, email, token: credential.token });
-};
-
-/** Where a credential's requests go, by the same rule as `toSite`. */
-export const credentialOrigin = (credential: IssueTrackerCredential) =>
-  (credential.fields["email"]?.trim() ? siteOrigin : serverOrigin)(credential.fields["site"] ?? "");
+  return { deployment: "cloud", origin, email, token };
+});
 
 function retryAt(value: string | undefined, now: number): number | undefined {
   const seconds = /^\d+$/u.test(value?.trim() ?? "") ? Number(value) : Number.NaN;

@@ -13,7 +13,10 @@ import * as JiraApi from "./JiraApi.ts";
 import * as JiraIssueTracker from "./JiraIssueTracker.ts";
 
 const SERVER = "https://jira.corp/jira";
-const STORED: IssueTrackerCredential = { token: "pat", fields: { site: `${SERVER}/` } };
+const STORED: IssueTrackerCredential = {
+  token: "pat",
+  fields: { type: "datacenter", server: `${SERVER}/` },
+};
 
 const user = (name: string, displayName = name) => ({ name, key: `JIRAUSER-${name}`, displayName });
 const status = (name: string, category: string) => ({ name, statusCategory: { key: category } });
@@ -156,7 +159,12 @@ describe("JiraIssueTracker on Data Center", () => {
       const api = yield* tracker;
       const probe = yield* api.probeCredential({
         token: "pat_new",
-        fields: { site: "https://other.corp:8443/jira/" },
+        fields: {
+          type: "datacenter",
+          server: "https://other.corp:8443/jira/",
+          // A password manager can fill this in; the type alone decides.
+          email: "julius@corp.test",
+        },
       });
       expect(probe).toEqual({
         account: "Julius",
@@ -224,7 +232,7 @@ describe("JiraIssueTracker on Data Center", () => {
       const { tracker, requests } = fakeDataCenter({});
       const api = yield* tracker;
       // Plain http would send the token in the clear.
-      for (const site of [
+      for (const server of [
         "jira.corp",
         "http://jira.corp",
         "ftp://jira.corp",
@@ -232,15 +240,22 @@ describe("JiraIssueTracker on Data Center", () => {
         "",
       ]) {
         const refused = yield* api
-          .probeCredential({ token: "t", fields: { site } })
+          .probeCredential({ token: "t", fields: { type: "datacenter", server } })
           .pipe(Effect.flip);
         expect(refused.reason).toBe("unauthenticated");
       }
-      // A Cloud site without its account email would be sent a bearer it does not read.
       const cloud = yield* api
-        .probeCredential({ token: "t", fields: { site: "https://acme.atlassian.net" } })
+        .probeCredential({
+          token: "t",
+          fields: { type: "datacenter", server: "https://acme.atlassian.net" },
+        })
         .pipe(Effect.flip);
-      expect(cloud.detail).toBe("Jira Cloud needs the account email.");
+      expect(cloud.detail).toContain("Choose Jira Cloud");
+      // Without a type the account is Cloud, so its token never goes out as a bearer.
+      const untyped = yield* api
+        .probeCredential({ token: "t", fields: { site: SERVER } })
+        .pipe(Effect.flip);
+      expect(untyped.detail).toContain("choose Jira Data Center / Server");
       expect(requests).toHaveLength(0);
     }),
   );

@@ -16,6 +16,7 @@ import {
   IssueTrackerAccountId,
   IssueTrackerConnectionError,
   IssueTrackerKind,
+  issueTrackerCredentialForm,
   type IssueTrackerBindProjectInput,
   type IssueTrackerConnectInput,
   type IssueTrackerConnection,
@@ -329,26 +330,15 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    const wanted = api.standalone.credential.fields ?? [];
-    const missing = wanted.find(
-      (field) => field.optional !== true && input.fields?.[field.key] === undefined,
-    );
-    if (missing !== undefined) {
+    const form = issueTrackerCredentialForm(api.standalone.credential, input.fields ?? {});
+    if (form.missing !== undefined) {
       return yield* new IssueTrackerConnectionError({
         tracker: input.tracker,
         reason: "rejected",
-        detail: `${api.standalone.displayName} needs its ${missing.label.toLowerCase()} too.`,
+        detail: `${api.standalone.displayName} needs its ${form.missing.label.toLowerCase()} too.`,
       });
     }
-    const credential: IssueTrackerCredential = {
-      token,
-      fields: Object.fromEntries(
-        wanted.flatMap((field) => {
-          const value = input.fields?.[field.key];
-          return value === undefined ? [] : [[field.key, value] as const];
-        }),
-      ),
-    };
+    const credential: IssueTrackerCredential = { token, fields: form.values };
     const disconnectEpoch =
       input.accountId === undefined && !addAccount
         ? (primaryDisconnectEpochs.get(api.kind) ?? 0)

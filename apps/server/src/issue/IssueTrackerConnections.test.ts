@@ -92,6 +92,14 @@ describe("IssueTrackerConnections", () => {
             ),
     };
     const probed: Array<Readonly<Record<string, string>>> = [];
+    const cloudForm = {
+      label: "API token",
+      helpUrl: null,
+      fields: [
+        { key: "site", label: "Site", placeholder: null },
+        { key: "email", label: "Account email", placeholder: null },
+      ],
+    };
     const jira: StandaloneIssueTrackerApi = {
       ...tracker,
       kind: JIRA,
@@ -101,11 +109,16 @@ describe("IssueTrackerConnections", () => {
         host: "atlassian.net",
         scopeNoun: "project",
         credential: {
-          label: "API token",
-          helpUrl: null,
-          fields: [
-            { key: "site", label: "Site", placeholder: null },
-            { key: "email", label: "Account email", placeholder: null, optional: true },
+          ...cloudForm,
+          types: [
+            { key: "cloud", title: "Jira Cloud", ...cloudForm },
+            {
+              key: "datacenter",
+              title: "Jira Data Center",
+              label: "Access token",
+              helpUrl: null,
+              fields: [{ key: "server", label: "Server URL", placeholder: null }],
+            },
           ],
         },
       },
@@ -135,14 +148,20 @@ describe("IssueTrackerConnections", () => {
     );
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
-      // A blank optional field is left out; a blank required one refuses the credential.
-      yield* connections.connect({ tracker: JIRA, token: "pat", fields: { site: "jira.test" } });
-      expect(probed).toEqual([{ site: "jira.test" }]);
-      expect(
-        yield* Effect.flip(
-          connections.connect({ tracker: JIRA, token: "pat", fields: { email: "j@a.test" } }),
-        ),
-      ).toMatchObject({ reason: "rejected", detail: "Jira needs its site too." });
+      // Only the chosen type's own fields are saved, whatever else a form still holds.
+      const cloud = { site: "acme", email: "j@a.test" };
+      const server = { server: "https://jira.test" };
+      const connectJira = (fields: Readonly<Record<string, string>>) =>
+        connections.connect({ tracker: JIRA, token: "pat", fields });
+      yield* connectJira({ type: "datacenter", ...server, ...cloud });
+      yield* connectJira({ type: "cloud", ...server, ...cloud });
+      // A client that knows no types sends none, and is connected to the default one.
+      expect((yield* connectJira(cloud)).fields).toEqual(cloud);
+      expect(probed).toEqual([{ type: "datacenter", ...server }, cloud, cloud]);
+      expect(yield* Effect.flip(connectJira({ type: "datacenter", ...cloud }))).toMatchObject({
+        reason: "rejected",
+        detail: "Jira needs its server url too.",
+      });
       yield* connections.connect({ tracker: JIRA, token: null });
       yield* connections.connect({ tracker: LINEAR, token: "work" });
       const { accountId } = yield* connections.connect({

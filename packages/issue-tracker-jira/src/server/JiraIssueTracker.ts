@@ -27,23 +27,32 @@ import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";
 import { hasUnwritableWiki, markdownToWiki, wikiToMarkdown } from "./wikiMarkup.ts";
 
+const CLOUD_FORM = {
+  label: "API token",
+  helpUrl: "https://id.atlassian.com/manage-profile/security/api-tokens",
+  fields: [
+    { key: "site", label: "Site", placeholder: "yourteam.atlassian.net" },
+    { key: "email", label: "Account email", placeholder: "you@example.com" },
+  ],
+};
+
 const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   tracker: JiraApi.KIND,
   displayName: "Jira",
-  // What Jira issues are filed under; the site or server this server reads is part of the saved
-  // credential, and the account email in it is what tells Jira Cloud from Data Center.
+  // What Jira issues are filed under; the site or server this one reads is part of the saved
+  // credential.
   host: "atlassian.net",
   scopeNoun: "project",
   credential: {
-    label: "API token or access token",
-    helpUrl: "https://id.atlassian.com/manage-profile/security/api-tokens",
-    fields: [
-      { key: "site", label: "Site or Data Center URL", placeholder: "yourteam.atlassian.net" },
+    ...CLOUD_FORM,
+    types: [
+      { key: "cloud", title: "Jira Cloud", ...CLOUD_FORM },
       {
-        key: "email",
-        label: "Account email (Cloud only)",
-        placeholder: "you@example.com",
-        optional: true,
+        key: JiraApi.DATA_CENTER,
+        title: "Jira Data Center / Server",
+        label: "Personal access token",
+        helpUrl: null,
+        fields: [{ key: "server", label: "Server URL", placeholder: "https://jira.example.com" }],
       },
     ],
   },
