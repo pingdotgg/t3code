@@ -707,17 +707,22 @@ it("estimates the words the environment has yet to time, then follows its timing
         answers.push(resolve);
       });
     const timed = createTimedWords({ text, load, clock, pace: 1 });
-    const heard: Array<string | null> = [];
-    timed.subscribe((word) => heard.push(word && text.slice(word.start, word.end)));
-    // The audio plays while its first stretch is still arriving, with no word timed.
-    answers.shift()!({ words: [], done: false });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(heard).toEqual(["Done."]);
+    const heard: Array<SpokenWord | null> = [];
+    const said = () => {
+      const word = heard.at(-1);
+      return word ? text.slice(word.start, word.end) : null;
+    };
+    timed.subscribe((word) => heard.push(word));
+    // The audio plays while the environment still holds its first answer, with no word timed.
+    timed.refresh();
+    expect(heard).toEqual([{ start: 0, end: 5, estimated: true }]);
+    await vi.advanceTimersByTimeAsync(1000);
     seconds = 1;
     timed.refresh();
-    expect(heard.at(-1)).toBe("updated");
+    expect(said()).toBe("updated");
     // A guessed time shows a word but is no place to seek to.
     expect(timed.secondsAt(0)).toBeUndefined();
+    expect(answers).toHaveLength(1);
 
     // The stretch's real times replace the guesses, and the words after it keep its pace.
     let at = 0.4;
@@ -733,30 +738,81 @@ it("estimates the words the environment has yet to time, then follows its timing
     });
     answers.shift()!({ words, done: false });
     await vi.advanceTimersByTimeAsync(0);
-    expect(heard.at(-1)).toBe("I");
+    expect(heard.at(-1)).toEqual({ start: 6, end: 7 });
     expect(timed.secondsAt(text.indexOf("updated"))).toBe(1.6);
     seconds = 5.75;
     timed.refresh();
-    expect(heard.at(-1)).toBe("you");
+    expect(said()).toBe("you");
+    expect(heard.at(-1)?.estimated).toBe(true);
     expect(timed.secondsAt(text.indexOf("you"))).toBeUndefined();
 
     // Once every word is timed, nothing is guessed.
     answers.shift()!({ words: [], done: true, durationSeconds: 9 });
     await vi.advanceTimersByTimeAsync(0);
-    expect(heard.at(-1)).toBe("time");
+    expect(heard.at(-1)).toEqual({ start: text.indexOf("time"), end: text.indexOf("time") + 4 });
     timed.stop();
 
     // Words that come with the audio are never guessed ahead of.
     const provided = createTimedWords({ text, load, clock });
     const shown: Array<SpokenWord | null> = [];
     provided.subscribe((word) => shown.push(word));
+    provided.refresh();
     answers.shift()!({ words: [], done: false });
     await vi.advanceTimersByTimeAsync(0);
     expect(shown).toEqual([]);
     provided.stop();
+
+    // Japanese is spoken at about half the characters a second of English.
+    const japanese = "これは日本語の文章です。".repeat(20);
+    seconds = 10;
+    const wide = createTimedWords({
+      text: japanese.match(/.{12}/gu)!.join(" "),
+      load,
+      clock,
+      pace: 1,
+    });
+    const reached: Array<SpokenWord | null> = [];
+    wide.subscribe((word) => reached.push(word));
+    wide.refresh();
+    expect(reached.at(-1)!.start).toBeGreaterThan(50);
+    expect(reached.at(-1)!.start).toBeLessThan(80);
+    wide.stop();
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("reads on from the last timed word, not an estimated one, when the speed changes", async () => {
+  const calls: Array<number | undefined> = [];
+  let emit: ((word: SpokenWord | null) => void) | undefined;
+  const controller = createReadAloudController(async (_text, _settings, _signal, from) => {
+    calls.push(from);
+    const finished = deferred<void>();
+    return {
+      play: async () => {},
+      pause: () => {},
+      stop: () => finished.resolve(),
+      finished: finished.promise,
+      words: (listener) => {
+        emit = listener;
+        return () => {};
+      },
+    };
+  });
+  const text = "Done. I updated the server.";
+  const run = controller.start("1", text, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "local" as const,
+  });
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  // The guess runs ahead of a slow voice; nothing says "updated" was heard.
+  emit?.({ start: 0, end: 5 });
+  emit?.({ start: 8, end: 15, estimated: true });
+  void controller.setSpeed(1.5);
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[1]).toBeUndefined();
+  controller.stop();
+  await run;
 });
 
 it("toggles a reply's reading: read, cancel while speech is made, stop, and resume", async () => {

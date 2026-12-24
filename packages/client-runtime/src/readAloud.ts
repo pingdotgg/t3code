@@ -73,8 +73,15 @@ export function createReadAloudWarmup(
   };
 }
 
-/** A word as UTF-16 offsets in the text a playback speaks. */
-export type SpokenWord = { readonly start: number; readonly end: number };
+/**
+ * A word as UTF-16 offsets in the text a playback speaks. An `estimated` one is a guess to show
+ * while its time is unknown, and no place to read again from.
+ */
+export type SpokenWord = {
+  readonly start: number;
+  readonly end: number;
+  readonly estimated?: true;
+};
 
 export type SpeechPlayback = {
   play: () => Promise<void>;
@@ -159,35 +166,48 @@ function levelAt(levels: ReadonlyArray<SpeechSynthesisLevel>, seconds: number) {
   return !before || after.seconds - seconds < seconds - before.seconds ? after.level : before.level;
 }
 
-// What a voice says in a second at 1×, in `wordWeight` units, until timed words give its pace.
+// What a voice says in a second at 1×, in `spokenWeight` units, until timed words give its pace.
 const ASSUMED_PACE = 16;
-// Fewer timed words than this say too little about a voice's pace.
-const PACED_WORDS = 8;
+// The timed words a voice's pace is measured on, and the least speech that tells it.
+const PACED_WORDS = 32;
+const PACED_SECONDS = 2;
+// How far past the timed words the text is estimated; the environment times a piece well within it.
+const ESTIMATED_CHARACTERS = 2_000;
+const WIDE_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+/** `wordWeight`, with Chinese, Japanese and Korean characters as long to say as two letters. */
+const spokenWeight = (word: string) => wordWeight(word) + (word.match(WIDE_CHARACTER)?.length ?? 0);
 
 /**
- * Guesses when the words after `timed` are spoken, at the pace of the timed words or `pace` when
- * there are too few. The environment times a stretch of speech only once all of its audio has
- * arrived, which can be well after the stretch starts playing.
+ * Guesses when the words after `timed` are spoken, at the pace of the last timed words or `pace`
+ * when they say too little. The environment times a stretch of speech only once all of its audio
+ * has arrived, which can be well after the stretch starts playing.
  */
 function estimateComingWords(
   text: string,
   timed: ReadonlyArray<SpeechSynthesisWord>,
   pace: number,
 ): SpeechSynthesisWord[] {
-  const first = timed[0];
-  const last = timed.at(-1);
+  const paced = timed.slice(-PACED_WORDS);
+  const last = paced.at(-1);
+  const spoken = last && paced[0] ? last.endSeconds - paced[0].startSeconds : 0;
   let rate = pace;
-  if (first && last && timed.length >= PACED_WORDS && last.endSeconds > first.startSeconds) {
+  if (spoken >= PACED_SECONDS) {
     let weight = 0;
-    for (const word of timed) weight += wordWeight(text.slice(word.start, word.end));
-    rate = weight / (last.endSeconds - first.startSeconds);
+    for (const word of paced) weight += spokenWeight(text.slice(word.start, word.end));
+    rate = weight / spoken;
   }
   const coming: SpeechSynthesisWord[] = [];
+  const from = last?.end ?? 0;
   const pattern = /\S+/g;
-  pattern.lastIndex = last?.end ?? 0;
+  pattern.lastIndex = from;
   let seconds = last?.endSeconds ?? 0;
-  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-    const endSeconds = seconds + wordWeight(match[0]) / rate;
+  for (
+    let match = pattern.exec(text);
+    match && match.index < from + ESTIMATED_CHARACTERS;
+    match = pattern.exec(text)
+  ) {
+    const endSeconds = seconds + spokenWeight(match[0]) / rate;
     coming.push({
       start: match.index,
       end: pattern.lastIndex,
@@ -218,11 +238,18 @@ export function createTimedWords(input: {
 }) {
   const loading = new AbortController();
   const listeners = new Set<(word: SpokenWord | null) => void>();
-  // The environment's words, and after them the ones estimated until it has timed them.
+  // The environment's words, and after them the ones estimated until it has timed them. The
+  // estimate exists before the first answer, which can take as long as the first stretch does.
   const received: SpeechSynthesisWord[] = [];
-  let words: ReadonlyArray<SpeechSynthesisWord> = [];
+  const coming = () =>
+    input.pace === undefined
+      ? []
+      : estimateComingWords(input.text, received, ASSUMED_PACE * input.pace);
+  let words: ReadonlyArray<SpeechSynthesisWord> = coming();
+  // How many of `words` lead it with times that are not such a guess.
+  let confirmed = 0;
   const levels: SpeechSynthesisLevel[] = [];
-  let current = -1;
+  let current: SpokenWord | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const refresh = () => {
     clearTimeout(timer);
@@ -230,11 +257,17 @@ export function createTimedWords(input: {
     if (loading.signal.aborted) return;
     const clock = input.clock();
     const index = wordIndexAt(words, clock.seconds);
-    if (index !== current) {
-      current = index;
-      const word = words[index];
-      for (const listener of listeners)
-        listener(word ? { start: word.start, end: word.end } : null);
+    const word = words[index];
+    const estimated = index >= confirmed;
+    if (
+      word?.start !== current?.start ||
+      word?.end !== current?.end ||
+      (word !== undefined && estimated !== (current?.estimated ?? false))
+    ) {
+      current = word
+        ? { start: word.start, end: word.end, ...(estimated ? { estimated } : {}) }
+        : null;
+      for (const listener of listeners) listener(current);
     }
     const next = words[index + 1];
     if (clock.playing && next)
@@ -258,17 +291,16 @@ export function createTimedWords(input: {
       );
       received.push(...timings.words);
       levels.push(...(timings.levels ?? []));
-      if (timings.done)
+      if (timings.done) {
         words =
           received.length === 0 && timings.durationSeconds
             ? estimateWordTimings(input.text, timings.durationSeconds)
             : received;
-      else if (input.pace === undefined) words = received;
-      else
-        words = [
-          ...received,
-          ...estimateComingWords(input.text, received, ASSUMED_PACE * input.pace),
-        ];
+        confirmed = words.length;
+      } else if (timings.words.length) {
+        words = [...received, ...coming()];
+        confirmed = received.length;
+      }
       refresh();
       if (timings.done) return;
     }
@@ -655,7 +687,7 @@ export function createReadAloudController(
         chunkEnd = chunk.start + chunk.text.length;
         if (next.words)
           unfollow = next.words((word) => {
-            if (word) spokenAt = chunk.start + word.start;
+            if (word && !word.estimated) spokenAt = chunk.start + word.start;
             const position =
               word && readAloudPosition(speech, chunk.start + word.start, chunk.start + word.end);
             publishHighlight(position ? { id, ...position } : null);
