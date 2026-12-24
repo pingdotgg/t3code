@@ -1083,6 +1083,77 @@ describe("ssh tunnel scripts", () => {
       }),
   );
 
+  it.effect("does not start another direct login when a live ControlMaster answers unhealthy", () =>
+    Effect.gen(function* () {
+      const events: Array<string> = [];
+      const muxProbed = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) {
+            return makeSuccessfulProcess("hostname devbox\ncontrolpath /tmp/t3-cm\n");
+          }
+          if (args.includes("check")) return makeSuccessfulProcess("");
+          if (args.includes("cancel")) {
+            events.push("cancel");
+            return makeSuccessfulProcess("");
+          }
+          if (!args.includes("-L")) return makeSuccessfulProcess('{"remotePort":3773}\n');
+          if (!args.includes("ControlPath=none")) {
+            events.push("mux");
+            return makeRunningProcess(() => undefined);
+          }
+          events.push("direct");
+          return {
+            ...makeSuccessfulProcess(""),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+            stderr: Stream.make(
+              new TextEncoder().encode("julius@devbox: Permission denied (publickey).\n"),
+            ),
+          };
+        }),
+      );
+      const httpClient = HttpClient.make((request) =>
+        events.at(-1) === "mux"
+          ? Deferred.succeed(muxProbed, undefined).pipe(
+              Effect.as(HttpClientResponse.fromWeb(request, new Response("", { status: 503 }))),
+            )
+          : Effect.never,
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, httpClient),
+        Layer.succeed(
+          NetService.NetService,
+          NetService.NetService.of({
+            ...testNetService,
+            hasListenerOnHost: () => Effect.sync(() => events.at(-1) === "mux"),
+          }),
+        ),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const ensure = yield* Effect.forkChild(Effect.result(manager.ensureEnvironment(target)));
+        yield* Deferred.await(muxProbed);
+        yield* TestClock.adjust(Duration.minutes(1));
+        const result = yield* Fiber.join(ensure);
+        assert.isTrue(Result.isFailure(result));
+        if (Result.isFailure(result)) {
+          assert.instanceOf(result.failure, SshReadinessError);
+        }
+        assert.deepEqual(
+          events.filter((event) => event === "direct" || event === "mux"),
+          ["direct", "mux"],
+        );
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
   const expectDirectKeptWithLiveMaster = (options: {
     readonly initialStderr: string;
     readonly nextStderr: string;

@@ -1725,6 +1725,38 @@ const waitForHttpReady = (input: {
     },
   });
 
+const HTTP_ANSWERED_REASON_TAGS = new Set(["StatusCodeError", "DecodeError", "EmptyBodyError"]);
+const HTTP_ANSWERED_MESSAGE = /^(?:StatusCode|Decode|EmptyBody)(?: error\b|:)/u;
+
+function readinessCauseHasHttpResponse(cause: unknown, seen = new Set<object>()): boolean {
+  if (cause === null || typeof cause !== "object") {
+    return false;
+  }
+  if (seen.has(cause)) {
+    return false;
+  }
+  seen.add(cause);
+  const record = cause as Readonly<Record<string, unknown>>;
+  if (record.kind === "response-not-accepted") {
+    return true;
+  }
+  if (typeof record._tag === "string" && HTTP_ANSWERED_REASON_TAGS.has(record._tag)) {
+    return true;
+  }
+  if (typeof record.message === "string" && HTTP_ANSWERED_MESSAGE.test(record.message)) {
+    return true;
+  }
+  return (
+    readinessCauseHasHttpResponse(record.reason, seen) ||
+    readinessCauseHasHttpResponse(record.cause, seen) ||
+    readinessCauseHasHttpResponse(record.lastFailure, seen)
+  );
+}
+
+function muxReadinessAnswered(error: SshReadinessError): boolean {
+  return readinessCauseHasHttpResponse(error.cause);
+}
+
 function isLoopbackHostname(hostname: string): boolean {
   const normalized = hostname
     .trim()
@@ -2433,7 +2465,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
                 cause,
               }).pipe(Effect.andThen(startTunnelAttempt(null, authOptions)));
             return startTunnelAttempt(started.controlPath, authOptions).pipe(
-              Effect.catchTags({ SshCommandError: retryDirect, SshReadinessError: retryDirect }),
+              Effect.catchTags({
+                SshCommandError: retryDirect,
+                // A non-2xx reply means the mux carried traffic; another login would only wait again.
+                SshReadinessError: (cause) =>
+                  muxReadinessAnswered(cause) ? Effect.fail(cause) : retryDirect(cause),
+              }),
             );
           }),
         ),
