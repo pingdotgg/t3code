@@ -305,6 +305,7 @@ export const signMintResponse = Effect.fnUntraced(function* (input: {
   readonly nowSeconds: number;
   readonly clientProofKeyThumbprint: string;
   readonly requestNonce: string;
+  readonly relayIssuer?: string;
 }) {
   const credential = `boot-${NodeCrypto.randomUUID()}`;
   const exp = input.nowSeconds + 300;
@@ -315,7 +316,7 @@ export const signMintResponse = Effect.fnUntraced(function* (input: {
       {
         iss: `t3-env:${input.host.environmentId}`,
         sub: input.host.environmentId,
-        aud: TEST_RELAY_ISSUER,
+        aud: input.relayIssuer ?? TEST_RELAY_ISSUER,
         jti: NodeCrypto.randomUUID(),
         iat: input.nowSeconds,
         exp,
@@ -336,12 +337,13 @@ export const signRecoveryProof = (input: {
   readonly action: "register" | "recover";
   readonly tunnelId?: string;
   readonly origin: RelayManagedEndpointOrigin;
+  readonly relayIssuer?: string;
 }) =>
   input.host.signJwt(
     {
       iss: `t3-env:${input.host.environmentId}`,
       sub: input.host.environmentId,
-      aud: TEST_RELAY_ISSUER,
+      aud: input.relayIssuer ?? TEST_RELAY_ISSUER,
       jti: NodeCrypto.randomUUID(),
       iat: input.nowSeconds,
       exp: input.nowSeconds + 300,
