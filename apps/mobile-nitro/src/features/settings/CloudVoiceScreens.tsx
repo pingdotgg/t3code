@@ -53,7 +53,11 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { alert, confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { ActionRow, ChoiceRow, FieldRow, SettingsPage, StatusRow, TextBlock } from "./controls.tsx";
-import { OpenRouterSignInSection, useOpenRouterSignIn } from "./OpenRouterSignInRows.tsx";
+import {
+  type OpenRouterSignInFlow,
+  OpenRouterSignInSection,
+  useOpenRouterSignIn,
+} from "./OpenRouterSignInRows.tsx";
 import { MenuRow } from "./VoiceRecognitionSections.tsx";
 
 const MODEL_ROWS = 6;
@@ -266,7 +270,12 @@ export function CloudVoiceScreen() {
 }
 
 // iOS reports Back and a swipe once the page is gone, so "Keep editing" opens it with this again.
-let held: { readonly target: SpeechKeyTarget; readonly draft: SecretSettingDraft } | null = null;
+let held: {
+  readonly target: SpeechKeyTarget;
+  readonly draft: SecretSettingDraft;
+  readonly code: string;
+  readonly flow: OpenRouterSignInFlow;
+} | null = null;
 
 /** One provider's key. The text stays until the environment has saved it. */
 export function CloudVoiceKeyScreen() {
@@ -282,10 +291,13 @@ export function CloudVoiceKeyScreen() {
   const canUseReferences = useEnvironmentScope(environmentId, AuthProvidersManageScope);
 
   // As the form opened, so a dropped connection changes nothing under what was typed.
-  const [{ target, initialDraft }] = useState(() => {
+  const [{ target, initialDraft, initialCode, flow }] = useState(() => {
     const kept = held?.target.provider === provider ? held : null;
     held = null;
-    if (kept) return { target: kept.target, initialDraft: kept.draft };
+    if (kept) {
+      const { target, draft, code, flow } = kept;
+      return { target, initialDraft: draft, initialCode: code, flow };
+    }
     const opened: SpeechKeyTarget = {
       provider,
       environment,
@@ -298,10 +310,11 @@ export function CloudVoiceKeyScreen() {
           ? configuredSecretSources(serverConfig.settings.secretProviders, m)
           : [],
     };
-    return { target: opened, initialDraft: speechKeyDraft(opened) };
+    return { target: opened, initialDraft: speechKeyDraft(opened), initialCode: "" };
   });
   const { sources, stored } = target;
   const [draft, setDraft] = useState(initialDraft);
+  const [code, setCode] = useState(initialCode);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string>();
   const leaving = useRef(false);
@@ -332,7 +345,9 @@ export function CloudVoiceKeyScreen() {
       close();
     };
   };
-  const signIn = useOpenRouterSignIn(connection, () => begin()());
+  const signIn = useOpenRouterSignIn(connection, () => begin()(), flow);
+  const { hold, leave } = signIn;
+  const typedAnything = changed || code.trim() !== "";
   // Finishing a sign-in writes the key too, and the later of two writes would win.
   const busy = saving || signIn.phase === "finishing";
 
@@ -393,20 +408,22 @@ export function CloudVoiceKeyScreen() {
   };
 
   useLayoutEffect(() => {
-    if (!changed) return;
+    if (!typedAnything) return;
     return navigation.addListener("beforeRemove", (event) => {
       if (leaving.current) return;
       const { action } = event.data;
       const closed = Platform.OS === "ios" && action.type === "POP";
       if (!closed) event.preventDefault();
+      const heldFlow = closed ? hold() : null;
       void showAlert(m(msg("Discard changes?")), m(msg("Your unsaved changes will be lost.")), [
         { title: m(msg("Keep editing")), style: "cancel" },
         { title: m(msg("Discard changes")), style: "destructive" },
       ]).then((choice) => {
         if (choice === 1) {
-          if (!closed) navigation.dispatch(action);
-        } else if (closed) {
-          held = { target, draft };
+          if (heldFlow) leave();
+          else navigation.dispatch(action);
+        } else if (heldFlow) {
+          held = { target, draft, code, flow: heldFlow };
           // A swipe closes the whole sheet, so its first page comes back too.
           if (!navigation.getState().routes.some(({ name }) => name === "CloudVoice")) {
             navigation.push("CloudVoice", { environmentId });
@@ -415,7 +432,7 @@ export function CloudVoiceKeyScreen() {
         }
       });
     });
-  }, [changed, draft, environmentId, navigation, m, params, target]);
+  }, [code, draft, environmentId, hold, leave, m, navigation, params, target, typedAnything]);
 
   const typed = m(msg({ context: "secret source: a value typed in directly" })`Value`);
   return (
@@ -436,6 +453,8 @@ export function CloudVoiceKeyScreen() {
             key="sign-in"
             signIn={signIn}
             disabled={saving || connection === null}
+            code={code}
+            onChangeCode={setCode}
             onStart={(start) => void agree(start)}
           />
         ) : null}
