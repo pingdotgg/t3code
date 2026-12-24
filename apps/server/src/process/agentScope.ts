@@ -237,7 +237,7 @@ export const make = Effect.gen(function* () {
     const { code, stderr } = probed.value;
     return code === 0
       ? undefined
-      : { reason: "systemd refused the scope", exitCode: code, cause: stderr.trim() };
+      : { reason: "systemd refused the scope", exitCode: code, cause: stderr.trim().slice(0, 500) };
   });
 
   const readCgroupFile = (controlGroup: string, file: string) =>
