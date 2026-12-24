@@ -74,6 +74,8 @@ export interface CopilotSubagent {
   task: OrchestrationV2Subagent;
   readonly agentId: string;
   readonly background: boolean;
+  /** Given more work after it finished, which Copilot reports only through its task list. */
+  readonly reopened: boolean;
   /** The lane whose run launched it, kept because a background agent outlives its turn. */
   readonly parent: CopilotLane;
   readonly lane: CopilotLane;
@@ -576,6 +578,31 @@ export function makeCopilotProjection(options: {
     });
   });
 
+  const emitPrompt = Effect.fnUntraced(function* (
+    parent: CopilotLane,
+    lane: CopilotLane,
+    promptId: string,
+    text: string,
+    ordinal: number,
+  ) {
+    const prompt = makeSubagentConversationArtifacts({
+      senderThreadId: parent.threadId,
+      messageId: idAllocator.derive.messageFromProviderItem(derived(promptId)),
+      turnItemId: idAllocator.derive.turnItemFromProviderItem(derived(promptId)),
+      threadId: lane.threadId,
+      rootNodeId: lane.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: nativeRef(promptId, "weak"),
+      role: "user",
+      text,
+      ordinal,
+      now: yield* DateTime.now,
+    });
+    yield* emit({ type: "message.updated", driver: COPILOT_PROVIDER, message: prompt.message });
+    yield* emitItem(prompt.turnItem);
+  });
+
   const startSubagent = Effect.fnUntraced(function* (input: {
     readonly parent: CopilotLane & { readonly runId: NonNullable<CopilotLane["runId"]> };
     readonly parentThread: OrchestrationV2AppThread;
@@ -590,7 +617,6 @@ export function makeCopilotProjection(options: {
   }) {
     const { parent, agentId } = input;
     const now = yield* DateTime.now;
-    // An agent can be given more work after it finished, which starts it again under the same id.
     const nativeItemId = `${agentId}:${input.toolCallId}`;
     const nodeId = idAllocator.derive.nodeFromProviderItem(derived(nativeItemId));
     const rootNodeId = idAllocator.derive.nodeFromProviderItem(
@@ -604,6 +630,7 @@ export function makeCopilotProjection(options: {
     const subagent: CopilotSubagent = {
       agentId,
       background: input.background,
+      reopened: false,
       parent,
       ordinal,
       turnItemId: idAllocator.derive.turnItemFromProviderItem(derived(nativeItemId)),
@@ -660,23 +687,40 @@ export function makeCopilotProjection(options: {
         creationSource: "provider",
       }),
     });
-    const promptId = `${nativeItemId}:prompt`;
-    const prompt = makeSubagentConversationArtifacts({
-      senderThreadId: parent.threadId,
-      messageId: idAllocator.derive.messageFromProviderItem(derived(promptId)),
-      turnItemId: idAllocator.derive.turnItemFromProviderItem(derived(promptId)),
-      threadId: childThreadId,
-      rootNodeId,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: nativeRef(promptId, "weak"),
-      role: "user",
-      text: input.prompt,
-      ordinal: 100,
-      now,
-    });
-    yield* emit({ type: "message.updated", driver: COPILOT_PROVIDER, message: prompt.message });
-    yield* emitItem(prompt.turnItem);
+    yield* emitPrompt(parent, subagent.lane, `${nativeItemId}:prompt`, input.prompt, 100);
+    yield* writeSubagent(subagent);
+    return subagent;
+  });
+
+  /** Continues a finished agent in its own thread, for the work `prompt` gives it. */
+  const reopenSubagent = Effect.fnUntraced(function* (
+    finished: CopilotSubagent,
+    promptEventId: string,
+    prompt: string,
+  ) {
+    const key = `${finished.lane.key}:${promptEventId}`;
+    const subagent: CopilotSubagent = {
+      ...finished,
+      background: true,
+      reopened: true,
+      // The new work can number its tool calls from zero again, but follows the old in order.
+      lane: { ...makeLane({ ...finished.lane, key }), ordinals: finished.lane.ordinals },
+      task: {
+        ...finished.task,
+        status: "running",
+        result: null,
+        completedAt: null,
+        updatedAt: yield* DateTime.now,
+      },
+    };
+    const promptId = `${key}:prompt`;
+    yield* emitPrompt(
+      subagent.parent,
+      subagent.lane,
+      promptId,
+      prompt,
+      laneOrdinal(subagent.lane, promptId),
+    );
     yield* writeSubagent(subagent);
     return subagent;
   });
@@ -712,6 +756,7 @@ export function makeCopilotProjection(options: {
     emitCompaction,
     emitPlan,
     startSubagent,
+    reopenSubagent,
     settleSubagent,
   };
 }

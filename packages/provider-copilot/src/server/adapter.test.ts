@@ -266,6 +266,59 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("keeps track of a finished agent that is given more work", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundAgent });
+          yield* thread.turn("Launch an agent");
+          const { session } = copilot;
+          const asAgent = (type: "subagent.completed" | "user.message" | "assistant.message") =>
+            session.emit(
+              type,
+              { toolCallId: "task-1", messageId: "again", content: "More" },
+              { agentId: "agent-1" },
+            );
+          const awaitAgent = (seen: () => boolean) =>
+            harness.awaitEventOf("subagent.updated", seen);
+          asAgent("subagent.completed");
+          yield* awaitAgent(() => harness.subagents().at(-1)?.status === "completed");
+
+          session.tasks = [{ id: "agent-1", type: "agent", status: "running" } as never];
+          asAgent("user.message");
+          yield* awaitAgent(() => harness.subagents().at(-1)?.status === "running");
+          assert.isTrue(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(false));
+
+          asAgent("assistant.message");
+          session.tasks = [{ id: "agent-1", type: "agent", status: "idle" } as never];
+          session.emit("session.background_tasks_changed");
+          yield* awaitAgent(() => harness.subagents().at(-1)?.result === "More");
+          assert.equal(harness.subagents().at(-1)?.status, "completed");
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
+        }),
+      ),
+    );
+
+    it.effect("delivers a background result after the access mode changed", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            runtimeMode: "approval-required",
+            onSend: startBackgroundAgent,
+          });
+          yield* thread.turn("Launch an agent");
+          finishBackgroundAgent(copilot.session);
+          yield* (yield* ProviderContinuationRequests).take;
+          const wake = yield* thread.turn("", {
+            createdBy: "agent",
+            creationSource: "provider",
+            runtimePolicy: { runtimeMode: "full-access" },
+          });
+          assert.include(harness.assistantText(wake.turn), "two files");
+          assert.lengthOf(copilot.sessions, 1);
+        }),
+      ),
+    );
+
     it.effect("keeps Stop pending until Copilot actually reads a delayed prompt", () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -453,6 +506,16 @@ describe("CopilotAdapter", () => {
           const forked = yield* harness.ensureThread({ existingProviderThread: fork });
           yield* forked.turn("four");
           assert.deepEqual(prompts(copilot.session), ["one", "two", "four"]);
+          yield* forked.rollback();
+          assert.deepEqual(prompts(copilot.session), ["one", "two"]);
+
+          // Copilot refuses this prompt before it reaches the history.
+          copilot.onSend = (session) => {
+            session.emit("session.error", { errorType: "query", message: "No such model" });
+          };
+          const refused = yield* forked.startTurn("five");
+          yield* TestClock.adjust("6 seconds");
+          assert.equal((yield* refused.awaitTerminal()).status, "failed");
           yield* forked.rollback();
           assert.deepEqual(prompts(copilot.session), ["one", "two"]);
         }),
