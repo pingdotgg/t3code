@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
   deviceSourceFields,
   type DeviceSourceForm,
@@ -38,7 +39,6 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, StatusRow, ValueRow } from "./controls.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { answerOf, useDeviceSources } from "./useDeviceSources.ts";
@@ -163,7 +163,7 @@ function stateRows(devices: Devices, row: Row | undefined, tests: Tests, m: Reso
         key={environmentId}
         title={several ? label : text}
         {...(several ? { value: text } : {})}
-        {...(several && machine ? { icon: ENVIRONMENT_MACHINE_SYMBOLS[machine] } : {})}
+        {...(several && machine ? { icon: MACHINE_SYMBOLS[machine] } : {})}
         {...(reason ? { line: reason } : {})}
         {...(failed ? { lineTone: "danger" as const } : {})}
         {...(reason ? { onPress: () => void showReason(label, reason, again) } : {})}

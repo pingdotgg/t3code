@@ -1,5 +1,4 @@
-import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
-import { foldSearchText } from "@t3tools/shared/path";
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -54,7 +53,6 @@ import {
   voiceStatusAtom,
 } from "../../state/voice.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
@@ -182,7 +180,6 @@ function TranscribeOnRow(props: {
     m,
   );
   const title = m(msg("Transcribe on"));
-  const symbolOf = useEnvironmentSymbol();
   const choose = async (id: string) => {
     if (id === (props.selected ?? THIS_DEVICE)) return;
     const environment = environments.find(({ environmentId }) => environmentId === id);
@@ -206,7 +203,7 @@ function TranscribeOnRow(props: {
           accessibilityTitle={`${title}, ${value}`}
           items={items.map(({ machine, selected, ...item }) => ({
             ...item,
-            systemImage: machine === null ? "iphone" : ENVIRONMENT_MACHINE_SYMBOLS[machine],
+            systemImage: machine === null ? "iphone" : MACHINE_SYMBOLS[machine],
             group: "on",
             on: selected,
           }))}
