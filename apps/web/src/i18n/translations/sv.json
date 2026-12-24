@@ -5399,8 +5399,6 @@
   "e21de5544877528d": [["size"], " · Använd ", ["shortcut"], " för att behålla en stor inklistring i texten."],
   "019717b4c58809c6": ["”", ["name"], "” är för stor att bifoga, även efter komprimering."],
   "0fcedfe017ea763a": [["names"], " kunde inte återställas: inmatningsfältet har nått gränsen på ", ["limit"], " bilagor."],
-  "d9f5bf8eeef91a04": ["Ta bort ", ["name"], " från meddelandet?\nDen refereras i din text; om du tar bort den tas även alla referenser bort."],
-  "4d88bf4222a02fd6": "Ta bort den här bilden från meddelandet?\nDen refereras i din text; om du tar bort den tas även alla referenser bort.",
   "7761fa9716fb211b": "Den inklistrade texten är för stor för det här meddelandet",
   "9b670a4e1fb62e4a": "Ta bort lite text eller en bilaga och klistra sedan in igen.",
   "76818662686601b1": "Den inklistrade texten är för stor för att bifogas",

@@ -5678,8 +5678,6 @@
   "e21de5544877528d": [["size"], " · Utilisez ", ["shortcut"], " pour garder un long collage dans le texte."],
   "019717b4c58809c6": ["« ", ["name"], " » est trop volumineux pour être joint, même après compression."],
   "0fcedfe017ea763a": [["names"], " n’a pas pu être restauré : la zone de saisie a atteint sa limite de ", ["limit"], " pièces jointes."],
-  "d9f5bf8eeef91a04": ["Retirer ", ["name"], " du message ?\nIl est référencé dans votre texte ; le retirer supprime aussi toutes ses références."],
-  "4d88bf4222a02fd6": "Retirer cette image du message ?\nElle est référencée dans votre texte ; la retirer supprime aussi toutes ses références.",
   "7761fa9716fb211b": "Le texte collé est trop long pour ce message",
   "9b670a4e1fb62e4a": "Retirez du texte ou une pièce jointe, puis collez à nouveau.",
   "76818662686601b1": "Le texte collé est trop long pour être joint",
