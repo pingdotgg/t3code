@@ -392,6 +392,7 @@ const make = Effect.gen(function* () {
     args: ReadonlyArray<string>,
     options: {
       readonly env?: NodeJS.ProcessEnv;
+      readonly stdin?: string;
       readonly allowNonZeroExit?: boolean;
       readonly onStdoutChunk?: (chunk: Uint8Array) => void;
       readonly timeoutMs?: number;
@@ -406,6 +407,7 @@ const make = Effect.gen(function* () {
         args,
         timeoutMs: options.timeoutMs ?? 120_000,
         ...(options.env === undefined ? {} : { env: options.env }),
+        ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
         ...(options.onStdoutChunk === undefined ? {} : { onStdoutChunk: options.onStdoutChunk }),
         ...(options.outputMode === undefined ? {} : { outputMode: options.outputMode }),
         ...(options.allowNonZeroExit === undefined
@@ -1170,6 +1172,41 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "index", cause })));
       } else {
         yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", tip], { env });
+      }
+      // With core.filemode=false, add takes executable bits from the index, not the disk.
+      if (
+        indexTree !== tipTree &&
+        (yield* out(topLevel, ["config", "--bool", "--default", "true", "core.filemode"])) ===
+          "false"
+      ) {
+        const entries: string[] = [];
+        let header: string | undefined;
+        yield* streamNullRecords(
+          topLevel,
+          ["diff-tree", "-r", "--raw", "--no-renames", "--no-abbrev", "-z", tipTree, indexTree],
+          (record) => {
+            if (header === undefined) {
+              header = record;
+              return;
+            }
+            const [before, mode, , oid] = header.split(" ");
+            header = undefined;
+            const changed = (before === ":100755") !== (mode === "100755");
+            if (changed && (mode === "100644" || mode === "100755")) {
+              entries.push(`${mode} ${oid}\t${record}\0`);
+            }
+          },
+        );
+        if (entries.length > 0) {
+          yield* git(
+            topLevel,
+            [...NO_HOOKS_ARGS, "update-index", "--replace", "-z", "--index-info"],
+            {
+              env,
+              stdin: entries.join(""),
+            },
+          );
+        }
       }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
       yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
