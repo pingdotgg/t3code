@@ -94,7 +94,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
-  return { ...usage, profileDirectory };
+  return { ...usage, profileDirectory, executablePath };
 });
 
 // The fake agy is a POSIX shell script.
@@ -317,12 +317,15 @@ describe("Antigravity usage limits", () => {
         version: "1.5.21",
         script: "exit 9",
         expected: { reason: "unsupported", message: expect.stringContaining("1.5.22") },
+        includesPath: true,
+        includesVersion: true,
       },
       {
         name: "an unversioned runtime without the subcommand",
         version: null,
         script: `echo 'Error: unexpected argument "usage".' >&2; exit 1`,
         expected: { reason: "unsupported", message: expect.stringContaining("1.5.22") },
+        includesPath: true,
       },
       {
         name: "a signed-out CLI",
@@ -339,14 +342,18 @@ describe("Antigravity usage limits", () => {
         script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
       },
-    ])("reports $name as unavailable", ({ script, version, expected }) =>
-      Effect.gen(function* () {
-        if (yield* HostProcess.isWindows) return;
-        const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
-        const limits = yield* usage.probe;
-        expect(limits.windows).toEqual([]);
-        expect(limits.unavailable).toMatchObject(expected);
-      }).pipe(Effect.scoped),
+    ])(
+      "reports $name as unavailable",
+      ({ script, version, expected, includesPath, includesVersion }) =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
+          const limits = yield* usage.probe;
+          expect(limits.windows).toEqual([]);
+          expect(limits.unavailable).toMatchObject(expected);
+          if (includesPath) expect(limits.unavailable?.message).toContain(usage.executablePath);
+          if (includesVersion && version) expect(limits.unavailable?.message).toContain(version);
+        }).pipe(Effect.scoped),
     );
 
     it.effect.each([
