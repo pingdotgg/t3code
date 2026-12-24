@@ -48,7 +48,9 @@ export function SettingsUsageSourceRouteScreen({
     const cell = row?.cells.find((entry) => entry.environment === environment);
     return cell === undefined ? null : usageSourceLock(environment, cell.id);
   };
-  const removable = (row?.cells ?? []).filter(({ environment }) => lockOf(environment) === null);
+  const removable = (row?.cells ?? []).filter(
+    ({ environment, id }) => usageSourceLock(environment, id) === null,
+  );
   const remove = () => {
     const last = removable.length === row?.cells.length;
     void Dialog.confirm({

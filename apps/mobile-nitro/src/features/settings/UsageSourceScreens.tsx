@@ -42,7 +42,7 @@ import { FormEnvironments } from "./FormEnvironments.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { secretValueSections } from "./ProviderSecretScreens.tsx";
 import { useProviderAccounts } from "./providers.ts";
-import { sheetForm } from "./sheetForm.ts";
+import { sheetForm, useCloseWithForm } from "./sheetForm.ts";
 
 const useSettingsNavigation = () => useNavigation<StackNavigationProp<SettingsRoutes>>();
 
@@ -105,6 +105,7 @@ export function UsageSourcesSection(props: {
 /** Adds a hub or an HTTP endpoint to one or several environments. */
 export function AddUsageSourceScreen() {
   const current = useAtomValue(newSource.atom);
+  useCloseWithForm(current !== null);
   return current === null ? (
     <SettingsPage>{null}</SettingsPage>
   ) : (
@@ -129,10 +130,8 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
       ),
   );
   useEffect(() => navigation.addListener("beforeRemove", () => leave()), [navigation]);
-  const finish = () => {
-    newSource.drop(id);
-    if (navigation.isFocused()) navigation.goBack();
-  };
+  // The sheet closes once its form is gone, also one that Keep editing opened again.
+  const finish = () => newSource.drop(id);
   const finishLanded = useEffectEvent(finish);
   const landed = targets.complete && targets.landed;
   // A save whose reply was lost completes when its environment reconnects and reports the source.
@@ -171,6 +170,7 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
       (environmentId) =>
         appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.usageLimitSources,
       updateUsageSources,
+      form.choice.attempt?.draft,
     );
     if (newSource.read(id) === null) {
       // The sheet that would say so was closed meanwhile.
@@ -290,7 +290,9 @@ export function UsageSourceScreen() {
     const cell = row?.cells.find((entry) => entry.environment === environment);
     return cell === undefined ? null : usageSourceLock(environment, cell.id);
   };
-  const removable = (row?.cells ?? []).filter(({ environment }) => lockOf(environment) === null);
+  const removable = (row?.cells ?? []).filter(
+    ({ environment, id }) => usageSourceLock(environment, id) === null,
+  );
   const remove = async () => {
     const last = removable.length === row?.cells.length;
     const confirmed = await confirm({

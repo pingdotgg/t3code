@@ -1,5 +1,7 @@
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
+import { useNavigation } from "nitro-ui-navigation";
+import { useEffect, useRef } from "react";
 
 import { m } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -49,4 +51,14 @@ export function sheetForm<Form>(label: string) {
       else if (read(id) !== null) present();
     },
   };
+}
+
+/** Closes the sheet once the form it opened with is saved or dropped. */
+export function useCloseWithForm(hasForm: boolean): void {
+  const navigation = useNavigation();
+  const opened = useRef(false);
+  useEffect(() => {
+    if (hasForm) opened.current = true;
+    else if (opened.current && navigation.isFocused()) navigation.goBack();
+  }, [hasForm, navigation]);
 }
