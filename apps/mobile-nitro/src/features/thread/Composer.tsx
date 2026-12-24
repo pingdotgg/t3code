@@ -254,11 +254,14 @@ function RoundButton(props: {
   /** A spinner in place of the icon; presses do nothing unless `pressableWhileBusy`. */
   readonly busy?: boolean;
   readonly pressableWhileBusy?: boolean;
+  /** Its action changes on its own, so a press that began on another one does nothing. */
+  readonly changesByItself?: boolean;
   readonly tone?: "danger";
   /** A native menu over the button, opened by a long press. */
   readonly menu?: React.ReactNode;
 }) {
   const theme = useTheme();
+  const beganOn = useRef<string | null>(null);
   const busy = props.busy === true;
   const enabled = (props.enabled ?? true) && !busy;
   const danger = props.tone === "danger";
@@ -268,8 +271,21 @@ function RoundButton(props: {
   return (
     <Pressable
       onPress={() => {
+        const began = beganOn.current;
+        beganOn.current = null;
+        if (began !== null && began !== props.title) return;
         if (enabled || (busy && props.pressableWhileBusy)) props.onPress();
       }}
+      {...(props.changesByItself
+        ? {
+            onPressStart: () => {
+              beganOn.current = props.title;
+            },
+            onPressCancel: () => {
+              beganOn.current = null;
+            },
+          }
+        : {})}
       // The menu over the button brings its own title.
       accessibilityTitle={props.menu ? undefined : props.title}
       layout={{
@@ -1828,6 +1844,7 @@ export const Composer = memo(function Composer(props: {
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}
+          changesByItself
           {...(phase === "post-processing" ? { pressableWhileBusy: true } : {})}
         />
       ) : null}

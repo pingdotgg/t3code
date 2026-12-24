@@ -1,6 +1,6 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { msg } from "gt-i18n";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
@@ -27,10 +27,21 @@ export function OpenRouterSignInRows(props: {
   const [code, setCode] = useState("");
   const [problem, setProblem] = useState<string>();
 
+  // Leaving the page ends its interest in a sign-in, so it must not open the browser afterwards.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
+
   const start = async () => {
     setProblem(undefined);
+    setCode("");
     setPhase({ kind: "starting" });
     const signIn = await openRouterSignIn.start(prepared).catch(() => null);
+    if (left.current) return;
     if (!signIn || !(await t3Platform().openURL(signIn.authorizationUrl))) {
       setProblem(m(msg("Couldn’t start signing in with OpenRouter. Try again.")));
       setPhase({ kind: "idle" });
@@ -42,6 +53,7 @@ export function OpenRouterSignInRows(props: {
   const check = useEffectEvent((state: string) => {
     void openRouterSignIn.status(prepared, state).then(
       ({ status }) => {
+        if (left.current) return;
         if (status === "signed-in") return props.onSignedIn();
         if (status === "pending") return;
         setProblem(
@@ -54,7 +66,7 @@ export function OpenRouterSignInRows(props: {
         setPhase({ kind: "idle" });
       },
       () => {
-        // Checked again the next time the app comes back.
+        // Checked again shortly.
       },
     );
   });
@@ -63,9 +75,15 @@ export function OpenRouterSignInRows(props: {
   // Asks about this sign-in, not whether a key exists, so replacing a saved key works too.
   useEffect(() => {
     if (waitingFor === null) return;
-    return onAppStateChange((state) => {
+    const stop = onAppStateChange((state) => {
       if (state === "active") check(waitingFor);
     });
+    // The app can come back before OpenRouter has reached the environment.
+    const timer = setInterval(() => check(waitingFor), 3_000);
+    return () => {
+      stop();
+      clearInterval(timer);
+    };
   }, [waitingFor]);
 
   const finish = async (state: string) => {
@@ -73,7 +91,7 @@ export function OpenRouterSignInRows(props: {
     setPhase({ kind: "finishing", state });
     try {
       await openRouterSignIn.finish(prepared, state, code.trim());
-      props.onSignedIn();
+      if (!left.current) props.onSignedIn();
     } catch (cause) {
       setProblem(
         cause instanceof Error && cause.message

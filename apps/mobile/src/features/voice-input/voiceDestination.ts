@@ -2,6 +2,7 @@ import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react-native";
 
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { VoiceDestinationEnvironment } from "@t3tools/client-runtime/voice-destination-menu";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import {
@@ -142,6 +143,20 @@ const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscri
   );
 export const voiceConnectionAtom = voiceConnections("voiceTranscription");
 export const cloudVoiceConnectionAtom = voiceConnections("cloudVoiceTranscription");
+
+/** Every environment dictation could be transcribed on, and what with. */
+export const voiceDestinationEnvironmentsAtom = Atom.make(
+  (get): ReadonlyArray<VoiceDestinationEnvironment> =>
+    [...get(environmentPresentations.presentationsAtom)].map(
+      ([environmentId, { entry, connection }]) => ({
+        environmentId,
+        label: entry.target.label,
+        connected: connection.phase === "connected",
+        local: get(voiceConnectionAtom(environmentId)) !== null,
+        cloud: get(cloudVoiceConnectionAtom(environmentId)) !== null,
+      }),
+    ),
+).pipe(Atom.withLabel("mobile:voice-destination-environments"));
 
 // React Native's XMLHttpRequest fetch follows redirects. Expo's native transport honors redirect: "error".
 export function runSpeech<A, E>(

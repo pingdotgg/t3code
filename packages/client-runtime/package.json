@@ -338,7 +338,8 @@
     "./state/agent-sessions": "./src/state/agentSessions.ts",
     "./text-generators": "./src/textGenerators.ts",
     "./hardware-shortcuts": "./src/hardwareShortcuts.ts",
-    "./server-diagnostics": "./src/server-diagnostics/index.ts"
+    "./server-diagnostics": "./src/server-diagnostics/index.ts",
+    "./voice-destination-menu": "./src/voiceDestinationMenu.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

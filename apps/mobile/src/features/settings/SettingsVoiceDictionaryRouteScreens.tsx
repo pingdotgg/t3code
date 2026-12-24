@@ -4,6 +4,7 @@ import {
   addSpeechTerms,
   mergeSpeechWords,
   removeSpeechAlias,
+  removeSpeechTerm,
 } from "@t3tools/client-runtime/speech-preferences";
 import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 import { useGT } from "gt-react-native";
@@ -41,9 +42,10 @@ export function useSpeechDictionary(shared: boolean) {
           const speechProjectCustomWords = edit(settings.speechProjectCustomWords);
           return speechProjectCustomWords && { speechProjectCustomWords };
         });
-      const speechCustomWords = edit(preferences.speechCustomWords);
-      if (!speechCustomWords) return true;
-      return (await changePreferences({ speechCustomWords }))._tag === "Success";
+      const saved = await changePreferences(({ speechCustomWords }) => ({
+        speechCustomWords: edit(speechCustomWords) ?? speechCustomWords,
+      }));
+      return saved._tag === "Success";
     },
   };
 }
@@ -202,7 +204,7 @@ export function SettingsVoiceWordRouteScreen({
           label={gt`Delete word`}
           disabled={locked}
           onPress={() => {
-            void dictionary.edit((current) => current.filter((entry) => entry.term !== term));
+            void dictionary.edit((current) => removeSpeechTerm(current, term));
             navigation.goBack();
           }}
         />

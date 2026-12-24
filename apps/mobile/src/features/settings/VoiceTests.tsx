@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useIsFocused } from "@react-navigation/native";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -76,8 +77,9 @@ function VoiceTestRow(props: {
 }
 
 function useDiscardOnLeave({ discard }: Voice) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a test must not keep the microphone after its page closes
-  useEffect(() => discard, [discard]);
+  const focused = useIsFocused();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a test must not keep the microphone once its page closes or another covers it
+  useEffect(() => (focused ? discard : undefined), [focused, discard]);
 }
 
 /** Says back what the environment's model hears, without cleanup. */

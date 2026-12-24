@@ -11330,9 +11330,9 @@
   "aa89f6777d9766de": "Fale em qualquer idioma e receba texto em inglês.",
   "a80be162a9d3b484": "Filtragem de silêncio",
   "8a0ee30310422da0": "O Apple Speech lida com o silêncio por conta própria.",
-  "faa84e2e7a110a61": "A OpenAI trata o silêncio por conta própria.",
+  "faa84e2e7a110a61": "A OpenAI cuida dos silêncios.",
   "3483526c02430954": "Ignora o silêncio e o ruído de fundo antes de transcrever.",
-  "668fb6a958fc31ba": "Remover palavras de preenchimento",
+  "668fb6a958fc31ba": "Remover hesitações",
   "0d6a19b554e8592c": "Indisponível com o Apple Speech.",
   "a72926e04273ad08": "Remove “hã” e “é…” das transcrições.",
   "d1ea42d0cb13accf": "Dicionário",
@@ -13155,5 +13155,11 @@
   "e15f66443330c4df": "Ativado",
   "9eed6b8050b41f7a": "Nenhum pull request carregado até agora corresponde. Carregue mais pull requests para pesquisar os mais antigos ou tente menos palavras.",
   "bed764f3d7060bcc": "Antes de expirar o cache",
-  "2258d5142b86d4a0": "Rejeitado"
+  "2258d5142b86d4a0": "Rejeitado",
+  "cf7b299d62d7e728": "Não está mais pareado",
+  "0022e39d603fdebc": "Escolher",
+  "09353c1114a90be0": "O áudio fica neste dispositivo",
+  "a135458db20815f8": "Modelo local",
+  "7fd64dbb5d3ef423": "Provedor na nuvem",
+  "165f1cc0e76420b5": "Transcrição indisponível"
 }

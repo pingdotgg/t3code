@@ -11433,7 +11433,7 @@
   "8a0ee30310422da0": "Apple Speech gère lui-même les silences.",
   "faa84e2e7a110a61": "OpenAI gère lui-même le silence.",
   "3483526c02430954": "Ignore le silence et le bruit de fond avant la transcription.",
-  "668fb6a958fc31ba": "Supprimer les mots de remplissage",
+  "668fb6a958fc31ba": "Supprimer les hésitations",
   "0d6a19b554e8592c": "Indisponible avec Apple Speech.",
   "a72926e04273ad08": "Retire les « euh » et « hum » des transcriptions.",
   "d1ea42d0cb13accf": "Dictionnaire",
@@ -13254,5 +13254,11 @@
   "e15f66443330c4df": "Activé",
   "9eed6b8050b41f7a": "Aucune pull request chargée jusqu’ici ne correspond. Chargez plus de pull requests pour chercher dans les plus anciennes, ou essayez moins de mots.",
   "bed764f3d7060bcc": "Avant expiration du cache",
-  "2258d5142b86d4a0": "Rejeté"
+  "2258d5142b86d4a0": "Rejeté",
+  "cf7b299d62d7e728": "Plus appairé",
+  "0022e39d603fdebc": "Choisir",
+  "09353c1114a90be0": "L’audio reste sur cet appareil",
+  "a135458db20815f8": "Modèle local",
+  "7fd64dbb5d3ef423": "Fournisseur cloud",
+  "165f1cc0e76420b5": "Transcription indisponible"
 }

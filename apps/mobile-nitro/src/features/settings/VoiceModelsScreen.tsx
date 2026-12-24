@@ -214,6 +214,7 @@ export function VoiceModelsScreen() {
           key={model.id}
           icon="xmark"
           title={model.name}
+          subtitleLines={1}
           subtitle={
             model.state === "verifying"
               ? m(msg("Verifying download…"))
@@ -233,6 +234,7 @@ export function VoiceModelsScreen() {
     const role = recommendations.get(model.id);
     const content = {
       title: model.name,
+      subtitleLines: 1,
       subtitle: speechModelSummary(model, { language, benchmarkTier, locale }, m),
       ...(role === undefined ? {} : { detail: m(SPEECH_RECOMMENDATION_LABELS[role]) }),
       disabled,
@@ -362,7 +364,6 @@ export function VoiceModelsScreen() {
               onChange={(text) => setPath((current) => ({ ...current, text }))}
             />
             <ActionRow
-              icon="folder"
               title={m(msg("Use existing"))}
               busy={busy}
               spinner

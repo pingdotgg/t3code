@@ -12661,5 +12661,11 @@
   "e15f66443330c4df": "On",
   "9eed6b8050b41f7a": "Nothing loaded so far matches it. Load more pull requests to search older ones, or try fewer words.",
   "bed764f3d7060bcc": "Before cache expires",
-  "2258d5142b86d4a0": "Rejected"
+  "2258d5142b86d4a0": "Rejected",
+  "cf7b299d62d7e728": "No longer paired",
+  "0022e39d603fdebc": "Choose",
+  "09353c1114a90be0": "Audio stays on this device",
+  "a135458db20815f8": "Local model",
+  "7fd64dbb5d3ef423": "Cloud provider",
+  "165f1cc0e76420b5": "Transcription unavailable"
 }

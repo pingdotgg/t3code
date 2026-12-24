@@ -108,12 +108,10 @@ const MAX_ALIASES = 8;
 const MAX_SPELLING_LENGTH = 50;
 
 const normalizeTerm = (value: string) => value.replace(/\s+/g, " ").trim().normalize("NFC");
+/** Two spellings are one word when this matches, as in `SpeechCustomWords`. */
+const spellingKey = (value: string) => normalizeTerm(value).toLocaleLowerCase();
 const spellingsOf = (words: SpeechCustomWords) =>
-  new Set(
-    words.flatMap(({ term, aliases }) =>
-      [term, ...aliases].map((spelling) => spelling.toLocaleLowerCase()),
-    ),
-  );
+  new Set(words.flatMap(({ term, aliases }) => [term, ...aliases].map(spellingKey)));
 
 /** `words` with the terms in `draft`, split at commas and lines. Null when nothing can be added. */
 export function addSpeechTerms(words: SpeechCustomWords, draft: string): SpeechCustomWords | null {
@@ -144,7 +142,7 @@ export function addSpeechAlias(
   value: string,
 ): SpeechCustomWords | null {
   const alias = normalizeTerm(value);
-  const entry = words.find((candidate) => candidate.term === term);
+  const entry = words.find((candidate) => spellingKey(candidate.term) === spellingKey(term));
   if (
     !entry ||
     !canAddSpeechAlias(entry) ||
@@ -154,16 +152,24 @@ export function addSpeechAlias(
   )
     return null;
   return words.map((candidate) =>
-    candidate === entry ? { term, aliases: [...entry.aliases, alias] } : candidate,
+    candidate === entry ? { ...entry, aliases: [...entry.aliases, alias] } : candidate,
   );
 }
 
 export const removeSpeechAlias = (words: SpeechCustomWords, term: string, alias: string) =>
   words.map((entry) =>
-    entry.term === term
-      ? { term, aliases: entry.aliases.filter((candidate) => candidate !== alias) }
+    spellingKey(entry.term) === spellingKey(term)
+      ? {
+          ...entry,
+          aliases: entry.aliases.filter(
+            (candidate) => spellingKey(candidate) !== spellingKey(alias),
+          ),
+        }
       : entry,
   );
+
+export const removeSpeechTerm = (words: SpeechCustomWords, term: string) =>
+  words.filter((entry) => spellingKey(entry.term) !== spellingKey(term));
 
 /** A dictionary word on one or more environments. */
 export interface SharedSpeechWord {
@@ -173,16 +179,20 @@ export interface SharedSpeechWord {
   readonly count: number;
 }
 
-/** Every word in any of `dictionaries`, each once. */
+/** Every word in any of `dictionaries`, each once, in the first spelling found. */
 export function mergeSpeechWords(
   dictionaries: ReadonlyArray<SpeechCustomWords>,
 ): ReadonlyArray<SharedSpeechWord> {
   const merged = new Map<string, SharedSpeechWord>();
   for (const { term, aliases } of dictionaries.flat()) {
-    const known = merged.get(term);
-    merged.set(term, {
-      term,
-      aliases: [...new Set([...(known?.aliases ?? []), ...aliases])],
+    const known = merged.get(spellingKey(term));
+    const listed = new Set(known?.aliases.map(spellingKey));
+    merged.set(spellingKey(term), {
+      term: known?.term ?? term,
+      aliases: [
+        ...(known?.aliases ?? []),
+        ...aliases.filter((alias) => !listed.has(spellingKey(alias))),
+      ],
       count: (known?.count ?? 0) + 1,
     });
   }

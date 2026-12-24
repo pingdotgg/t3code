@@ -205,7 +205,6 @@ export function SettingsVoiceModelsRouteScreen({
                     onChangeText={setPath}
                   />
                   <ListActionRow
-                    icon="folder"
                     label={gt`Use existing`}
                     loading={voice.busy}
                     disabled={voice.downloading || !path.trim()}

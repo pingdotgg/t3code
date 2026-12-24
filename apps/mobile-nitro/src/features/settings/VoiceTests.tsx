@@ -49,6 +49,7 @@ function VoiceTestRow(props: {
   readonly recording: string;
   readonly finishing: string;
   readonly seconds?: number;
+  readonly disabled?: boolean;
   readonly onStart?: () => void;
 }) {
   const m = useMessages();
@@ -70,10 +71,12 @@ function VoiceTestRow(props: {
   useEffect(() => {
     if (!focused) return;
     globalVoiceSession.setOwnerFocused(ownerKey, true);
-    return () => globalVoiceSession.setOwnerFocused(ownerKey, false);
+    return () => {
+      globalVoiceSession.setOwnerFocused(ownerKey, false);
+      // A test must not keep the microphone once its page closes or another covers it.
+      globalVoiceSession.cancel(ownerKey);
+    };
   }, [focused, ownerKey]);
-  // A test must not keep the microphone after its page closes.
-  useEffect(() => () => globalVoiceSession.cancel(ownerKey), [ownerKey]);
   const full = recording && seconds !== undefined && voice.elapsedSeconds >= seconds;
   useEffect(() => {
     if (full) globalVoiceSession.stop();
@@ -93,7 +96,8 @@ function VoiceTestRow(props: {
               : target.label
       }
       subtitle={error ?? (recording ? m(msg("Tap to stop")) : props.hint)}
-      disabled={!available}
+      subtitleLines={1}
+      disabled={!available || props.disabled === true}
       accessory={
         recording ? (
           <LevelBars levels={voice.levels} />
@@ -150,7 +154,7 @@ export function TestModelRow(props: { readonly environmentId: EnvironmentId }) {
 }
 
 /** Records up to ten seconds and plays them back. The audio stays on this phone. */
-export function TestMicrophoneRow() {
+export function TestMicrophoneRow(props: { readonly disabled: boolean }) {
   const m = useMessages();
   return (
     <VoiceTestRow
@@ -168,6 +172,7 @@ export function TestMicrophoneRow() {
           }),
       }}
       seconds={TEST_SECONDS}
+      disabled={props.disabled}
       hint={m(msg("Record ten seconds and play them back."))}
       recording={m(msg("Recording…"))}
       finishing={m(msg("Playing…"))}

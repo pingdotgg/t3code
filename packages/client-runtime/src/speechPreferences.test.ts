@@ -34,7 +34,7 @@ it("keeps the correction cue an ordinary word until cleanup can act on it", () =
 it("shows words shared by several environments once and edits each environment's own list", () => {
   const laptop = [{ term: "kubectl", aliases: ["cube control"] }];
   const server = [
-    { term: "kubectl", aliases: ["cube cuttle"] },
+    { term: "Kubectl", aliases: ["cube cuttle", "Cube control"] },
     { term: "Effect", aliases: [] },
   ];
   expect(mergeSpeechWords([laptop, server])).toEqual([

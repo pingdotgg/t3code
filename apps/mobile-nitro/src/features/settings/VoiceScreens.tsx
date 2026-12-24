@@ -1,6 +1,5 @@
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   configuredSecretSources,
@@ -13,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+import { THIS_DEVICE, voiceDestinationMenu } from "@t3tools/client-runtime/voice-destination-menu";
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
@@ -67,11 +67,13 @@ import {
   setCloudVoiceKey,
   voiceBenchmarksAtom,
   voiceConnectionAtom,
+  voiceDestinationEnvironmentsAtom,
   voiceGrantAtom,
   voiceModelsAtom,
   voiceStatusAtom,
 } from "../../state/voice.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
@@ -84,7 +86,11 @@ import {
   microphoneEntryKey,
   rememberMicrophones,
 } from "../voice/microphonePriority.ts";
-import { deviceMicrophoneOrder, useLocalSpeechAvailable } from "../voice/voiceSession.ts";
+import {
+  deviceMicrophoneOrder,
+  useGlobalVoiceInput,
+  useLocalSpeechAvailable,
+} from "../voice/voiceSession.ts";
 import {
   ActionRow,
   ChoiceRow,
@@ -94,6 +100,7 @@ import {
   SettingsPage,
   TextBlock,
   ToggleRow,
+  ValueRow,
 } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { OpenRouterSignInRows } from "./OpenRouterSignInRows.tsx";
@@ -126,7 +133,7 @@ const MICROPHONE_KINDS: Record<
   wired: {
     label: msg({ context: "microphone connection type" })`Wired`,
     row: msg("Other wired"),
-    rowDescription: msg("Headsets and USB microphones not listed here"),
+    rowDescription: msg("Headsets and USB microphones"),
     icon: "cable.connector",
   },
   bluetooth: {
@@ -134,8 +141,8 @@ const MICROPHONE_KINDS: Record<
     row: msg("Other Bluetooth"),
     rowDescription:
       Platform.OS === "android"
-        ? msg("Earbuds, headsets, and cars, including Android Auto, not listed here")
-        : msg("AirPods, headsets, and cars not listed here"),
+        ? msg("Earbuds, headsets and cars")
+        : msg("AirPods, headsets and cars"),
     icon: "headphones",
   },
   builtIn: {
@@ -178,47 +185,52 @@ async function saveVoiceDestination(
   }
 }
 
-function EnvironmentDestinationRow(props: {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly displayUrl: string | null;
-  readonly connected: boolean;
-  readonly selected: boolean;
-  readonly onOpenCloud: () => void;
+/** Where dictation is transcribed: the current choice, and a menu to pick another. */
+function TranscribeOnRow(props: {
+  readonly selected: EnvironmentId | null;
+  readonly onOpenCloud: (environmentId: EnvironmentId) => void;
 }) {
   const m = useMessages();
-  const local = useAtomValue(voiceConnectionAtom(props.environmentId)) !== null;
-  const cloud = useAtomValue(cloudVoiceConnectionAtom(props.environmentId)) !== null;
-  const usable = local || cloud;
-
+  const localSpeechAvailable = useLocalSpeechAvailable();
+  const environments = useAtomValue(voiceDestinationEnvironmentsAtom);
+  const { value, items } = voiceDestinationMenu(
+    {
+      deviceProblem: localSpeechAvailable
+        ? null
+        : Platform.OS === "android"
+          ? m(msg("Needs Android 12 and Google speech services"))
+          : m(msg("Needs iOS 26 and a supported language")),
+      selected: props.selected,
+      environments,
+    },
+    m,
+  );
+  const title = m(msg("Transcribe on"));
+  const choose = async (id: string) => {
+    if (id === (props.selected ?? THIS_DEVICE)) return;
+    const environment = environments.find(({ environmentId }) => environmentId === id);
+    if (environment === undefined) return saveVoiceDestination(null, m);
+    const { environmentId, label, local } = environment;
+    if (!local) return props.onOpenCloud(environmentId);
+    const confirmed = await confirmAlert({
+      title: m(msg`Send microphone audio to ${{ environment: label }}?`),
+      message: m(msg("It transcribes your recordings. You can switch back at any time.")),
+      confirmTitle: m(msg("Use environment")),
+    });
+    if (confirmed) await saveVoiceDestination(environmentId, m);
+  };
   return (
-    <ChoiceRow
-      title={props.label}
-      selected={props.selected}
-      disabled={!usable}
-      description={
-        !props.connected
-          ? m(msg("Not connected"))
-          : !usable
-            ? m(msg("Transcription unavailable"))
-            : (props.displayUrl ?? m(msg("Send finished recordings to this environment.")))
+    <ValueRow
+      label={title}
+      value={value}
+      chevron="down"
+      menu={
+        <MenuOverlay
+          accessibilityTitle={`${title}, ${value}`}
+          items={items.map(({ selected, ...item }) => ({ ...item, group: "on", on: selected }))}
+          onSelect={(id) => void choose(id)}
+        />
       }
-      onPress={() => {
-        if (props.selected) return;
-        if (!local) {
-          props.onOpenCloud();
-          return;
-        }
-        void confirmAlert({
-          title: m(msg`Send microphone audio to ${{ environment: props.label }}?`),
-          message: m(
-            msg`Finished recordings will be sent to ${{ destination: props.displayUrl ?? props.label }} for transcription. You can switch back to This device at any time.`,
-          ),
-          confirmTitle: m(msg("Use environment")),
-        }).then((confirmed) => {
-          if (confirmed) void saveVoiceDestination(props.environmentId, m);
-        });
-      }}
     />
   );
 }
@@ -270,15 +282,14 @@ function LocalModelMethodRow(props: {
     : active
       ? m(msg`Local model · ${{ size: formatBytes(active.size) }}`)
       : canManage
-        ? m(msg("No model installed · Choose one to download"))
-        : m(
-            msg`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`,
-          );
+        ? m(msg("Choose a model to download"))
+        : m(msg`Add a model on ${{ environment: props.label }}`);
 
   return (
     <GroupedRow
       icon="waveform"
       title={active?.model ?? m(msg("Local model"))}
+      subtitleLines={1}
       subtitle={description}
       detail={props.selected ? m(msg("Selected")) : undefined}
       chevron
@@ -328,6 +339,7 @@ function MicrophoneOrderRow(props: {
     <GroupedRow
       icon={kind.icon}
       title={title}
+      subtitleLines={1}
       subtitle={subtitle}
       detail={`#${props.position}`}
       onPress={openActions}
@@ -391,6 +403,7 @@ function EnvironmentVoiceStatus(props: {
       <GroupedRow
         icon="waveform"
         title={m(msg("Local model"))}
+        subtitleLines={1}
         subtitle={
           !connection
             ? m(msg("Not available on this environment"))
@@ -436,6 +449,7 @@ function EnvironmentVoiceStatus(props: {
         <GroupedRow
           icon="waveform"
           title={pending.name}
+          subtitleLines={1}
           subtitle={
             pending.state === "verifying"
               ? m(msg`Verifying ${{ model: pending.name }}…`)
@@ -465,6 +479,7 @@ function EnvironmentVoiceStatus(props: {
       <GroupedRow
         icon="waveform"
         title={active}
+        subtitleLines={1}
         subtitle={m(msg`Ready on ${{ environment: props.label }}`)}
         chevron
         onPress={props.onOpenModels}
@@ -476,9 +491,8 @@ function EnvironmentVoiceStatus(props: {
       <GroupedRow
         icon="waveform"
         title={m(msg("Local model"))}
-        subtitle={m(
-          msg`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`,
-        )}
+        subtitleLines={1}
+        subtitle={m(msg`Add a model on ${{ environment: props.label }}`)}
       />
     );
   }
@@ -530,7 +544,8 @@ function RecommendedModelRows(props: {
       <GroupedRow
         icon="waveform"
         title={m(msg("Local model"))}
-        subtitle={m(msg("No model installed · Choose one to download"))}
+        subtitleLines={1}
+        subtitle={m(msg("Choose a model to download"))}
         chevron
         onPress={props.onOpenModels}
       />
@@ -542,6 +557,7 @@ function RecommendedModelRows(props: {
       <GroupedRow
         icon="waveform"
         title={choice.model.name}
+        subtitleLines={1}
         subtitle={
           choice.language
             ? m(
@@ -573,9 +589,10 @@ function CloudVoiceStatus(props: {
       title={`${CLOUD_SPEECH_LABELS[props.destination.provider]}${
         props.destination.provider === "openrouter" ? ` · ${props.destination.model}` : ""
       }`}
+      subtitleLines={1}
       subtitle={
         usable
-          ? m(msg`Audio is sent through ${{ environment: props.label }} using its API key.`)
+          ? m(msg`Audio goes through ${{ environment: props.label }}`)
           : m(msg("Not connected"))
       }
     />
@@ -620,6 +637,7 @@ function EnvironmentMethodSections(props: {
           <GroupedRow
             icon="cloud"
             title={m(msg("Cloud provider"))}
+            subtitleLines={1}
             subtitle={
               props.activeCloud
                 ? `${CLOUD_SPEECH_LABELS[props.activeCloud.provider]}${
@@ -649,7 +667,7 @@ function useGrantEnvironment() {
         (entry) => entry.entry.target.environmentId === grant.destination.environmentId,
       )
     : undefined;
-  return { presentations, grant, grantEnvironment };
+  return { grant, grantEnvironment };
 }
 
 export function VoiceScreen() {
@@ -658,9 +676,8 @@ export function VoiceScreen() {
   const rawAudioEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.rawAudioEnabled);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { presentations, grant, grantEnvironment } = useGrantEnvironment();
+  const { grant, grantEnvironment } = useGrantEnvironment();
   const [permission, setPermission] = useState(readMicPermission);
-  const localSpeechAvailable = useLocalSpeechAvailable();
   const destination = grant?.destination ?? null;
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
@@ -688,68 +705,14 @@ export function VoiceScreen() {
           disabled={!preferencesLoaded}
           onChange={(value) => void saveToggle("dictationEnabled", value)}
         />
-      </GroupedSection>
-      <GroupedSection title={m(msg("Transcribe on"))}>
-        <ChoiceRow
-          title={m(msg("This device"))}
-          description={m(msg("Audio stays on this device and is transcribed here."))}
-          selected={grant === null}
-          onPress={() => void saveVoiceDestination(null, m)}
+        <TranscribeOnRow
+          selected={destination?.environmentId ?? null}
+          onOpenCloud={(environmentId) => navigation.push("CloudVoice", { environmentId })}
         />
-        {presentations.map((env) => {
-          const envId = env.entry.target.environmentId;
-          const displayUrl = connectionCatalogDisplayUrl(env.entry);
-          return (
-            <EnvironmentDestinationRow
-              key={envId}
-              environmentId={envId}
-              label={env.entry.target.label}
-              displayUrl={displayUrl}
-              connected={env.connection.phase === "connected"}
-              selected={grant?.destination.environmentId === envId}
-              onOpenCloud={() => navigation.push("CloudVoice", { environmentId: envId })}
-            />
-          );
-        })}
-        {grant !== null && grantEnvironment === undefined ? (
-          <ChoiceRow
-            title={m(msg("Previously selected environment"))}
-            description={m(msg("No longer paired"))}
-            selected
-            disabled
-            onPress={() => {}}
-          />
-        ) : null}
       </GroupedSection>
 
-      {destination === null ? (
-        <GroupedSection
-          {...(localSpeechAvailable
-            ? {}
-            : {
-                footer:
-                  Platform.OS === "android"
-                    ? m(
-                        msg(
-                          "On-device transcription is not available on this device. Choose a connected environment above to transcribe with a local server model or a cloud provider.",
-                        ),
-                      )
-                    : m(
-                        msg(
-                          "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Choose a connected environment above to transcribe on a server or cloud provider.",
-                        ),
-                      ),
-              })}
-        >
-          <GroupedRow
-            icon="iphone"
-            title={m(msg("On-device transcription"))}
-            subtitle={
-              localSpeechAvailable ? m(msg("Ready")) : m(msg("Not available on this device"))
-            }
-          />
-        </GroupedSection>
-      ) : grantEnvironmentId === null ? null : destination.kind === "cloud" ? (
+      {/* This phone needs no status: the menu says when it can't transcribe. */}
+      {destination === null || grantEnvironmentId === null ? null : destination.kind === "cloud" ? (
         <GroupedSection>
           <CloudVoiceStatus destination={destination} label={grantLabel} />
         </GroupedSection>
@@ -768,14 +731,7 @@ export function VoiceScreen() {
 
       {permission === "undetermined" || permission === "denied" ? (
         <GroupedSection
-          title={m(msg("Microphone access"))}
-          footer={
-            permission === "undetermined"
-              ? m(msg("Allow microphone access to record and to see your microphones."))
-              : m(
-                  msg`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`,
-                )
-          }
+          {...(permission === "denied" ? { footer: m(msg("Microphone access is off.")) } : {})}
         >
           <ActionRow
             icon="mic"
@@ -802,9 +758,7 @@ export function VoiceScreen() {
       <GroupedSection>
         <ToggleRow
           title={m(msg("Raw audio"))}
-          description={m(
-            msg("Attach a recording instead of transcribing it when the model supports audio."),
-          )}
+          description={m(msg("Sends the recording, not its text."))}
           value={rawAudioEnabled === true}
           disabled={!preferencesLoaded}
           onChange={(value) => void saveToggle("rawAudioEnabled", value)}
@@ -815,7 +769,8 @@ export function VoiceScreen() {
         <GroupedRow
           icon="slider.horizontal.3"
           title={m(msg("Advanced"))}
-          subtitle={m(msg("Models, cloud providers, and microphones"))}
+          subtitleLines={1}
+          subtitle={m(msg("Models and microphones"))}
           chevron
           onPress={() => navigation.push("VoiceAdvanced")}
         />
@@ -827,10 +782,11 @@ export function VoiceScreen() {
 export function VoiceAdvancedScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { presentations, grant, grantEnvironment } = useGrantEnvironment();
+  const { grant, grantEnvironment } = useGrantEnvironment();
   const preferences = useAtomValue(preferencesAtom);
   const [permission] = useState(readMicPermission);
   const [detectingMics, setDetectingMics] = useState(false);
+  const { isBusy: testing } = useGlobalVoiceInput();
   const entries = deviceMicrophoneOrder(preferences.microphones);
   const environmentMenu = useSettingsEnvironmentMenu();
 
@@ -903,14 +859,6 @@ export function VoiceAdvancedScreen() {
             }
             onOpenCloud={() => navigation.push("CloudVoice", { environmentId: grantEnvironmentId })}
           />
-        ) : presentations.length > 0 ? (
-          <Note>
-            {m(
-              msg(
-                "Choose an environment under Transcribe on to manage its models and cloud provider.",
-              ),
-            )}
-          </Note>
         ) : null}
 
         {/* A lazy page gives every child its gap, so an empty section must not be one. */}
@@ -920,11 +868,7 @@ export function VoiceAdvancedScreen() {
 
         <GroupedSection
           title={m(msg("Microphones"))}
-          footer={m(
-            msg(
-              "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
-            ),
-          )}
+          footer={m(msg("Uses the first connected one. Tap one to move or forget it."))}
         >
           {entries.map((entry, index) => {
             const key = microphoneEntryKey(entry);
@@ -942,12 +886,14 @@ export function VoiceAdvancedScreen() {
           {permission === "granted" ? (
             <ActionRow
               icon="arrow.clockwise"
-              title={m(msg("Detect connected microphones"))}
+              title={m(msg("Detect microphones"))}
               busy={detectingMics}
+              // Detecting turns the audio session off, which would cut a test short.
+              disabled={testing}
               onPress={() => void detectMicrophones()}
             />
           ) : null}
-          <TestMicrophoneRow />
+          <TestMicrophoneRow disabled={detectingMics} />
         </GroupedSection>
       </SettingsPage>
     </View>
@@ -1172,20 +1118,18 @@ export function CloudVoiceScreen() {
             const isActive = active?.provider === provider;
             const description =
               key === undefined
-                ? m(msg("Update the environment to use this provider"))
+                ? m(msg("Update the environment first"))
                 : isActive && routed
-                  ? canManage
-                    ? m(msg`${{ model: activeModel ?? "" }} · Tap to change model or key`)
-                    : m(msg`${{ model: activeModel ?? "" }} · Tap to change model`)
+                  ? (activeModel ?? "")
                   : isActive && key && canManage
-                    ? m(msg("Tap to manage key"))
+                    ? m(msg("Tap to change the key"))
                     : key
                       ? routed
-                        ? m(msg("API key saved · choose a model to use it"))
+                        ? m(msg("Key saved · Choose a model"))
                         : m(msg("API key saved"))
                       : canManage
-                        ? m(msg("Add an API key to use this provider"))
-                        : m(msg("Ask an environment administrator to add an API key"));
+                        ? m(msg("Needs an API key"))
+                        : m(msg("An administrator must add a key"));
             return (
               <ChoiceRow
                 key={provider}
@@ -1325,7 +1269,7 @@ export function CloudVoiceScreen() {
               disabled={saving}
               onSignedIn={() => {
                 reloadKeys();
-                if (editing.enable && isModelId(model)) {
+                if ((editing.enable || modelChanged) && isModelId(model)) {
                   void commitGrant(pendingCloudVoiceChoice(environmentId, provider, model));
                 }
                 navigation.goBack();
