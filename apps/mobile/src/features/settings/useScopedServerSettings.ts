@@ -8,6 +8,7 @@ import {
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
+import * as Dialog from "../../components/ui/Dialog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -67,6 +68,10 @@ export function useScopedServerSettings() {
         : gt`This connection can’t change these settings.`);
 
   const write = async (change: (settings: ServerSettings) => ServerSettingsPatch | null) => {
+    if (targets.length === 0) {
+      Dialog.alert(gt`Could not save settings`, gt`This environment is not connected.`);
+      return false;
+    }
     const changes = targets.flatMap((target) => {
       const patch = change(target.settings);
       return patch ? [{ target, patch }] : [];
@@ -109,6 +114,8 @@ export function useScopedServerSettings() {
     targets,
     projectLabel: projectSelected ? (project?.label ?? gt`Unavailable project`) : null,
     pending: scopeConfigPending,
+    /** The environments this client may change. */
+    writable,
     lockedReason,
     write,
   };
