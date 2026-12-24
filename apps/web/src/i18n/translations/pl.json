@@ -8672,7 +8672,6 @@
   "3d9febf0b185622d": "Zakresy klienta",
   "c01765f188188dcf": "Nie udało się utworzyć adresu URL parowania.",
   "78664316c3e044ca": "Nie udało się utworzyć adresu URL parowania",
-  "dd875ef79956ae6a": "Unieważnij pozostałe",
   "7a561a33e7334fdb": "np. iPad w salonie",
   "d8b7199edb364a4e": "Standardowe",
   "b9a29a7513949379": "Polecenia terminala mogą odczytywać lub zmieniać pliki w ramach uprawnień konta serwera.",
@@ -13666,7 +13665,6 @@
   "6f67d1124faee517": ["Unieważnij w środowiskach (", ["count"], ")"],
   "923bdaf621ef007b": "urządzenia przeglądarki sesje dostęp unieważnij ostatnie połączenie wszędzie",
   "8d4eca3355d9ff35": ["Nie pokazano, ponieważ są offline: ", ["environments"]],
-  "24c2ed79ad9fe161": ["Unieważnić wszystkich innych klientów w ", ["environment"], "?"],
   "bac62ec12d456c64": "Uruchamiaj z każdą sesją",
   "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port.",
   "9fe2138f65f17c92": "Niestandardowe",
@@ -13688,7 +13686,6 @@
   "d957c0b43a644b6a": "Linki parowania",
   "5f3dee6722e040bf": ["Brak połączenia z ", ["environment"], "."],
   "b63693fdf33d30fb": ["Nie możesz zarządzać dostępem do ", ["environment"], "."],
-  "2d9d3ae9615d03f3": ["Unieważnić wszystkich innych klientów w środowiskach (", ["count"], ")?"],
   "436d833f066e20b7": ["Spowoduje to wylogowanie wszystkich innych klientów z: ", ["environments"], " i unieważni nieużyte linki parowania."],
   "242f1aecbd300a3e": ["W: ", ["environments"], " mogą zalogować się ponownie przez T3 Connect, bo zatwierdzanie jest wyłączone."],
   "482ac93c8b53e590": "Sesja, której teraz używasz, pozostanie.",
@@ -13735,5 +13732,12 @@
   "13c99e288a2f97be": "Wysyłaj na swoje telefony",
   "151615723cf5ecd3": "Wstrzymuj webhooki",
   "078f435792420947": "Dostarcz po powrocie",
-  "e7431ee50141e23a": "Aby zmienić, wybierz Wszystkie projekty"
+  "e7431ee50141e23a": "Aby zmienić, wybierz Wszystkie projekty",
+  "c8b9f4a676c2c21e": "Połączony komputer",
+  "0e814c9db0cce5b4": "Wyloguj pozostałych klientów",
+  "6c4164f24180e0ec": ["Na ", ["environment"]],
+  "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
+  "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
+  "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
 }

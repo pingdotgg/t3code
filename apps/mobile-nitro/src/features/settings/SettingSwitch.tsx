@@ -71,22 +71,23 @@ type SettingSwitchProps = Pick<
 export function SettingSwitch(props: SettingSwitchProps) {
   const m = useMessages();
   const { page, setting } = props;
-  const state = settingSwitch(
-    props.targets ?? page.targets,
-    setting,
-    "isOn" in props ? props.isOn : (settings) => settings[setting] === true,
-    page,
-    page.checkouts,
-    m,
-  );
-  const { picked, pick } = usePicked<boolean>(page, (on) => state.writes(on).length === 0);
+  const targets = props.targets ?? page.targets;
+  const isOn =
+    "isOn" in props ? props.isOn : (settings: ServerSettings) => settings[setting] === true;
+  const reported = settingSwitch(targets, setting, isOn, page, page.checkouts, m);
+  const { picked, pick } = usePicked<boolean>(page, (on) => reported.writes(on).length === 0);
+  // The whole row shows the new value from the tap on, so nothing in it changes a second time.
+  const state =
+    picked === null
+      ? reported
+      : settingSwitch(targets, setting, () => picked, page, page.checkouts, m);
   return (
     <ScopedToggleRow
       {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
-      state={{ ...state, disabled: state.disabled || page.saving }}
-      pending={picked === null ? null : { on: picked, busy: page.saving }}
+      state={state}
+      saving={picked !== null && page.saving}
       onChange={(on) =>
         pick(on, "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch))
       }

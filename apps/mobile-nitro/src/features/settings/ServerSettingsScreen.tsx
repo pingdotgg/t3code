@@ -941,7 +941,6 @@ function InactiveDaysRow({
     inUse.every((count) => count === value),
   );
   const write = (value: number) => pick(value, { sidebarAutoSettleAfterDays: value });
-  const locked = disabled || page.saving;
   const title = m(msg("Inactive days"));
   if (picked === null && inUse.length > 1) {
     const mixed = m(msg("Mixed"));
@@ -951,7 +950,7 @@ function InactiveDaysRow({
         label={title}
         value={mixed}
         chevron="down"
-        disabled={locked}
+        disabled={disabled}
         menu={
           <MenuOverlay
             accessibilityTitle={`${title}, ${mixed}`}
@@ -988,7 +987,7 @@ function InactiveDaysRow({
       <Text fontSize={17} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
         {title}
       </Text>
-      <AutoSettleDaysField value={picked ?? days} disabled={locked} onValueChange={write} />
+      <AutoSettleDaysField value={picked ?? days} disabled={disabled} onValueChange={write} />
     </View>
   );
 }

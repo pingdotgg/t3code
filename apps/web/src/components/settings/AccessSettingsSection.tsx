@@ -11,9 +11,8 @@ import {
   accessSettingTarget,
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
-  accessSwitchWrites,
   createAccessSettingWriter,
-  type PendingAccessSwitch,
+  isAccessSettingSaving,
   tunnelOffQuestion,
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
@@ -21,7 +20,6 @@ import {
   environmentWriteFailure,
   matrixState,
   matrixStateLabel,
-  writeToEnvironments,
 } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
@@ -51,10 +49,12 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { accessEnvironmentsAtom } from "./accessEnvironments";
+import { useDelayedStatus } from "../../hooks/useDelayedStatus";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -70,7 +70,11 @@ const settingsAtom = createAccessSettingsAtom({
   cloudConfigured: hasCloudPublicConfig,
 });
 
-const { write, refreshLink, refreshLinks } = createAccessSettingWriter({
+const {
+  save: saveSwitch,
+  refreshLink,
+  refreshLinks,
+} = createAccessSettingWriter({
   registry: appAtomRegistry,
   settingsAtom,
   linkStateAtom: cloudLinkStateAtom,
@@ -269,21 +273,15 @@ function AccessSwitch(props: {
   const gt = useGT();
   const m = useMessages();
   const { id, title, settings } = props;
-  const [pending, setPending] = useState<PendingAccessSwitch | null>(null);
   const state = scopedSwitch(
     settings.flatMap((entry) => accessSettingTarget(id, entry) ?? []),
     m,
   );
-  // Keeps showing what was picked until every environment reports it back.
-  if (pending !== null && !pending.busy && state.writes(pending.on).length === 0) setPending(null);
+  const saving = isAccessSettingSaving(id, settings);
 
   const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
-    setPending({ on, busy: true, environments });
-    const outcome = await writeToEnvironments(environments, (environment) =>
-      write(id, environment, on, m),
-    );
+    const outcome = await saveSwitch(id, environments, on, m);
     const failure = environmentWriteFailure(outcome, m);
-    setPending(failure === null ? { on, busy: false, environments } : null);
     if (failure === null) return;
     toastManager.add(
       stackedThreadToast({
@@ -302,7 +300,7 @@ function AccessSwitch(props: {
     );
   };
   const change = async (on: boolean) => {
-    const environments = accessSwitchWrites(state, pending, on);
+    const environments = state.writes(on);
     const question =
       id === "tunnel" && !on
         ? tunnelOffQuestion(
@@ -320,28 +318,34 @@ function AccessSwitch(props: {
     }
     await save(environments, on);
   };
-  const mixed = pending === null && state.mixed;
+  const slow = useDelayedStatus(id, saving ? true : null, 500) !== null;
   return (
     <SettingsRow
       title={title}
       description={props.description}
       status={
-        pending?.busy ? (
-          gt`Saving…`
-        ) : pending !== null || state.note === null ? null : (
+        state.note === null ? null : (
           <span className="block whitespace-pre-line text-muted-foreground">
             {state.mixed ? state.note : (state.details ?? state.note)}
           </span>
         )
       }
       control={
-        <Switch
-          aria-label={title}
-          mixed={mixed}
-          checked={pending?.on ?? state.value}
-          disabled={state.disabled || pending?.busy === true}
-          onCheckedChange={(on) => void change(on)}
-        />
+        <div className="flex items-center gap-2">
+          <span className="flex size-4 items-center justify-center">
+            {slow ? <Spinner /> : null}
+          </span>
+          <Switch
+            aria-label={title}
+            aria-busy={saving}
+            mixed={state.mixed}
+            checked={state.value}
+            disabled={state.disabled}
+            onCheckedChange={(on) => {
+              if (!saving) void change(on);
+            }}
+          />
+        </div>
       }
     />
   );

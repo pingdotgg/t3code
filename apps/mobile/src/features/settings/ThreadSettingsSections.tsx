@@ -196,7 +196,6 @@ function InactiveDaysRow({
     inUse.every((count) => count === value),
   );
   const write = (value: number) => pick(value, { sidebarAutoSettleAfterDays: value });
-  const locked = disabled || page.saving;
   if (picked === null && inUse.length > 1) {
     return (
       <SettingsSelectRow
@@ -204,7 +203,7 @@ function InactiveDaysRow({
         label={gt`Inactive days`}
         value={gt`Mixed`}
         actions={
-          locked
+          disabled
             ? []
             : inUse.map((count) => ({
                 id: String(count),
@@ -224,7 +223,7 @@ function InactiveDaysRow({
       <Text textRole="body" className="flex-1 text-foreground">
         {gt`Inactive days`}
       </Text>
-      <AutoSettleDaysField value={picked ?? days} disabled={locked} onValueChange={write} />
+      <AutoSettleDaysField value={picked ?? days} disabled={disabled} onValueChange={write} />
     </View>
   );
 }

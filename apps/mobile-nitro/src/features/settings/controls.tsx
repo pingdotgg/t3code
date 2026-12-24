@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useSlow } from "../../lib/useSlow.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -67,6 +68,8 @@ export function Note(props: { readonly children: string; readonly tone?: "danger
 
 function RowBody(props: {
   readonly icon?: string;
+  /** Spins in the icon's place, which keeps its size. */
+  readonly busy?: boolean;
   readonly title: string;
   readonly description?: string;
   readonly disabled?: boolean;
@@ -88,7 +91,9 @@ function RowBody(props: {
         paddingBottom: 10,
       }}
     >
-      {props.icon === undefined ? null : (
+      {props.icon === undefined ? null : props.busy === true ? (
+        <ActivityIndicator layout={{ width: 22, height: 22 }} />
+      ) : (
         <Icon
           name={props.icon}
           size={22}
@@ -246,22 +251,23 @@ export function ScopedToggleRow(props: {
    */
   readonly description?: string;
   readonly state: ScopedSwitch;
-  /** The value being saved, or saved and not reported back yet. */
-  readonly pending: { readonly on: boolean; readonly busy: boolean } | null;
+  /**
+   * `state` already has the new value. The row keeps its look, ignores taps, and swaps its icon for
+   * a spinner when this takes long.
+   */
+  readonly saving: boolean;
   readonly onChange: (on: boolean) => void;
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const { title, state, pending } = props;
+  const { title, state, saving } = props;
   const { details } = state;
-  const on = pending?.on ?? state.value;
-  const disabled = state.disabled || pending?.busy === true;
-  const description = pending?.busy
-    ? m(msg("Saving…"))
-    : ((pending === null ? state.note : null) ?? props.description);
+  const description = state.note ?? props.description;
+  const slow = useSlow(saving);
   const body = (
     <RowBody
       {...(props.icon === undefined ? {} : { icon: props.icon })}
+      busy={slow}
       title={title}
       {...(description === undefined ? {} : { description })}
       oneLine
@@ -284,12 +290,17 @@ export function ScopedToggleRow(props: {
               <Icon name="info.circle" size={20} color={theme.iconMuted} />
             </Pressable>
           )}
-          <SwitchGlyph on={on} disabled={disabled} />
+          <SwitchGlyph on={state.value} disabled={state.disabled} />
         </View>
       }
     />
   );
-  return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
+  // Always a Pressable: swapping it out would redraw the row.
+  return (
+    <Pressable disabled={state.disabled || saving} onPress={() => props.onChange(!state.value)}>
+      {body}
+    </Pressable>
+  );
 }
 
 /**

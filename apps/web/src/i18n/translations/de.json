@@ -8292,7 +8292,6 @@
   "3d9febf0b185622d": "Client-Berechtigungen",
   "c01765f188188dcf": "Kopplungs-URL konnte nicht erstellt werden.",
   "78664316c3e044ca": "Kopplungs-URL konnte nicht erstellt werden",
-  "dd875ef79956ae6a": "Andere widerrufen",
   "7a561a33e7334fdb": "z. B. iPad im Wohnzimmer",
   "d8b7199edb364a4e": "Standard",
   "b9a29a7513949379": "Terminalbefehle können Dateien im Rahmen der Berechtigungen des Serverkontos lesen oder ändern.",
@@ -13133,7 +13132,6 @@
   "6f67d1124faee517": ["In ", ["count"], " Umgebungen widerrufen"],
   "923bdaf621ef007b": "geräte browser sitzungen zugriff widerrufen zuletzt verbunden überall",
   "8d4eca3355d9ff35": ["Offline und daher nicht angezeigt: ", ["environments"]],
-  "24c2ed79ad9fe161": ["Alle anderen Clients auf ", ["environment"], " widerrufen?"],
   "bac62ec12d456c64": "Mit jeder Sitzung starten",
   "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen.",
   "9fe2138f65f17c92": "Benutzerdefiniert",
@@ -13155,7 +13153,6 @@
   "d957c0b43a644b6a": "Kopplungslinks",
   "5f3dee6722e040bf": [["environment"], " ist nicht verbunden."],
   "b63693fdf33d30fb": ["Du kannst den Zugriff auf ", ["environment"], " nicht verwalten."],
-  "2d9d3ae9615d03f3": ["Alle anderen Clients auf ", ["count"], " Umgebungen widerrufen?"],
   "436d833f066e20b7": ["Das meldet alle anderen Clients von ", ["environments"], " ab und beendet unbenutzte Kopplungslinks."],
   "242f1aecbd300a3e": ["Auf ", ["environments"], " können sie sich über T3 Connect wieder anmelden, weil die Genehmigung deaktiviert ist."],
   "482ac93c8b53e590": "Die Sitzung, die du gerade verwendest, bleibt.",
@@ -13202,5 +13199,12 @@
   "13c99e288a2f97be": "An deine Telefone senden",
   "151615723cf5ecd3": "Webhooks zurückhalten",
   "078f435792420947": "Zustellen, wenn wieder online",
-  "e7431ee50141e23a": "Zum Ändern „Alle Projekte“ wählen"
+  "e7431ee50141e23a": "Zum Ändern „Alle Projekte“ wählen",
+  "c8b9f4a676c2c21e": "Verknüpfter Rechner",
+  "0e814c9db0cce5b4": "Alle anderen Clients abmelden",
+  "6c4164f24180e0ec": ["Auf ", ["environment"]],
+  "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
+  "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
+  "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
 }
