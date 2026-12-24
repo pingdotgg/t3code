@@ -32,7 +32,12 @@ import {
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { acpAgentChoices, acpAgentSearchKey } from "@t3tools/client-runtime/acp-agents";
 import { msg } from "gt-i18n";
-import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import {
+  StackActions,
+  type StackNavigationProp,
+  useNavigation,
+  useRoute,
+} from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 import {
   type ComponentProps,
@@ -134,7 +139,7 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
     }
     const { routes } = navigation.getState();
     const pages = routes
-      .slice(routes.findIndex(({ name }) => name === "AddProvider"))
+      .filter(({ name }) => name.startsWith("AddProvider"))
       .map(({ name, params }) => [name, params] as AddProviderPage);
     void askToCloseAddProvider(id, pages, question, view?.title ?? "", m);
   });
@@ -706,9 +711,10 @@ export function AddProviderSignInScreen() {
   if (!editor || !view || view.sent === null) return <Closing />;
   const { added, sent, several } = view;
   const finish = () => {
-    const { routes } = navigation.getState();
-    const first = routes.findIndex(({ name }) => name === "AddProvider");
-    if (first > 0) navigation.pop(routes.length - first);
+    const { key, routes } = navigation.getState();
+    const pages = routes.filter(({ name }) => name.startsWith("AddProvider"));
+    // With a target, this pops from this page down, so a sheet opened above it stays.
+    navigation.dispatch({ ...StackActions.pop(pages.length), target: key });
     const environmentIds = added.map(({ environmentId }) => environmentId);
     setTimeout(() => editor.onAdded(sent.instanceId, environmentIds), SHEET_CLOSE_MS);
   };
