@@ -2911,12 +2911,7 @@ function threadReadLabel(
           )
           .attr("dir", dir)
           .children(read.title)
-      : // Not `truncate`: the live row's `background-clip: text` shine paints a right-to-left
-        // scroll container's text at the wrong offset, so this clips without scrolling.
-        h.span
-          .class("min-w-0 overflow-clip text-ellipsis whitespace-nowrap")
-          .attr("dir", dir)
-          .children(read.title);
+      : h.span.class("min-w-0 truncate").attr("dir", dir).children(read.title);
   return h.span
     .class("flex min-w-0")
     .children(
@@ -3135,10 +3130,29 @@ function liveActivityRow(
           .class(
             "block min-w-0 truncate",
             highlighted ? "text-foreground" : "text-secondary-label",
-            options.active && !options.shimmer ? "live-tool-shine" : "",
+            options.active && !options.shimmer ? "live-tool-shine relative" : "",
           )
           .attr("dir", options.dir)
-          .children(options.labelContent?.() ?? options.label),
+          .children(
+            options.labelContent?.() ?? options.label,
+            // apps/web ActivityShimmerOverlay over the label alone: a sweep moved by transform,
+            // where a `background-clip: text` shine repainted the text on every step.
+            options.active &&
+              !options.shimmer &&
+              h.span
+                .key("shimmer")
+                .attr("aria-hidden", "true")
+                .class("live-activity-focus pointer-events-none absolute inset-y-0 select-none")
+                .children(
+                  h.span
+                    .class("live-activity-focus-counter block")
+                    .children(
+                      h.span
+                        .class("live-activity-focus-aligned block truncate text-foreground")
+                        .children(options.labelContent?.() ?? options.label),
+                    ),
+                ),
+          ),
         options.failureMark === true &&
           h.span
             .attr("aria-hidden", "true")

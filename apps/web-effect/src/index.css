@@ -1044,6 +1044,33 @@ html[data-theme-id="iris"] {
   margin-inline-start: var(--live-activity-focus-width);
 }
 
+/* apps/web: a running tool's label carries the sweep over itself alone, masked to fade in from
+   the left; it runs only while ObserveVisibleAnimation marks its element on screen. */
+@utility live-tool-shine {
+  & > .live-activity-focus {
+    width: calc(100% + var(--live-activity-focus-width));
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent,
+      black 2.25rem,
+      transparent var(--live-activity-focus-width)
+    );
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black 2.25rem,
+      transparent var(--live-activity-focus-width)
+    );
+  }
+
+  .live-activity-focus-aligned {
+    /* The overlay only overhangs on the left, so a right-to-left label needs the physical margin. */
+    width: calc(100% - var(--live-activity-focus-width));
+    margin-inline: 0;
+    margin-left: var(--live-activity-focus-width);
+  }
+}
+
 @utility sidebar-stage-backdrop {
   --stage-fade: var(--sidebar-stage-fade, var(--app-chrome-background));
   mask-image: linear-gradient(to bottom, black 0%, black 55%, transparent 92%);
@@ -1172,37 +1199,6 @@ html[data-theme-id="iris"] {
 /* NativeSelect's chevron; a quoted data URL can't live in an arbitrary class. */
 @utility native-select-chevron {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-}
-
-/* apps/web's live activity shimmer: steps(30) keeps it cheap, and it only runs while
-   ObserveVisibleAnimation marks its element on screen (--visible-animation-state). */
-@keyframes live-tool-shine {
-  from {
-    background-position:
-      -4.5rem 0,
-      0 0;
-  }
-  to {
-    background-position:
-      calc(100% + 4.5rem) 0,
-      0 0;
-  }
-}
-
-@utility live-tool-shine {
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    color: transparent;
-    background-image:
-      linear-gradient(to right, transparent, var(--contrast-foreground), transparent),
-      linear-gradient(var(--contrast-secondary-label), var(--contrast-secondary-label));
-    background-size:
-      4.5rem 100%,
-      100% 100%;
-    background-repeat: no-repeat;
-    background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
 }
 
 @utility visible-animate-spin {
