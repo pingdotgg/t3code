@@ -992,6 +992,24 @@ describe("review decisions", () => {
       }),
   );
 
+  it.effect("puts GitLab's review decision on merge request detail", () =>
+    Effect.gen(function* () {
+      const provider = yield* providerWith(
+        () =>
+          Effect.succeed(
+            new Map([[7, { reviewDecision: "changes-requested" as const, checksState: null }]]),
+          ),
+        {
+          getProjectMergeCapabilities: () =>
+            Effect.succeed({ merge: true, squash: true, rebase: false }),
+        },
+      );
+      const opened = yield* provider.getChangeRequest(reference);
+
+      expect(opened.reviewDecision).toBe("changes-requested");
+    }),
+  );
+
   it.effect(
     "lists through GraphQL where the host takes it, using the states that read carried",
     () =>
