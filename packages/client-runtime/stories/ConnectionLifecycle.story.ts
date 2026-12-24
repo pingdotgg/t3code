@@ -1,6 +1,13 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+} from "../src/connection/catalog.ts";
+import { BearerConnectionTarget } from "../src/connection/model.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -724,6 +731,56 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("saves no platform credential when only one environment's address changes", () => {
+    const boxes = ["a", "b", "c"].map((name) =>
+      Story.Host.define(`env-platform-${name}`, {
+        label: `Platform ${name}`,
+        httpBaseUrl: `https://platform-${name}.example.test`,
+        acceptedBearerTokens: [`token-${name}`],
+      }),
+    );
+
+    return Story.make({ name: "platform-credential-writes", hosts: boxes })(
+      Story.do("change the first address and count credential saves", (state) =>
+        Effect.gen(function* () {
+          const registrations = (firstBaseUrl: string) =>
+            boxes.map((box, index) => {
+              const { environmentId, descriptor, httpBaseUrl, wsBaseUrl } = state.host(box);
+              const connectionId = `platform:${environmentId}`;
+              const label = descriptor.label;
+              return new BearerConnectionRegistration({
+                target: new BearerConnectionTarget({ environmentId, label, connectionId }),
+                profile: new BearerConnectionProfile({
+                  connectionId,
+                  environmentId,
+                  label,
+                  httpBaseUrl: index === 0 ? firstBaseUrl : httpBaseUrl,
+                  wsBaseUrl,
+                }),
+                credential: new BearerConnectionCredential({
+                  token: `token-${["a", "b", "c"][index]}`,
+                }),
+              });
+            });
+          const saved: Array<string> = [];
+          state.storage.beforeCredentialPut = (connectionId) =>
+            Effect.sync(() => void saved.push(connectionId));
+
+          yield* state
+            .registry()
+            .reconcilePlatform(registrations("https://platform-a.example.test"));
+          expect(saved).toHaveLength(3);
+
+          saved.length = 0;
+          yield* state
+            .registry()
+            .reconcilePlatform(registrations("https://platform-a-moved.example.test"));
+          expect(saved).toEqual([]);
+        }),
+      ),
+    );
+  });
 
   it.effect(
     "keeps gen 1 when live probe beats mobile replacement, skips direct on credentials-changed, rescues timed-out probe, and detects silent-socket stalls",

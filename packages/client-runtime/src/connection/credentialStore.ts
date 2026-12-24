@@ -11,6 +11,10 @@ export class ConnectionCredentialStore extends Context.Service<
     readonly get: (
       connectionId: string,
     ) => Effect.Effect<Option.Option<ConnectionCredential>, ConnectionAttemptError>;
+    /** Reads past a cached copy. Only stores that other tabs or windows also write need it. */
+    readonly getStored?: (
+      connectionId: string,
+    ) => Effect.Effect<Option.Option<ConnectionCredential>, ConnectionAttemptError>;
     readonly put: (
       connectionId: string,
       credential: ConnectionCredential,
