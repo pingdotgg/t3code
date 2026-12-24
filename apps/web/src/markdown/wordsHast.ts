@@ -14,6 +14,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import {
   GITHUB_ALERT_MARKER,
@@ -1586,24 +1587,6 @@ interface InsightSource {
   readonly toOriginal: (offset: number) => number;
 }
 
-function mergeHalfOpenRanges(
-  ranges: ReadonlyArray<readonly [number, number]>,
-): ReadonlyArray<readonly [number, number]> {
-  if (ranges.length <= 1) return ranges;
-  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
-  const merged: Array<[number, number]> = [[sorted[0]![0], sorted[0]![1]]];
-  for (let i = 1; i < sorted.length; i++) {
-    const [start, end] = sorted[i]!;
-    const last = merged[merged.length - 1]!;
-    if (start <= last[1]) {
-      if (end > last[1]) last[1] = end;
-    } else {
-      merged.push([start, end]);
-    }
-  }
-  return merged;
-}
-
 /**
  * remarkAssistantInsights: a `★ Insight ───` line opens a quoted insight block, which a `───` line
  * at the same indentation closes; the end of the text closes one that never does. Lines in code
@@ -1612,19 +1595,18 @@ function mergeHalfOpenRanges(
  */
 function insightSource(text: string, options: RenderOptions): InsightSource | null {
   if (!text.includes("★ Insight")) return null;
-  const rawCode: Array<readonly [number, number]> = [];
+  const code: Array<MarkdownRange> = [];
   const findCode = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
       if (child.tagName === "pre" && child.position) {
-        const start = child.position.start.offset!;
-        const end = child.position.end.offset!;
-        if (start < end) rawCode.push([start, end]);
+        code.push([child.position.start.offset!, child.position.end.offset!]);
       } else findCode(child);
     }
   };
   findCode(parse(text, options));
-  const code = mergeHalfOpenRanges(rawCode);
+  // Footnotes are the last elements, wherever the message defines them.
+  code.sort((a, b) => a[0] - b[0]);
   const nonce = Math.random().toString(36).slice(2);
   const marker = new RegExp(String.raw`^\[!T3-INSIGHT-${nonce}-(\d+)\](?:\r?\n)?`);
   const anywhere = new RegExp(String.raw`\[!T3-INSIGHT-${nonce}-(\d+)\]`, "g");
@@ -1637,14 +1619,13 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
     let original = 0;
     let rewritten = 0;
     let opened = 0;
-    let codeIndex = 0;
+    const isCode = ascendingRangeLookup(code);
     let indent: string | undefined;
     const source = lines
       .map((line, lineIndex) => {
         const value = line.replace(/[\r\n]+$/u, "");
         const ending = line.slice(value.length);
-        while (codeIndex < code.length && code[codeIndex]![1] <= original) codeIndex++;
-        const inCode = codeIndex < code.length && original >= code[codeIndex]![0];
+        const inCode = isCode(original);
         let output = line;
         if (indent === undefined) {
           const opening = inCode

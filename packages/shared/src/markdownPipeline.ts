@@ -18,6 +18,7 @@ import {
   remarkKeepLeadingWhitespace,
 } from "./markdownLeadingWhitespace.ts";
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
+import { ascendingRangeLookup, type MarkdownRange } from "./markdownRanges.ts";
 import { absoluteFilePathMatches } from "./markdownLinks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "./path.ts";
@@ -402,24 +403,6 @@ function remarkNormalizeLinksAndTagInlineCode() {
   };
 }
 
-function mergeHalfOpenRanges(
-  ranges: ReadonlyArray<readonly [number, number]>,
-): ReadonlyArray<readonly [number, number]> {
-  if (ranges.length <= 1) return ranges;
-  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
-  const merged: Array<[number, number]> = [[sorted[0]![0], sorted[0]![1]]];
-  for (let i = 1; i < sorted.length; i++) {
-    const [start, end] = sorted[i]!;
-    const last = merged[merged.length - 1]!;
-    if (start <= last[1]) {
-      if (end > last[1]) last[1] = end;
-    } else {
-      merged.push([start, end]);
-    }
-  }
-  return merged;
-}
-
 export function remarkAssistantInsights(this: Processor) {
   return (tree: Root, file: { value: unknown }) => {
     const text = String(file.value);
@@ -427,48 +410,35 @@ export function remarkAssistantInsights(this: Processor) {
     const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
     const source = text.slice(bom.length);
     if (!source.includes("★ Insight")) return;
-    const rawAllRanges: Array<readonly [number, number]> = [];
-    const rawCodeRanges: Array<readonly [number, number]> = [];
+    // A parent starts no later than its children, so both lists are sorted by start.
+    const codeRanges: Array<MarkdownRange> = [];
+    const codeAndQuoteRanges: Array<MarkdownRange> = [];
     const inspect = (node: RootContent | PhrasingContent) => {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
-      if (start !== undefined && end !== undefined && start < end) {
+      if (start !== undefined && end !== undefined) {
         const code =
           node.type === "code" ||
           node.type === "html" ||
           (node.type === "inlineCode" && node.position?.start.line !== node.position?.end.line);
-        if (code) {
-          rawAllRanges.push([start, end]);
-          rawCodeRanges.push([start, end]);
-        } else if (node.type === "blockquote") {
-          rawAllRanges.push([start, end]);
-        }
+        if (code) codeRanges.push([start, end]);
+        if (code || node.type === "blockquote") codeAndQuoteRanges.push([start, end]);
       }
       if ("children" in node) node.children.forEach(inspect);
     };
     tree.children.forEach(inspect);
-    const allRanges = mergeHalfOpenRanges(rawAllRanges);
-    const codeRanges = mergeHalfOpenRanges(rawCodeRanges);
+    const blocksClosing = ascendingRangeLookup(codeRanges);
+    const blocksOpening = ascendingRangeLookup(codeAndQuoteRanges);
     const starts = new Set<number>();
     const offsets: { original: number; rewritten: number; prefix: number }[] = [];
     let indent: string | undefined;
     let original = 0;
     let rewritten = 0;
-    let allIndex = 0;
-    let codeIndex = 0;
     const lines = source.split(/(?<=\n)|(?<=\r)(?!\n)/u).map((line, index) => {
       const value = line.replace(/[\r\n]+$/u, "");
-      let blocked = false;
-      if (value.includes("───")) {
-        if (indent === undefined) {
-          while (allIndex < allRanges.length && allRanges[allIndex]![1] <= original) allIndex++;
-          blocked = allIndex < allRanges.length && original >= allRanges[allIndex]![0];
-        } else {
-          while (codeIndex < codeRanges.length && codeRanges[codeIndex]![1] <= original)
-            codeIndex++;
-          blocked = codeIndex < codeRanges.length && original >= codeRanges[codeIndex]![0];
-        }
-      }
+      const blocked =
+        value.includes("───") &&
+        (indent === undefined ? blocksOpening(original) : blocksClosing(original));
       const opening =
         indent === undefined && !blocked
           ? /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u.exec(value)
