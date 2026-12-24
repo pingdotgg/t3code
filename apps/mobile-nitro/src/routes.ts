@@ -360,6 +360,11 @@ export type SettingsRoutes = {
   CustomModelChoice: { readonly optionKey: string; readonly choiceKey: string };
   CustomModelCopy: undefined;
   /** Forms over the Provider page, which holds the instance they save to. */
+  ProviderSessions: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly projectId?: ProjectId;
+  };
   ProviderSecret: {
     readonly environmentId: EnvironmentId;
     readonly instanceId: ProviderInstanceId;
@@ -374,6 +379,9 @@ export type SettingsRoutes = {
   /** One place quotas are read from, by its row's key. */
   UsageSource: { readonly sourceKey: string };
   AddUsageSource: undefined;
+  TextGenerator: { readonly generatorKey: string };
+  TextGeneratorForm: undefined;
+  TextGeneratorModels: { readonly generatorKey: string };
   /** The Add provider sheet and its pages, on the form `startAddProvider` made. */
   AddProvider: undefined;
   AddProviderEnvironments: undefined;
