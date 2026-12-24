@@ -805,34 +805,37 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: |
-            /package.json
-            /.pnpmfile.cjs
-            /pnpm-lock.yaml
-            /pnpm-workspace.yaml
-            /tsconfig.base.json
-            /vite.config.ts
-            /infra/task-cache/src/remoteCache.ts
-            /oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
-            /patches/
-            /.github/actions/setup-ci-deps/
-            /*/package.json
-            /*/*/package.json
-            /apps/mobile-nitro/Modules/*/package.json
+            /*
+            !/.repos/
+            !/apps/web/*
+            /apps/web/package.json
             /apps/web/deps/
-            /scripts/
-            /packages/contracts/
-            /packages/provider-core/
-            /packages/provider-testing/
-            /packages/shared/
-            /packages/tailscale/
-            /native/apple-speech/
-            /apps/mobile/
+            !/apps/server/*
+            /apps/server/package.json
+            !/apps/desktop/*
+            /apps/desktop/package.json
+            !/apps/mobile-nitro/*
+            /apps/mobile-nitro/package.json
+            /apps/mobile-nitro/Modules/
+            !/apps/mobile-nitro/Modules/*/*
+            /apps/mobile-nitro/Modules/*/package.json
+            !/apps/marketing/*
+            /apps/marketing/package.json
+            !/apps/docs/*
+            /apps/docs/package.json
             !/apps/mobile/src/
             !/apps/mobile/assets/
-            !/apps/mobile/ios/
-            !/apps/mobile/android/
             !/apps/mobile/modules/t3-terminal/Vendor/
-            !/.repos/
+            !/apps/mobile/modules/t3-highlights/Vendor/
+            !/packages/client-runtime/*
+            /packages/client-runtime/package.json
+            !/assets/dev/
+            !/assets/nightly/
+            !/docs/
+            !/evals/*
+            /evals/package.json
+            !/infra/relay/*
+            /infra/relay/package.json
           sparse-checkout-cone-mode: false
 
       # Runs in the background while Vite+ installs; the step before linting waits for it.
@@ -850,7 +853,8 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/scripts...
-          # On macOS a filtered pnpm store save takes ~9s and evicts shared caches.
+          # setup-ci-deps already skips PR saves; on main, the cold install is hidden
+          # inside brew, so saving a filtered macOS store adds ~9s for no speedup.
           save-pnpm-store: false
 
       - name: Finish installing mobile native static analysis tools
