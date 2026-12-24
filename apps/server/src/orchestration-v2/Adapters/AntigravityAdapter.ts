@@ -19,12 +19,14 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
 import {
   antigravityAppendsSystemPrompt,
   antigravityPermissionDisposition,
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
+  antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
   legacyAntigravityFamily,
@@ -453,13 +455,46 @@ export function makeAntigravityAcpAdapterFlavor(
       modelSelection,
     }) {
       const defaultModel = yield* options.defaultModel;
-      return yield* applyAntigravityAcpModelSelection({
+      const model = yield* applyAntigravityAcpModelSelection({
         runtime,
         model:
           modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
         defaultModel,
         mapError: (cause) => cause,
       });
+      // A legacy model ID already selects its level when agy resolves it to a family.
+      if (
+        !options.models ||
+        !model ||
+        (modelSelection.model !== ANTIGRAVITY_DEFAULT_MODEL && modelSelection.model !== model)
+      ) {
+        return model;
+      }
+      const thinking = antigravityThinkingConfig(yield* runtime.getConfigOptions);
+      if (!thinking || modelSelection.options?.some(({ id }) => id === thinking.id)) return model;
+
+      const descriptor = (yield* options.models)
+        .find(({ slug }) => slug === model)
+        ?.capabilities?.optionDescriptors?.find(({ id }) => id === thinking.id);
+      const level = descriptor?.type === "select" ? descriptor.currentValue : undefined;
+      if (
+        level &&
+        level !== thinking.currentValue &&
+        collectSessionConfigOptionValues(thinking).includes(level)
+      ) {
+        yield* runtime.setConfigOption(thinking.id, level).pipe(
+          Effect.catchTags({
+            AcpRequestError: (error) =>
+              error.code === -32602
+                ? Effect.logDebug("Antigravity rejected the catalog thinking level", {
+                    model,
+                    level,
+                  })
+                : Effect.fail(error),
+          }),
+        );
+      }
+      return model;
     }),
     sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,

@@ -411,7 +411,11 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
               label: "Thinking",
               type: "select",
               role: "reasoning",
-              options: [{ id: "high", label: "High" }],
+              currentValue: "medium",
+              options: [
+                { id: "medium", label: "Medium" },
+                { id: "high", label: "High" },
+              ],
             },
           ],
         },
@@ -3200,6 +3204,46 @@ describe("AntigravityAdapter executed model", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+it.effect("uses the model's catalog thinking level unless the thread picked one", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("antigravity-thinking-test");
+    const modelSelection = { instanceId, model: "gemini-4-neon" };
+    const agy = yield* openAgyHarness({
+      instanceId,
+      modelSelection,
+      runtime: {
+        configOptions: [
+          ...agyConfigOptions(),
+          {
+            id: "thought_level",
+            name: "Thinking",
+            category: "thought_level",
+            type: "select",
+            currentValue: "high",
+            options: [
+              { value: "medium", name: "Medium" },
+              { value: "high", name: "High" },
+            ],
+          },
+        ],
+      },
+    });
+    yield* agy.thread.turn("use the default");
+    yield* agy.thread.turn("use high", {
+      modelSelection: { ...modelSelection, options: [{ id: "thought_level", value: "high" }] },
+    });
+    yield* agy.thread.turn("return to the default");
+    assert.deepEqual(
+      agy
+        .controller()
+        .configWrites()
+        .filter(({ configId }) => configId === "thought_level")
+        .map(({ value }) => value),
+      ["medium", "high", "medium"],
+    );
+  }).pipe(Effect.provide(layerSession)),
+);
 
 describe("AntigravityAdapter runtime mode ceiling", () => {
   const modesSetFor = Effect.fn("modesSetFor")(function* (
