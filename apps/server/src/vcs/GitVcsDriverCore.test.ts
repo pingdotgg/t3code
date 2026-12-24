@@ -8551,6 +8551,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* driver.switchRef({ cwd, refName: "origin/feature" }).pipe(Effect.flip);
           yield* driver.createRef({ cwd, refName: "--list" }).pipe(Effect.flip);
           yield* driver.createRef({ cwd, refName: "@{-1}" }).pipe(Effect.flip);
+          yield* driver
+            .renameBranch({ cwd, oldBranch: "keep", newBranch: "@{-1}" })
+            .pipe(Effect.flip);
           for (const [refName, newRefName] of [
             ["--detach", undefined],
             ["-M", undefined],
