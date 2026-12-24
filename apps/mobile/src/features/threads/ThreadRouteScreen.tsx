@@ -1147,6 +1147,7 @@ function ThreadRouteContent(
     if (!selectedThread || missingWorkspace) return;
     const result = await resumeThread({
       thread: selectedThread,
+      archived: selectedThread.archivedAt !== null,
       resumableRunId: composer.resumableRunId,
       queueHeld: composer.queueHeld,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,

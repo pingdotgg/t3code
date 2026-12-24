@@ -43,9 +43,14 @@ import { useEnvironmentShellStatus } from "../../state/shell";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
 import {
   isThreadRouteSnapshotAuthoritative,
+  resolveThreadArchiveEvidence,
   resolveThreadRouteRenderState,
 } from "../../threadRoutes";
-import { useOpenThreadFamily, useThreadLoadFailure } from "../ThreadRouteView";
+import {
+  useArchivedWhileOpen,
+  useOpenThreadFamily,
+  useThreadLoadFailure,
+} from "../ThreadRouteView";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadPopout } from "../../threadPopoutStore";
 import { textDirection } from "../../textDirection";
@@ -168,12 +173,21 @@ export default function SideThreadPane(props: {
     shell === null ? threadId : null,
   );
   useOpenThreadFamily(threadRef, bootstrapComplete && shell === null);
+  const closeArchived = useArchivedWhileOpen(
+    threadRef,
+    resolveThreadArchiveEvidence({
+      bootstrapComplete,
+      serverThreadShell: shell,
+      unlistedThreadDetail: unlistedDetail,
+    }),
+  );
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
     serverThreadExists: shell !== null,
     serverThreadDeleted: shell?.deletedAt != null,
     unlistedThreadDetail: unlistedDetail,
     draftThreadExists: false,
+    closeArchived,
   });
   const loadFailure = useThreadLoadFailure(
     shell === null ? threadRef : null,

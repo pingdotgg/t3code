@@ -30,27 +30,52 @@ export function isThreadRouteSnapshotAuthoritative(
   return status === "live";
 }
 
+/** What is known of a shown thread right now. Saved copies prove nothing: they can predate an archive. */
+export type ThreadArchiveEvidence = "active" | "archived" | "unknown";
+
+export function resolveThreadArchiveEvidence(input: {
+  bootstrapComplete: boolean;
+  serverThreadShell: { readonly archivedAt: string | null } | null;
+  unlistedThreadDetail: EnvironmentThreadState;
+}): ThreadArchiveEvidence {
+  if (input.serverThreadShell !== null) {
+    return input.bootstrapComplete && input.serverThreadShell.archivedAt === null
+      ? "active"
+      : "unknown";
+  }
+  // Lists leave some active threads out, so a live conversation counts as much as a live row.
+  const thread = Option.getOrUndefined(input.unlistedThreadDetail.data)?.thread;
+  if (input.unlistedThreadDetail.status !== "live" || thread == null || thread.deletedAt !== null) {
+    return "unknown";
+  }
+  return thread.archivedAt === null ? "active" : "archived";
+}
+
 export function resolveThreadRouteRenderState(input: {
   bootstrapComplete: boolean;
   serverThreadExists: boolean;
   serverThreadDeleted: boolean;
   unlistedThreadDetail: EnvironmentThreadState;
   draftThreadExists: boolean;
+  /**
+   * An archived thread counts as gone: it was archived while this view showed it active, or the
+   * view never shows archived threads. Otherwise a link to an archived thread opens it.
+   */
+  closeArchived: boolean;
   /** The app has no enabled connection to the thread's environment, so its shell never goes live. */
   environmentUnreachable?: boolean;
 }): ThreadRouteRenderState {
   if (input.draftThreadExists || (input.serverThreadExists && !input.serverThreadDeleted)) {
     return "ready";
   }
-  // Lists leave some threads out, and only a live list proves one is gone. Until then a saved
-  // conversation opens as a listed thread does.
-  const saved = Option.getOrUndefined(input.unlistedThreadDetail.data)?.thread;
+  // Lists leave some threads out, archived ones among them, so a loaded conversation opens as a
+  // listed thread does, whatever the list's sync state.
+  const loaded = Option.getOrUndefined(input.unlistedThreadDetail.data)?.thread;
   if (
-    !input.bootstrapComplete &&
     !input.serverThreadExists &&
     input.unlistedThreadDetail.status !== "deleted" &&
-    saved?.deletedAt === null &&
-    saved.archivedAt === null
+    loaded?.deletedAt === null &&
+    !(input.closeArchived && loaded.archivedAt !== null)
   ) {
     return "ready";
   }
@@ -60,17 +85,15 @@ export function resolveThreadRouteRenderState(input: {
   if (!input.bootstrapComplete) {
     return "loading";
   }
-  if (input.serverThreadExists || input.unlistedThreadDetail.status === "deleted") {
+  if (
+    input.serverThreadExists ||
+    input.unlistedThreadDetail.status === "deleted" ||
+    loaded !== undefined
+  ) {
     return "missing";
   }
   // Shell membership can lag a new thread; its detail decides.
-  const projection = Option.getOrNull(input.unlistedThreadDetail.data);
-  if (projection === null) {
-    return Option.isSome(input.unlistedThreadDetail.error) ? "failed" : "loading";
-  }
-  return projection.thread.deletedAt !== null || projection.thread.archivedAt !== null
-    ? "missing"
-    : "ready";
+  return Option.isSome(input.unlistedThreadDetail.error) ? "failed" : "loading";
 }
 
 export function buildThreadRouteParams(ref: ScopedThreadRef): {

@@ -14,9 +14,14 @@ import {
   isThreadRoutePathname,
   isThreadRouteSnapshotAuthoritative,
   resolveActiveThreadRouteRef,
+  resolveThreadArchiveEvidence,
   resolveThreadRouteRenderState,
   resolveThreadRouteTarget,
 } from "./threadRoutes";
+
+const archivedAt = DateTime.makeUnsafe("2026-01-02T00:00:00Z");
+const active = makeThreadProjectionFixture();
+const archived = { ...active, thread: { ...active.thread, archivedAt } };
 
 describe("threadRoutes", () => {
   it("matches only the thread's own route pathname", () => {
@@ -82,6 +87,7 @@ describe("threadRoutes", () => {
           serverThreadDeleted: false,
           unlistedThreadDetail: EMPTY_ENVIRONMENT_THREAD_STATE,
           draftThreadExists: source === "draft",
+          closeArchived: false,
         }),
       ).toBe("ready");
     },
@@ -95,6 +101,7 @@ describe("threadRoutes", () => {
         serverThreadDeleted: false,
         unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, status: "deleted" },
         draftThreadExists: false,
+        closeArchived: false,
       }),
     ).toBe("loading");
     expect(
@@ -104,6 +111,7 @@ describe("threadRoutes", () => {
         serverThreadDeleted: false,
         unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, status: "deleted" },
         draftThreadExists: false,
+        closeArchived: false,
       }),
     ).toBe("missing");
     // A link to an environment this app has no connection to never bootstraps.
@@ -114,6 +122,7 @@ describe("threadRoutes", () => {
         serverThreadDeleted: false,
         unlistedThreadDetail: EMPTY_ENVIRONMENT_THREAD_STATE,
         draftThreadExists: false,
+        closeArchived: false,
         environmentUnreachable: true,
       }),
     ).toBe("unreachable");
@@ -125,6 +134,7 @@ describe("threadRoutes", () => {
       serverThreadExists: false,
       serverThreadDeleted: false,
       draftThreadExists: false,
+      closeArchived: false,
     };
 
     expect(
@@ -164,7 +174,7 @@ describe("threadRoutes", () => {
     ).toBe("ready");
   });
 
-  it.each(["missing", "deleted", "archived"] as const)(
+  it.each(["missing", "deleted"] as const)(
     "redirects an unlisted thread only after detail confirms it is %s",
     (outcome) => {
       const route = {
@@ -172,6 +182,7 @@ describe("threadRoutes", () => {
         serverThreadExists: false,
         serverThreadDeleted: false,
         draftThreadExists: false,
+        closeArchived: false,
       };
       expect(
         resolveThreadRouteRenderState({
@@ -184,7 +195,6 @@ describe("threadRoutes", () => {
       ).toBe("loading");
 
       const projection = makeThreadProjectionFixture();
-      const removedAt = DateTime.makeUnsafe("2026-01-02T00:00:00Z");
       expect(
         resolveThreadRouteRenderState({
           ...route,
@@ -196,11 +206,7 @@ describe("threadRoutes", () => {
                   status: "live",
                   data: Option.some({
                     ...projection,
-                    thread: {
-                      ...projection.thread,
-                      deletedAt: outcome === "deleted" ? removedAt : null,
-                      archivedAt: outcome === "archived" ? removedAt : null,
-                    },
+                    thread: { ...projection.thread, deletedAt: archivedAt },
                   }),
                 },
         }),
@@ -208,29 +214,67 @@ describe("threadRoutes", () => {
     },
   );
 
-  it("opens a thread the saved list left out from its saved conversation while the list is not live", () => {
-    const projection = makeThreadProjectionFixture();
-    const removedAt = DateTime.makeUnsafe("2026-01-02T00:00:00Z");
-    const show = (detail: Partial<EnvironmentThreadState>, environmentUnreachable = false) =>
+  it("opens an archived thread from its conversation, and closes one archived while open", () => {
+    const show = (
+      status: "cached" | "live",
+      detail: Partial<EnvironmentThreadState>,
+      closeArchived: boolean,
+      environmentUnreachable = false,
+    ) =>
       resolveThreadRouteRenderState({
-        bootstrapComplete: isThreadRouteSnapshotAuthoritative("cached"),
+        bootstrapComplete: isThreadRouteSnapshotAuthoritative(status),
         serverThreadExists: false,
         serverThreadDeleted: false,
         unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, ...detail },
         draftThreadExists: false,
+        closeArchived,
         environmentUnreachable,
       });
-    const saved = { status: "cached", data: Option.some(projection) } as const;
-    const savedArchived = {
-      status: "cached",
-      data: Option.some({ ...projection, thread: { ...projection.thread, archivedAt: removedAt } }),
-    } as const;
+    const saved = { status: "cached", data: Option.some(active) } as const;
+    const savedArchived = { status: "cached", data: Option.some(archived) } as const;
+    const liveArchived = { status: "live", data: Option.some(archived) } as const;
 
-    expect(show(saved)).toBe("ready");
+    // The saved conversation opens while the list is not live, also across a reconnect.
+    expect(show("cached", saved, false)).toBe("ready");
+    expect(show("cached", savedArchived, false)).toBe("ready");
+    expect(show("live", savedArchived, false)).toBe("ready");
+    expect(show("live", liveArchived, false)).toBe("ready");
     // A listed thread of a switched-off environment opens too.
-    expect(show(saved, true)).toBe("ready");
-    expect(show(savedArchived)).toBe("loading");
-    expect(show(savedArchived, true)).toBe("unreachable");
+    expect(show("cached", saved, true, true)).toBe("ready");
+
+    expect(show("live", liveArchived, true)).toBe("missing");
+    expect(show("cached", savedArchived, true)).toBe("loading");
+    expect(show("cached", savedArchived, true, true)).toBe("unreachable");
+  });
+
+  it("counts a thread as active or archived only from live state", () => {
+    const evidence = (
+      status: "cached" | "live",
+      shell: { archivedAt: string | null } | null,
+      detail: Partial<EnvironmentThreadState> = {},
+    ) =>
+      resolveThreadArchiveEvidence({
+        bootstrapComplete: isThreadRouteSnapshotAuthoritative(status),
+        serverThreadShell: shell,
+        unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, ...detail },
+      });
+
+    expect(evidence("live", { archivedAt: null })).toBe("active");
+    // A saved list can predate the archive, and an archive this client asked for is not confirmed.
+    expect(evidence("cached", { archivedAt: null })).toBe("unknown");
+    expect(evidence("live", { archivedAt: "2026-01-02T00:00:00.000Z" })).toBe("unknown");
+
+    // No row: the family read of a thread the list leaves out can fail while its conversation is live.
+    expect(evidence("live", null, { status: "live", data: Option.some(active) })).toBe("active");
+    expect(evidence("cached", null, { status: "live", data: Option.some(active) })).toBe("active");
+    expect(evidence("live", null, { status: "live", data: Option.some(archived) })).toBe(
+      "archived",
+    );
+    expect(evidence("live", null, { status: "cached", data: Option.some(active) })).toBe("unknown");
+    expect(evidence("live", null, { status: "synchronizing", data: Option.some(archived) })).toBe(
+      "unknown",
+    );
+    expect(evidence("live", null)).toBe("unknown");
   });
 
   it("waits for the live shell before redirecting a deleted thread", () => {
@@ -241,6 +285,7 @@ describe("threadRoutes", () => {
         serverThreadDeleted: true,
         unlistedThreadDetail: EMPTY_ENVIRONMENT_THREAD_STATE,
         draftThreadExists: false,
+        closeArchived: false,
       }),
     ).toBe("loading");
   });

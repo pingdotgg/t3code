@@ -501,9 +501,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
     if (missingWorkspace !== null) return;
-    await resumeThreadRun(
+    const result = await resumeThreadRun(
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
+    );
+    if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    void showAlert(
+      mNow(msg("Could not resume thread")),
+      errorDisplayMessage(error, mNow) ?? mNow(msg("Try again.")),
     );
   };
 

@@ -10,7 +10,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
@@ -31,7 +31,9 @@ import { environmentThreadShells, threadFamilies, useEnvironmentThread } from ".
 import {
   buildThreadRouteParams,
   isThreadRouteSnapshotAuthoritative,
+  resolveThreadArchiveEvidence,
   resolveThreadRouteRenderState,
+  type ThreadArchiveEvidence,
   type ThreadRouteRenderState,
   type ThreadRouteTarget,
 } from "../threadRoutes";
@@ -52,6 +54,43 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
     if (ref === null) return;
     return threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId);
   }, [mountedKey]);
+}
+
+/**
+ * Whether the thread was archived while this view showed it active, which closes the view. A
+ * thread opened already archived stays open.
+ */
+export function useArchivedWhileOpen(
+  threadRef: ScopedThreadRef | null,
+  evidence: ThreadArchiveEvidence,
+): boolean {
+  const key = threadRef === null ? null : scopedThreadKey(threadRef);
+  const seen = useRef<{ activeKey: string | null; archivedKey: string | null }>({
+    activeKey: null,
+    archivedKey: null,
+  });
+  const [archivedKey, setArchivedKey] = useState<string | null>(null);
+  // Runs when the thread or what is known of it changes, and sets state only on the archive itself,
+  // so switching threads costs no extra render.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an archive closes the view only if the thread was seen active before it, which needs the earlier evidence
+  useEffect(() => {
+    const current = seen.current;
+    let next = current.archivedKey;
+    if (evidence === "active") {
+      current.activeKey = key;
+      next = null;
+    } else if (current.activeKey !== key) {
+      current.activeKey = null;
+      next = null;
+    } else if (evidence === "archived") {
+      next = key;
+    }
+    if (next !== current.archivedKey) {
+      current.archivedKey = next;
+      setArchivedKey(next);
+    }
+  }, [key, evidence]);
+  return key !== null && archivedKey === key;
 }
 
 /**
@@ -166,12 +205,17 @@ export function ThreadRouteView({
       unlistedParentShell !== null &&
       !hiddenKeys.has(unlistedParentKey)
     );
+  const closeArchived = useArchivedWhileOpen(
+    serverThreadRef,
+    resolveThreadArchiveEvidence({ bootstrapComplete, serverThreadShell, unlistedThreadDetail }),
+  );
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
     serverThreadExists: serverThreadShell !== null,
     serverThreadDeleted: serverThreadShell?.deletedAt != null,
     unlistedThreadDetail,
     draftThreadExists: draftThread !== null,
+    closeArchived,
     environmentUnreachable,
   });
   const loadFailure = useThreadLoadFailure(

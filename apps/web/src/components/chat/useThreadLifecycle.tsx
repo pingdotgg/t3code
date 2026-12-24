@@ -822,6 +822,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         return false;
       // An unsent draft has no thread to move.
       if (!threadPopoutsSupported || !activeThreadShell || !activeThreadRef) return false;
+      // Its window closes when the thread is archived, so an archived thread stays here.
+      if (returnToMainWindow === null && activeThreadShell.archivedAt !== null) return false;
       if (returnToMainWindow === null && !getClientSettings().threadPopoutWindowsEnabled)
         return false;
       if (event.repeat) return;

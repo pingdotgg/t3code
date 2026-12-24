@@ -247,6 +247,8 @@ export interface FakeThread {
   readonly woke?: true;
   /** Makes this a thread deleted on the server: the shell leaves it out and its detail says so. */
   readonly deleted?: true;
+  /** Makes this an archived thread: the shell and family reads leave it out and its detail says so. */
+  readonly archived?: true;
   readonly id: ThreadId;
   readonly title: string;
   /** Defaults to GPT-5.4 on Codex. */
@@ -371,7 +373,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       creationSource: shell.creationSource,
       createdAt: AT,
       updatedAt: AT,
-      archivedAt: null,
+      archivedAt: thread.archived ? AT : null,
       settledOverride: shell.settledOverride,
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
@@ -425,7 +427,9 @@ const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
     schemaVersion: 1,
     snapshotSequence: sequence,
     projects,
-    threads: threads.filter((thread) => !thread.olderSettled && !thread.deleted).map(shellOf),
+    threads: threads
+      .filter((thread) => !thread.olderSettled && !thread.deleted && !thread.archived)
+      .map(shellOf),
     archivedThreads: [],
   },
 });
@@ -531,7 +535,9 @@ const handlers: Record<string, (input: never) => unknown> = {
     return Effect.succeed({
       snapshotSequence: sequence,
       threads: requested
-        ? threads.filter((thread) => rootOf(thread) === rootOf(requested)).map(shellOf)
+        ? threads
+            .filter((thread) => !thread.archived && rootOf(thread) === rootOf(requested))
+            .map(shellOf)
         : [],
     });
   },

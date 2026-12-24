@@ -1085,6 +1085,38 @@ it("leaves a deleted thread's link when the environment has no other threads", a
   expect(await leftDeletedThread.promise).toBe("/");
 });
 
+it("keeps an archived thread's link open, and leaves a thread archived elsewhere while open", async () => {
+  const archived = { ...threadWithHistory("thread-archived", 1), archived: true as const };
+  // The lists leave this one out, and with its family read failing no row ever arrives.
+  const unlisted = { ...threadWithHistory("thread-unlisted", 1), olderSettled: true as const };
+  using _environment = installFakeEnvironment([archived, unlisted]);
+  using _family = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, () =>
+    Effect.die("family read failed"),
+  );
+  await page.viewport(1400, 900);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${archived.id}`);
+  await expect.element(page.getByText("thread-archived: question 0")).toBeVisible();
+
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: unlisted.id },
+  });
+  await expect.element(page.getByText("thread-unlisted: question 0")).toBeVisible();
+  const open = appAtomRegistry.get(
+    environmentThreadDetails.threadAtom(scopeThreadRef(ENVIRONMENT_ID, unlisted.id)),
+  )!.projection.thread;
+  pushThreadEvent({
+    id: EventId.make("event-archived-elsewhere"),
+    type: "thread.archived",
+    threadId: unlisted.id,
+    occurredAt: open.updatedAt,
+    payload: { ...open, archivedAt: open.updatedAt },
+  });
+
+  // Home can go on to a new draft.
+  await vi.waitFor(() => expect(app.router.state.location.pathname).not.toContain(unlisted.id));
+});
+
 it("a delegated thread names its source by the environment's current name in both places", async () => {
   // The source was renamed after it delegated, and this client is connected to it.
   const delegated = {
