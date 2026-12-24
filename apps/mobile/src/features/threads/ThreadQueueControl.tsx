@@ -6,18 +6,27 @@ import {
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
+  messageSenderReference,
+  messageSenderTitle,
+  threadReferenceRef,
+} from "@t3tools/client-runtime/thread-origin";
+import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
@@ -93,40 +102,65 @@ function QueuedRunSender(props: {
   readonly environmentId: EnvironmentId;
   readonly message: QueuedRunMessage;
 }) {
+  const { environmentId, message } = props;
   const gt = useGT();
-  const { attribution, scheduledTaskId } = resolveUserMessagePresentation(props.message);
-  const senderThreadId = attribution === "agent" ? props.message.senderThreadId : undefined;
-  // A linked environment's agent sent it from a thread there.
-  const linkedSender = attribution === "agent" ? props.message.linkedSender : undefined;
-  const senderShell = useQuietThreadShell(
-    linkedSender ?? (senderThreadId ? scopeThreadRef(props.environmentId, senderThreadId) : null),
-  );
+  const { attribution, scheduledTaskId } = resolveUserMessagePresentation(message);
+  switch (attribution) {
+    case "automation":
+      return (
+        <QueuedAutomationSender environmentId={environmentId} scheduledTaskId={scheduledTaskId} />
+      );
+    case "agent":
+      return <QueuedAgentSender environmentId={environmentId} message={message} />;
+    case "t3code":
+      return <QueuedSenderLabel label={gt`Sent by T3 Code`} />;
+    // The row's own text leads with a guest's name.
+    case "guest":
+    case null:
+      return null;
+  }
+}
+
+function QueuedAutomationSender(props: {
+  readonly environmentId: EnvironmentId;
+  readonly scheduledTaskId: ScheduledTaskId | undefined;
+}) {
+  const gt = useGT();
   const tasks = useEnvironmentQuery(
-    scheduledTaskId
+    props.scheduledTaskId
       ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
       : null,
   );
-  const sender =
-    attribution === "automation"
-      ? {
-          icon: "calendar.badge.clock" as const,
-          label:
-            tasks.data?.tasks.find((task) => task.id === scheduledTaskId)?.title ?? gt`Automation`,
-        }
-      : attribution === "agent"
-        ? {
-            icon: "bubble.left.and.bubble.right" as const,
-            label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent`,
-          }
-        : attribution === "t3code"
-          ? { icon: null, label: gt`Sent by T3 Code` }
-          : null;
-  if (sender === null) return null;
+  const task = tasks.data?.tasks.find(({ id }) => id === props.scheduledTaskId);
+  return <QueuedSenderLabel icon="calendar.badge.clock" label={task?.title ?? gt`Automation`} />;
+}
+
+function QueuedAgentSender(props: {
+  readonly environmentId: EnvironmentId;
+  readonly message: QueuedRunMessage;
+}) {
+  const gt = useGT();
+  const sender = messageSenderReference(props.message);
+  const shell = useQuietThreadShell(
+    sender === null ? null : threadReferenceRef(sender, props.environmentId),
+  );
+  return (
+    <QueuedSenderLabel
+      icon="bubble.left.and.bubble.right"
+      label={messageSenderTitle(shell?.title, sender) ?? gt`Agent`}
+    />
+  );
+}
+
+function QueuedSenderLabel(props: {
+  readonly icon?: "calendar.badge.clock" | "bubble.left.and.bubble.right";
+  readonly label: string;
+}) {
   return (
     <View className="flex-row items-center gap-1">
-      {sender.icon ? (
+      {props.icon ? (
         <SymbolView
-          name={sender.icon}
+          name={props.icon}
           size={11}
           weight="medium"
           tintColorClassName="accent-foreground-muted"
@@ -137,7 +171,7 @@ function QueuedRunSender(props: {
         numberOfLines={1}
         className="min-w-0 shrink font-t3-medium text-2xs text-foreground-muted"
       >
-        {sender.label}
+        {props.label}
       </Text>
     </View>
   );

@@ -40,6 +40,17 @@ export function messageSenderReference(
 }
 
 /**
+ * The name of the thread `sender` stands for: its live title, else the one its message carried.
+ * Null when neither is known, and the client then says "Agent".
+ */
+export function messageSenderTitle(
+  liveTitle: string | null | undefined,
+  sender: OrchestrationV2ThreadReference | null,
+): string | null {
+  return liveTitle?.trim() || sender?.title?.trim() || null;
+}
+
+/**
  * The closest origin wins: a fork of a side chat leads to the thread the side chat was about, and
  * a workflow's agent step to its run, which is where its work is read.
  */

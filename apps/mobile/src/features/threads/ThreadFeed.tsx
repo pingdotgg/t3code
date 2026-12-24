@@ -51,6 +51,7 @@ import {
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   type OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadReference,
 } from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -106,11 +107,18 @@ import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
+  messageSenderReference,
+  messageSenderTitle,
+  threadReferenceRef,
+} from "@t3tools/client-runtime/thread-origin";
+import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
+  foldedUserMessageSummary,
   resolveUserMessageDelivery,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
+  type UserMessageAttribution,
   splitUserMessageFileQuotes,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
@@ -132,7 +140,6 @@ import {
   replaceComposerContextReferences,
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
@@ -1822,23 +1829,31 @@ function useMarkdownStyles(): MarkdownStyleSets {
 const selectShellTitle = (shell: { readonly title: string } | null) =>
   shell === null ? null : shell.title.trim();
 
+/** How the feed draws a user message, by who sent it. A new kind of sender has to be decided here. */
+function userMessageRowKind(attribution: UserMessageAttribution): "user" | "automation" | "agent" {
+  switch (attribution) {
+    case "automation":
+    case "agent":
+      return attribution;
+    case "t3code":
+    case "guest":
+    case null:
+      return "user";
+  }
+}
+
 /** Messages from other agents fold to one line so the user's own messages stay easy to find. */
 function AgentMessageFoldHeader(props: {
-  readonly environmentId: EnvironmentId;
-  readonly senderThreadId?: ThreadId;
-  /** A linked environment's sender title, for when this client cannot reach it. */
-  readonly senderTitle?: string;
+  readonly sender: OrchestrationV2ThreadReference | null;
+  readonly senderRef: ScopedThreadRef | null;
   readonly summary: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly iconSubtleColor: ColorValue;
 }) {
-  const senderShellTitle = useQuietThreadShellSelector(
-    props.senderThreadId ? scopeThreadRef(props.environmentId, props.senderThreadId) : null,
-    selectShellTitle,
-  );
+  const senderShellTitle = useQuietThreadShellSelector(props.senderRef, selectShellTitle);
   const gt = useGT();
-  const label = senderShellTitle || props.senderTitle?.trim() || gt`Agent`;
+  const label = messageSenderTitle(senderShellTitle, props.sender) ?? gt`Agent`;
   return (
     <Pressable
       accessibilityRole="button"
@@ -2807,7 +2822,8 @@ function renderFeedEntry(
     const collapsedProblem = intentBadge?.problemLabel ? (
       <View className="mt-1 flex-row justify-end pr-0.5">{deliveryBadge}</View>
     ) : null;
-    if (isUser && presentation.attribution === "automation") {
+    const rowKind = userMessageRowKind(presentation.attribution);
+    if (isUser && rowKind === "automation") {
       const rowId = `automation:${message.id}`;
       return (
         <ThreadAutomationMessageRow
@@ -2840,13 +2856,9 @@ function renderFeedEntry(
     if (isUser) {
       const enterAnimated = isFreshTimestamp(message.createdAt);
       const bubbleContentMaxWidth = props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2;
-      const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
-      // A linked environment's agent sent it from a thread there.
-      const senderRef =
-        message.linkedSender ??
-        (message.senderThreadId
-          ? scopeThreadRef(props.environmentId, message.senderThreadId)
-          : null);
+      const foldRowId = rowKind === "agent" ? `agent:${message.id}` : null;
+      const sender = messageSenderReference(message);
+      const senderRef = sender === null ? null : threadReferenceRef(sender, props.environmentId);
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
       const referenceIds = new Set(
@@ -2967,15 +2979,9 @@ function renderFeedEntry(
               {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
               {foldRowId !== null ? (
                 <AgentMessageFoldHeader
-                  environmentId={senderRef?.environmentId ?? props.environmentId}
-                  senderThreadId={senderRef?.threadId}
-                  {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
-                  summary={composerFileLinksToPlainText(
-                    replaceComposerContextReferences(renderedText, (ref) => ref.label)
-                      .split(/\r?\n/)
-                      .find((line) => line.trim().length > 0)
-                      ?.trim() ?? "",
-                  ).trim()}
+                  sender={sender}
+                  senderRef={senderRef}
+                  summary={foldedUserMessageSummary(renderedText)}
                   expanded={foldExpanded}
                   onToggle={() => props.onToggleWorkRow(foldRowId, entry.id)}
                   iconSubtleColor={iconSubtleColor}
@@ -5568,10 +5574,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               if (entry.message.role === "assistant" && !entry.terminalAssistant) {
                 return "message:assistant-progress";
               }
+              if (entry.message.role !== "user") return `message:${entry.message.role}`;
               const { attribution } = resolveUserMessagePresentation(entry.message);
-              return attribution === "automation" || attribution === "agent"
-                ? `message:${attribution}`
-                : `message:${entry.message.role}`;
+              return `message:${userMessageRowKind(attribution)}`;
             }}
             getFixedItemSize={getFixedItemSize}
             drawDistance={500}

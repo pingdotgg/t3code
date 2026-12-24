@@ -18,6 +18,7 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
@@ -137,6 +138,22 @@ export function resolveUserMessageFileCards(message: {
   return remaining.trim() === "" ? files : null;
 }
 
+/**
+ * Who a user message is from; null is the user themselves. Clients switch over every kind, so a new
+ * one is a type error there and not drawn as the user's own message.
+ */
+export type UserMessageAttribution = "automation" | "agent" | "t3code" | "guest" | null;
+
+/** The one line a folded message shows: its first line with words, with references as names. */
+export function foldedUserMessageSummary(text: string): string {
+  return composerFileLinksToPlainText(
+    replaceComposerContextReferences(text, (reference) => reference.label)
+      .split(/\r?\n/)
+      .find((line) => line.trim().length > 0)
+      ?.trim() ?? "",
+  ).trim();
+}
+
 export function resolveUserMessagePresentation(message: {
   readonly id?: string;
   readonly role: string;
@@ -147,7 +164,7 @@ export function resolveUserMessagePresentation(message: {
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
   readonly text: string;
-  readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
+  readonly attribution: UserMessageAttribution;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
