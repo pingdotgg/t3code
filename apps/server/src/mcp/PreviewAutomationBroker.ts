@@ -735,9 +735,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       if (requestContext.tabId !== undefined) yield* rememberCurrentTab(null, requestContext.tabId);
       return result;
     }
-    // Evaluate returns page data, whose `tabId` is not ours, and never picks the current tab.
-    if (input.operation === "evaluate") return result;
-    const responseTabId = readResultTabId(result);
+    // Evaluate returns page data, so a `tabId` in it is not ours.
+    const responseTabId = input.operation === "evaluate" ? undefined : readResultTabId(result);
     const resultTabId = responseTabId === undefined ? input.tabId : responseTabId;
     if (resultTabId !== undefined) yield* rememberCurrentTab(resultTabId);
     return result;

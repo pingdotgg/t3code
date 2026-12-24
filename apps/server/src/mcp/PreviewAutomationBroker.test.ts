@@ -120,6 +120,8 @@ it.effect("targets multiple tabs explicitly while retaining a default tab", () =
     yield* broker.invoke({ scope, operation: "snapshot", input: {} });
     yield* broker.invoke({ scope, operation: "snapshot", input: {}, tabId: appTabId });
     yield* broker.invoke({ scope, operation: "snapshot", input: {} });
+    yield* broker.invoke({ scope, operation: "evaluate", input: { expression: "data" } });
+    yield* broker.invoke({ scope, operation: "snapshot", input: {} });
     yield* broker.invoke({
       scope,
       operation: "evaluate",
@@ -128,7 +130,7 @@ it.effect("targets multiple tabs explicitly while retaining a default tab", () =
     });
     yield* broker.invoke({ scope, operation: "snapshot", input: {} });
 
-    expect(routedRequests).toHaveLength(7);
+    expect(routedRequests).toHaveLength(9);
     expect(routedRequests[0]?.tabId).toBeUndefined();
     expect(routedRequests[1]?.tabId).toBe(appTabId);
     expect(routedRequests[2]?.tabId).toBe(simulatorTabId);
@@ -136,8 +138,8 @@ it.effect("targets multiple tabs explicitly while retaining a default tab", () =
     expect(routedRequests[3]?.tabId).toBe(appTabId);
     expect(routedRequests[3]?.tabIdExplicit).toBe(true);
     expect(routedRequests[4]?.tabId).toBe(appTabId);
-    expect(routedRequests[5]?.tabId).toBe(simulatorTabId);
     expect(routedRequests[6]?.tabId).toBe(appTabId);
+    expect(routedRequests[8]?.tabId).toBe(simulatorTabId);
   }),
 );
 
