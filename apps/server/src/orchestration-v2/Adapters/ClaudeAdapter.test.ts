@@ -10401,6 +10401,83 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["no reply", "a reply"] as const)(
+    "opens a run for the background work Claude reports as it resumes only with a reply (%s)",
+    (wake) =>
+      Effect.gen(function* () {
+        // Claude sends these before the turn that opened it has attached.
+        const h = yield* makeClaudeHarness({
+          query: {
+            onOpen: (_input, claude) =>
+              claude.emitAll([
+                F.taskNotification({ taskId: "task-lost-agent", status: "stopped" }),
+                F.init(),
+                F.rateLimit({ status: "allowed", rateLimitType: "five_hour" }),
+                ...(wake === "a reply"
+                  ? [wakeAssistant, wakeResult]
+                  : [
+                      F.result({
+                        result: "",
+                        numTurns: 0,
+                        origin: { kind: "task-notification" },
+                        terminalReason: null,
+                      }),
+                    ]),
+              ]),
+          },
+        });
+        yield* h.startTurn("The server restarted.", { nativeThreadHasTurns: true });
+        yield* h.finishTurn("Resumed.");
+        assert.lengthOf(h.continuationRequests, wake === "a reply" ? 1 : 0);
+        assert.equal(yield* h.hasPendingBackgroundWork, wake === "a reply");
+        if (wake === "no reply") return;
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+        assert.equal((yield* h.awaitTerminal(2)).status, "completed");
+        assert.equal(
+          h.harness.eventsOf("message.updated").at(-1)?.message.text,
+          WAKE_ASSISTANT_TEXT,
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("opens no run for what a stopped agent still sent", () =>
+    Effect.gen(function* () {
+      const agent = { taskId: "task-stopped-agent", toolUseId: "toolu_stopped_agent" };
+      const h = yield* makeClaudeHarness({
+        query: {
+          onOpen: (_input, claude, processIndex) =>
+            processIndex === 0
+              ? Effect.void
+              : claude.emitAll([
+                  F.taskNotification({ taskId: agent.taskId, status: "stopped" }),
+                  F.init(),
+                ]),
+        },
+      });
+      yield* h.startTurn("Start an agent.");
+      yield* h.claude.emitAndWait(
+        F.taskStarted({ ...agent, taskType: "local_agent", isBackgrounded: true }),
+      );
+      yield* h.claude.emitAndWait(F.taskNotification({ ...agent, status: "stopped" }));
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: "toolu_rejected", content: "Tool use rejected", isError: true },
+          { parentToolUseId: agent.toolUseId },
+        ),
+      );
+      const updates = h.harness.eventsOf("provider_session.updated").length;
+      yield* h.claude.endProcess(0);
+      yield* h.harness.awaitMatchingEvent(
+        () => h.harness.eventsOf("provider_session.updated").length > updates,
+      );
+      yield* h.startTurn("Go on.", { nativeThreadHasTurns: true });
+      yield* h.finishTurn();
+      assert.lengthOf(h.continuationRequests, 0);
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("ignores a zero-turn task-notification origin result during a normal user turn", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
