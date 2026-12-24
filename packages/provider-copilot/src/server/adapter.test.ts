@@ -595,6 +595,36 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect(
+      "omits unsupported programmatic tool calling and preserves explicit settings on resume",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { copilot, thread } = yield* open({});
+            yield* thread.turn("Hello");
+            const first = copilot.session;
+            assert.notProperty(first.options.tools, "programmaticToolCalling");
+
+            for (const value of [true, false, "false"]) {
+              copilot.settings = { programmaticToolCalling: { value, default: false } };
+              yield* thread.turn("Continue");
+              const { sessionId, options } = copilot.session;
+              assert.equal(sessionId, first.sessionId);
+              assert.isTrue(
+                copilot.session.history.some(
+                  (event) => event.type === "user.message" && event.data.content === "Hello",
+                ),
+              );
+              if (typeof value === "boolean") {
+                assert.deepEqual(options.tools?.programmaticToolCalling, { enabled: value });
+              } else {
+                assert.notProperty(options.tools, "programmaticToolCalling");
+              }
+            }
+          }),
+        ),
+    );
+
     it.effect("keeps a turn whose error Copilot recovered from", () =>
       Effect.scoped(
         Effect.gen(function* () {
