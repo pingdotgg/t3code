@@ -158,6 +158,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("auth", { $context: "settings search keyword" }),
   ],
   SettingsEnvironmentSourceControl: [
+    msg("Source control providers"),
     "git",
     msg("pull requests", { $context: "settings search keyword" }),
     msg("co-authors", { $context: "settings search keyword" }),
