@@ -622,30 +622,6 @@ export function NewTaskDraftScreen(props: {
     flow.isGitRepoKnown &&
     flow.selectedModel !== null &&
     (flow.workspaceMode !== "worktree" || !flow.isGitRepo || flow.selectedBranchName !== null);
-  const resumeStart = useEffectEvent((projectKey: string | null, submitting: boolean) => {
-    if (resumeRef.current === null || resumeRef.current.projectKey !== projectKey) return;
-    // The unlock renders first, so the send below reads an unlocked draft.
-    if (submitting) {
-      flow.setSubmitting(false);
-      return;
-    }
-    clearTimeout(resumeRef.current.timer);
-    resumeRef.current = null;
-    void handleStart(true);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a send waits here for the new machine's repository state, which only arrives by rendering its project
-  useEffect(() => {
-    if (machineReady) resumeStart(flow.selectedProjectKey, flow.submitting);
-  }, [machineReady, flow.selectedProjectKey, flow.submitting]);
-  const abandonResume = useEffectEvent(() => {
-    if (resumeRef.current === null) return;
-    clearTimeout(resumeRef.current.timer);
-    resumeRef.current = null;
-    flow.setSubmitting(false);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving the draft gives up a send that still waits, and unlocks it
-  useEffect(() => () => abandonResume(), []);
-
   async function handleStart(
     balanced = false,
   ): Promise<import("@t3tools/contracts/baseSchemas").MessageId | null> {
@@ -834,6 +810,30 @@ export function NewTaskDraftScreen(props: {
     scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
     return message.messageId;
   }
+
+  const resumeStart = useEffectEvent((projectKey: string | null, submitting: boolean) => {
+    if (resumeRef.current === null || resumeRef.current.projectKey !== projectKey) return;
+    // The unlock renders first, so the send below reads an unlocked draft.
+    if (submitting) {
+      flow.setSubmitting(false);
+      return;
+    }
+    clearTimeout(resumeRef.current.timer);
+    resumeRef.current = null;
+    void handleStart(true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a send waits here for the new machine's repository state, which only arrives by rendering its project
+  useEffect(() => {
+    if (machineReady) resumeStart(flow.selectedProjectKey, flow.submitting);
+  }, [machineReady, flow.selectedProjectKey, flow.submitting]);
+  const abandonResume = useEffectEvent(() => {
+    if (resumeRef.current === null) return;
+    clearTimeout(resumeRef.current.timer);
+    resumeRef.current = null;
+    flow.setSubmitting(false);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving the draft gives up a send that still waits, and unlocks it
+  useEffect(() => () => abandonResume(), []);
 
   // Keep the current surface until the local draft selection is ready. Publishing
   // an empty loading surface here flashes between two already-cached threads.
