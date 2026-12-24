@@ -1,11 +1,8 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  UsageLimitSourceId,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -145,6 +142,15 @@ describe("new thread model fallback", () => {
         : { selection: fallback, fallback: null },
     );
     expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
+  });
+  it("keeps a full allowance usable when it can go over", () => {
+    const windows = [{ ...window, usedPercent: 100, overageAllowed: true }];
+    expect(
+      exhaustedUsageWindow(
+        provider({ usageLimits: { checkedAt: limited.checkedAt, windows } }),
+        now,
+      ),
+    ).toBeUndefined();
   });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
@@ -304,6 +310,7 @@ describe("pools", () => {
     expect(accounts[0]).toMatchObject({
       key: "env-a:claude",
       displayName: "Work",
+      namedBy: { environmentId: "env-b", instanceId: "claude" },
       sourceLabel: null,
       redeem: { environmentId: "env-b", input: { instanceId: "claude" } },
       environments: [

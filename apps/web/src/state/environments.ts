@@ -5,9 +5,10 @@ import {
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
-import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -48,8 +49,7 @@ function projectEnvironmentPresentation(
 }
 
 export function useEnvironments() {
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
+  const isReady = useEnvironmentCatalogReady();
   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
 
   const environments = [...presentationById.entries()].map(([environmentId, presentation]) =>
@@ -57,8 +57,7 @@ export function useEnvironments() {
   );
 
   return {
-    isReady: catalog.isReady,
-    networkStatus,
+    isReady,
     environments,
     presentationById,
   };
@@ -113,6 +112,14 @@ export function useEnvironment(
 const NO_ENVIRONMENT_CATALOG_ATOM = Atom.make<null>(null);
 const NO_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<null>(null);
 const NO_CONNECTION_PHASE_ATOM = Atom.make<undefined>(undefined);
+
+/** Whether `environmentId` is in this client's catalog. Unrelated environment changes do not re-render. */
+export function useEnvironmentSaved(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null ? NO_ENVIRONMENT_CATALOG_ATOM : environmentCatalog.catalogValueAtom,
+    (catalog) => environmentId !== null && catalog !== null && catalog.entries.has(environmentId),
+  );
+}
 
 /** The environment's label, or null when this client has no such environment. Connection changes do not re-render. */
 export function useEnvironmentLabel(environmentId: EnvironmentId | null): string | null {

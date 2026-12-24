@@ -1,18 +1,19 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
-  type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
@@ -20,6 +21,7 @@ import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
 import { arrayElementsEqual } from "./entities.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
+import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReducer.ts";
 
 const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
@@ -297,6 +299,27 @@ export function createThreadFamilyAtoms<R, ER, E>(
           merged = { ...snapshot, threads: previous.merged.threads };
         }
       } else if (families.length > 0) {
+        // A streaming tick replaces one shell row in place: the shell's ids, and so the extras,
+        // stay the same. Replace that row in the merged rows and keep the replacement visible.
+        const replaced =
+          previous !== null &&
+          previous.removedAt === state.removedAt &&
+          arrayElementsEqual(previous.families, families)
+            ? getShellArrayReplacementIndex(previous.snapshot.threads, snapshot.threads)
+            : undefined;
+        if (previous !== null && replaced !== undefined) {
+          if (previous.merged !== previous.snapshot) {
+            merged = {
+              ...snapshot,
+              threads: replaceShellArrayAt(
+                previous.merged.threads,
+                replaced,
+                snapshot.threads[replaced]!,
+              ),
+            };
+          }
+          return { snapshot, removedAt: state.removedAt, families, merged };
+        }
         const extras = threadFamilyRowsMissingFromShell({
           shellThreads: snapshot.threads,
           removedAt: state.removedAt,
