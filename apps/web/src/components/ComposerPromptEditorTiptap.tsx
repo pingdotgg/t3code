@@ -2093,7 +2093,10 @@ function ComposerPromptEditorTiptapInner(
             captured ?? readPastedComposerClipboard(clipboardData, literalText || isInCode(view));
           if (!captured && clipboardData.files.length > 0 && !paste.context?.records.length)
             return false;
-          if (!insertClipboardText(view, paste)) return false;
+          // Paste as Text trims a clipboard of only line breaks to nothing; ProseMirror would paste it.
+          const trimmedToNothing =
+            captured !== undefined && !paste.text && readPastedPlainText(clipboardData) !== "";
+          if (!trimmedToNothing && !insertClipboardText(view, paste)) return false;
           event.preventDefault();
           return true;
         },

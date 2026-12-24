@@ -974,9 +974,7 @@ internal class SelectionAwareEditText(
       id == android.R.id.copy || id == android.R.id.cut -> copyContext(id == android.R.id.cut)
       id == android.R.id.pasteAsPlainText -> {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val clip = clipboard?.primaryClip
-        pasteInterceptedText(clip, foldLargeText = false) ||
-          pasteWithoutFinalLineBreak(clip?.plainText())
+        pasteAsText(clipboard?.primaryClip)
       }
       pasting -> pasteContextOrImages()
       else -> false
@@ -985,9 +983,12 @@ internal class SelectionAwareEditText(
   }
 
   /** Paste as Text leaves out the line break a browser copies after a triple-clicked line. */
-  private fun pasteWithoutFinalLineBreak(pasted: String?): Boolean {
-    val line = pasted?.trimEnd('\n', '\r')
-    if (line.isNullOrEmpty() || line.length == pasted.length) return false
+  private fun pasteAsText(clip: ClipData?): Boolean {
+    val pasted = clip?.plainText() ?: return false
+    val line = pasted.trimEnd('\n', '\r')
+    if (line.isEmpty()) return true
+    if (textPasteThresholdBytes > 0 && interceptPaste(line, foldLargeText = false)) return true
+    if (line.length == pasted.length) return false
     val start = minOf(selectionStart, selectionEnd).coerceIn(0, length())
     val end = maxOf(selectionStart, selectionEnd).coerceIn(start, length())
     setSelection(end)
@@ -1049,10 +1050,10 @@ internal class SelectionAwareEditText(
     }
   }
 
-  private fun pasteInterceptedText(clip: ClipData?, foldLargeText: Boolean = true): Boolean {
+  private fun pasteInterceptedText(clip: ClipData?): Boolean {
     val text = if (textPasteThresholdBytes > 0) clip?.plainText() else null
     if (text.isNullOrEmpty()) return false
-    return interceptPaste(text, foldLargeText)
+    return interceptPaste(text)
   }
 
   private fun interceptPaste(

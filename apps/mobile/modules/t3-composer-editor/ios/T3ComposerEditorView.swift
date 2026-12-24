@@ -309,8 +309,10 @@ private final class ComposerTextView: UITextView {
     }
     // Paste as Text leaves out the line break a browser copies after a triple-clicked line.
     if bypassTextPasteInterception, let text = pasteboard.strings?.joined(),
-       let end = text.lastIndex(where: { !$0.isNewline }), text.index(after: end) < text.endIndex {
-      insertText(String(text[...end]))
+       text.last?.isNewline == true {
+      if let end = text.lastIndex(where: { !$0.isNewline }) {
+        insertText(String(text[...end]))
+      }
       return
     }
     super.paste(sender)

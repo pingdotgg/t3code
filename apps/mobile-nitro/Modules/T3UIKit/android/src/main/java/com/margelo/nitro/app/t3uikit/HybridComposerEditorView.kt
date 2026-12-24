@@ -664,17 +664,18 @@ class ComposerEditText(context: Context) : EditText(context) {
       val clip = cm?.primaryClip
       if (clip != null && clip.itemCount > 0) {
         if (pasteImages(clip)) return true
+        val asText = if (id == android.R.id.pasteAsPlainText) plainText(clip) else null
+        // Paste as Text leaves out the line break a browser copies after a triple-clicked line.
+        val line = asText?.trimEnd('\n', '\r')
         if (hasTextPasteHandler) {
-          val pasted = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+          val pasted = line ?: clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
           if (shouldInterceptLargeTextPaste(pasted)) {
             onLargeTextPaste?.invoke(pasted)
             return true
           }
         }
-        val item = clip.getItemAt(0)
-        if (id == android.R.id.pasteAsPlainText && clip.itemCount == 1 && item.uri == null &&
-          pasteWithoutFinalLineBreak(item.coerceToText(context)?.toString())
-        ) {
+        if (line != null && line != asText) {
+          if (line.isNotEmpty()) replaceSelection(line)
           return true
         }
       }
@@ -682,15 +683,18 @@ class ComposerEditText(context: Context) : EditText(context) {
     return super.onTextContextMenuItem(id)
   }
 
-  /** Paste as Text leaves out the line break a browser copies after a triple-clicked line. */
-  private fun pasteWithoutFinalLineBreak(pasted: String?): Boolean {
-    val line = pasted?.trimEnd('\n', '\r')
-    if (line.isNullOrEmpty() || line.length == pasted.length) return false
+  // Joins items as native paste does. URI items stay native: coerceToText can read a provider.
+  private fun plainText(clip: ClipData): String? {
+    val items = (0 until clip.itemCount).map(clip::getItemAt)
+    if (items.any { it.uri != null }) return null
+    return items.mapNotNull { it.coerceToText(context) }.joinToString("\n")
+  }
+
+  private fun replaceSelection(line: String) {
     val start = minOf(selectionStart, selectionEnd).coerceIn(0, length())
     val end = maxOf(selectionStart, selectionEnd).coerceIn(start, length())
     setSelection(end)
     editableText.replace(start, end, line)
-    return true
   }
 
   private fun shouldInterceptLargeTextPaste(pasted: String): Boolean {
