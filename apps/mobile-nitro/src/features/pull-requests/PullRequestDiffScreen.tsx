@@ -174,8 +174,13 @@ export function PullRequestDiffScreen() {
     if (needsNextPage) loadMore();
   }, [loadMore, needsNextPage]);
   const viewedIds = data.files.filter((file) => viewed.isViewed(file.path)).map((file) => file.id);
+  const startsFolded = useAtomValue(preferencesAtom, (p) => p.diffFilesCollapsed);
   const collapsedIds = data.files
-    .filter((file) => folds.get(file.id) ?? (file.id !== target?.id && viewedIds.includes(file.id)))
+    .filter(
+      (file) =>
+        folds.get(file.id) ??
+        (file.id !== target?.id && (startsFolded || viewedIds.includes(file.id))),
+    )
     .map((file) => file.id);
   const focusedRowIds = useMemo(
     () => guideFocusedRows(data.rows, target?.id, params.focus).map((row) => row.id),

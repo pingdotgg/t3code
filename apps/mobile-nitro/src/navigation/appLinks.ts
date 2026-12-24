@@ -174,6 +174,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   diagnostics: { name: "Diagnostics" },
   "open-source-licenses": { name: "Licenses" },
   legal: { name: "Legal" },
+  diffs: { name: "Diffs" },
   labs: { name: "Labs" },
   archive: { name: "Archive" },
 };

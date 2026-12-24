@@ -13,7 +13,11 @@ import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-his
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
-import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  DiffColorScheme,
+  SidebarProjectGroupingMode,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
@@ -249,6 +253,9 @@ const Preferences = Schema.Struct({
   /** `null` derives from `baseFontSize`. */
   codeFontSize: Schema.NullOr(Schema.Number),
   codeWordBreak: Schema.Boolean,
+  diffIgnoreWhitespace: Schema.Boolean,
+  diffFilesCollapsed: Schema.Boolean,
+  diffColorScheme: DiffColorScheme,
   /** `null` derives from `baseFontSize`. */
   terminalFontSize: Schema.NullOr(Schema.Number),
   followUpBehavior: FollowUpBehavior,
@@ -325,6 +332,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   baseFontSize: DEFAULT_BASE_FONT_SIZE,
   codeFontSize: null,
   codeWordBreak: false,
+  diffIgnoreWhitespace: false,
+  diffFilesCollapsed: false,
+  diffColorScheme: "red-green",
   terminalFontSize: null,
   followUpBehavior: "steer",
   reviewDefaultSection: "branch-range",
@@ -464,6 +474,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
     ),
     codeFontSize,
     codeWordBreak: boolOr(record.codeWordBreak, DEFAULT_PREFERENCES.codeWordBreak),
+    diffIgnoreWhitespace: boolOr(
+      record.diffIgnoreWhitespace,
+      DEFAULT_PREFERENCES.diffIgnoreWhitespace,
+    ),
+    diffFilesCollapsed: boolOr(record.diffFilesCollapsed, DEFAULT_PREFERENCES.diffFilesCollapsed),
+    diffColorScheme: fieldOr(
+      DiffColorScheme,
+      record.diffColorScheme,
+      DEFAULT_PREFERENCES.diffColorScheme,
+    ),
     terminalFontSize,
     followUpBehavior: fieldOr(
       FollowUpBehavior,

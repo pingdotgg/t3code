@@ -245,6 +245,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`submodules`,
     msg({ context: "settings search keyword" })`start from remote`,
   ],
+  SettingsDiffs: [
+    msg({ context: "settings search keyword" })`diffs`,
+    msg({ context: "settings search keyword" })`whitespace`,
+    msg({ context: "settings search keyword" })`collapse files`,
+    msg({ context: "settings search keyword" })`colorblind`,
+    msg({ context: "settings search keyword" })`review`,
+    msg("Diff colors"),
+  ],
   SettingsLabs: [
     msg({ context: "settings search keyword" })`beta`,
     msg({ context: "settings search keyword" })`boring sidebar`,

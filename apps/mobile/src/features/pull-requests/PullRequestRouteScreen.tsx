@@ -108,6 +108,7 @@ import { usePullRequestConnected } from "./usePullRequestConnected";
 import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
 import { pullRequestLabelColor } from "./pullRequestList";
 import { PullRequestReactions } from "./PullRequestReactions";
+import { diffFilesCollapsedAtom } from "../../state/diff-preferences";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useProject } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -1424,8 +1425,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       setFoldChoices((current) => withFileDiffFold(current, requestedFileId, false));
   }
   const viewedIdSet = new Set(viewedIds);
+  const startsFolded = useAtomValue(diffFilesCollapsedAtom) ? "folded" : null;
   const collapsedIds = data.files
-    .filter((file) => isFileDiffCollapsed(file.id, null, foldChoices, viewedIdSet.has(file.id)))
+    .filter((file) =>
+      isFileDiffCollapsed(file.id, startsFolded, foldChoices, viewedIdSet.has(file.id)),
+    )
     .map((file) => file.id);
   const [visibleFileId, setVisibleFileId] = useState<string | null>(null);
   const nativeView = useRef<NativeReviewDiffViewHandle>(null);

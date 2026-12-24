@@ -136,6 +136,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Projects":
     case "Project":
       return "projects";
+    case "Diffs":
+      return "diffs";
     case "Labs":
       return "labs";
     case "About":
@@ -530,6 +532,20 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`start from remote`,
           ],
           open: serverPage("worktrees"),
+        },
+        {
+          id: "diffs",
+          icon: "file.diff",
+          title: m(msg("Diffs")),
+          terms: [
+            msg({ context: "settings search keyword" })`diffs`,
+            msg({ context: "settings search keyword" })`whitespace`,
+            msg({ context: "settings search keyword" })`collapse files`,
+            msg({ context: "settings search keyword" })`colorblind`,
+            msg({ context: "settings search keyword" })`review`,
+            msg("Diff colors"),
+          ],
+          open: openPage("Diffs"),
         },
       ],
     },
