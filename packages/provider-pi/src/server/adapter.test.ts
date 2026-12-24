@@ -75,6 +75,7 @@ import {
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_RUN_ADMISSION_TITLE,
+  T3_PI_RUN_ADMISSION_ENV,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { makePiRpcConnection, PiRpcTimeoutError } from "./rpc.ts";
@@ -207,6 +208,8 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
   options.setup?.(fake);
   return { fake, harness, offers: offers! };
 });
+
+const admissionToken = (fake: FakePi) => String(fake.lastSpawn().env[T3_PI_RUN_ADMISSION_ENV]);
 
 const openPi = Effect.fn("PiTest.open")(function* (options: OpenPiOptions = {}) {
   const opened = yield* openPiSession(options);
@@ -572,7 +575,7 @@ describe("PiAdapter", () => {
       fake.deferNextState(reading);
       const registering = yield* harness.ensureThread().pipe(Effect.forkChild);
       yield* Deferred.await(reading);
-      yield* fake.emit(pi.confirm("held-run", PI_T3_RUN_ADMISSION_TITLE, ""));
+      yield* fake.emit(pi.confirm("held-run", PI_T3_RUN_ADMISSION_TITLE, admissionToken(fake)));
       yield* fake.resolveDeferredState(recordedIdleState(FAKE_SESSION_FILE));
       const thread = yield* Fiber.join(registering);
       assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
@@ -603,6 +606,41 @@ describe("PiAdapter", () => {
       );
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.notEqual(harness.session.providerSession.status, "error");
+    }),
+  );
+
+  piTest(
+    "admits a run on a bound idle thread at once so it wakes a continuation",
+    Effect.gen(function* () {
+      const { fake, harness, thread, offers } = yield* openPi({ withOffers: true });
+      yield* finishTurn(thread, fake, "/later");
+      yield* fake.emit(pi.confirm("later-run", PI_T3_RUN_ADMISSION_TITLE, admissionToken(fake)));
+      assert.deepInclude(yield* fake.takeRequest("extension_ui_response"), {
+        id: "later-run",
+        confirmed: true,
+      });
+      yield* fake.emit(pi.agentStart);
+      assert.deepInclude(yield* Queue.take(offers), {
+        threadId: THREAD_ID,
+        delivery: "adapter_buffered",
+      });
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+    }),
+  );
+
+  piTest(
+    "asks the user about an extension dialog that only shares the admission title",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* beginTurn(thread, fake);
+      yield* fake.emit(pi.confirm("same-title", PI_T3_RUN_ADMISSION_TITLE, "Resume this goal?"));
+      const dialog = yield* harness.awaitRequest();
+      assert.isEmpty(fake.requestsOf("extension_ui_response"));
+      yield* harness.session.respondToRuntimeRequest({ requestId: dialog.id, decision: "decline" });
+      assert.deepInclude(yield* fake.takeRequest("extension_ui_response"), {
+        id: "same-title",
+        confirmed: false,
+      });
     }),
   );
 

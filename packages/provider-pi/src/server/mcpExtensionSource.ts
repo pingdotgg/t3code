@@ -17,6 +17,9 @@ export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
+// Per-session value the extension sends as its run-admission message, so the adapter can tell
+// its own request from an extension dialog that happens to use the same title.
+export const T3_PI_RUN_ADMISSION_ENV = "T3_PI_RUN_ADMISSION_TOKEN";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Title of the confirm the extension sends for a run it holds until a T3 turn owns it.
@@ -114,6 +117,7 @@ export const piMcpConfig = {
   SERVICE_TIER_COMMAND: PI_T3_SERVICE_TIER_COMMAND,
   PREPARED_COMPACTION_COMMAND: PI_T3_PREPARED_COMPACTION_COMMAND,
   RUN_ADMISSION_TITLE: PI_T3_RUN_ADMISSION_TITLE,
+  RUN_ADMISSION_ENV: T3_PI_RUN_ADMISSION_ENV,
   COMPACTION_POINT_STATUS: PI_T3_COMPACTION_POINT_STATUS,
   COMPACTION_POINT_COMMAND: PI_T3_COMPACTION_POINT_COMMAND,
   DEFAULT_COMPACTION_RESERVE_TOKENS: PI_DEFAULT_COMPACTION_RESERVE_TOKENS,

@@ -68,6 +68,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
@@ -512,6 +513,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         (yield* sessionHeaderNamesCwd(input.initialNativeThreadId))
           ? input.initialNativeThreadId
           : undefined;
+      const runAdmissionToken = yield* randomUuidV4;
       const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
@@ -527,6 +529,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
+            runAdmissionToken,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -2523,11 +2526,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         if (
           event["type"] === "extension_ui_request" &&
           event["method"] === "confirm" &&
-          event["title"] === PI_T3_RUN_ADMISSION_TITLE
+          event["title"] === PI_T3_RUN_ADMISSION_TITLE &&
+          event["message"] === runAdmissionToken
         ) {
           const id = recordString(event, "id");
           if (id === undefined) return;
-          if (threadState?.activeTurn != null) yield* admitHeldRun(id);
+          // A bound thread owns the run already: under its turn, or as a native wake that
+          // requests a continuation. Only a run no thread can own yet waits for a turn.
+          if (threadState !== null) yield* admitHeldRun(id);
           else heldRunAdmission = id;
           return;
         }

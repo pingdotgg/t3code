@@ -60,11 +60,12 @@ async function loadHooks(
       }>;
     };
   },
+  env: Record<string, string> = {},
 ) {
   const handlers = new Map<string, unknown>();
   await mcpExtensionScript.runInNewContext({
     process: {
-      env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {},
+      env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : env,
       argv,
       platform: NodePath.sep === "\\" ? "win32" : "posix",
       cwd: () => toolPolicy?.cwd,
@@ -987,8 +988,10 @@ describe("Pi run admission", () => {
     isProjectTrusted: () => true,
   });
 
+  const admission = { T3_PI_RUN_ADMISSION_TOKEN: "session-token" };
+
   it("holds a run no T3 prompt started until T3 answers", async () => {
-    const handlers = await loadHooks();
+    const handlers = await loadHooks([], [], undefined, admission);
     const start = handlers.get("before_agent_start") as StartHook;
     const answer = Promise.withResolvers<boolean>();
     const titles: Array<string> = [];
@@ -996,12 +999,12 @@ describe("Pi run admission", () => {
     const run = start(
       {},
       context((...args: Array<unknown>) => {
-        titles.push(String(args[0]));
+        titles.push(`${String(args[0])}:${String(args[1])}`);
         return answer.promise;
       }),
     ).then(() => (started = true));
     await Promise.resolve();
-    assert.deepEqual(titles, [PI_T3_RUN_ADMISSION_TITLE]);
+    assert.deepEqual(titles, [`${PI_T3_RUN_ADMISSION_TITLE}:session-token`]);
     assert.isFalse(started);
     answer.resolve(true);
     await run;
@@ -1009,8 +1012,13 @@ describe("Pi run admission", () => {
   });
 
   it("does not ask for a run that follows a T3 prompt", async () => {
-    const handlers = await loadHooks();
+    const handlers = await loadHooks([], [], undefined, admission);
     await (handlers.get("input") as SourceHook)({ text: "Hello", source: "rpc" }, {});
+    await (handlers.get("before_agent_start") as StartHook)({}, context(assert.fail));
+  });
+
+  it("does not ask when T3 gave the process no admission token", async () => {
+    const handlers = await loadHooks();
     await (handlers.get("before_agent_start") as StartHook)({}, context(assert.fail));
   });
 });

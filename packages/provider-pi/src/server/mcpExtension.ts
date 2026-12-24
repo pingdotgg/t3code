@@ -341,9 +341,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // it. Hold that run here, where Pi has not yet read the model, until T3 answers. A run that
   // follows a T3 prompt is never held; session replacement reruns this factory and resets this.
   let promptedByT3 = false;
+  const runAdmissionToken = env(piMcpConfig.RUN_ADMISSION_ENV);
   pi.on("before_agent_start", async (_event, ctx) => {
-    if (!promptedByT3) {
-      await ctx.ui.confirm(piMcpConfig.RUN_ADMISSION_TITLE, "");
+    if (!promptedByT3 && runAdmissionToken !== undefined) {
+      await ctx.ui.confirm(piMcpConfig.RUN_ADMISSION_TITLE, runAdmissionToken);
       promptedByT3 = true;
     }
     if (projectTrustChecked) return;
