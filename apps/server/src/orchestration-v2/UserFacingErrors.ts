@@ -159,10 +159,41 @@ function collectErrorMessages(value: unknown, seen: Set<unknown>): ReadonlyArray
   return message === undefined ? nested : [message, ...nested];
 }
 
-export function userFacingDispatchErrorMessage(cause: unknown): string | undefined {
-  const messages = collectErrorMessages(cause, new Set()).filter(
+function dispatchErrorMessages(cause: unknown): ReadonlyArray<string> {
+  return collectErrorMessages(cause, new Set()).filter(
     (message, index, allMessages) =>
       !isGenericErrorMessage(message) && allMessages.indexOf(message) === index,
   );
-  return messages.at(-1);
+}
+
+export function userFacingDispatchErrorMessage(cause: unknown): string | undefined {
+  return dispatchErrorMessages(cause).at(-1);
+}
+
+// A uuid, an id with a prefix such as `thread:`, a drive letter, or a folder between slashes.
+const ID_OR_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-|\w:[\w\\]|[/\\][\w.-]+[/\\]/i;
+
+/**
+ * The deepest reason a launch failed that names no id and no server path. It checks the text, not
+ * the error's type: plain reasons and stored refusals carry ids too, and new errors need no entry.
+ */
+export function userFacingLaunchErrorMessage(error: {
+  readonly cause: unknown;
+  readonly commandId?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly threadId?: string | undefined;
+}): string | undefined {
+  const { cause } = error;
+  // A repeated command puts its id in front of the reason it was first refused for.
+  const reason =
+    Predicate.isTagged(cause, "OrchestratorCommandPreviouslyRejectedError") &&
+    Predicate.hasProperty(cause, "detail")
+      ? cause.detail
+      : cause;
+  // Callers choose these ids, so they can have any shape.
+  const ids = [error.commandId, error.projectId, error.threadId];
+  return dispatchErrorMessages(reason).findLast(
+    (message) =>
+      !ID_OR_PATH.test(message) && !ids.some((id) => id !== undefined && message.includes(id)),
+  );
 }

@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -34,6 +35,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { userFacingLaunchErrorMessage } from "./UserFacingErrors.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
@@ -285,6 +287,23 @@ it.live("bounds concurrent first launches to one thread per command and replays 
 
         const replayed = yield* launches.launch(request);
         assert.equal(replayed.threadId, threadId);
+
+        const refusalOf = (input: ThreadLaunch.ThreadLaunchInput) =>
+          launches.launch(input).pipe(
+            Effect.flip,
+            Effect.map((error) =>
+              error._tag === "ThreadLaunchError" ? userFacingLaunchErrorMessage(error) : error._tag,
+            ),
+          );
+        const tooLong = launchInput({
+          command: "command:launch:too-long",
+          message: "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1),
+        });
+        const refusal = yield* refusalOf(tooLong);
+        assert.match(refusal ?? "", /^Message exceeds [\d,]+ characters/);
+        assert.equal(yield* refusalOf(tooLong), refusal);
+        const missing = launchInput({ command: "command:launch:missing", thread: "missing-one" });
+        assert.isUndefined(yield* refusalOf({ ...missing, reuseExistingThread: true }));
 
         const listed = yield* threads.listProjectThreads({
           projectId,
