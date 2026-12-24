@@ -3199,11 +3199,6 @@
   "1fb72ef67210fc7b": "Informe um nome para esta conta.",
   "d9fa5c9ce5143da4": ["O T3 Code usa o nome ", ["name"], " para o próprio provedor. Escolha outro para esta conta."],
   "964bf1f1730cb384": [["provider"], " não está instalado"],
-  "a7176246592abe76": "Somente leitura",
-  "12be08143e973c23": "Desativado",
-  "e057f123111a678b": [["count", "plural", { "one": ["A cada ", ["count"], " minuto"], "other": ["A cada ", ["count"], " minutos"] }]],
-  "f0dc72d44eabad5a": [["count", "plural", { "one": ["A cada ", ["count"], " segundo"], "other": ["A cada ", ["count"], " segundos"] }]],
-  "bed764f3d7060bcc": "Antes de expirar o cache",
   "a4656c0da1840e7b": ["Usar ", ["names"], " requer ", ["providerName"], " ", ["version"], " ou mais recente, mas o cask claude-code do Homebrew só tem ", ["latestVersion"], ". Mude para o cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7712,11 +7707,6 @@
   "9211ab7bfcd695a8": "Seu login e o histórico de conversas são mantidos.",
   "9b4d683af9160610": "Sensível",
   "9cd256a649ccf009": "Acesso ao uso",
-  "7328ef5a5167c6e2": "Avançado",
-  "85a695899f0fee37": "Threads do Claude com mais de 200.000 tokens. “Antes de expirar o cache”: beta.",
-  "488894c9b68517b1": "Atualizações automáticas",
-  "0636e5ba7d87a000": "Enquanto nenhum agente trabalha",
-  "47df001126c2c3d8": "Verificações de status",
   "d9a5354fa8141ace": "Dispositivo indisponível",
   "4dbdc71612e3ca08": "Provedor",
   "9445febcf106dd58": "Esta instância do provedor não está mais disponível neste dispositivo.",
