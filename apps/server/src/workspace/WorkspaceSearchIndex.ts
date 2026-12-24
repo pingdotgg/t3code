@@ -324,10 +324,9 @@ function isGrepFilterWord(word: string): boolean {
 
 function insertRegexFlags(query: string, flags: string): string {
   const words = [...query.matchAll(/\S+/g)];
-  // Keep leading file filters intact so fff still parses them as filters.
-  const searchWord = words.find(
-    ([word]) => isLonePathSearchWord(word, words.length) || !isGrepFilterWord(word),
-  );
+  // A lone regex like `https?://example` is the search pattern even if it resembles a glob.
+  const searchWord =
+    words.length === 1 ? words[0] : words.find(([word]) => !isGrepFilterWord(word));
   if (!searchWord) return query;
   const flag = isGrepFilterWord(`${flags}${searchWord[0]}`) ? String.raw`\x00{0}${flags}` : flags;
   return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
@@ -404,11 +403,6 @@ function preserveRegexWhitespace(query: string): string {
     result += query.slice(index);
   }
   return result;
-}
-
-// fff greps a lone `src/` or `/src` folder word as text.
-function isLonePathSearchWord(word: string, wordCount: number): boolean {
-  return wordCount === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(word);
 }
 
 // Filter words as fff's plain mode reads them. Its regex mode also reads a brace glob without a `/`
