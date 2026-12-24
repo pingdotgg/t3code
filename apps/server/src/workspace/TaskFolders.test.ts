@@ -1864,3 +1864,34 @@ it.effect("findWorktreeThreadIds matches threads that store a symlink alias of t
     assert.deepEqual(matched, [aliasOwnerId]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.live.each([{ copy: "left behind" }, { copy: "deleted too" }])(
+  "resumes once a found repository is deleted from the project, its worktree $copy",
+  ({ copy }) =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, repository } = yield* fixture;
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const project = yield* repository("app");
+        const dependency = yield* repository("app/vendor/lib");
+        state.workspaceRoot = project;
+        const { taskFolder } = yield* create("feature");
+        assert.lengthOf(taskFolder.repositories, 1);
+        yield* fileSystem.remove(dependency, { recursive: true });
+        if (copy === "deleted too") {
+          yield* fileSystem.remove(path.join(taskFolder.projectPath, "vendor"), {
+            recursive: true,
+          });
+        }
+
+        yield* taskFolders.restore({
+          taskFolder,
+          branch: "feature",
+          projectCommands: "permitted",
+          recreate: ({ repositoryPath }) =>
+            Effect.die(`nothing to recreate from ${path.relative(project, repositoryPath)}`),
+        });
+        assert.deepEqual((yield* taskFolders.find(taskFolder.root))?.repositories, []);
+      }),
+    ),
+);
