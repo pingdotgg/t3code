@@ -29,6 +29,7 @@ import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
@@ -125,6 +126,7 @@ const SETTLE_SCRIPT_GRACE_MS = 60_000;
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const THREAD_READ_BATCH = 500;
 const REPORT_ENTRY_LIMIT = 200;
 const WORKTREE_BYTES_ENTRY_LIMIT = 2_000_000;
 const isGitCommandError = Schema.is(GitCommandError);
@@ -660,11 +662,38 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // Large snapshots take seconds; use the reader worker instead of blocking the event loop.
+  // Threads without a worktree matter only as subagent ancestors. A sweep holds what it reads
+  // until it ends, so loading every thread here can exhaust the heap.
   const readThreads = Effect.fn("StorageCleanup.readThreads")(function* () {
-    const snapshot = yield* projections.getShellSnapshot().pipe(NodeSqliteClient.readOnly);
+    const bindings = yield* projections.getThreadWorktreePaths({ includeArchived: true });
+    const requested = new Set(bindings.map((binding) => binding.threadId));
+    const threadsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    let pending = [...requested];
+    while (pending.length > 0) {
+      const parents: Array<ThreadId> = [];
+      for (const threadIds of Arr.chunksOf(pending, THREAD_READ_BATCH)) {
+        const snapshot = yield* projections.getShellSnapshot({ threadIds });
+        for (const thread of [...snapshot.threads, ...snapshot.archivedThreads]) {
+          threadsById.set(thread.id, thread);
+          const { parentThreadId, relationshipToParent } = thread.lineage;
+          if (
+            relationshipToParent !== "subagent" ||
+            parentThreadId === null ||
+            requested.has(parentThreadId)
+          )
+            continue;
+          requested.add(parentThreadId);
+          parents.push(parentThreadId);
+        }
+      }
+      pending = parents;
+    }
     const projects = yield* projectStore.listShells();
-    return { projects, threads: [...snapshot.threads, ...snapshot.archivedThreads] };
+    return {
+      projects,
+      threadsById,
+      liveThreads: [...threadsById.values()].filter((thread) => thread.worktreePath !== null),
+    };
   });
 
   const containsProjectRoot = Effect.fn("StorageCleanup.containsProjectRoot")(function* (
@@ -1697,9 +1726,8 @@ const make = Effect.gen(function* () {
                 ),
               ),
     );
-    const snapshot = yield* readThreads();
-    const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
-    const projectsById = new Map(snapshot.projects.map((entry) => [entry.id, entry]));
+    const { projects, liveThreads, threadsById } = yield* readThreads();
+    const projectsById = new Map(projects.map((entry) => [entry.id, entry]));
     // Failures are cached too, so one broken repository costs one fetch per sweep.
     const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
     const defaultBranches = new Map<string, string | null>();
@@ -1776,7 +1804,6 @@ const make = Effect.gen(function* () {
       return yield* Effect.forEach(sessionRows, (row) => decodeCleanupSession(row.payload_json));
     });
     let sweepSessions: Effect.Success<ReturnType<typeof readActiveSessions>> | undefined;
-    const liveThreads = snapshot.threads.filter((thread) => thread.worktreePath !== null);
     const liveKeys = yield* Effect.forEach(liveThreads, (thread) =>
       canonical(thread.worktreePath!),
     );
@@ -1938,7 +1965,7 @@ const make = Effect.gen(function* () {
         // Re-read this path's threads and sessions so new activity cancels removal. Screening before
         // the lease reuses the sweep's snapshot; the check under the lease reads everything again.
         const blockedSinceCheck = Effect.fnUntraced(function* (fresh: boolean) {
-          const latestProjects = fresh ? yield* projectStore.listShells() : snapshot.projects;
+          const latestProjects = fresh ? yield* projectStore.listShells() : projects;
           if (
             yield* containsProjectRoot(
               guardedPaths,
@@ -2191,13 +2218,7 @@ const make = Effect.gen(function* () {
         if (dirtyReason !== undefined) return keep(dirtyReason);
         const pathReason = yield* worktreePathReason(worktreePath);
         if (pathReason !== null) return keep(pathReason);
-        if (
-          yield* containsProjectRoot(
-            worktreePaths,
-            [project, ...snapshot.projects],
-            projectRealPaths,
-          )
-        )
+        if (yield* containsProjectRoot(worktreePaths, [project, ...projects], projectRealPaths))
           return keep("contains a project checkout");
         const changed = yield* branchChanged(worktreePath, thread.branch);
         if (changed === "unborn") return keep("branch ref is missing");
