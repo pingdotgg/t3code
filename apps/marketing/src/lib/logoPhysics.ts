@@ -11,6 +11,8 @@ const LANDING = 0b10000;
 const SOLID = LOGO | THING | EDGE | LANDING;
 /** A logo that starts inside something falls through it instead of being shot out. */
 const GHOST = LOGO | EDGE;
+/** A held logo passes in front of the page. Solid things would push back against the pointer. */
+const HELD = LOGO;
 
 type Logo = {
   el: HTMLElement;
@@ -236,7 +238,7 @@ export function startLogoPhysics() {
       // The pointer keeps hold of a logo that is being dragged during a resize.
       if (grip && old && grip.bodyB === old) {
         grip.bodyB = body;
-        body.collisionFilter.mask = SOLID;
+        body.collisionFilter.mask = HELD;
       }
       return { el, body, size, home, touching: false, slide: 0 };
     });
@@ -420,8 +422,13 @@ export function startLogoPhysics() {
     if (event.pointerType === "touch" || event.button !== 0) return;
     event.preventDefault();
     el.setPointerCapture(event.pointerId);
-    const point = { x: event.pageX, y: event.pageY };
-    body.collisionFilter.mask = SOLID;
+    // Kept on the page, so a logo is never let go behind a wall or under the floor.
+    const pointAt = ({ pageX, pageY }: PointerEvent) => ({
+      x: Math.max(0, Math.min(pageX, width)),
+      y: Math.min(pageY, floorTop),
+    });
+    const point = pointAt(event);
+    body.collisionFilter.mask = HELD;
     grip = Constraint.create({
       pointA: point,
       bodyB: body,
@@ -432,7 +439,7 @@ export function startLogoPhysics() {
     });
     Composite.add(engine.world, grip);
     const move = (next: PointerEvent) => {
-      if (grip) grip.pointA = { x: next.pageX, y: next.pageY };
+      if (grip) grip.pointA = pointAt(next);
       wake();
     };
     const drop = () => {
