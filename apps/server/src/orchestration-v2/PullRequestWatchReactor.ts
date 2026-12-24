@@ -141,6 +141,7 @@ interface LastRead {
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
+  readonly pullRequest: string;
   readonly pendingChecks?: string;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
@@ -371,9 +372,15 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const readFailures = new Map<string, number>();
   /** The last sweep's groups, whose pull requests get host change feeds. */
   let currentGroups: ReadonlyArray<WatchGroup> = [];
+  /** Host change feeds by pull request. One that ends or is refused leaves the map. */
+  let connectedFeeds: FiberMap.FiberMap<string> | undefined;
   // A pass reads watches and records new ones, so passes must not overlap.
   const passes = Semaphore.makeUnsafe(1);
   const lastReads = new Map<string, LastRead>();
+  // A running feed reports finished checks itself.
+  const needsChecksPoll = (read: LastRead) =>
+    read.pendingChecks !== undefined &&
+    (connectedFeeds === undefined || !FiberMap.hasUnsafe(connectedFeeds, read.pullRequest));
   /**
    * Each thread's merge and close commands, by item, with the pull requests each names. One stays
    * while it runs and, if it succeeded, until the read at its end is done.
@@ -882,6 +889,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ? (threadTails.get(group.key)?.fetchedAt ?? now)
           : last.at,
       fingerprint: group.fingerprint,
+      pullRequest: pullRequestOf(group),
       // GitHub's rollup can miss approval changes until the workflow creates jobs.
       inFlight:
         detail.mergeability === "unknown" ||
@@ -964,10 +972,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 
   // Each trigger names its own span.
   const pass = Effect.fnUntraced(function* (trigger: "sweep" | "checks" | { pullRequest: string }) {
-    if (
-      trigger === "checks" &&
-      !lastReads.values().some((read) => read.pendingChecks !== undefined)
-    ) {
+    if (trigger === "checks" && !lastReads.values().some(needsChecksPoll)) {
       return;
     }
     held = [];
@@ -995,7 +1000,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       const key = `${target.thread.projectId} ${threadPullRequestKeyOf(target.link)}`;
       if (trigger === "checks") {
         const last = lastReads.get(key);
-        if (last?.pendingChecks === undefined || !last.watches.has(watchKey(target))) continue;
+        if (!last || !needsChecksPoll(last) || !last.watches.has(watchKey(target))) continue;
       }
       lifeOf(target);
       const reason = endsWithoutRead(target);
@@ -1188,6 +1193,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
     // One feed per pull request: the host keeps one subscription per pull request and account.
     const feeds = yield* FiberMap.make<string>();
+    connectedFeeds = feeds;
     const follow = Effect.gen(function* () {
       const wanted = new Map(currentGroups.map((group) => [pullRequestOf(group), group]));
       const stale = Array.from(feeds, ([pullRequest]) => pullRequest).filter(

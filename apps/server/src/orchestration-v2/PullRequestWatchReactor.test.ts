@@ -792,19 +792,25 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
-  it.effect.each(["forgejo", "github"] as const)(
-    "polls running checks only without a live feed, even with cached PR detail: %s",
-    (kind) =>
+  // regression: #37477 a host whose feed is refused got neither the feed nor the poll
+  it.effect.each([
+    ["forgejo", "none"],
+    ["github", "connected"],
+    ["github", "refused"],
+  ] as const)(
+    "polls running checks only without a live feed, even with cached PR detail: %s, feed %s",
+    ([kind, feed]) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const threadId = ThreadId.make(`watch-${kind}-checks`);
-        const projectId = ProjectId.make(`watch-${kind}-project`);
-        const live = kind === "github";
+        const threadId = ThreadId.make(`watch-${kind}-${feed}-checks`);
+        const projectId = ProjectId.make(`watch-${kind}-${feed}-project`);
+        const github = kind === "github";
+        const live = feed === "connected";
         const at = "2026-10-01T00:00:00.000Z";
         const project = {
           title: "Watched checks",
-          workspaceRoot: `/workspace/watch-${kind}`,
+          workspaceRoot: `/workspace/watch-${kind}-${feed}`,
           defaultModelSelection: null,
           createdAt: at,
         };
@@ -824,11 +830,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           worktreePath: null,
         });
         const key = {
-          host: live ? "github.com" : "forge.example",
+          host: github ? "github.com" : "forge.example",
           repository: "team/repo",
           number: 470,
         };
-        const url = `https://${key.host}/${key.repository}/${live ? "pull" : "pulls"}/${key.number}`;
+        const url = `https://${key.host}/${key.repository}/${github ? "pull" : "pulls"}/${key.number}`;
         const setWatching = (watching: boolean) =>
           orchestrator.dispatch({
             type: "thread.pull-request.watch",
@@ -857,7 +863,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         let probes = 0;
         let details = 0;
         const provider = fakePullRequestProvider(kind, {
-          ...(live && { changeRequestEvents: () => Stream.never }),
+          ...(github && {
+            changeRequestEvents: () => (live ? Stream.never : Stream.empty),
+            getChangeRequestWatchFingerprint: () => {
+              probes++;
+              return Effect.succeed({ status, remarks: "1" });
+            },
+          }),
           getChangeRequest: () => {
             details++;
             return Effect.succeed({
@@ -908,16 +920,18 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           orchestrator.getThreadRecords(threadId, ["messages"]),
           ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
         );
+        // Only a sweep opens feeds, so the first one must find GitHub's watch.
+        if (github) yield* setWatching(true);
         yield* reactor.start();
         // A watch started between sweeps sees a review and a still-running job.
         yield* TestClock.adjust("10 seconds");
-        yield* setWatching(true);
+        if (!github) yield* setWatching(true);
         yield* TestClock.adjust("33 seconds");
         yield* worker.drain();
         assert.isTrue((yield* watch)?.checksPending);
         assert.deepEqual(yield* summaries, ["#470: new comments"]);
-        assert.equal(probes, live ? 0 : 1);
         assert.equal(details, 1);
+        const probesWhileRunning = probes;
         // Only the commit status changes. At t=60 the detail cached at t=10 is still valid.
         status = "success";
         yield* TestClock.adjust("17 seconds");
@@ -928,7 +942,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           live ? ["#470: new comments"] : ["#470: new comments", "#470: checks passed"],
         );
         yield* TestClock.adjust("30 seconds");
-        assert.equal(probes, live ? 0 : 2);
+        assert.equal(probes, probesWhileRunning + (live ? 0 : 1));
         yield* setWatching(false);
       }),
   );
