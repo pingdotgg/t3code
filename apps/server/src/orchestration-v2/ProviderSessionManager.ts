@@ -3871,7 +3871,7 @@ export const layerWithOptions = (
                 supportsMultipleProviderThreads: shared,
                 environmentKey,
                 environmentAccountKey,
-                viewedIdlePolicy: shared ? viewedIdlePolicy : undefined,
+                viewedIdlePolicy,
                 runtime,
                 exposedRuntime,
                 eventSubscribers,
