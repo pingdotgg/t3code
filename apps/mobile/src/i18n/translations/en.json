@@ -7992,5 +7992,17 @@
   "41524f325a00f8b4": "No image files found.",
   "b6d4304c09458ef6": "This project is no longer on a connected environment.",
   "9bf5f81eff6e7f5c": "No image files found.",
-  "0d673477030ed83e": [["environment"], " doesn't have this model. Pick one environment with the filter, or another model."]
+  "0d673477030ed83e": [["environment"], " doesn't have this model. Pick one environment with the filter, or another model."],
+  "6506db870502e194": "App font",
+  "b4e9f680ec775149": "Monospace font",
+  "6e884c1f8bd20472": "Word",
+  "355a2fee28a2a337": "Bars",
+  "ae718f151c87307e": "Interface",
+  "7c881ec5c0578e10": "Branch controls stay above the message box after a thread starts.",
+  "8f3d078ad0b3d58a": "Contrast",
+  "ed11c79aa6b8865d": "Effort display",
+  "ab14106a8a0bdf5d": "Keep branch controls",
+  "83e9890e28774019": "Version pill",
+  "43846a33006e26b9": "Prompt font",
+  "5920f033c823e630": "Font"
 }

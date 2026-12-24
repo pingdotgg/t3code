@@ -1,14 +1,18 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { useGT, useMessages } from "gt-react-native";
 import {
-  buildTraitsTriggerDisplay,
+  buildEffortTriggerDisplay,
   getPromptControlledTraits,
 } from "@t3tools/client-runtime/model-traits";
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
+import { effortDisplayAtom } from "../state/preferences";
+import { View } from "react-native";
 import { AppText as Text } from "./ui/AppText";
 import { ComposerInlineControl } from "./ComposerToolbar";
+import { EffortBars } from "./EffortBars";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
 
 export function ComposerModelControl(props: {
@@ -30,8 +34,9 @@ export function ComposerModelControl(props: {
     selections: props.selection?.options,
   });
   const promptTraits = getPromptControlledTraits(descriptors, props.prompt);
-  const summary = props.provider
-    ? buildTraitsTriggerDisplay(
+  const effortDisplay = useAtomValue(effortDisplayAtom);
+  const effort = props.provider
+    ? buildEffortTriggerDisplay(
         {
           descriptors,
           primarySelectDescriptorId: promptTraits.primarySelectDescriptor?.id ?? null,
@@ -39,9 +44,11 @@ export function ComposerModelControl(props: {
           modelSelection: props.selection,
           reportedModelSelection: props.reportedSelection,
         },
+        effortDisplay,
         m,
-      ).label
-    : "";
+      )
+    : null;
+  const summary = effort?.text ?? "";
   const badge = props.modelOption?.providerBadge;
   const label = props.modelOption?.label ?? props.selection?.model ?? gt`Choose model`;
   const providerNameLabel = badge
@@ -53,13 +60,14 @@ export function ComposerModelControl(props: {
       })
     : null;
   const shortLabel = props.modelOption?.shortName ?? label;
+  const suffixText = [providerNameLabel ? shortLabel : null, summary].filter(Boolean).join(" · ");
   return (
     <ComposerInlineControl
       accessibilityLabel={[
         gt`Model and reasoning settings`,
         label,
         badge?.showBadge ? badge.displayName : null,
-        summary,
+        effort?.label,
       ]
         .filter(Boolean)
         .join(", ")}
@@ -91,29 +99,22 @@ export function ComposerModelControl(props: {
       iconOnly={props.iconOnly}
       suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
-        providerNameLabel ? (
-          <Text
-            className={
-              props.size === "large"
-                ? "text-sm text-foreground-muted"
-                : "text-xs text-foreground-muted"
-            }
-            numberOfLines={1}
-          >
-            {shortLabel}
-            {summary ? ` · ${summary}` : ""}
-          </Text>
-        ) : summary ? (
-          <Text
-            className={
-              props.size === "large"
-                ? "text-sm text-foreground-muted"
-                : "text-xs text-foreground-muted"
-            }
-            numberOfLines={1}
-          >
-            {summary}
-          </Text>
+        suffixText || effort?.bars ? (
+          <View className="min-w-0 flex-row items-center gap-1.5">
+            {effort?.bars ? <EffortBars {...effort.bars} /> : null}
+            {suffixText ? (
+              <Text
+                className={
+                  props.size === "large"
+                    ? "shrink text-sm text-foreground-muted"
+                    : "shrink text-xs text-foreground-muted"
+                }
+                numberOfLines={1}
+              >
+                {suffixText}
+              </Text>
+            ) : null}
+          </View>
         ) : undefined
       }
       maxWidth="100%"

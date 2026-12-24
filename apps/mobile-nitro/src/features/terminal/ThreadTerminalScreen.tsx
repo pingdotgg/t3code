@@ -717,7 +717,7 @@ function ThreadTerminal(props: {
         output={terminal.version === 0 ? null : terminal.output}
         grid={terminal.grid}
         fontSize={fontSize}
-        fontFamily={typography.nativeMonoFont}
+        fontFamily={typography.nativeTerminalFont}
         theme={terminalTheme}
         appearance={appearance}
         readOnly={!canOperate}

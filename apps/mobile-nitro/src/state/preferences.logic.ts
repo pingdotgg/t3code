@@ -15,6 +15,7 @@ import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contra
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import {
   DiffColorScheme,
+  EffortDisplay,
   SidebarProjectGroupingMode,
   TimestampFormat,
   ToolCallVisibility,
@@ -22,7 +23,11 @@ import {
 import { HomeProjectSortOrder } from "@t3tools/client-runtime/state/home-project-scopes";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
+import {
+  MOBILE_THEME_IDS,
+  type MobileThemeId,
+  normalizeThemeContrast,
+} from "@t3tools/shared/mobileTheme";
 
 import { NAVIGATION_TAB_ORDER, type NavigationTab } from "../navigation/navigationTabs.ts";
 
@@ -168,6 +173,9 @@ export type MobileFontId = typeof MobileFontId.Type;
 export const MobileMonoFontId = Schema.Literals(["system", "meslo"]);
 export type MobileMonoFontId = typeof MobileMonoFontId.Type;
 
+export const MobilePromptFontId = Schema.Literals(["system", "dm-sans", "meslo"]);
+export type MobilePromptFontId = typeof MobilePromptFontId.Type;
+
 export function resolveMobileFontId(
   preference: MobileFontId | null | undefined,
   platformOs: string,
@@ -251,6 +259,17 @@ const Preferences = Schema.Struct({
   /** `null` follows the platform default (`system` on iOS, `dm-sans` on Android). */
   fontId: Schema.NullOr(MobileFontId),
   monoFontId: MobileMonoFontId,
+  /** The composer's typeface; `null` follows `fontId`. */
+  promptFontId: Schema.NullOr(MobilePromptFontId),
+  /** `null` follows `monoFontId`. */
+  terminalFontId: Schema.NullOr(MobileMonoFontId),
+  /** Percent, like the web client's `appearanceContrast`. */
+  appearanceContrast: Schema.Number,
+  effortDisplay: EffortDisplay,
+  /** Whether the build's version pill shows beside the wordmark. */
+  stageBadgeEnabled: Schema.Boolean,
+  /** Keeps the branch control above the composer after a thread starts. */
+  persistComposerContext: Schema.Boolean,
   baseFontSize: Schema.Number,
   /** `null` derives from `baseFontSize`. */
   codeFontSize: Schema.NullOr(Schema.Number),
@@ -341,6 +360,12 @@ export const DEFAULT_PREFERENCES: Preferences = {
   toolCallVisibility: "showAll",
   fontId: null,
   monoFontId: "system",
+  promptFontId: null,
+  terminalFontId: null,
+  appearanceContrast: 100,
+  effortDisplay: "label",
+  stageBadgeEnabled: true,
+  persistComposerContext: false,
   baseFontSize: DEFAULT_BASE_FONT_SIZE,
   codeFontSize: null,
   codeWordBreak: false,
@@ -489,6 +514,23 @@ export function decodePreferences(raw: string | undefined): Preferences {
     ),
     fontId: nullableFieldOr(MobileFontId, record.fontId, DEFAULT_PREFERENCES.fontId),
     monoFontId: fieldOr(MobileMonoFontId, record.monoFontId, DEFAULT_PREFERENCES.monoFontId),
+    promptFontId: nullableFieldOr(
+      MobilePromptFontId,
+      record.promptFontId,
+      DEFAULT_PREFERENCES.promptFontId,
+    ),
+    terminalFontId: nullableFieldOr(
+      MobileMonoFontId,
+      record.terminalFontId,
+      DEFAULT_PREFERENCES.terminalFontId,
+    ),
+    appearanceContrast: normalizeThemeContrast(record.appearanceContrast),
+    effortDisplay: fieldOr(EffortDisplay, record.effortDisplay, DEFAULT_PREFERENCES.effortDisplay),
+    stageBadgeEnabled: boolOr(record.stageBadgeEnabled, DEFAULT_PREFERENCES.stageBadgeEnabled),
+    persistComposerContext: boolOr(
+      record.persistComposerContext,
+      DEFAULT_PREFERENCES.persistComposerContext,
+    ),
     baseFontSize: normalizeBaseFontSize(
       typeof record.baseFontSize === "number" ? record.baseFontSize : undefined,
     ),

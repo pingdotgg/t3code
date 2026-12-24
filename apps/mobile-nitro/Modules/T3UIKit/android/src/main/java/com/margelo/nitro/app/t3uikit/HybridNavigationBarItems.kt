@@ -91,6 +91,14 @@ private constructor(
       }
     }
 
+  override var leadingTitleBadge: Boolean = true
+    set(value) {
+      if (field != value) {
+        field = value
+        dirty = true
+      }
+    }
+
   override var leadingSubtitle: String? = null
     set(value) {
       if (field != value) {
@@ -333,6 +341,7 @@ private constructor(
         ViewGroup.LayoutParams.WRAP_CONTENT,
       ).apply { marginStart = dp(context, 5.25f) },
     )
+    if (!leadingTitleBadge) return row
     val badge = TextView(context).apply {
       text = "BETA"
       setTextColor(palette.headerMuted)
@@ -572,7 +581,7 @@ private constructor(
       append(palette.headerBg).append('|').append(palette.headerFg).append('|')
       append(palette.headerMuted).append('|').append(palette.subtleBg).append('|')
       append(statusTitle ?: "").append('|').append(statusProgress).append('|')
-      append(leadingTitleBrand).append('|').append(leadingTitle ?: "").append('|')
+      append(leadingTitleBrand).append('|').append(leadingTitleBadge).append('|').append(leadingTitle ?: "").append('|')
       append(leadingSubtitle ?: "").append('|')
       titleMenu.forEach { append(it.id).append(':').append(it.on).append(',') }
     }

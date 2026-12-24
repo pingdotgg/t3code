@@ -6,6 +6,7 @@ import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
   type DiffColorScheme,
+  type EffortDisplay,
   SidebarProjectGroupingMode,
   TimestampFormat,
   ToolCallVisibility,
@@ -30,12 +31,22 @@ import {
   type HostPressureDismissals,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
-import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
+import {
+  resolveMobilePromptFontId,
+  type MobileFontId,
+  type MobileMonoFontId,
+  type MobilePromptFontId,
+} from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import type { ReviewDefaultSection } from "../features/review/reviewModel";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
-import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
+import {
+  MOBILE_THEME_IDS,
+  normalizeThemeContrast,
+  type MobileThemeId,
+  type MobileThemeMode,
+} from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
@@ -166,6 +177,17 @@ export interface Preferences {
   readonly baseFontSize?: number;
   readonly fontId?: MobileFontId;
   readonly monoFontId?: MobileMonoFontId;
+  /** Null follows the app font. */
+  readonly promptFontId?: MobilePromptFontId | null;
+  /** Null follows the monospace font. */
+  readonly terminalFontId?: MobileMonoFontId | null;
+  /** Percent, like the web client's `appearanceContrast`. */
+  readonly appearanceContrast?: number;
+  readonly effortDisplay?: EffortDisplay;
+  /** Unset means on: Dev and Nightly builds name themselves beside the wordmark. */
+  readonly stageBadgeEnabled?: boolean;
+  /** Keeps the branch control above the composer after a thread starts. */
+  readonly persistComposerContext?: boolean;
   readonly terminalFontSize?: number | null;
   readonly markdownFontSize?: number;
   readonly codeFontSize?: number | null;
@@ -313,6 +335,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     baseFontSize?: number;
     fontId?: MobileFontId;
     monoFontId?: MobileMonoFontId;
+    promptFontId?: MobilePromptFontId | null;
+    terminalFontId?: MobileMonoFontId | null;
+    appearanceContrast?: number;
+    effortDisplay?: EffortDisplay;
+    stageBadgeEnabled?: boolean;
+    persistComposerContext?: boolean;
     terminalFontSize?: number | null;
     markdownFontSize?: number;
     codeFontSize?: number | null;
@@ -458,6 +486,28 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (parsed.fontId === "system" || parsed.fontId === "dm-sans") preferences.fontId = parsed.fontId;
   if (parsed.monoFontId === "system" || parsed.monoFontId === "meslo") {
     preferences.monoFontId = parsed.monoFontId;
+  }
+  if (parsed.promptFontId === null || resolveMobilePromptFontId(parsed.promptFontId)) {
+    preferences.promptFontId = parsed.promptFontId;
+  }
+  if (
+    parsed.terminalFontId === null ||
+    parsed.terminalFontId === "system" ||
+    parsed.terminalFontId === "meslo"
+  ) {
+    preferences.terminalFontId = parsed.terminalFontId;
+  }
+  if (parsed.appearanceContrast !== undefined) {
+    preferences.appearanceContrast = normalizeThemeContrast(parsed.appearanceContrast);
+  }
+  if (parsed.effortDisplay === "label" || parsed.effortDisplay === "bars") {
+    preferences.effortDisplay = parsed.effortDisplay;
+  }
+  if (typeof parsed.stageBadgeEnabled === "boolean") {
+    preferences.stageBadgeEnabled = parsed.stageBadgeEnabled;
+  }
+  if (typeof parsed.persistComposerContext === "boolean") {
+    preferences.persistComposerContext = parsed.persistComposerContext;
   }
   if (typeof parsed.terminalFontSize === "number" || parsed.terminalFontSize === null) {
     preferences.terminalFontSize = parsed.terminalFontSize;

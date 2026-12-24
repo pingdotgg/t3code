@@ -59,6 +59,8 @@ export declare class NavigationBarItems extends View {
   leadingTitle: string | undefined;
   /** Draws `leadingTitle` as the T3 Code wordmark: the first word bold, the rest secondary. */
   leadingTitleBrand: boolean;
+  /** Shows the build's version pill beside the wordmark. */
+  leadingTitleBadge: boolean;
   /** A second line under `leadingTitle`, e.g. a thread's project and machine. */
   leadingSubtitle: string | undefined;
   /** When non-empty, the leading title is a button with a chevron that opens these choices. */

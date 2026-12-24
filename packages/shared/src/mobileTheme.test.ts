@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { themeColorWithAlpha } from "./mobileTheme.ts";
+import {
+  getMobileThemeVariables,
+  themeColorContrastRatio,
+  themeColorWithAlpha,
+  withThemeContrast,
+} from "./mobileTheme.ts";
 
 describe("themeColorWithAlpha", () => {
   it.each([
@@ -33,5 +38,26 @@ describe("themeColorWithAlpha", () => {
     const tinted = themeColorWithAlpha("#336699", 0x26 / 255);
     const alpha = Number(/, ([\d.]+)\)$/.exec(tinted)?.[1]);
     expect(Math.round(alpha * 255)).toBe(0x26);
+  });
+});
+
+describe("withThemeContrast", () => {
+  it("raises and lowers how text reads on its own surface, also light text on a dark bubble", () => {
+    const base = {
+      ...getMobileThemeVariables("t3-code", "light"),
+      "--color-user-bubble": "#1f4e9c",
+      "--color-user-bubble-foreground": "#c8d8f0",
+    };
+    const ratio = (contrast: number, text: keyof typeof base, surface: keyof typeof base) => {
+      const variables = withThemeContrast(base, contrast);
+      return themeColorContrastRatio(variables[text], variables[surface]);
+    };
+    for (const [text, surface] of [
+      ["--color-foreground-muted", "--color-screen"],
+      ["--color-user-bubble-foreground", "--color-user-bubble"],
+    ] as const) {
+      expect(ratio(160, text, surface)).toBeGreaterThan(ratio(100, text, surface));
+      expect(ratio(60, text, surface)).toBeLessThan(ratio(100, text, surface));
+    }
   });
 });

@@ -8484,5 +8484,17 @@
   "41524f325a00f8b4": "No se encontraron archivos de imagen.",
   "b6d4304c09458ef6": "Este proyecto ya no está en un entorno conectado.",
   "9bf5f81eff6e7f5c": "No se encontraron archivos de imagen.",
-  "0d673477030ed83e": [["environment"], " no tiene este modelo. Elige un solo entorno en el filtro u otro modelo."]
+  "0d673477030ed83e": [["environment"], " no tiene este modelo. Elige un solo entorno en el filtro u otro modelo."],
+  "6506db870502e194": "Fuente de la app",
+  "b4e9f680ec775149": "Fuente monoespaciada",
+  "6e884c1f8bd20472": "Palabra",
+  "355a2fee28a2a337": "Barras",
+  "ae718f151c87307e": "Interfaz",
+  "7c881ec5c0578e10": "Los controles de rama siguen encima del cuadro de mensaje después de iniciar un hilo.",
+  "8f3d078ad0b3d58a": "Contraste",
+  "ed11c79aa6b8865d": "Visualización del esfuerzo",
+  "ab14106a8a0bdf5d": "Mantener controles de rama",
+  "83e9890e28774019": "Etiqueta de versión",
+  "43846a33006e26b9": "Fuente del mensaje",
+  "5920f033c823e630": "Fuente"
 }

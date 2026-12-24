@@ -8504,5 +8504,17 @@
   "41524f325a00f8b4": "Aucun fichier image trouvé.",
   "b6d4304c09458ef6": "Ce projet n’est plus sur un environnement connecté.",
   "9bf5f81eff6e7f5c": "Aucun fichier image trouvé.",
-  "0d673477030ed83e": [["environment"], " n’a pas ce modèle. Choisissez un seul environnement avec le filtre, ou un autre modèle."]
+  "0d673477030ed83e": [["environment"], " n’a pas ce modèle. Choisissez un seul environnement avec le filtre, ou un autre modèle."],
+  "6506db870502e194": "Police de l’app",
+  "b4e9f680ec775149": "Police à chasse fixe",
+  "6e884c1f8bd20472": "Mot",
+  "355a2fee28a2a337": "Barres",
+  "ae718f151c87307e": "Interface",
+  "7c881ec5c0578e10": "Les contrôles de branche restent au-dessus de la zone de message après le début d’un fil.",
+  "8f3d078ad0b3d58a": "Contraste",
+  "ed11c79aa6b8865d": "Affichage de l’effort",
+  "ab14106a8a0bdf5d": "Garder les contrôles de branche",
+  "83e9890e28774019": "Pastille de version",
+  "43846a33006e26b9": "Police du prompt",
+  "5920f033c823e630": "Police"
 }
