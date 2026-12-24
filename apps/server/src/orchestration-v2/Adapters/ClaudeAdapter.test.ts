@@ -2090,7 +2090,8 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
               turnItem.type === "system_notice" ? [[turnItem.id, turnItem.level]] : [],
             ),
         );
-        const asks = terminal.status === "completed" && terminal.permissionDenied === true;
+        assert(terminal.status === "completed");
+        const asks = terminal.permissionDenied === true;
         return `${asks ? "asks" : "done"}: ${[...notices.values()].join(", ")}`;
       });
 
