@@ -209,9 +209,12 @@ function isWaitingPhase(phase: RelayAgentActivityState["phase"] | undefined): bo
   return phase === "waiting_for_approval" || phase === "waiting_for_input";
 }
 
-// The same wait reads the same apart from the project title, which a rename changes.
+// The same wait reads the same apart from the titles and the model, which can change meanwhile.
 function waitIdentity(state: RelayAgentActivityState, waitRequestId: string | null): string {
-  return agentAwarenessPublishIdentity({ ...state, projectTitle: "" }, waitRequestId);
+  return agentAwarenessPublishIdentity(
+    { ...state, projectTitle: "", threadTitle: "", modelTitle: "" },
+    waitRequestId,
+  );
 }
 
 const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;

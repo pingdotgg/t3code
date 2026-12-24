@@ -740,6 +740,20 @@ describe("AgentAwarenessRelay", () => {
         assert.equal(publications.length, before + 1);
         assert.equal(publications[before]?.state?.projectTitle, "Renamed project");
         assert.equal(publications[before]?.state?.updatedAt, publications[0]?.state?.updatedAt);
+
+        // A generated title does emit one, which moves the thread's time.
+        yield* Ref.update(currentShell, (thread) =>
+          thread === null
+            ? null
+            : {
+                ...thread,
+                title: "Generated title",
+                updatedAt: DateTime.makeUnsafe("2026-09-04T12:20:00.000Z"),
+              },
+        );
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications[before + 1]?.state?.threadTitle, "Generated title");
+        assert.equal(publications[before + 1]?.state?.updatedAt, publications[0]?.state?.updatedAt);
       }),
   );
 

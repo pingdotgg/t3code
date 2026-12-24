@@ -199,6 +199,20 @@ describe("shared agent activity policy", () => {
         preferences,
       }),
     ).toBeNull();
+    // Another subagent asks while the first still waits, then answering it brings the first back.
+    const later = { ...attentionRow, updatedAt: "1970-01-01T00:01:00.000Z" };
+    const between = (previous: typeof attentionRow, following: typeof attentionRow) =>
+      AgentActivityAlerts.alertForAttentionTransition({
+        previousAggregate: { ...base, activities: [previous] },
+        nextAggregate: { ...base, activities: [following] },
+        preferences,
+      });
+    expect(between(attentionRow, later)).toEqual({
+      title: "Blocked thread",
+      body: "Approval: Project",
+    });
+    expect(between(later, later)).toBeNull();
+    expect(between(later, attentionRow)).toBeNull();
 
     const doneRow = { ...base.activities[0]!, phase: "completed" as const, status: "Done" };
     const next = { ...base, activeCount: 0, activities: [attentionRow, doneRow] };
