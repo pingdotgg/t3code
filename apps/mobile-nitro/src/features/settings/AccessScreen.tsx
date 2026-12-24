@@ -7,9 +7,11 @@ import {
   offlineAccessNote,
   pairingLinksDeniedNote,
   otherClientsTargets,
+  permissionDetails,
   permissionRows,
   permissionsSummary,
 } from "@t3tools/client-runtime/access-matrix";
+import type { MatrixRow } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
@@ -25,7 +27,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { alert, showAlert } from "../../ui/uikit.ts";
 import {
   CLIENT_ICONS,
   confirmRevokeOthers,
@@ -59,9 +61,11 @@ export function AccessScreen() {
     >
       {online.length === 0 ? (
         <Note>
-          {offline === null || environments.length !== 1
-            ? m(msg("Use the filter above to select a connected environment."))
-            : m(offline)}
+          {environments.length === 1 && offline !== null
+            ? m(offline)
+            : availableTargets.length === 0
+              ? m(msg("No connected environments."))
+              : m(msg("Use the filter above to select a connected environment."))}
         </Note>
       ) : (
         <>
@@ -87,17 +91,27 @@ export function AccessScreen() {
 export function AccessPermissionsScreen() {
   const m = useMessages();
   const { filters } = useSettingsEnvironmentMenu();
+  const { availableTargets } = useSettingsScopeFilter();
   const online = useAccessClients().environments.filter((environment) => environment.online);
   return (
     <AccessPage title={m(msg("Your permissions"))} {...(filters === null ? {} : { filters })}>
       {online.length === 0 ? (
-        <Note>{m(msg("Use the filter above to select a connected environment."))}</Note>
+        <Note>
+          {availableTargets.length === 0
+            ? m(msg("No connected environments."))
+            : m(msg("Use the filter above to select a connected environment."))}
+        </Note>
       ) : (
         <EnvironmentMatrix
           rows={permissionRows(online, m)}
           environments={online}
           renderIcon={() => null}
           note={() => null}
+          {...(online.length === 1
+            ? {}
+            : {
+                onOpen: (row: MatrixRow) => alert(row.name, permissionDetails(row, online, m)),
+              })}
         />
       )}
     </AccessPage>
