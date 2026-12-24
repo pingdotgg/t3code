@@ -1069,6 +1069,8 @@ function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>
   return grid.filter((gridRow) => gridRow.hasCells).map((gridRow) => gridRow.slots);
 }
 
+const CHAT_TABLE_MAX_CHARS = 4_000_000;
+
 /**
  * Space-aligned columns for chat apps. The plain text is a code fence, which WhatsApp and
  * Slack show monospaced; rich targets (Teams, Slack) paste the HTML flavor as a code block.
@@ -1087,15 +1089,20 @@ export function serializeTableElementForChat(table: Element): MarkdownClipboardP
     const header = rows[0]?.[column]?.cell as HTMLElement | undefined;
     return header?.style?.textAlign || header?.getAttribute("align") || "";
   });
+  // One very long cell would pad every other row to its width.
+  const rowWidth = widths.reduce((sum, width) => sum + width + 2, 0);
+  const isPadded = rowWidth * rows.length <= CHAT_TABLE_MAX_CHARS;
   const line = (cells: string[]) =>
-    widths
-      .map((width, column) => padToWidth(cells[column] ?? "", width, aligns[column] ?? ""))
-      .join("  ")
-      .trimEnd();
+    !isPadded
+      ? cells.join(" | ")
+      : widths
+          .map((width, column) => padToWidth(cells[column] ?? "", width, aligns[column] ?? ""))
+          .join("  ")
+          .trimEnd();
   const [header = [], ...body] = texts;
   const lines = [
     line(header),
-    widths.map((width) => "-".repeat(width)).join("  "),
+    line(widths.map((width) => "-".repeat(isPadded ? width : 3))),
     ...body.map(line),
   ];
   const aligned = lines.join("\n");

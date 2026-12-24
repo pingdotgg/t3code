@@ -264,6 +264,8 @@ export interface MarkdownLongTable {
   readonly head: string;
   /** Rows of the widest cells of every column, so a piece can lay out columns as the whole does. */
   readonly ruler: readonly string[];
+  /** When its cells reference document footnotes: the references before it, which set its numbers. */
+  readonly priorRefs?: readonly string[];
 }
 
 const FRONTMATTER_OPEN = /^\uFEFF?---[ \t]*\r?$/;
@@ -2113,6 +2115,7 @@ function splitMarkdownBlocks(
   flush(sourceLines.length);
 
   let footnotes: MarkdownFootnotes | undefined;
+  const priorTableRefs = new Map<typeof table, readonly string[]>();
   if (
     isBodyLine !== null &&
     !footnoteCapExceeded &&
@@ -2124,6 +2127,7 @@ function splitMarkdownBlocks(
       if (line >= clearedThrough) clearedThrough = clearQuotedFences(sourceLines, line, isBodyLine);
     }
     let anyRef = false;
+    const refsBeforeTables = new Map<typeof table, { index: number; count: number }>();
     const chunkRefs: string[][] = chunkLineRanges.map(([start, end], index) => {
       // Oversized chunks display as source, so their references have no anchors.
       if (chunks[index]!.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) return [];
@@ -2139,12 +2143,15 @@ function splitMarkdownBlocks(
       };
       let tableColumns = 0;
       const continuedTable = tableCuts.get(index - 1);
+      const openedTable = continuedTable ? undefined : tableCuts.get(index);
+      let refsBeforeTable = 0;
       if (continuedTable) {
         tableColumns = splitTableCells(sourceLines[continuedTable.startLine]!, math).length;
       }
       for (let i = start; i < end; i++) {
         if (isBodyLine[i] === 4) {
           flushBlock();
+          if (i === openedTable?.startLine) refsBeforeTable = refs.length;
           const cells = splitTableCells(sourceLines[i]!, math);
           if ((i === start && !continuedTable) || isBodyLine[i - 1] !== 4)
             tableColumns = cells.length;
@@ -2180,8 +2187,19 @@ function splitMarkdownBlocks(
       }
       flushBlock();
       if (refs.length > 0) anyRef = true;
+      if (openedTable) refsBeforeTables.set(openedTable, { index, count: refsBeforeTable });
       return refs;
     });
+    for (const [cutTable, { index, count }] of refsBeforeTables) {
+      let last = index;
+      while (tableCuts.get(last) === cutTable) last++;
+      const refs = [chunkRefs[index]!.slice(count), ...chunkRefs.slice(index + 1, last + 1)];
+      if (refs.every((pieceRefs) => pieceRefs.length === 0)) continue;
+      priorTableRefs.set(cutTable, [
+        ...chunkRefs.slice(0, index).flat(),
+        ...chunkRefs[index]!.slice(0, count),
+      ]);
+    }
     if (anyRef) {
       footnotes = {
         stubs: capturedFootnoteLabels.map((label) => `[^${label}]: .`).join("\n"),
@@ -2196,6 +2214,7 @@ function splitMarkdownBlocks(
   for (const cutTable of new Set(tableCuts.values())) {
     const { startLine, endLine } = cutTable;
     const rowsStart = lineStarts[startLine + 2]!;
+    const priorRefs = priorTableRefs.get(cutTable);
     longTables.set(cutTable, {
       source: text.slice(lineStarts[startLine], lineStarts[endLine] ?? text.length),
       head: text.slice(lineStarts[startLine], rowsStart),
@@ -2204,6 +2223,7 @@ function splitMarkdownBlocks(
         splitTableCells(sourceLines[startLine]!, math).length,
         math,
       ),
+      ...(priorRefs && { priorRefs }),
     });
   }
   for (const [index, cutTable] of tableCuts) {
@@ -2223,10 +2243,15 @@ function splitMarkdownBlocks(
     : { chunks, definitions: definitions.join("\n") };
 }
 
+const BRACKETED_LABEL = /\[((?:\\.|[^[\]\\])+)\]/g;
+const DEFINITION_LABEL = /^ {0,3}\[((?:\\[^]|[^[\]\\])+)\]:/;
 const FOOTNOTE_REF = /\[\^(?:[^ \t\n\r\\[\]]|\\[^\r\n])+\]/g;
 // Enough of the widest cells that the estimate below need not rank them exactly.
 const RULER_CELLS = 8;
-const CELL_MARKUP = /!?\[((?:\\.|[^\]\\])*)\]\([^)]*\)|<[^>]*>|[*`~\\]/g;
+// Links and autolinks measure as their text. No part can run past the next opener, so a cell of
+// unmatched brackets stays linear.
+const CELL_MARKUP =
+  /!?\[((?:\\.|[^[\]\\])*)\]\([^()]*\)|<(?:([a-z][a-z0-9+.-]{1,31}:[^<>\s]*)|[^<>]*)>|[*`~\\]/gi;
 
 // Rough character widths in tenths of an em; cells of one length still differ by their letters.
 const CHAR_WIDTHS = Uint8Array.from({ length: 128 }, (_, code) => {
@@ -2267,7 +2292,7 @@ function tableRuler(rows: readonly string[], columns: number, math: boolean): st
     const cells = splitTableCells(row, math);
     for (let column = 0; column < columns && column < cells.length; column++) {
       const cell = cells[column]!.trim().replace(FOOTNOTE_REF, "");
-      const widths = textWidths(cell.replace(CELL_MARKUP, "$1"));
+      const widths = textWidths(cell.replace(CELL_MARKUP, "$1$2"));
       rank(longest[column]!, cell, widths.line);
       rank(longestWord[column]!, cell, widths.longestWord);
     }
@@ -2369,6 +2394,35 @@ export function prepareMarkdownChunk(
     offsetShift: headChars + prefix.length + 2,
     footnotesMode: priorRefs.length > 0 ? "omit-seeded" : "omit",
   };
+}
+
+/** Prepares a whole long table, with the footnote numbers its pieces show. */
+export function prepareMarkdownLongTable(
+  { source, priorRefs }: MarkdownLongTable,
+  definitions: string,
+  footnotes?: MarkdownFootnotes,
+): PreparedMarkdownChunk {
+  const chunkRefs = priorRefs ? [priorRefs, ["table"]] : [[], []];
+  return prepareMarkdownChunk(
+    { text: source },
+    1,
+    definitions,
+    footnotes && { ...footnotes, chunkRefs },
+  );
+}
+
+/** A long table's source, with the link definitions its cells use. */
+export function markdownLongTableSource(
+  { source }: MarkdownLongTable,
+  definitions: readonly string[],
+): string {
+  const labels = new Set<string>();
+  for (const [, label] of source.matchAll(BRACKETED_LABEL)) labels.add(footnoteLabelKey(label!));
+  const used = definitions.filter((definition) => {
+    const label = DEFINITION_LABEL.exec(definition)?.[1];
+    return label !== undefined && labels.has(footnoteLabelKey(label));
+  });
+  return [source.trim(), ...(used.length > 0 ? [used.join("\n")] : [])].join("\n\n");
 }
 
 export interface MarkdownFootnotesSection {

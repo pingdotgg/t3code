@@ -16,7 +16,11 @@ import { LongTableContext } from "~/components/chat/MarkdownTable";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
-import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
+import {
+  markdownReferenceDefinitions,
+  type MarkdownExtensions,
+  wordsHast,
+} from "~/markdown/wordsHast";
 import {
   type MarkdownFileLinkMeta,
   normalizeMarkdownLinkHrefKey,
@@ -45,8 +49,9 @@ import {
   type MarkdownChunk,
   type MarkdownFootnotes,
   type MarkdownFootnotesSection,
+  markdownLongTableSource,
   prepareMarkdownChunk,
-  withMarkdownDefinitions,
+  prepareMarkdownLongTable,
 } from "@t3tools/shared/markdownChunks";
 
 const ESTIMATED_LINE_PX = 24;
@@ -60,7 +65,10 @@ const NO_EXTENSIONS: MarkdownExtensions = {};
 // Renderers cache by the extensions object, so equal ones must be the same object.
 const chunkExtensionsByKey = new Map<string, MarkdownExtensions>();
 
-function chunkExtensions(chunk: MarkdownChunk, footnotes: "omit" | "omit-seeded" | undefined) {
+function chunkExtensions(
+  chunk: Pick<MarkdownChunk, "table" | "tablePart">,
+  footnotes: "omit" | "omit-seeded" | undefined,
+) {
   const { table, tablePart: part } = chunk;
   if (!footnotes && !part) return undefined;
   const rulerRows = table?.ruler.length ?? 0;
@@ -763,22 +771,33 @@ export function ChunkedMarkdown(props: {
             </div>
           );
           if (!table) return preview;
-          const source = withMarkdownDefinitions(table.source, props.definitions);
+          const whole = () => {
+            const { text, footnotesMode } = prepareMarkdownLongTable(
+              table,
+              props.definitions,
+              props.footnotes,
+            );
+            return { text, extensions: chunkExtensions({}, footnotesMode) };
+          };
           return (
             <LongTableContext
               value={{
                 table,
-                parse: () =>
-                  wordsHast(source, {
+                markdown: () =>
+                  markdownLongTableSource(table, markdownReferenceDefinitions(props.definitions)),
+                parse: () => {
+                  const { text, extensions = NO_EXTENSIONS } = whole();
+                  return wordsHast(text, {
                     math,
                     breaks: false,
                     escapeHtml: false,
                     insights: false,
-                    extensions: NO_EXTENSIONS,
-                  }),
+                    extensions,
+                  });
+                },
                 render: () => (
                   <FileMarkdownPreview
-                    text={source}
+                    {...whole()}
                     cwd={props.cwd}
                     relativePath={props.relativePath}
                     threadRef={props.threadRef}

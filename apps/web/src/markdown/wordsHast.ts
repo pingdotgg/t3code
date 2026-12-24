@@ -1925,6 +1925,12 @@ function markTablePart(
     part === "first" ? rows.slice(-rulerRows) : rows.slice(0, rulerRows),
   );
   body.children = body.children.filter((child) => !ruler.has(child));
+  // A link must reach the cell that shows, not its hidden copy.
+  const removeIds = (node: Element) => {
+    delete node.properties.id;
+    for (const child of node.children) if (child.type === "element") removeIds(child);
+  };
+  for (const row of ruler) if (row.type === "element") removeIds(row);
   table.properties.dataTablePart = part;
   table.children.push({
     type: "element",
@@ -1933,7 +1939,10 @@ function markTablePart(
     children: [...ruler],
   });
   const head = section("thead");
-  if (head && part !== "first") Object.assign(head.properties, TABLE_RULER);
+  if (head && part !== "first") {
+    Object.assign(head.properties, TABLE_RULER);
+    removeIds(head);
+  }
 }
 
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */

@@ -46,6 +46,7 @@ const renderTablePng = (table: HTMLTableElement) =>
 /** The long table that a file preview's piece shows a part of. */
 export const LongTableContext = createContext<{
   readonly table: MarkdownLongTable;
+  readonly markdown: () => string;
   readonly parse: () => Root;
   readonly render: () => ReactNode;
 } | null>(null);
@@ -172,7 +173,7 @@ export function MarkdownTable({
   const handleCopy = (format: TableTextFormat) => {
     const text =
       isHuge && longTable && format === "markdown"
-        ? longTable.table.source.trim()
+        ? longTable.markdown()
         : serializeTable(TABLE_COPY_SERIALIZERS[format]);
     if (text === null) return;
     // Plain-text targets get the markup; rich targets (mail, docs, wikis) paste a real table.
