@@ -136,6 +136,10 @@ function isReviewAcknowledgement(
   return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
 
+/** The host has shown checks running, not just none yet. */
+export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
+  watch.checksPending === true && watch.checksAwaitedSince == null;
+
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
@@ -321,18 +325,24 @@ export function evaluatePullRequestWatch(
 
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
   // push. CI can register late on any host, so every host waits, but running out of time is news
-  // only where a host always reports checks: elsewhere an empty list can mean there are none.
+  // only where a host always reports checks, or checks ran before the push: elsewhere an empty
+  // list can mean there are none.
   const awaitedBefore =
     headMoved || watch.awaitingBaseline === "all"
       ? DateTime.formatIso(DateTime.makeUnsafe(now))
-      : (watch.checksAwaitedSince ?? null);
+      : (watch.checksAwaitedSince ??
+        (watch.checksExpected ? DateTime.formatIso(DateTime.makeUnsafe(now)) : null));
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
+  let checksExpected =
+    checksAwaitedSince !== null &&
+    (watch.checksExpected === true || pullRequestWatchChecksRunning(watch));
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
   if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
-    if (detail.capabilities.checksAlwaysReport === true) {
+    if (detail.capabilities.checksAlwaysReport === true || checksExpected) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
     checksAwaitedSince = null;
+    checksExpected = false;
     checksPending = false;
   } else if (checksAwaitedSince !== null) {
     checksPending = true;
@@ -426,6 +436,7 @@ export function evaluatePullRequestWatch(
         }),
       checksAwaitedSince,
       checksPending,
+      ...(checksExpected && { checksExpected }),
       ...(watch.until !== undefined && { until: watch.until }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -445,11 +456,7 @@ export function pullRequestWatchWillWake(
   // The agent gets no wake for a merge or close it made itself.
   if (snapshot !== null && snapshot.state !== "open") return false;
   if (watch.until === "merged") return true;
-  if (
-    watch.checksPending !== true ||
-    watch.checksAwaitedSince != null ||
-    (watch.awaitingApproval ?? []).length > 0
-  ) {
+  if (!pullRequestWatchChecksRunning(watch) || (watch.awaitingApproval ?? []).length > 0) {
     return false;
   }
   const owed = (watch.owedChecks ?? []).length > 0;
