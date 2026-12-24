@@ -36,6 +36,7 @@ describe("appendTerminalOutput", () => {
       "a\u001b]0;title\u0007b\u001b]8;;http://x\u001b\\c\u001b[?25l\u001b(Bd",
       "abcd",
     ],
+    ["title with a return inside", "a\u001b]0;x\ry\u0007b", "ab"],
     ["unterminated title", "ok\u001b]0;title\nafter", "ok\nafter"],
     ["interrupted escape", "a\u001b[1;\u001b[32mb\u001b[0m", "a\u001b[32mb\u001b[0m"],
     ["cursor movement between rows", "a: 10%\n\u001b[1A\u001b[2Ka: 90%\n", "a: 10%\na: 90%\n"],
@@ -57,10 +58,11 @@ describe("appendTerminalOutput", () => {
     expect(feed(Array.from({ length: 50 }, () => "\u001b[32m|\u001b[0m\b")).text).toBe("\u001b[0m");
   });
 
-  it("does not hold an unfinished control string's payload", () => {
+  it("does not hold a long unfinished escape", () => {
     const state = feed(["a\u001b]1337;File=", "x".repeat(200_000)]);
     expect(state.pending.length).toBeLessThan(10);
     expect(appendTerminalOutput(state, "\u0007b").text).toBe("ab");
+    expect(feed([`a\u001b[${"1".repeat(200_000)}`])).toMatchObject({ text: "a", pending: "" });
   });
 
   it("keeps a bounded tail that starts on a fresh line and never inside an escape", () => {

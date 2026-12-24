@@ -25,11 +25,14 @@ const ERASE_TO_END = `${ESC}[K`;
 
 // A new line or escape ends a control string (OSC, DCS, SOS, PM, APC) that never terminates, and
 // any character outside its grammar ends an escape, so broken output cannot hide what follows.
+// At the end of a chunk, a control string keeps only its opener and an overlong escape is dropped.
 const CONTROLS = new RegExp(
   [
     `${ESC}[\\]PX^_][^\\u0007${ESC}\\n]*(?:\\u0007|${ESC}\\\\|(?=\\n|${ESC}[^\\\\]))`,
+    `(${ESC}[\\]PX^_])[^\\u0007${ESC}\\n]*(${ESC}?)$`,
     `${ESC}\\[[ -?]*(?:[@-~]|(?=[^ -~]))`,
     `${ESC}(?:[ -/]+[0-~]|[0-OQ-WYZ\\\\\`-~]|[ -/]*(?=[^ -~]))`,
+    `${ESC}\\[?[ -?]{65,}$`,
     "[\\0-\\u0007\\u000b\\u000c\\u000e-\\u001a\\u001c-\\u001f\\u007f]",
   ].join("|"),
   "gu",
@@ -40,12 +43,12 @@ const ERASED_AFTER_RETURN = new RegExp(`\\r((?:${SGR})*)${ESC}\\[K`, "gu");
 const LAST_REDRAW = new RegExp(`^.*\\r(?=(?:${SGR})*[^\\r${ESC}])`, "su");
 const STYLED_CHARACTER = new RegExp(`((?:${SGR})*)(.|$)`, "gsu");
 const PENDING = new RegExp(
-  `(?:\\r(?:\\r|${SGR})*)?(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_][^\\u0007${ESC}\\n]*${ESC}?))?$`,
+  `(?:\\r(?:\\r|${SGR})*)?(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`,
   "u",
 );
-const PENDING_STRING_PAYLOAD = new RegExp(`(${ESC}[\\]PX^_])[^${ESC}]*`, "u");
 
-function simplifyControl(sequence: string): string {
+function simplifyControl(sequence: string, unfinishedString?: string, escape = ""): string {
+  if (unfinishedString !== undefined) return unfinishedString + escape;
   if (sequence.endsWith("m") && sequence.search(SGR_ONLY) === 0) return sequence;
   switch (sequence) {
     case `${ESC}[G`:
@@ -105,11 +108,7 @@ function foldTerminalOutput(raw: string): Pick<TerminalOutputState, "text" | "pe
     );
   const text = lines.join("\n");
   const end = text.search(PENDING);
-  return {
-    text: text.slice(0, end),
-    // Nothing shows a control string's payload, and an embedded image can be megabytes.
-    pending: text.slice(end).replace(PENDING_STRING_PAYLOAD, "$1"),
-  };
+  return { text: text.slice(0, end), pending: text.slice(end) };
 }
 
 /** Keeps the end of the text, starting on a fresh line when one is near the cut. */
