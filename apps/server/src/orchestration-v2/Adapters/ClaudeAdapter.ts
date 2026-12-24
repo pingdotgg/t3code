@@ -515,6 +515,16 @@ const CLAUDE_ROOT_REFUSAL =
   "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 // Claude Code's answer to a --resume whose session store is gone, as a result error and on stderr.
 const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
+// Startup failures Claude Code always reports as a result, so they keep being handled as one. It
+// reports the others only when CLAUDE_CODE_STARTUP_FAILURE_RESULTS asks, and those stay process exits.
+const CLAUDE_UNREQUESTED_STARTUP_RESULTS: ReadonlySet<string> = new Set([
+  "config_file_invalid",
+  "org_config_refused",
+  "org_config_required_unavailable",
+  "org_signin_ended",
+  "resume_target_not_found",
+  "sandbox_required_unavailable",
+]);
 
 // fd 4 gates the launch until the server has recorded the process it is about to become.
 // The shell enters the cwd itself: as a native cwd, a mount that hangs chdir freezes the server.
@@ -1005,6 +1015,25 @@ const CLAUDE_PROCESS_EXIT_ERROR_CLASSES: ReadonlySet<unknown> = new Set([
   "process_killed_by_signal",
   "process_exited_nonzero",
 ]);
+
+function claudeStartupFailure(message: SDKMessage): string | undefined {
+  if (
+    message.type !== "result" ||
+    message.subtype === "success" ||
+    message.startup_failure_reason === undefined ||
+    CLAUDE_UNREQUESTED_STARTUP_RESULTS.has(message.startup_failure_reason)
+  ) {
+    return undefined;
+  }
+  const reason = resultUserFacingError(message);
+  if (!reason) return undefined;
+  if (message.startup_failure_reason === "proxy_invalid") {
+    // Older Claude Code versions, 2.1.326 among them, quote the proxy value here, password included.
+    const setting = /^Invalid proxy URL in (\w+):/.exec(reason)?.[1] ?? "The proxy setting";
+    return `${setting} is not a valid proxy URL. Set it to a complete URL, such as http://proxy.example.com:8080, and percent-encode special characters in the user name or password.`;
+  }
+  return makeProviderFailure({ message: reason }).message;
+}
 
 // The SDK's exit Error appends Claude's stderr tail to `message`; `telemetryMessage` omits it.
 function claudeProcessExit(
@@ -1934,6 +1963,7 @@ export const makeClaudeQueryRunner = (
               }
             : {}),
           [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+          CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
           // Claude keys task lists by session, so /clear would start an empty one.
           CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
             sdkOptions.env ?? hostEnvironment,
@@ -1978,6 +2008,7 @@ export const makeClaudeQueryRunner = (
       let stderrClosed: Promise<void> = Promise.resolve();
       let answered = false;
       let conversationMissing = false;
+      let startupFailure: string | undefined;
       const appendStderr = (text: string) => {
         if (answered) return;
         stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
@@ -2273,6 +2304,10 @@ export const makeClaudeQueryRunner = (
           claudeQueryMessages(queryRuntime),
           (cause) => cause,
         ).pipe(
+          Stream.filter((message) => {
+            startupFailure ??= claudeStartupFailure(message);
+            return startupFailure === undefined;
+          }),
           Stream.catch((cause) =>
             Stream.fromEffect(
               Effect.gen(function* () {
@@ -2282,7 +2317,12 @@ export const makeClaudeQueryRunner = (
                   );
                 }
                 const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
-                const startupExit = answered ? undefined : claudeProcessExit(cause);
+                const startupExit =
+                  startupFailure !== undefined
+                    ? { status: "Claude Code exited" }
+                    : answered
+                      ? undefined
+                      : claudeProcessExit(cause);
                 if (startupExit !== undefined) {
                   // The turn failure omits this output, so the log is the only place it is kept.
                   yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
@@ -2300,7 +2340,10 @@ export const makeClaudeQueryRunner = (
                       : startupExit !== undefined
                         ? new ClaudeCodeStartupExitError({
                             status: startupExit.status,
-                            guidance: providerProcessExitGuidance(stderrTail),
+                            guidance: providerProcessExitGuidance(
+                              `${stderrTail}\n${startupFailure ?? ""}`,
+                              startupFailure,
+                            ),
                             cause,
                           })
                         : cause,
@@ -5956,6 +5999,9 @@ function claudeRewrittenVersion(
     : undefined;
 }
 
+/** T3's own wording names Claude already, and so does some of Claude Code's. */
+const claudeQuoteSource = (text: string) => (/^\s*Claude\b/.test(text) ? undefined : "Claude Code");
+
 function providerFailureFromResult(
   message: SDKResultMessage,
   receivedAt: DateTime.Utc,
@@ -5992,9 +6038,14 @@ function providerFailureFromResult(
   const apiErrorMessage =
     message.subtype === "success" &&
     message.terminal_reason === "api_error" &&
-    message.result.trim().startsWith("API Error:")
+    (message.is_error
+      ? message.result.trim().length > 0
+      : message.result.trim().startsWith("API Error:"))
       ? withoutTrailingHighSurrogate(
-          makeProviderFailure({ message: message.result }).message.slice(0, 500),
+          makeProviderFailure({
+            message: message.result,
+            quotedFrom: claudeQuoteSource(message.result),
+          }).message.slice(0, 500),
         )
       : undefined;
   const structuredError = isOverloadedResult(message)
@@ -6003,8 +6054,10 @@ function providerFailureFromResult(
       ? "Claude API rate limit reached. Try again later."
       : terminalResultError(message.terminal_reason, failureHint ?? apiErrorMessage);
   if (message.subtype !== "success") {
+    const text = listedError ?? structuredError ?? message.errors.join("\n");
     return makeProviderFailure({
-      message: listedError ?? structuredError ?? message.errors.join("\n"),
+      message: text,
+      quotedFrom: text === structuredError ? undefined : claudeQuoteSource(text),
       code: message.subtype,
       class: failureClass,
     });
@@ -6033,8 +6086,11 @@ function providerFailureFromResult(
           receivedAt,
         )
       : undefined;
+  const text = listedError ?? structuredError ?? failureHint ?? message.result;
   return makeProviderFailure({
-    message: listedError ?? structuredError ?? failureHint ?? message.result,
+    message: text,
+    quotedFrom:
+      text === listedError || text === message.result ? claudeQuoteSource(text) : undefined,
     code:
       apiErrorStatus === null
         ? (message.terminal_reason ?? "sdk_result_error")
@@ -6046,9 +6102,15 @@ function providerFailureFromResult(
 }
 
 function providerFailureFromApiRetry(message: SDKAPIRetryMessage): OrchestrationV2ProviderFailure {
-  const errorName = message.error.replaceAll("_", " ");
+  // "unknown" and "server_error" are Claude Code's catch-alls, and a null status means no response arrived.
+  const detail =
+    message.error !== "unknown" && message.error !== "server_error"
+      ? message.error.replaceAll("_", " ")
+      : message.error_status === null
+        ? "connection error"
+        : `${message.error === "unknown" ? "error" : "server error"} (${Math.trunc(message.error_status)})`;
   return makeProviderFailure({
-    message: `Claude API ${errorName}.`,
+    message: `Claude API ${detail}.`,
     code:
       message.error_status === null
         ? message.error
