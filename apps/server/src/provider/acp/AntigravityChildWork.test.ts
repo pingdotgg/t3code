@@ -1531,13 +1531,12 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         { kind: "assistant_message", text: "**Solo (x): running (y)**\n\nOK" },
       ]);
 
-      const adopted = (runningWorkflowIds: ReadonlyArray<string>) =>
-        readAntigravityDetachedChildrenAtWork({
+      expect(
+        yield* readAntigravityDetachedChildrenAtWork({
           profileDirectory: profile,
           rootSessionId: ROOT,
-          runningWorkflowIds,
-        });
-      expect(yield* adopted(["call-w"])).toEqual([
+        }),
+      ).toEqual([
         {
           nativeTaskId: "call-w",
           childSessionId: solo,
@@ -1546,9 +1545,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           parked: false,
         },
       ]);
-      // A killed agy never rewrites the log, so a call it no longer runs is not adopted.
-      expect(yield* adopted(["call-other"])).toEqual([]);
-      expect(yield* adopted([])).toEqual([]);
     }),
   );
 

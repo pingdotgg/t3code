@@ -19,6 +19,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
+import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   antigravityAppendsSystemPrompt,
@@ -43,6 +44,7 @@ import {
   readAntigravityPendingReply,
   readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
+  readAntigravityWorkflowStart,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
@@ -163,24 +165,6 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
   if (classifyAntigravitySubagentToolCall(toolCall) !== "subagent") {
     return undefined;
   }
-  if (isAntigravityWorkflowToolCall(toolCall)) {
-    return {
-      nativeTaskId: toolCall.toolCallId,
-      ...antigravityWorkflowLaunch(toolCall.data.rawInput),
-      model: null,
-      status:
-        toolCall.status === "completed" || toolCall.status === "failed"
-          ? toolCall.status
-          : toolCall.status === "pending"
-            ? "pending"
-            : "running",
-      childSessionId: null,
-      result:
-        toolCall.status === "completed" || toolCall.status === "failed"
-          ? (antigravityWorkflowOutput(toolCall) ?? null)
-          : null,
-    };
-  }
   const status =
     toolCall.status === "failed" ? "failed" : toolCall.status === "pending" ? "pending" : "running";
   const launches = antigravitySubagentLaunches(toolCall.data.rawInput);
@@ -201,6 +185,38 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
   };
 };
 
+type AcpToolUpdate = Extract<
+  EffectAcpSchema.SessionUpdate,
+  { sessionUpdate: "tool_call" | "tool_call_update" }
+>;
+
+/** A `run_workflow` call of a live agy process. */
+interface AntigravityWorkflow {
+  readonly sessionId: string;
+  readonly launch: AcpToolUpdate;
+  status: AcpToolUpdate["status"];
+  running: boolean;
+  taskNumber: number | undefined;
+  /** The first agent the script started. Until there is one the call is only a tool. */
+  agentId: string | undefined;
+}
+
+/** The workflow's tool item also stays, so a launch update must not finish or replace it. */
+const workflowSubagentUpdate = (
+  toolCall: AcpToolCallState,
+): ReturnType<NonNullable<AcpAdapterFlavor["extractSubagentUpdate"]>> => {
+  const ended = toolCall.status === "completed" || toolCall.status === "failed";
+  return {
+    nativeTaskId: toolCall.toolCallId,
+    ...antigravityWorkflowLaunch(toolCall.data.rawInput),
+    model: null,
+    status: ended ? toolCall.status : "running",
+    childSessionId: null,
+    result: ended ? (antigravityWorkflowOutput(toolCall) ?? null) : null,
+    ...(ended ? { suppressNormalTool: false } : {}),
+  };
+};
+
 interface AntigravityFlavorServices {
   readonly random: SecureRandom.SecureRandom["Service"];
   readonly fileSystem: FileSystem.FileSystem;
@@ -212,11 +228,12 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
   const { profileDirectory } = options;
-  // Workflow calls of each session's live process, and whether agy still runs them. Their records
-  // are only looked up on disk for these, so turns without a workflow read nothing for it.
-  const sessionWorkflows = new Map<string, Map<string, boolean>>();
-  const runningWorkflowIds = (sessionId: string) =>
-    [...(sessionWorkflows.get(sessionId) ?? [])].flatMap(([id, running]) => (running ? [id] : []));
+  const workflows = new Map<string, AntigravityWorkflow>();
+  const shownWorkflows = (sessionId: string) =>
+    [...workflows.values()].filter(
+      (workflow) =>
+        workflow.sessionId === sessionId && workflow.running && workflow.agentId !== undefined,
+    );
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -260,32 +277,105 @@ export function makeAntigravityAcpAdapterFlavor(
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
-      const workflows = new Map<string, boolean>();
+      const ownWorkflows = new Set<string>();
       yield* Scope.addFinalizer(
         scope,
         Effect.sync(() => {
-          for (const [sessionId, calls] of sessionWorkflows) {
-            if (calls === workflows) sessionWorkflows.delete(sessionId);
-          }
+          for (const id of ownWorkflows) workflows.delete(id);
         }),
       );
+      type UpdateHandler = Parameters<typeof runtime.handleSessionUpdate>[0];
+      const findWorkflowAgent = Effect.fnUntraced(function* (workflow: AntigravityWorkflow) {
+        if (profileDirectory === undefined) return undefined;
+        const start = yield* readAntigravityWorkflowStart({
+          profileDirectory,
+          rootSessionId: workflow.sessionId,
+          toolCallId: workflow.launch.toolCallId,
+          taskNumber: workflow.taskNumber,
+        });
+        workflow.taskNumber ??= start?.taskNumber;
+        return start?.agentId;
+      });
+      /** Repeats the launch once an agent is known, which adds the subagent next to the tool. */
+      const showWorkflow = (
+        workflow: AntigravityWorkflow,
+        agentId: string | undefined,
+        handler: UpdateHandler,
+      ) => {
+        if (agentId === undefined || workflow.agentId !== undefined || !workflow.running) {
+          return Effect.void;
+        }
+        workflow.agentId = agentId;
+        return handler({
+          sessionId: workflow.sessionId,
+          update: { ...workflow.launch, status: "in_progress" },
+        });
+      };
+      // agy reports a workflow's agents only in its log, so read that until the first one starts.
+      const watchWorkflow = Effect.fnUntraced(function* (
+        workflow: AntigravityWorkflow,
+        handler: UpdateHandler,
+      ) {
+        for (let attempt = 0; workflow.running && workflow.agentId === undefined; attempt += 1) {
+          if (workflow.status !== "pending") {
+            const agentId = yield* findWorkflowAgent(workflow);
+            yield* updates.withPermit(
+              Effect.suspend(() => showWorkflow(workflow, agentId, handler)),
+            );
+          }
+          yield* Effect.sleep(attempt < 10 ? "1 second" : "5 seconds");
+        }
+      });
+      const projectWorkflowUpdate = Effect.fnUntraced(function* (
+        workflow: AntigravityWorkflow,
+        notification: EffectAcpSchema.SessionNotification,
+        handler: UpdateHandler,
+      ) {
+        const started = workflow.launch === notification.update;
+        const ended = workflow.status === "completed" || workflow.status === "failed";
+        if (ended && workflow.running) {
+          if (workflow.agentId === undefined) {
+            yield* showWorkflow(workflow, yield* findWorkflowAgent(workflow), handler);
+          }
+          workflow.running = false;
+        }
+        yield* handler(notification);
+        if (ended && workflow.agentId === undefined) {
+          workflows.delete(workflow.launch.toolCallId);
+          ownWorkflows.delete(workflow.launch.toolCallId);
+        }
+        if (started && !ended) {
+          yield* watchWorkflow(workflow, handler).pipe(Effect.ignoreCause, Effect.forkIn(scope));
+        }
+      });
       const trackWorkflow = ({ sessionId, update }: EffectAcpSchema.SessionNotification) => {
         if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
-          return;
+          return undefined;
         }
         const { toolCallId } = update;
-        if (!workflows.has(toolCallId)) {
-          const launch = {
-            toolCallId,
-            ...(update.title ? { title: update.title } : {}),
-            ...(update.kind ? { kind: update.kind } : {}),
-            data: { _meta: update._meta },
-          };
-          if (!isAntigravityWorkflowToolCall(launch)) return;
-          sessionWorkflows.set(sessionId, workflows);
+        const known = workflows.get(toolCallId);
+        if (known !== undefined) {
+          known.status = update.status ?? known.status;
+          return known;
         }
-        const ended = update.status === "completed" || update.status === "failed";
-        workflows.set(toolCallId, !ended && workflows.get(toolCallId) !== false);
+        const launch = {
+          toolCallId,
+          ...(update.title ? { title: update.title } : {}),
+          ...(update.kind ? { kind: update.kind } : {}),
+          data: { _meta: update._meta },
+        };
+        if (!isAntigravityWorkflowToolCall(launch)) return undefined;
+        const workflow: AntigravityWorkflow = {
+          sessionId,
+          launch: update,
+          status: update.status,
+          running: true,
+          taskNumber: undefined,
+          agentId: undefined,
+        };
+        workflows.set(toolCallId, workflow);
+        ownWorkflows.add(toolCallId);
+        return workflow;
       };
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
@@ -400,11 +490,16 @@ export function makeAntigravityAcpAdapterFlavor(
             // Read repair still tracks child file reads so their fs/read_text_file RPCs stay paired.
             const repaired = reads.repair(notification);
             if (isAntigravityForwardedChildToolUpdate(repaired)) return started;
-            trackWorkflow(repaired);
             const update = plans(repaired);
+            if (update === undefined) return started;
+            const workflow = trackWorkflow(update);
             return started.pipe(
               Effect.andThen(
-                update === undefined ? Effect.void : updates.withPermit(handler(update)),
+                updates.withPermit(
+                  workflow === undefined
+                    ? handler(update)
+                    : projectWorkflowUpdate(workflow, update, handler),
+                ),
               ),
             );
           });
@@ -541,7 +636,13 @@ export function makeAntigravityAcpAdapterFlavor(
     },
     extractElicitationForm: extractAntigravityElicitationForm,
     normalizeToolCall: normalizeAntigravityToolCall,
-    extractSubagentUpdate: extractAntigravitySubagentUpdate,
+    extractSubagentUpdate: (toolCall) => {
+      if (!isAntigravityWorkflowToolCall(toolCall))
+        return extractAntigravitySubagentUpdate(toolCall);
+      return workflows.get(toolCall.toolCallId)?.agentId === undefined
+        ? undefined
+        : workflowSubagentUpdate(toolCall);
+    },
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
@@ -573,7 +674,10 @@ export function makeAntigravityAcpAdapterFlavor(
               ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
             }).pipe(
               Effect.map((reported) => {
-                const running = parkedChildrenOnly === true ? [] : runningWorkflowIds(sessionId);
+                const running =
+                  parkedChildrenOnly === true
+                    ? []
+                    : shownWorkflows(sessionId).map(({ launch }) => launch.toolCallId);
                 return running.length === 0
                   ? reported
                   : {
@@ -590,15 +694,31 @@ export function makeAntigravityAcpAdapterFlavor(
             readAntigravityDetachedChildrenAtWork({
               profileDirectory,
               rootSessionId: sessionId,
-              runningWorkflowIds: runningWorkflowIds(sessionId),
-            }),
+              includeWorkflows: false,
+            }).pipe(
+              Effect.map((children) => [
+                ...children,
+                ...shownWorkflows(sessionId).flatMap(({ launch, agentId }) =>
+                  agentId === undefined
+                    ? []
+                    : [
+                        {
+                          nativeTaskId: launch.toolCallId,
+                          childSessionId: agentId,
+                          ...antigravityWorkflowLaunch(launch.rawInput),
+                          parked: false,
+                        },
+                      ],
+                ),
+              ]),
+            ),
           readSubagentTranscript: Effect.fn("AntigravityAdapter.readSubagentTranscript")(
             function* ({ sessionId, ...input }) {
               const transcript = yield* readAntigravitySubagentTranscript({
                 ...input,
                 profileDirectory,
                 rootSessionId: sessionId,
-                isWorkflow: sessionWorkflows.get(sessionId)?.has(input.nativeTaskId) === true,
+                workflowTask: workflows.get(input.nativeTaskId)?.taskNumber ?? null,
               });
               if (!transcript.model || !options.models) return transcript;
               return {

@@ -54,6 +54,8 @@ const MAX_DETACHED_CHILDREN = 1_024;
 const INBOX_READ_CONCURRENCY = 32;
 const MAX_WORKFLOW_AGENTS = 64;
 const MAX_TASK_LOGS = 256;
+// A workflow that just started is among the newest tasks.
+const MAX_LIVE_TASK_LOGS = 16;
 
 /** T3's title for a batch whose launch text it never saw. */
 export const ANTIGRAVITY_SUBAGENT_BATCH_TITLE = "Antigravity subagent batch";
@@ -1097,11 +1099,12 @@ async function resolveAntigravityInvokeRecord(
     readonly childSessionId?: string | null | undefined;
     readonly launch: BatchLaunch;
     readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
-    readonly isWorkflow?: boolean | undefined;
+    readonly workflowTask?: number | null | undefined;
   },
 ): Promise<InvokeRecord | undefined> {
-  if (input.isWorkflow === true) {
-    return findWorkflowRecord(profileRoot, input.rootSessionId, input.nativeTaskId);
+  const { workflowTask } = input;
+  if (typeof workflowTask === "number") {
+    return findWorkflowRecord(profileRoot, input.rootSessionId, input.nativeTaskId, workflowTask);
   }
   const detached = await findDetachedInvokeRecord(
     profileRoot,
@@ -1127,7 +1130,7 @@ async function resolveAntigravityInvokeRecord(
   const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
   try {
     const record = findInvokeRecord(database, input);
-    if (record !== undefined || input.isWorkflow === false) return record;
+    if (record !== undefined || workflowTask === null) return record;
   } finally {
     database.close();
   }
@@ -1163,8 +1166,8 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
     readonly launch: BatchLaunch;
     readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
     readonly finalize?: boolean | undefined;
-    /** Whether the task is a `run_workflow` call. Omitted, its records are tried last. */
-    readonly isWorkflow?: boolean | undefined;
+    /** A workflow's task number, or null for other launches. Omitted, it is looked up last. */
+    readonly workflowTask?: number | null | undefined;
   }): Effect.fn.Return<SubagentTranscript> {
     if (!NATIVE_ID.test(input.rootSessionId)) return { entries: [] };
     const read = async (): Promise<SubagentTranscript> => {
@@ -1475,12 +1478,14 @@ const decodeWorkflowStep = safely((payload) => {
 });
 
 /**
- * The session's `run_workflow` calls, newest first. agy logs each background task to
+ * The session's `run_workflow` calls, newest first, up to the one `sought`. agy logs each background task to
  * `tasks/task-<step>.log`, and that step's row holds the tool call that started the task.
  */
 async function readWorkflowCalls(
   profileRoot: string,
   rootSessionId: string,
+  sought?: string,
+  maxTasks = MAX_TASK_LOGS,
 ): Promise<ReadonlyArray<WorkflowCall>> {
   const tasks = await antigravityManagedPath(
     profileRoot,
@@ -1492,7 +1497,7 @@ async function readWorkflowCalls(
     .flatMap((name) => /^task-(\d{1,9})\.log$/.exec(name)?.[1] ?? [])
     .map(Number)
     .sort((left, right) => right - left)
-    .slice(0, MAX_TASK_LOGS);
+    .slice(0, maxTasks);
   if (taskNumbers.length === 0) return [];
   const databasePath = (
     await antigravityManagedPath(
@@ -1512,16 +1517,18 @@ async function readWorkflowCalls(
   try {
     const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
     try {
-      return database
-        .prepare(
-          "SELECT idx, step_payload FROM steps WHERE idx IN (SELECT value FROM json_each(?)) AND step_format = 0 AND length(step_payload) <= ? AND instr(step_payload, CAST('run_workflow' AS BLOB)) > 0 ORDER BY idx DESC",
-        )
-        .all(JSON.stringify(taskNumbers), MAX_STEP_BYTES)
-        .flatMap((row) => {
-          const payload = payloadOf(row);
-          const call = payload === undefined ? undefined : decodeWorkflowStep(payload);
-          return call === undefined ? [] : [{ taskNumber: Number(row.idx), ...call }];
-        });
+      const step = database.prepare(
+        "SELECT step_payload FROM steps WHERE idx = ? AND step_format = 0 AND length(step_payload) <= ? AND instr(step_payload, CAST('run_workflow' AS BLOB)) > 0",
+      );
+      const calls: Array<WorkflowCall> = [];
+      for (const taskNumber of taskNumbers) {
+        const payload = payloadOf(step.get(taskNumber, MAX_STEP_BYTES));
+        const call = payload === undefined ? undefined : decodeWorkflowStep(payload);
+        if (call === undefined) continue;
+        calls.push({ taskNumber, ...call });
+        if (call.toolCallId === sought) break;
+      }
+      return calls;
     } finally {
       database.close();
     }
@@ -1577,12 +1584,15 @@ async function findWorkflowRecord(
   profileRoot: string,
   rootSessionId: string,
   nativeTaskId: string,
+  knownTaskNumber?: number,
 ): Promise<InvokeRecord | undefined> {
-  const call = (await readWorkflowCalls(profileRoot, rootSessionId)).find(
-    (candidate) => candidate.toolCallId === nativeTaskId,
-  );
-  if (call === undefined) return undefined;
-  const log = await readWorkflowLog(profileRoot, rootSessionId, call.taskNumber);
+  const taskNumber =
+    knownTaskNumber ??
+    (await readWorkflowCalls(profileRoot, rootSessionId, nativeTaskId)).find(
+      (call) => call.toolCallId === nativeTaskId,
+    )?.taskNumber;
+  if (taskNumber === undefined) return undefined;
+  const log = await readWorkflowLog(profileRoot, rootSessionId, taskNumber);
   const agents = log?.slice(-MAX_WORKFLOW_AGENTS) ?? [];
   return {
     toolCallId: nativeTaskId,
@@ -1592,6 +1602,36 @@ async function findWorkflowRecord(
     isWorkflow: true,
   };
 }
+
+/** A live workflow's task and the first agent it started. A script can run without any agent. */
+export const readAntigravityWorkflowStart = Effect.fn("readAntigravityWorkflowStart")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly rootSessionId: string;
+    readonly toolCallId: string;
+    /** From an earlier read, which saves looking the task up again. */
+    readonly taskNumber: number | undefined;
+  }) {
+    if (!NATIVE_ID.test(input.rootSessionId)) return undefined;
+    const read = async () => {
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return undefined;
+      const { rootSessionId, toolCallId } = input;
+      const taskNumber =
+        input.taskNumber ??
+        (await readWorkflowCalls(profileRoot, rootSessionId, toolCallId, MAX_LIVE_TASK_LOGS)).find(
+          (call) => call.toolCallId === toolCallId,
+        )?.taskNumber;
+      if (taskNumber === undefined) return undefined;
+      const agents = await readWorkflowLog(profileRoot, rootSessionId, taskNumber);
+      return { taskNumber, agentId: agents?.[0]?.conversationId };
+    };
+    return yield* Effect.tryPromise({
+      try: read,
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed(() => undefined));
+  },
+);
 
 /**
  * A reported child is at work again once its parent, or any agent above it, writes to it
@@ -2327,8 +2367,8 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
 )(function* (input: {
   readonly profileDirectory: string;
   readonly rootSessionId: string;
-  /** Workflow calls agy has not ended; an empty list reads no task files. Omitted, the logs decide. */
-  readonly runningWorkflowIds?: ReadonlyArray<string>;
+  /** False when the caller follows workflows itself, so their task logs are not read. */
+  readonly includeWorkflows?: boolean;
 }) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   const read = async () => {
@@ -2341,13 +2381,11 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
     }> = [];
     const profileRoot = await antigravityProfileRoot(input.profileDirectory);
     if (profileRoot === undefined) return children;
-    const { runningWorkflowIds } = input;
     const workflows =
-      runningWorkflowIds?.length === 0
+      input.includeWorkflows === false
         ? []
         : await readWorkflowCalls(profileRoot, input.rootSessionId);
     for (const { taskNumber, toolCallId, launch } of workflows) {
-      if (runningWorkflowIds?.includes(toolCallId) === false) continue;
       const log = await readWorkflowLog(profileRoot, input.rootSessionId, taskNumber);
       const agent = log?.find((candidate) => candidate.running);
       if (agent === undefined) continue;

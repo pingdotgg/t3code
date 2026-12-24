@@ -2095,6 +2095,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       );
       const turn = yield* agy.thread.startTurn("audit");
       yield* agy.awaitPromptSettled();
+      yield* agy.harness.awaitEventOf("subagent.updated", () => true);
       yield* TestClock.adjust("1 minute");
       const subagents = () => agy.harness.eventsOf("subagent.updated").map((e) => e.subagent);
       assert.equal(subagents().at(-1)?.title, "Audit the modules");
@@ -2119,6 +2120,48 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       assert.include(agy.harness.assistantText(turn), "DONE");
       assert.equal(subagents().at(-1)?.status, "completed");
       assert.equal(subagents().at(-1)?.result, "Audit total: 17");
+      const tool = agy.harness
+        .turnItems(turn)
+        .find((item) => item.type === "dynamic_tool" && item.toolName === "Run run_workflow");
+      assert.equal(tool?.status, "completed");
+      assert.include(encodeJson(tool), "Audit total: 17");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("keeps a workflow that starts no agents a plain tool", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-workflow-plain-");
+      const workflow = {
+        toolCallId: "call_workflow",
+        kind: "other",
+        title: "Run run_workflow",
+        rawInput: { Script: 'import asyncio; await asyncio.sleep(90); print("PONG")' },
+      } as const;
+      yield* profile.writeWorkflow(workflow.toolCallId, "- waiting\n");
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          initialToolCalls: [{ sessionUpdate: "tool_call", ...workflow, status: "in_progress" }],
+        },
+      );
+      const turn = yield* agy.thread.startTurn("wait");
+      yield* agy.awaitPromptSettled();
+      const terminal = yield* turn.awaitTerminal().pipe(Effect.forkScoped);
+      yield* TestClock.adjust("90 seconds");
+      assert.isUndefined(terminal.pollUnsafe());
+
+      yield* agy.send({ sessionUpdate: "tool_call_update", ...workflow, status: "completed" });
+      yield* agy.send(u.msg("DONE"));
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal((yield* Fiber.join(terminal)).status, "completed");
+      assert.lengthOf(agy.harness.eventsOf("subagent.updated"), 0);
+      assert.lengthOf(agy.harness.eventsOf("app_thread.created"), 0);
+      assert.equal(
+        agy.harness.turnItems(turn).find((item) => item.type === "dynamic_tool")?.status,
+        "completed",
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 

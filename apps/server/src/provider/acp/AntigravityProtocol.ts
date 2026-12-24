@@ -76,15 +76,12 @@ const ANTIGRAVITY_WORKFLOW_TITLES = new Set([
 ]);
 
 /** The native workflow launch. agy keeps this call in progress until the whole workflow ends. */
-export function isAntigravityWorkflowToolCall(
-  toolCall: AcpToolCallState,
-  rawPayload?: unknown,
-): boolean {
+export function isAntigravityWorkflowToolCall(toolCall: AcpToolCallState): boolean {
   if (toolCall.title === undefined || !ANTIGRAVITY_WORKFLOW_TITLES.has(toolCall.title)) {
     return false;
   }
   if (toolCall.kind !== undefined && toolCall.kind !== "other") return false;
-  const meta = readToolMeta(toolCall, rawPayload);
+  const meta = readToolMeta(toolCall);
   return !(Predicate.isObject(meta) && meta.is_mcp_tool_call === true);
 }
 
@@ -1504,7 +1501,7 @@ export function antigravitySwarmAddModel(toolCall: AcpToolCallState): string | n
   return null;
 }
 
-/** Classifies native Antigravity subagent, workflow and `swarm` worker launch tool calls. */
+/** Classifies native Antigravity subagent and `swarm` worker launch tool calls. */
 export function classifyAntigravitySubagentToolCall(
   toolCall: AcpToolCallState,
   rawPayload?: unknown,
@@ -1516,7 +1513,6 @@ export function classifyAntigravitySubagentToolCall(
     if (swarm.mcp) return "mcp";
     return swarm.action?.toLowerCase() === "add" ? "subagent" : undefined;
   }
-  if (isAntigravityWorkflowToolCall(toolCall, rawPayload)) return "subagent";
   if (toolCall.title === undefined || !ANTIGRAVITY_SUBAGENT_TITLES.has(toolCall.title)) {
     return undefined;
   }
