@@ -144,7 +144,7 @@ export function pullRequestServiceTestLayer(
     changes: () => Effect.succeed(Stream.empty),
     servesProject: () => Effect.succeed(false),
     addressedProject: () => Effect.undefined,
-    publicHost: () => Effect.succeed(null),
+    sharesRepository: () => Effect.succeed(false),
     knownOtherHost: () => null,
     threadComments: unused("PullRequestService.threadComments"),
     diff: unused("PullRequestService.diff"),

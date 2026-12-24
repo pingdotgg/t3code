@@ -132,6 +132,7 @@ function makeLink(
 interface HarnessOptions {
   /** Reach the repository through this GitHub proxy instead of github.com. */
   readonly proxyHost?: string;
+  readonly signedInToGitHub?: () => boolean;
   readonly thread?: OrchestrationV2AppThread;
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
@@ -198,7 +199,10 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     providers: [
       fakePullRequestProvider("github", {
         readsPublicHostWithoutCheckout: true,
-        credentialScope: ({ host }) => Effect.succeed(host === "github.com" ? "" : host),
+        credentialScope: ({ host }) =>
+          Effect.sync(() =>
+            host === "github.com" && options.signedInToGitHub?.() !== true ? "" : host,
+          ),
         getChangeRequestSummary: ({ host, number, repository }) =>
           Ref.update(readHosts, (hosts) => [...hosts, host]).pipe(
             Effect.andThen(
@@ -443,19 +447,26 @@ describe("PullRequestWatchService", () => {
         };
         for (const links of [[], [makeLink(9)], [makeLink(9, proxied)]]) {
           for (const target of [{ number: 9 }, { url }]) {
+            let signedIn = false;
             const harness = yield* makeHarness({
               proxyHost: "proxy.example",
+              signedInToGitHub: () => signedIn,
               thread: makeThread(links),
             });
-            expect(yield* harness.setWatching(true, target)).toMatchObject({ watching: true, url });
+            expect(yield* harness.setWatching(true, target)).toMatchObject({ watching: true });
             expect(yield* Ref.get(harness.readHosts)).toEqual(["proxy.example"]);
             const persisted = (yield* harness.getThread())?.pullRequests;
             expect(persisted).toHaveLength(1);
             expect(persisted?.[0]).toMatchObject({
-              host: links[0]?.host ?? "github.com",
+              host: links[0]?.host ?? ("url" in target ? "github.com" : "proxy.example"),
               number: 9,
             });
-            expect(yield* harness.setWatching(false, target)).toMatchObject({ wasWatching: true });
+            // Signing in must not hide the link from a stop that names it the other way.
+            signedIn = true;
+            const otherName = "url" in target ? { number: 9 } : { url };
+            expect(yield* harness.setWatching(false, otherName)).toMatchObject({
+              wasWatching: true,
+            });
             expect((yield* harness.getThread())?.pullRequests?.[0]?.watch).toBeUndefined();
           }
         }

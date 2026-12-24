@@ -21,7 +21,6 @@ import * as PullRequestService from "./PullRequestService.ts";
 import {
   linksTo,
   namesPullRequest,
-  publicTarget,
   resolveBranchTarget,
   resolveTarget,
   type PullRequestBranchHasNoneError,
@@ -156,7 +155,7 @@ const make = Effect.gen(function* () {
     const project = yield* pullRequests
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
-    const named = namesPullRequest(input.target)
+    const target = namesPullRequest(input.target)
       ? yield* resolveTarget(input.target, project)
       : yield* resolveBranchTarget(thread, project, (ref) =>
           pullRequests.summary(ref).pipe(
@@ -166,10 +165,9 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
-    const target = publicTarget(named, yield* pullRequests.publicHost(thread.projectId, named));
     const linksIn = (shell: Parameters<typeof threadPullRequestsOf>[0]) =>
-      linksTo(threadPullRequestsOf(shell), target, (link) =>
-        pullRequests.publicHost(thread.projectId, link),
+      linksTo(threadPullRequestsOf(shell), target, (host) =>
+        pullRequests.sharesRepository(thread.projectId, target, host),
       );
     const linked = yield* linksIn(thread);
     // A pull request can be linked under two names. Watch one of them, but stop both.
@@ -178,8 +176,8 @@ const make = Effect.gen(function* () {
     const callKeyOf = (name: ThreadPullRequestKey) =>
       `${thread.id}\u0000${threadPullRequestKeyOf(name)}`;
     const callKey = callKeyOf(key);
-    // A call that gave up on a slow GitHub proxy knows the pull request only by the proxy's host.
-    const callKeys = new Set([key, target, named].map(callKeyOf));
+    // A call that gave up on a slow GitHub proxy knows the pull request only as it was named.
+    const callKeys = new Set([key, target].map(callKeyOf));
     if (!watching) {
       for (const name of callKeys) stoppedBy.set(name, Math.max(stoppedBy.get(name) ?? 0, call));
     }

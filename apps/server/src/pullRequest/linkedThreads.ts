@@ -24,7 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 const decodeLinkedThreads = Schema.decodeUnknownEffect(PullRequestLinkedThreadsResult);
 
 export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThreads")(
-  /** `isAlsoOn` says whether the pull request goes by `host` too. Asked only if a link does. */
+  /** `isAlsoOn` says whether the repository goes by `host` too. Asked only if a link does. */
   function* (
     input: ThreadPullRequestKey,
     isAlsoOn: (key: ThreadPullRequestKey, host: string) => Effect.Effect<boolean> = () =>

@@ -93,12 +93,12 @@ export interface ResolvedTarget {
 /**
  * The links to `target`, best match first. A link made before a repository rename, or under a
  * GitHub proxy's host, keeps that name, while its URL has the current one once it has synced.
- * `publicHost` recognizes a proxy's link that hasn't.
+ * `isAlsoOn` says whether the target's repository goes by a host too. Asked only if a link does.
  */
 export const linksTo = Effect.fn("pullRequestTarget.linksTo")(function* (
   links: ReadonlyArray<ThreadPullRequestLink>,
   target: ResolvedTarget,
-  publicHost: (link: ThreadPullRequestLink) => Effect.Effect<string | null>,
+  isAlsoOn: (host: string) => Effect.Effect<boolean>,
 ) {
   const visible = links.filter((link) => link.source !== "stack-dismissed");
   const exact = visible.filter((link) => threadPullRequestKeysEqual(link, target));
@@ -109,20 +109,11 @@ export const linksTo = Effect.fn("pullRequestTarget.linksTo")(function* (
   const matched = new Set([...exact, ...byUrl]);
   const proxied = yield* Effect.filter(visible, (link) =>
     !matched.has(link) && threadPullRequestKeysEqual({ ...link, host: target.host }, target)
-      ? publicHost(link).pipe(Effect.map((host) => host === target.host))
+      ? isAlsoOn(link.host)
       : Effect.succeed(false),
   );
   return [...matched, ...proxied];
 });
-
-/** `target` by its public address, given the public host its own host is a proxy to. */
-export function publicTarget(target: ResolvedTarget, publicHost: string | null): ResolvedTarget {
-  if (publicHost === null) return target;
-  const url = sourceControlDefinitions
-    .findByPublicHost(publicHost)
-    ?.changeRequestUrl({ ...target, host: publicHost });
-  return url == null ? target : { ...target, host: publicHost, url };
-}
 
 function projectHostAndProvider(project: OrchestrationProjectShell | undefined): {
   readonly host: string | null;

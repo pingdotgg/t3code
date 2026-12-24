@@ -18,7 +18,7 @@ execution model.
   and never let a token paired over HTTPS downgrade to plain HTTP.
 - **A pull request's host is not always where it is read.** Behind a GitHub proxy, one pull request
   can be named by the public host (`github.com`) and by the proxy's. Match the two through
-  `PullRequestService.publicHost`, never by comparing hosts: a client cannot tell a proxy from an
+  `PullRequestService.sharesRepository`, never by comparing hosts: a client cannot tell a proxy from an
   Enterprise server holding a repository of the same name. A server signed in to the public host
   reads it directly and never asks, so an unreachable Enterprise server cannot block a public read.
 - Pull request routing trust covers the saved route set: adding or changing a route revokes trust;

@@ -113,7 +113,8 @@ const make = Effect.gen(function* () {
       named !== null &&
       own !== null &&
       named.host !== own.host &&
-      (yield* pullRequests.publicHost(input.projectId, own)) === named.host
+      named.repository === own.repository &&
+      (yield* pullRequests.sharesRepository(input.projectId, own, named.host))
         ? own
         : named;
     if (key === null || project === undefined) {

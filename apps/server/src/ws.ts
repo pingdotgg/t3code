@@ -33,7 +33,6 @@ import {
   RpcClientId,
   ThreadId,
   type MessageId,
-  type ProjectId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
@@ -97,7 +96,6 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import {
   RelayClientInstallFailedError,
   type RelayClientInstallProgressEvent,
@@ -3523,13 +3521,6 @@ const layerWsRpc = (
                 ),
                 Effect.orElseSucceed(() => null),
               );
-        // A thread can link a pull request by a GitHub proxy's host or by github.com.
-        const isPullRequestAlsoOn =
-          (projectId: ProjectId) => (key: ThreadPullRequestKey, host: string) =>
-            Effect.gen(function* () {
-              if ((yield* pullRequests.publicHost(projectId, key)) === host) return true;
-              return (yield* pullRequests.publicHost(projectId, { ...key, host })) === key.host;
-            });
         const requestPullRequestSync = Effect.fn("ws.requestPullRequestSync")(function* (
           reference: PullRequestRef,
         ) {
@@ -4548,9 +4539,9 @@ const layerWsRpc = (
               Effect.flatMap((key) =>
                 key === null
                   ? Effect.succeed({ threads: [] })
-                  : listLinkedPullRequestThreads(key, isPullRequestAlsoOn(input.projectId)).pipe(
-                      Effect.provideService(SqlClient.SqlClient, sql),
-                    ),
+                  : listLinkedPullRequestThreads(key, (named, host) =>
+                      pullRequests.sharesRepository(input.projectId, named, host),
+                    ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
               ),
             ),
           [WS_METHODS.pullRequestsDetail]: (input) =>

@@ -3,11 +3,7 @@ import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
-import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
-import {
-  isChangeRequestInProjectRepository,
-  type ChangeRequestLink,
-} from "@t3tools/source-control-core/shared/definition";
+import type { ChangeRequestLink } from "@t3tools/source-control-core/shared/definition";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
@@ -17,56 +13,18 @@ interface ChangeRequestProject {
   readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
 }
 
-function isChangeRequestInProject(project: ChangeRequestProject, link: ChangeRequestLink): boolean {
-  const identity = project.repositoryIdentity;
-  return (
-    identity?.provider !== undefined &&
-    sourceControlClients.get(identity.provider).isChangeRequestInRepository(identity, link)
-  );
-}
-
 /** The project whose own repository holds the change request, not just one on its host. */
 export function findProjectForChangeRequest<Project extends ChangeRequestProject>(
   projects: ReadonlyArray<Project>,
   link: ChangeRequestLink,
 ): Project | undefined {
-  return projects.find((project) => isChangeRequestInProject(project, link));
-}
-
-/**
- * Whether the project may reach the link's repository through a proxy. Only the server can tell a
- * proxy from an Enterprise server with a same-named repository, and it reads the link for either.
- */
-function mayProxyChangeRequest(project: ChangeRequestProject, link: ChangeRequestLink): boolean {
-  const identity = project.repositoryIdentity;
-  if (identity?.provider === undefined) return false;
-  const definition = sourceControlClients.get(identity.provider);
-  const { host, repository, number } = link;
-  return (
-    definition.readsPublicHostWithoutCheckout === true &&
-    definition.publicHost === (link.authority ?? host).toLowerCase() &&
-    !identity.canonicalKey.startsWith(`${definition.publicHost}/`) &&
-    !isSshRemoteUrl(identity.locator.remoteUrl) &&
-    // Without the link's authority, which can't match a remote that names the proxy.
-    isChangeRequestInProjectRepository(definition.publicHost, identity, {
-      host,
-      repository,
-      number,
-    })
-  );
-}
-
-/** The project whose own repository holds the change request, else one that may be a proxy to it. */
-function findProjectReachingChangeRequest<Project extends ChangeRequestProject>(
-  projects: ReadonlyArray<Project>,
-  link: ChangeRequestLink,
-): { readonly project: Project; readonly isOwn: boolean } | undefined {
-  let proxied: Project | undefined;
-  for (const project of projects) {
-    if (isChangeRequestInProject(project, link)) return { project, isOwn: true };
-    if (proxied === undefined && mayProxyChangeRequest(project, link)) proxied = project;
-  }
-  return proxied === undefined ? undefined : { project: proxied, isOwn: false };
+  return projects.find((project) => {
+    const identity = project.repositoryIdentity;
+    return (
+      identity?.provider !== undefined &&
+      sourceControlClients.get(identity.provider).isChangeRequestInRepository(identity, link)
+    );
+  });
 }
 
 /** Prefers the project checked out from the link's repository, else lends any project on its host. */
@@ -75,7 +33,7 @@ export function findProjectOnChangeRequestHost<Project extends ChangeRequestProj
   link: ChangeRequestLink,
 ): Project | undefined {
   return (
-    findProjectReachingChangeRequest(projects, link)?.project ??
+    findProjectForChangeRequest(projects, link) ??
     projects.find((project) => {
       const identity = project.repositoryIdentity;
       return (
@@ -166,10 +124,9 @@ export function resolvePullRequestPreviewTarget({
   const candidates = projects
     .filter((candidate) => candidate.environmentId === environmentId)
     .sort((left, right) => Number(right.id === projectId) - Number(left.id === projectId));
-  const reaching = findProjectReachingChangeRequest(candidates, parsed);
-  const ownProject = reaching?.isOwn === true ? reaching.project : undefined;
+  const ownProject = findProjectForChangeRequest(candidates, parsed);
   const project =
-    reaching?.project ??
+    ownProject ??
     (lendHostProject ? findProjectOnChangeRequestHost(candidates, parsed) : undefined) ??
     candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity);
   if (project === undefined) return null;
@@ -240,11 +197,7 @@ export function pullRequestReferenceHostTarget(
     reference.host === undefined
       ? undefined
       : sourceControlClients.findByPublicHost(reference.host);
-  // The same forge's public host can still be another server than the project's, such as a proxy
-  // or an Enterprise server. The rest (Azure) need the project to complete the repository.
-  const needsProject =
-    definition?.kind === identity?.provider && definition?.readsPublicHostWithoutCheckout !== true;
-  if (reference.host === undefined || !definition || needsProject) {
+  if (reference.host === undefined || !definition || definition.kind === identity?.provider) {
     return {
       provider: identity?.provider,
       url: projectChangeRequestUrl(identity, reference.repository, reference.number),

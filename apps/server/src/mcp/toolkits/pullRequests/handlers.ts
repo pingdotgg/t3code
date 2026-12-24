@@ -46,10 +46,8 @@ import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchS
 import {
   linksTo,
   namesPullRequest,
-  publicTarget,
   resolveBranchTarget,
   resolveTarget,
-  type PullRequestTarget,
   type ResolvedTarget,
 } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
@@ -560,22 +558,9 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
-  const targetOf = (
-    thread: OrchestrationV2ThreadShell,
-    input: PullRequestTarget,
-    project: OrchestrationProjectShell | undefined,
-  ) =>
-    resolveTarget(input, project).pipe(
-      Effect.flatMap((named) =>
-        pullRequests
-          .publicHost(thread.projectId, named)
-          .pipe(Effect.map((host) => publicTarget(named, host))),
-      ),
-    );
-
   const threadLinksTo = (thread: OrchestrationV2ThreadShell, target: ResolvedTarget) =>
-    linksTo(threadPullRequestsOf(thread), target, (link) =>
-      pullRequests.publicHost(thread.projectId, link),
+    linksTo(threadPullRequestsOf(thread), target, (host) =>
+      pullRequests.sharesRepository(thread.projectId, target, host),
     );
 
   // A multi-repository project's folder is usually not a repository itself, so the PR opens from
@@ -694,9 +679,7 @@ const make = Effect.gen(function* () {
           );
           return own === undefined
             ? Effect.succeed(false)
-            : pullRequests
-                .publicHost(project.id, own.key)
-                .pipe(Effect.map((host) => host === target.host));
+            : pullRequests.sharesRepository(project.id, own.key, target.host);
         },
       ).pipe(Effect.map(Option.getOrUndefined));
     return yield* Effect.forEach(targets, (input) =>
@@ -894,11 +877,10 @@ const make = Effect.gen(function* () {
       known !== undefined
         ? { url: known.url, repository: known.repository, number: known.number }
         : { number: input.number, repository: targetRepository };
-    const target = yield* targetOf(
-      thread,
-      input.number === undefined ? yield* branchTarget(thread, project) : named,
-      project,
-    );
+    const target =
+      input.number === undefined
+        ? yield* branchTarget(thread, project)
+        : yield* resolveTarget(named, project);
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
@@ -1154,7 +1136,7 @@ const make = Effect.gen(function* () {
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
             : {};
         const project = yield* projectOf(thread, PullRequestLinkFailedError);
-        const target = yield* targetOf(thread, input, project);
+        const target = yield* resolveTarget(input, project);
         const [existing] = yield* threadLinksTo(thread, target);
         if (existing !== undefined) {
           // The sweep skips settled threads, so a relink is how an agent refreshes a stale state.
@@ -1186,7 +1168,7 @@ const make = Effect.gen(function* () {
         const targets: Array<ResolvedTarget> = [];
         const invalidUrls: Array<string> = [];
         for (const url of input.urls) {
-          const target = yield* targetOf(thread, { url }, undefined).pipe(Effect.option);
+          const target = yield* resolveTarget({ url }, undefined).pipe(Effect.option);
           if (Option.isNone(target)) invalidUrls.push(url);
           else if (!targets.some((seen) => threadPullRequestKeysEqual(seen, target.value)))
             targets.push(target.value);
@@ -1238,7 +1220,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestUnlinkFailedError, input.threadId);
         const project = yield* projectOf(thread, PullRequestUnlinkFailedError);
-        const target = yield* targetOf(thread, input, project);
+        const target = yield* resolveTarget(input, project);
         const linked = yield* threadLinksTo(thread, target);
         if (linked.length === 0)
           return {

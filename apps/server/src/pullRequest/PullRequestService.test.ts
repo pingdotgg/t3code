@@ -42,7 +42,7 @@ import {
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
-import { publicTarget, resolveTarget } from "./pullRequestTarget.ts";
+import { resolveTarget } from "./pullRequestTarget.ts";
 
 function project(input: {
   readonly id: string;
@@ -455,12 +455,8 @@ it.effect("reaches a project's github.com pull requests through its GitHub proxy
         repository: "acme/web",
         number,
       });
-    const targetOf = Effect.fn("targetOf")(function* (id: string, host?: string) {
-      const input = { number: 7, ...(host === undefined ? {} : { host }) };
-      const addressed = yield* service.addressedProject(ProjectId.make(id));
-      const target = yield* resolveTarget(input, addressed);
-      return publicTarget(target, yield* service.publicHost(ProjectId.make(id), target));
-    });
+    const shares = (id: string, host: string, otherHost: string) =>
+      service.sharesRepository(ProjectId.make(id), { host, repository: "acme/web" }, otherHost);
 
     yield* service.servesProject(ProjectId.make("proxied"));
     yield* service.list({ state: "open" });
@@ -492,14 +488,10 @@ it.effect("reaches a project's github.com pull requests through its GitHub proxy
     yield* read("proxied", 2);
     yield* read("enterprise", 1);
     assert.deepStrictEqual(reads, ["proxy.example", "proxy.example", "github.com"]);
-    for (const host of [undefined, "proxy.example"]) {
-      expect(yield* targetOf("proxied", host)).toMatchObject({
-        host: "github.com",
-        url: "https://github.com/acme/web/pull/7",
-      });
-    }
-    expect(yield* targetOf("enterprise")).toMatchObject({ host: "ghe.example" });
-    expect(yield* targetOf("ssh")).toMatchObject({ host: "ssh.example" });
+    expect(yield* shares("proxied", "proxy.example", "github.com")).toBe(true);
+    expect(yield* shares("proxied", "github.com", "proxy.example")).toBe(true);
+    expect(yield* shares("enterprise", "ghe.example", "github.com")).toBe(false);
+    expect(yield* shares("ssh", "ssh.example", "github.com")).toBe(false);
 
     const refreshes = yield* service.subscribeRefreshEvents.pipe(
       Stream.take(1),
