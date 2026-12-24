@@ -18,7 +18,7 @@ export interface BackgroundThreadSnapshot {
   readonly key: string;
   readonly title: string;
   readonly request: "approval" | "input" | null;
-  /** Null for a subagent's request, which the parent's shell only knows by kind. */
+  /** The thread's own request; null while a subagent's request is the one shown. */
   readonly requestId: string | null;
   readonly subagentRequestIds?: Readonly<Record<string, true>> | undefined;
   readonly runId: RunId | null;
