@@ -1543,13 +1543,10 @@
   "4289aa2fe13992f5": "Idioma",
   "2d305326dda2e5da": "Padrão do sistema",
   "dc07aa37cbf0c321": "Agrupamento de projetos",
-  "8350874538c8d96b": "Usado por Configurações → Projetos.",
   "6274c9c302ffafc6": "Barra lateral",
-  "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "557a6e22489fb58d": "Seção Trabalhando",
   "bd96d1be6b0a3e4e": "Novas threads",
   "9b342b6e545956b2": "Usar o último projeto",
-  "79f104850584367f": "Inicia novas threads no último projeto que você usou neste dispositivo.",
   "0dba4d3b48f689c8": "Enfileirar",
   "e36ec1053d6d6d48": "Direcionar",
   "c6b68b5251170cac": "Enquanto o agente está em execução",
@@ -6467,7 +6464,6 @@
   "2c1b72057929c0eb": ["Remover ", ["item"]],
   "c8c52fccfab3ed12": "Dias inativos",
   "bd1801b4c1402c9f": "Os padrões de conclusão automática diferem",
-  "a39859173ceced06": "Agrupa as threads em andamento e em monitoramento em uma seção Trabalhando. Elas voltam ao topo da lista quando precisam de você. Enquanto isso estiver ativado, as threads ativas são ordenadas por tempo e não podem ser movidas.",
   "3a260203f2c67208": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
   "dd96626316161779": ["Baixar ", ["model"], "?"],
   "99efdf5c165f63db": [["environment"], " vai baixar ", ["size"], " e usá-lo como modelo de transcrição."],
@@ -9014,5 +9010,8 @@
   "74f67e26a8350810": "O formulário foi fechado antes de terminar.",
   "01c4c228140e4c4d": ["Mover ", ["name"]],
   "2b31a6cfb4988b01": "Segure e arraste para reordenar.",
-  "aabe73827bb155fc": "Mostrado no seletor"
+  "aabe73827bb155fc": "Mostrado no seletor",
+  "a06e6b0eea4ff3a1": "Caminho do repositório",
+  "01b7b4768d977681": "Separados",
+  "a1655bd80e367d44": "Recolhe as threads em execução até precisarem de você. Threads ativas não podem ser movidas."
 }

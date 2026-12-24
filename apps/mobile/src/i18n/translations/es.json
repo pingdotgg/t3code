@@ -1543,13 +1543,10 @@
   "4289aa2fe13992f5": "Idioma",
   "2d305326dda2e5da": "Del sistema",
   "dc07aa37cbf0c321": "Agrupación de proyectos",
-  "8350874538c8d96b": "Lo usa Ajustes → Proyectos.",
   "6274c9c302ffafc6": "Barra lateral",
-  "b7b0662e634f2b0f": "Agrupa los hilos en ejecución y en supervisión en una sección «En curso». Vuelven a la parte superior de la lista cuando te necesitan. Mientras está activado, los hilos activos se ordenan por tiempo y no se pueden mover.",
   "557a6e22489fb58d": "Sección En curso",
   "bd96d1be6b0a3e4e": "Nuevos hilos",
   "9b342b6e545956b2": "Usar el último proyecto",
-  "79f104850584367f": "Inicia los hilos nuevos en el último proyecto que usaste en este dispositivo.",
   "0dba4d3b48f689c8": "Poner en cola",
   "e36ec1053d6d6d48": "Redirigir",
   "c6b68b5251170cac": "Mientras el agente trabaja",
@@ -6503,7 +6500,6 @@
   "2c1b72057929c0eb": ["Quitar ", ["item"]],
   "c8c52fccfab3ed12": "Días de inactividad",
   "bd1801b4c1402c9f": "Los valores predeterminados de resolución automática difieren",
-  "a39859173ceced06": "Agrupa los hilos activos y en seguimiento en la sección En curso. Vuelven arriba de la lista cuando te necesitan. Mientras esté activado, los hilos activos se ordenan por tiempo y no se pueden mover.",
   "3a260203f2c67208": "Los informes se envían al equipo de T3. Los que solicitas se te muestran primero en una tarjeta, con un resumen de los turnos recientes. Activa «Incluir la conversación» ahí para añadir los mensajes de los turnos de los que trata el informe.",
   "dd96626316161779": ["¿Descargar ", ["model"], "?"],
   "99efdf5c165f63db": [["environment"], " descargará ", ["size"], " y lo usará como su modelo de transcripción."],
@@ -9050,5 +9046,8 @@
   "74f67e26a8350810": "El formulario se cerró antes de terminar.",
   "01c4c228140e4c4d": ["Mover ", ["name"]],
   "2b31a6cfb4988b01": "Mantén pulsado y arrastra para reordenar.",
-  "aabe73827bb155fc": "Visible en el selector"
+  "aabe73827bb155fc": "Visible en el selector",
+  "a06e6b0eea4ff3a1": "Ruta del repositorio",
+  "01b7b4768d977681": "Por separado",
+  "a1655bd80e367d44": "Pliega los hilos en ejecución hasta que te necesiten. Los hilos activos no se pueden mover."
 }

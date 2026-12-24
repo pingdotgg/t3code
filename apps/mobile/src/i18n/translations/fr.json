@@ -1543,13 +1543,10 @@
   "4289aa2fe13992f5": "Langue",
   "2d305326dda2e5da": "Par défaut du système",
   "dc07aa37cbf0c321": "Regroupement des projets",
-  "8350874538c8d96b": "Utilisé par Paramètres → Projets.",
   "6274c9c302ffafc6": "Barre latérale",
-  "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "557a6e22489fb58d": "Section En cours",
   "bd96d1be6b0a3e4e": "Nouveaux fils",
   "9b342b6e545956b2": "Utiliser le dernier projet",
-  "79f104850584367f": "Démarre les nouveaux fils dans le dernier projet utilisé sur cet appareil.",
   "0dba4d3b48f689c8": "Mettre en file d’attente",
   "e36ec1053d6d6d48": "Réorienter",
   "c6b68b5251170cac": "Pendant que l’agent travaille",
@@ -6531,7 +6528,6 @@
   "2c1b72057929c0eb": ["Retirer ", ["item"]],
   "c8c52fccfab3ed12": "Jours d’inactivité",
   "bd1801b4c1402c9f": "Les valeurs par défaut de clôture automatique diffèrent",
-  "a39859173ceced06": "Regroupe les fils en cours et en surveillance dans une section En cours. Ils reviennent en haut de la liste quand ils ont besoin de vous. Tant que l’option est activée, les fils actifs sont triés par date et ne peuvent pas être déplacés.",
   "3a260203f2c67208": "Les rapports sont envoyés à l'équipe T3. Un rapport demandé vous est d'abord présenté dans une carte, avec un résumé des derniers tours. Activez « Inclure la conversation » dans cette carte pour ajouter les messages des tours concernés par le rapport.",
   "dd96626316161779": ["Télécharger ", ["model"], " ?"],
   "99efdf5c165f63db": [["environment"], " va télécharger ", ["size"], " et l’utiliser comme modèle de transcription."],
@@ -9070,5 +9066,8 @@
   "74f67e26a8350810": "Le formulaire a été fermé avant la fin.",
   "01c4c228140e4c4d": ["Déplacer ", ["name"]],
   "2b31a6cfb4988b01": "Maintenez et faites glisser pour réorganiser.",
-  "aabe73827bb155fc": "Affiché dans le sélecteur"
+  "aabe73827bb155fc": "Affiché dans le sélecteur",
+  "a06e6b0eea4ff3a1": "Chemin du dépôt",
+  "01b7b4768d977681": "Séparés",
+  "a1655bd80e367d44": "Replie les fils en cours tant qu’ils n’ont pas besoin de vous. Les fils actifs ne sont pas déplaçables."
 }

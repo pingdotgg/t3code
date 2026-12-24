@@ -1571,13 +1571,10 @@
   "4289aa2fe13992f5": "Sprache",
   "2d305326dda2e5da": "Systemstandard",
   "dc07aa37cbf0c321": "Projektgruppierung",
-  "8350874538c8d96b": "Wird von Einstellungen → Projekte verwendet.",
   "6274c9c302ffafc6": "Seitenleiste",
-  "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "557a6e22489fb58d": "Bereich „In Arbeit“",
   "bd96d1be6b0a3e4e": "Neue Threads",
   "9b342b6e545956b2": "Letztes Projekt verwenden",
-  "79f104850584367f": "Neue Threads im zuletzt auf diesem Gerät verwendeten Projekt starten.",
   "0dba4d3b48f689c8": "Einreihen",
   "e36ec1053d6d6d48": "Umlenken",
   "c6b68b5251170cac": "Während der Agent läuft",
@@ -6657,7 +6654,6 @@
   "2c1b72057929c0eb": [["item"], " entfernen"],
   "c8c52fccfab3ed12": "Inaktive Tage",
   "bd1801b4c1402c9f": "Standards für automatisches Erledigen unterscheiden sich",
-  "a39859173ceced06": "Laufende und überwachende Threads im Bereich „In Arbeit“ bündeln. Sie rücken in der Liste wieder nach oben, sobald sie dich brauchen. Solange das aktiv ist, werden aktive Threads nach Zeit sortiert und können nicht verschoben werden.",
   "3a260203f2c67208": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
   "dd96626316161779": [["model"], " herunterladen?"],
   "99efdf5c165f63db": [["environment"], " lädt ", ["size"], " herunter und verwendet es als Transkriptionsmodell."],
@@ -9210,5 +9206,8 @@
   "74f67e26a8350810": "Das Formular wurde vorher geschlossen.",
   "01c4c228140e4c4d": [["name"], " verschieben"],
   "2b31a6cfb4988b01": "Zum Sortieren halten und ziehen.",
-  "aabe73827bb155fc": "In der Auswahl angezeigt"
+  "aabe73827bb155fc": "In der Auswahl angezeigt",
+  "a06e6b0eea4ff3a1": "Repository-Pfad",
+  "01b7b4768d977681": "Getrennt",
+  "a1655bd80e367d44": "Klappt laufende Threads ein, bis sie dich brauchen. Aktive Threads lassen sich nicht verschieben."
 }

@@ -361,7 +361,7 @@ export function useThreadListActions(): {
       !(await confirmed(archiveConfirmation([thread], m)))
     )
       return false;
-    return executeAction("archive", thread);
+    return executeAction("archive", liveThread(thread));
   };
   const confirmUnpinThread = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not unpin thread")))) return false;
@@ -1391,13 +1391,15 @@ export function useThreadListActions(): {
   };
 
   const unpinThreads = async (inputThreads: ReadonlyArray<EnvironmentThreadShell>) => {
-    const threads = deduplicateLiveThreads(inputThreads);
+    let threads = deduplicateLiveThreads(inputThreads);
     if (threads.length === 0) return 0;
     if (
       readMobilePreferences().confirmThreadUnpin === true &&
       !(await confirmed(unpinConfirmation(threads, m)))
     )
       return 0;
+    // Another client may have changed them while the question was open.
+    threads = deduplicateLiveThreads(threads);
     const failures: string[] = [];
     const eligible: EnvironmentThreadShell[] = [];
     for (const thread of threads) {
@@ -1598,13 +1600,15 @@ export function useThreadListActions(): {
   };
 
   const archiveThreads = async (inputThreads: ReadonlyArray<EnvironmentThreadShell>) => {
-    const threads = deduplicateLiveThreads(inputThreads);
+    let threads = deduplicateLiveThreads(inputThreads);
     if (threads.length === 0) return 0;
     if (
       readMobilePreferences().confirmThreadArchive === true &&
       !(await confirmed(archiveConfirmation(threads, m)))
     )
       return 0;
+    // Another client may have changed them while the question was open.
+    threads = deduplicateLiveThreads(threads);
     const failures: string[] = [];
     const eligible: EnvironmentThreadShell[] = [];
     for (const thread of threads) {

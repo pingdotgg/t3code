@@ -1543,13 +1543,10 @@
   "4289aa2fe13992f5": "Język",
   "2d305326dda2e5da": "Domyślne systemowe",
   "dc07aa37cbf0c321": "Grupowanie projektów",
-  "8350874538c8d96b": "Used by Settings → Projects.",
   "6274c9c302ffafc6": "Pasek boczny",
-  "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "557a6e22489fb58d": "Sekcja robocza",
   "bd96d1be6b0a3e4e": "Nowe wątki",
   "9b342b6e545956b2": "Używaj ostatniego projektu",
-  "79f104850584367f": "Rozpoczynaj nowe wątki w ostatnim projekcie, którego użyłeś na tym urządzeniu.",
   "0dba4d3b48f689c8": "Kolejka",
   "e36ec1053d6d6d48": "Steruj",
   "c6b68b5251170cac": "Gdy agent działa",
@@ -6962,7 +6959,6 @@
   "2c1b72057929c0eb": ["Usuń: ", ["item"]],
   "c8c52fccfab3ed12": "Dni bezczynności",
   "bd1801b4c1402c9f": "Domyślne automatyczne dokańczanie różni się",
-  "a39859173ceced06": "Składaj wątki robocze i monitorujące do Sekcji roboczej. Wracają na górę listy, gdy Cię potrzebują. Gdy to jest włączone, aktywne wątki są uporządkowane według czasu i nie można ich przenosić.",
   "3a260203f2c67208": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "dd96626316161779": ["Pobrać ", ["model"], "?"],
   "99efdf5c165f63db": [["environment"], " pobierze ", ["size"], " i użyje tego jako swojego modelu transkrypcji."],
@@ -9703,5 +9699,8 @@
   "74f67e26a8350810": "Formularz zamknięto przed ukończeniem.",
   "01c4c228140e4c4d": ["Przenieś: ", ["name"]],
   "2b31a6cfb4988b01": "Przytrzymaj i przeciągnij, aby zmienić kolejność.",
-  "aabe73827bb155fc": "Pokazywane w selektorze"
+  "aabe73827bb155fc": "Pokazywane w selektorze",
+  "a06e6b0eea4ff3a1": "Ścieżka repozytorium",
+  "01b7b4768d977681": "Osobno",
+  "a1655bd80e367d44": "Zwija działające wątki, dopóki Cię nie potrzebują. Aktywnych wątków nie można przenosić."
 }

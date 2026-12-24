@@ -1543,13 +1543,10 @@
   "4289aa2fe13992f5": "Språk",
   "2d305326dda2e5da": "Systemstandard",
   "dc07aa37cbf0c321": "Projektgruppering",
-  "8350874538c8d96b": "Används av Inställningar → Projekt.",
   "6274c9c302ffafc6": "Sidofält",
-  "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "557a6e22489fb58d": "Avsnittet Arbetar",
   "bd96d1be6b0a3e4e": "Nya trådar",
   "9b342b6e545956b2": "Använd senaste projekt",
-  "79f104850584367f": "Starta nya trådar i det senaste projekt du använde på den här enheten.",
   "0dba4d3b48f689c8": "Köa",
   "e36ec1053d6d6d48": "Styr om",
   "c6b68b5251170cac": "Medan agenten körs",
@@ -6273,7 +6270,6 @@
   "2c1b72057929c0eb": ["Ta bort ", ["item"]],
   "c8c52fccfab3ed12": "Inaktiva dagar",
   "bd1801b4c1402c9f": "Standardvärdena för automatisk markering som klar skiljer sig åt",
-  "a39859173ceced06": "Fäll in arbetande och övervakande trådar i avsnittet Arbetar. De återvänder överst i listan när de behöver dig. När detta är på sorteras aktiva trådar efter tid och kan inte flyttas.",
   "3a260203f2c67208": "Rapporter skickas till T3-teamet. En rapport du ber om visas för dig först i ett kort med en översikt över de senaste omgångarna. Slå på Ta med konversationen där för att lägga till meddelandena från de omgångar rapporten gäller.",
   "dd96626316161779": ["Ladda ned ", ["model"], "?"],
   "99efdf5c165f63db": [["environment"], " laddar ned ", ["size"], " och använder den som transkriberingsmodell."],
@@ -8810,5 +8806,8 @@
   "74f67e26a8350810": "Formuläret stängdes innan det var klart.",
   "01c4c228140e4c4d": ["Flytta ", ["name"]],
   "2b31a6cfb4988b01": "Håll och dra för att ändra ordning.",
-  "aabe73827bb155fc": "Visas i väljaren"
+  "aabe73827bb155fc": "Visas i väljaren",
+  "a06e6b0eea4ff3a1": "Sökväg i repot",
+  "01b7b4768d977681": "Separat",
+  "a1655bd80e367d44": "Fäller ihop trådar som körs tills de behöver dig. Aktiva trådar kan inte flyttas."
 }

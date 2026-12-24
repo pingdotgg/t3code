@@ -1543,13 +1543,10 @@
   "4289aa2fe13992f5": "Language",
   "2d305326dda2e5da": "System default",
   "dc07aa37cbf0c321": "Project grouping",
-  "8350874538c8d96b": "Used by Settings → Projects.",
   "6274c9c302ffafc6": "Sidebar",
-  "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "557a6e22489fb58d": "Working section",
   "bd96d1be6b0a3e4e": "New threads",
   "9b342b6e545956b2": "Use last project",
-  "79f104850584367f": "Start new threads in the last project you used on this device.",
   "0dba4d3b48f689c8": "Queue",
   "e36ec1053d6d6d48": "Steer",
   "c6b68b5251170cac": "While the agent is running",
@@ -6021,7 +6018,6 @@
   "2c1b72057929c0eb": ["Remove ", ["item"]],
   "c8c52fccfab3ed12": "Inactive days",
   "bd1801b4c1402c9f": "Auto-settle defaults differ",
-  "a39859173ceced06": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "3a260203f2c67208": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": ["Download ", ["model"], "?"],
   "99efdf5c165f63db": [["environment"], " will download ", ["size"], " and use it as its transcription model."],
@@ -8558,5 +8554,8 @@
   "74f67e26a8350810": "The form was closed before this finished.",
   "01c4c228140e4c4d": ["Move ", ["name"]],
   "2b31a6cfb4988b01": "Hold and drag to reorder.",
-  "aabe73827bb155fc": "Shown in picker"
+  "aabe73827bb155fc": "Shown in picker",
+  "a06e6b0eea4ff3a1": "Repository path",
+  "01b7b4768d977681": "Separate",
+  "a1655bd80e367d44": "Folds running threads away until they need you. Active threads can’t be moved."
 }
