@@ -19,6 +19,11 @@ export const PREVIEW_MINI_PLAYER_MIN_SIZE = { width: 240, height: 150 } as const
 
 export interface PreviewMiniPlayerFrame extends PreviewMiniPlayerPosition, PreviewMiniPlayerSize {}
 
+export interface PreviewMiniPlayerSourceSize extends PreviewMiniPlayerSize {
+  /** Height of the control bar the frame holds below the picture, in CSS pixels. */
+  readonly barHeight?: number;
+}
+
 export function resolvePreviewMiniPlayerSourceSize(
   viewport: PreviewViewportSetting,
   fittedSourceContent: BrowserSurfaceContentPresentation | null,
@@ -108,28 +113,33 @@ const availableArea = (
     PREVIEW_MINI_PLAYER_EDGE_GAP * 2,
 });
 
-const minimumPreviewMiniPlayerWidth = (source: PreviewMiniPlayerSize) =>
-  (PREVIEW_MINI_PLAYER_MIN_SIZE.height * source.width) / source.height;
+const widthForFrameHeight = (height: number, source: PreviewMiniPlayerSourceSize) =>
+  ((height - (source.barHeight ?? 0)) * source.width) / source.height;
+
+const minimumPreviewMiniPlayerWidth = (source: PreviewMiniPlayerSourceSize) =>
+  widthForFrameHeight(PREVIEW_MINI_PLAYER_MIN_SIZE.height, source);
 
 function fitPreviewMiniPlayerWidth(
   desiredWidth: number,
-  source: PreviewMiniPlayerSize,
+  source: PreviewMiniPlayerSourceSize,
   max: PreviewMiniPlayerSize,
   minimumWidth = minimumPreviewMiniPlayerWidth(source),
 ): PreviewMiniPlayerSize {
-  const aspectRatio = source.width / source.height;
   const width = Math.min(
     Math.max(desiredWidth, minimumWidth),
     Math.max(1, max.width),
-    Math.max(1, max.height * aspectRatio),
+    Math.max(1, widthForFrameHeight(max.height, source)),
   );
-  return { width: Math.round(width), height: Math.round(width / aspectRatio) };
+  return {
+    width: Math.round(width),
+    height: Math.round((width * source.height) / source.width + (source.barHeight ?? 0)),
+  };
 }
 
-function defaultPreviewMiniPlayerWidth(source: PreviewMiniPlayerSize): number {
+function defaultPreviewMiniPlayerWidth(source: PreviewMiniPlayerSourceSize): number {
   return Math.min(
     PREVIEW_MINI_PLAYER_DEFAULT_BOX.width,
-    (PREVIEW_MINI_PLAYER_DEFAULT_BOX.height * source.width) / source.height,
+    widthForFrameHeight(PREVIEW_MINI_PLAYER_DEFAULT_BOX.height, source),
   );
 }
 
@@ -226,7 +236,7 @@ export function clampPreviewMiniPlayerPosition(
 export function resolvePreviewMiniPlayerFrame(input: {
   readonly width: number | null;
   readonly position: PreviewMiniPlayerPosition | null;
-  readonly source: PreviewMiniPlayerSize;
+  readonly source: PreviewMiniPlayerSourceSize;
   readonly container: PreviewMiniPlayerSize;
   readonly obstacles?: PreviewMiniPlayerObstacles;
 }): PreviewMiniPlayerFrame {
@@ -275,7 +285,7 @@ export function resizePreviewMiniPlayer(input: {
   readonly start: PreviewMiniPlayerFrame;
   readonly direction: BrowserViewportResizeDirection;
   readonly delta: PreviewMiniPlayerPosition;
-  readonly source: PreviewMiniPlayerSize;
+  readonly source: PreviewMiniPlayerSourceSize;
   readonly container: PreviewMiniPlayerSize;
   readonly obstacles?: PreviewMiniPlayerObstacles;
 }): PreviewMiniPlayerFrame {
@@ -309,7 +319,10 @@ export function resizePreviewMiniPlayer(input: {
         : floor - ceiling - PREVIEW_MINI_PLAYER_EDGE_GAP * 2,
   };
   const desiredWidth = start.width + (east ? delta.x : west ? -delta.x : 0);
-  const desiredHeight = start.height + (south ? delta.y : north ? -delta.y : 0);
+  const desiredHeightWidth = widthForFrameHeight(
+    start.height + (south ? delta.y : north ? -delta.y : 0),
+    source,
+  );
   const horizontal = east || west;
   const vertical = north || south;
   const aspectRatio = source.width / source.height;
@@ -317,10 +330,10 @@ export function resizePreviewMiniPlayer(input: {
   // directions.
   const desired =
     horizontal && vertical
-      ? (desiredWidth + desiredHeight / aspectRatio) / (1 + 1 / aspectRatio ** 2)
+      ? (desiredWidth + desiredHeightWidth / aspectRatio ** 2) / (1 + 1 / aspectRatio ** 2)
       : horizontal
         ? desiredWidth
-        : desiredHeight * aspectRatio;
+        : desiredHeightWidth;
   const size = fitPreviewMiniPlayerWidth(
     desired,
     source,
