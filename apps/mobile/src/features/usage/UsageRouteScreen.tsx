@@ -535,7 +535,7 @@ function ChartCard(props: {
 }) {
   const { merged, metric } = props;
   const locale = useLocale();
-  const hasActivity = props.daily.some((period) => period.totalTokens > 0);
+  const hasActivity = props.daily.some((period) => period.totalTokens > 0 || period.costUsd > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
   const chart = hasActivity ? (

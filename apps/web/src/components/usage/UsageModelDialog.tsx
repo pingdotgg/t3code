@@ -88,7 +88,7 @@ export function UsageModelDialog({
             <DialogTitle>{model.model}</DialogTitle>
           </div>
           <DialogDescription>
-            {model.agent ?? presentation.label}
+            <bdi>{model.agent ?? presentation.label}</bdi>
             {costUnknown
               ? ""
               : ` · ${gt`${{ share: formatPercent(model.costShare, undefined, locale) }} of cost`}`}

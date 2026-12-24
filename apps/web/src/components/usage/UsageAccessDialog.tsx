@@ -153,7 +153,7 @@ function UsageAccessTitle() {
 }
 
 function UsageAccessIntro() {
-  return <T>Pick which agents T3 Code can read these from.</T>;
+  return <T>Pick the agents whose usage T3 Code may read.</T>;
 }
 
 function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices }) {

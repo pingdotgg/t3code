@@ -891,7 +891,7 @@ function UsageOverview({
         </dl>
       </section>
 
-      {merged.totalTokens > 0 ? (
+      {(metric === "cost" ? merged.costUsd : merged.totalTokens) > 0 ? (
         <section
           className={cn("grid gap-x-12 gap-y-8 lg:grid-cols-2", figureClass(loadingPartial))}
         >
@@ -1000,7 +1000,10 @@ function UsageOverview({
                           <span>
                             {model.model}
                             {model.agent === undefined ? null : (
-                              <span className="text-muted-foreground"> · {model.agent}</span>
+                              <span className="text-muted-foreground">
+                                {" · "}
+                                <bdi>{model.agent}</bdi>
+                              </span>
                             )}
                           </span>
                         </button>
