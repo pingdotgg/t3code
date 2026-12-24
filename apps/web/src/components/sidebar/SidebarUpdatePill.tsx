@@ -8,15 +8,24 @@ import { ArrowUpCircleIcon, TriangleAlertIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
+import { localWaitingServerAtom } from "../../state/localWaitingServer";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { primaryScheduledUpdateAtom, serverEnvironment } from "../../state/server";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   canCheckForUpdate,
@@ -52,10 +61,16 @@ import {
   shouldContinueDesktopUpdateCheckAnimation,
   shouldShowDesktopUpdateCheckIcon,
 } from "./DesktopUpdateStatusIcon";
+import { SidebarScheduledUpdates } from "./SidebarScheduledUpdates";
 import { SidebarUpdateReleaseNotes } from "./SidebarUpdateReleaseNotes";
 import { SidebarUpdateCapsule } from "./SidebarUpdateCapsule";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog";
-import type { UpdateEverythingRun, UpdateRunLocalState } from "./updateEverything.logic";
+import {
+  isWaitingToRestart,
+  type LocalInstallOutcome,
+  type UpdateEverythingRun,
+  type UpdateRunLocalState,
+} from "./updateEverything.logic";
 import {
   clearSavedUpdateEverythingResult,
   saveUpdateEverythingResult,
@@ -187,24 +202,46 @@ export async function installLocalUpdate(
   bridge: DesktopBridge,
   expectedVersion: string,
   reportError: ReportLocalUpdateError = toastUpdateError,
-): Promise<boolean> {
+  promisedToWait = false,
+): Promise<LocalInstallOutcome> {
+  // This app's server can be reconnecting by now. Asking it then fails, where the desktop bridge
+  // would break the promise and interrupt its threads.
+  const environmentId =
+    appAtomRegistry.get(localWaitingServerAtom(expectedVersion)) ??
+    (promisedToWait ? appAtomRegistry.get(primaryEnvironmentIdAtom) : null);
+  if (environmentId !== null) {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.updateServer,
+      { environmentId, input: { targetVersion: expectedVersion } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") return "waiting";
+    if (isAtomCommandInterrupted(result)) return "failed";
+    const m = await getMessages();
+    reportError(
+      m(msg("Could not install update")),
+      thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("Install failed.")),
+    );
+    return "failed";
+  }
   try {
     const result = await installDesktopUpdate(bridge, expectedVersion);
-    if (result.completed && result.accepted) return true;
+    if (result.completed && result.accepted) return "restarting";
     const m = await getMessages();
     const actionError = getDesktopUpdateActionError(result, expectedVersion, m);
     if (actionError) {
       reportError(m(msg("Could not install update")), actionError);
-      return false;
+      return "failed";
     }
-    return result.accepted;
+    return result.accepted ? "restarting" : "failed";
   } catch (error) {
     const m = await getMessages();
     reportError(
       m(msg("Could not install update")),
       thrownErrorMessage(error, m) ?? m(msg("Install failed.")),
     );
-    return false;
+    return "failed";
   }
 }
 
@@ -214,10 +251,11 @@ export async function confirmAndInstallLocalUpdate(
 ) {
   const version = state.downloadedVersion;
   if (!version) return;
+  const waits = appAtomRegistry.get(localWaitingServerAtom(version)) !== null;
   const m = await getMessages();
   try {
     const confirmed = await requestConfirmDialog(
-      getDesktopUpdateInstallConfirmationMessage(state, m),
+      getDesktopUpdateInstallConfirmationMessage(state, m, waits),
       {
         initialFocus: "confirm",
         details:
@@ -236,7 +274,7 @@ export async function confirmAndInstallLocalUpdate(
     );
     return;
   }
-  await installLocalUpdate(bridge, version);
+  await installLocalUpdate(bridge, version, toastUpdateError, waits);
 }
 
 function ManualUpdateNotice({
@@ -323,7 +361,11 @@ function SidebarUpdateControl() {
     }
   }
 
-  const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
+  // This app's update installs when its server restarts, so it is not offered again meanwhile.
+  const waitsToRestart = isWaitingToRestart({
+    scheduledUpdate: useAtomValue(primaryScheduledUpdateAtom),
+  });
+  const action = state && !waitsToRestart ? resolveDesktopUpdateButtonAction(state) : "none";
   const isDownloading = state?.status === "downloading";
   const localUpdateVersion =
     state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
@@ -332,6 +374,10 @@ function SidebarUpdateControl() {
     localUpdateVersion,
     undefined,
     isConfirmingEverything && action === "download",
+  );
+  const scheduledMachines = everything.machines.flatMap(
+    ({ environmentId, label, scheduledUpdate }) =>
+      scheduledUpdate == null ? [] : [{ environmentId, label, scheduledUpdate }],
   );
   const checkProviderUpdates = useCheckProviderUpdates();
   const providerCheckFailed = useAtomValue(providerUpdateCheckFailedAtom);
@@ -475,8 +521,8 @@ function SidebarUpdateControl() {
           : {}),
         ...(bridge && action !== "none"
           ? {
-              installLocal: (reportError, version) =>
-                installLocalUpdate(bridge, version, reportError),
+              installLocal: (reportError, version, promisedToWait) =>
+                installLocalUpdate(bridge, version, reportError, promisedToWait),
             }
           : {}),
       }),
@@ -577,7 +623,11 @@ function SidebarUpdateControl() {
                       failures: [],
                       restarting: [],
                     });
-                    if (!(await installLocalUpdate(window.desktopBridge!, localUpdateVersion))) {
+                    const outcome = await installLocalUpdate(
+                      window.desktopBridge!,
+                      localUpdateVersion,
+                    );
+                    if (outcome === "failed") {
                       clearSavedUpdateEverythingResult();
                     }
                   },
@@ -722,6 +772,9 @@ function SidebarUpdateControl() {
     <>
       {manualVersion && state && !run ? (
         <ManualUpdateNotice version={manualVersion} channel={state.channel} />
+      ) : null}
+      {scheduledMachines.length > 0 ? (
+        <SidebarScheduledUpdates machines={scheduledMachines} />
       ) : null}
       {control}
       {confirmDialog}

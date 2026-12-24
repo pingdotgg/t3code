@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Equal from "effect/Equal";
 import * as Atom from "effect/reactivity/Atom";
 import { ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
@@ -24,20 +25,25 @@ import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.
 const isRunning = (status: string) =>
   status === "preparing" || status === "starting" || status === "running";
 
-const runningThreadCountAtom = Atom.family((environmentIds: string) =>
-  Atom.make((get) =>
-    environmentIds
+/** `needsInput` of them wait on a person: a restart ends their request, and they do not resume. */
+const runningThreadsAtom = Atom.family((environmentIds: string) =>
+  Atom.make((get) => {
+    const threads = environmentIds
       .split("\n")
       .filter((id) => id !== "")
-      .reduce(
-        (count, id) =>
-          count +
-          get(environmentThreadShells.environmentThreadsAtom(EnvironmentId.make(id))).filter(
-            (thread) => isRunning(thread.status),
-          ).length,
-        0,
-      ),
-  ).pipe(Atom.withLabel(`update-everything-running-threads:${environmentIds}`)),
+      .flatMap((id) =>
+        get(environmentThreadShells.environmentThreadsAtom(EnvironmentId.make(id))).filter(
+          (thread) => isRunning(thread.status),
+        ),
+      );
+    return {
+      running: threads.length,
+      needsInput: threads.filter((thread) => thread.pendingRuntimeRequest !== null).length,
+    };
+  }).pipe(
+    Atom.withEquality(Equal.equals),
+    Atom.withLabel(`update-everything-running-threads:${environmentIds}`),
+  ),
 );
 
 interface UpdateEverythingDialogProps {
@@ -114,22 +120,32 @@ function UpdateEverythingDialogContent({
 }: UpdateEverythingDialogContentProps) {
   const gt = useGT();
   const m = useMessages();
-  const stopped = useAtomValue(
-    runningThreadCountAtom(
+  const interrupted = useAtomValue(
+    runningThreadsAtom(
       restarts
-        .filter((machine) => !machine.continuesThreads)
+        .filter((machine) => !machine.waitsForThreads && !machine.continuesThreads)
         .map((machine) => machine.environmentId)
         .join("\n"),
     ),
   );
-  const continuing = useAtomValue(
-    runningThreadCountAtom(
+  const resuming = useAtomValue(
+    runningThreadsAtom(
       restarts
-        .filter((machine) => machine.continuesThreads)
+        .filter((machine) => !machine.waitsForThreads && machine.continuesThreads)
         .map((machine) => machine.environmentId)
         .join("\n"),
     ),
   );
+  const { running: waiting } = useAtomValue(
+    runningThreadsAtom(
+      restarts
+        .filter((machine) => machine.waitsForThreads)
+        .map((machine) => machine.environmentId)
+        .join("\n"),
+    ),
+  );
+  const stopped = interrupted.running + resuming.needsInput;
+  const continuing = resuming.running - resuming.needsInput;
   const running = stopped + continuing;
   const restarting = new Set(restarts.map((machine) => machine.environmentId));
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
@@ -294,37 +310,48 @@ function UpdateEverythingDialogContent({
           <p className="self-center text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
             {disabledReason}
           </p>
-        ) : running > 0 ? (
+        ) : running + waiting > 0 ? (
           <p className="self-center text-muted-foreground text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
-            {stopped === 0
-              ? gt`${plural(
-                  { count: running },
+            {waiting > 0
+              ? `${gt`${plural(
+                  { count: waiting },
                   {
-                    one: part`${{ count: running }} running thread will be interrupted and can resume after the restart.`,
-                    other: part`${{ count: running }} running threads will be interrupted and can resume after the restart.`,
+                    one: part`Restarts when ${{ count: waiting }} running thread finishes.`,
+                    other: part`Restarts when ${{ count: waiting }} running threads finish.`,
                   },
-                )}`
-              : continuing === 0
+                )}`}${running > 0 ? " " : ""}`
+              : null}
+            {running === 0
+              ? null
+              : stopped === 0
                 ? gt`${plural(
                     { count: running },
                     {
-                      one: part`${{ count: running }} running thread will be interrupted.`,
-                      other: part`${{ count: running }} running threads will be interrupted.`,
+                      one: part`${{ count: running }} running thread will be interrupted and can resume after the restart.`,
+                      other: part`${{ count: running }} running threads will be interrupted and can resume after the restart.`,
                     },
                   )}`
-                : `${gt`${plural(
-                    { count: running },
-                    {
-                      one: part`${{ count: running }} running thread will be interrupted.`,
-                      other: part`${{ count: running }} running threads will be interrupted.`,
-                    },
-                  )}`} ${gt`${plural(
-                    { count: continuing },
-                    {
-                      one: part`${{ count: continuing }} can resume after the restart.`,
-                      other: part`${{ count: continuing }} can resume after the restart.`,
-                    },
-                  )}`}`}
+                : continuing === 0
+                  ? gt`${plural(
+                      { count: running },
+                      {
+                        one: part`${{ count: running }} running thread will be interrupted.`,
+                        other: part`${{ count: running }} running threads will be interrupted.`,
+                      },
+                    )}`
+                  : `${gt`${plural(
+                      { count: running },
+                      {
+                        one: part`${{ count: running }} running thread will be interrupted.`,
+                        other: part`${{ count: running }} running threads will be interrupted.`,
+                      },
+                    )}`} ${gt`${plural(
+                      { count: continuing },
+                      {
+                        one: part`${{ count: continuing }} can resume after the restart.`,
+                        other: part`${{ count: continuing }} can resume after the restart.`,
+                      },
+                    )}`}`}
           </p>
         ) : null}
         <AlertDialogClose ref={cancelRef} render={<Button variant="outline" disabled={busy} />}>
@@ -342,7 +369,7 @@ function UpdateEverythingDialogContent({
 }
 
 function RunningThreads({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const count = useAtomValue(runningThreadCountAtom(environmentId));
+  const count = useAtomValue(runningThreadsAtom(environmentId)).running;
   const gt = useGT();
   return count > 0 ? (
     <span className="whitespace-nowrap text-warning">

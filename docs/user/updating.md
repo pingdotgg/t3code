@@ -4,13 +4,30 @@ T3 Code clients and servers can run on different machines and must share a compa
 
 ## Update everything at once
 
-On a machine that is always on (up about 22 hours a day for two of the last three days), the desktop app and the T3 Code background service download updates for their current track in advance. On other machines, such as laptops and new installs, updates download when you choose to update. Preparing an update leaves the app and server running. Choose when to install it, since restarting can interrupt work. Nightly builds can download several times a day. The desktop app also waits for you when Windows or NetworkManager marks the connection as metered.
+On a machine that is always on (up about 22 hours a day for two of the last three days), the desktop app and the T3 Code background service download updates for their current track in advance. On other machines, such as laptops and new installs, updates download when you choose to update. Preparing an update leaves the app and server running. Nightly builds can download several times a day. The desktop app also waits for you when Windows or NetworkManager marks the connection as metered.
 
 Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.
 
 - Hover to preview what will update; click while running to view per-machine progress or retry failures.
-- Confirmation dialogs show which machines are skipped (offline or manual-only) and how many active threads will pause/resume.
+- Confirmation dialogs show which machines are skipped (offline or manual-only) and how many active threads the restart waits for.
 - Choose **Later** on the desktop restart countdown to restart when ready.
+
+## Updates wait for running threads
+
+When you update a machine whose threads are still working, T3 Code downloads the update and restarts that machine by itself once they finish. You can close the window meanwhile. Every connected device shows what the update waits for, in the sidebar on web and desktop and on the machine's page in **Settings → Environments** on mobile, with two choices:
+
+- **Restart now** updates at once and interrupts the running threads.
+- **Cancel** leaves the machine on its current version.
+
+These hold the restart:
+
+- A thread that is working, or has messages queued. A paused queue does not.
+- A subagent or background command the agent waits for. A dev server it left running does not.
+- A thread waiting for your approval, answer or secret. A restart would end the request and the thread would not continue by itself, so answer it or choose **Restart now**.
+
+Scheduled tasks that come due during the restart, and webhooks that arrive right before it, run afterwards. A task with a fixed time is skipped if the restart takes more than ten minutes. Commands you run yourself in a T3 Code terminal do not hold the restart. If you stop the server before the update installs, start the update again.
+
+A machine still on a version without this restarts right away, and so does `t3 update` when you accept its restart. Retrying an update that did not apply in the desktop app also restarts right away. A Windows app that also runs a WSL server does not wait for the WSL server's threads.
 
 ## Switch between Stable and Nightly
 
@@ -21,7 +38,7 @@ In the desktop app, change **Settings → About → Update track** to switch con
 
 ## Continue threads after restarts
 
-**Settings → Maintenance → Continue threads after restarts** is enabled by default. After an update, crash, or reboot (once T3 Code starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped.
+**Settings → Maintenance → Continue threads after restarts** is enabled by default. After **Restart now**, a crash, or reboot (once T3 Code starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped.
 
 - Threads waiting for your approval/answer/secret—or archived, snoozed, or settled—are not auto-resumed.
 - After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.

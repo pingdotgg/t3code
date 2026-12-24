@@ -158,10 +158,10 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
-// Background work `backgroundWorkHoldsCompletion` holds a thread for.
+// Threads with background work `backgroundWorkHoldsCompletion` holds them for.
 const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
-      EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
+        SELECT provider_thread.thread_id
+        FROM orchestration_v2_projection_provider_threads AS provider_thread
           INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
         WHERE (CASE WHEN json_valid(provider_thread.payload_json)
                THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
@@ -180,7 +180,6 @@ const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
             WHERE json_extract(task.value, '$.awaited') = 1
               OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
           )
-      )
 `;
 
 // An active run, background work `backgroundWorkHoldsCompletion` holds a thread for, or a pull
@@ -198,7 +197,7 @@ export const hasActiveWork = Effect.gen(function* () {
         WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
           AND status IN ('preparing', 'starting', 'running')
       )
-      OR ${pendingBackgroundWork(sql)}
+      OR EXISTS (${pendingBackgroundWork(sql)})
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread
           INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
@@ -233,15 +232,96 @@ export const hasProviderWork = Effect.gen(function* () {
         SELECT 1 FROM orchestration_v2_projection_runs
         WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
       )
-      OR ${pendingBackgroundWork(sql)}
+      OR EXISTS (${pendingBackgroundWork(sql)})
     ) AS active
   `.pipe(NodeSqliteClient.readOnly);
   return rows[0]?.active === 1;
 });
 
-/** Whether this server has active work, read again on every event that can change it. */
-export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
-  check: typeof hasActiveWork,
+/**
+ * Threads a restart would cut off. A thread waiting on a person counts: its approval or question
+ * ends with the process, and it does not continue by itself. A queued message counts because
+ * recovery pauses the queue, unless it is paused already.
+ */
+export const restartBlockers = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly threads: number; readonly needsInput: number }>`
+    WITH blocked AS (
+      SELECT run.thread_id
+      FROM orchestration_v2_projection_runs AS run
+        INDEXED BY orchestration_v2_projection_runs_recovery_idx
+      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
+      WHERE run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+        AND thread.deleted_at IS NULL
+        AND (
+          run.status != 'queued'
+          OR (
+            thread.archived_at IS NULL
+            AND CASE WHEN json_valid(run.payload_json)
+                THEN json_extract(run.payload_json, '$.queueHeld') END IS NOT 1
+          )
+        )
+      UNION
+      ${pendingBackgroundWork(sql)}
+      UNION
+      -- Not every provider lists a subagent that outlives its turn as background work.
+      SELECT subagent.thread_id FROM orchestration_v2_projection_subagents AS subagent
+        INDEXED BY orchestration_v2_projection_subagents_settled_idx
+      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = subagent.thread_id
+      WHERE subagent.origin = 'provider_native'
+        AND subagent.status IN ('pending', 'running', 'waiting')
+        AND thread.deleted_at IS NULL
+    )
+    SELECT
+      COUNT(*) AS threads,
+      COUNT(*) FILTER (WHERE EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+        WHERE request.status = 'pending'
+          AND request.kind NOT IN ('dynamic_tool_call', 'auth_refresh')
+          AND (request.thread_id = blocked.thread_id OR request.thread_id IN (
+            -- A Codex subagent asks in its own thread.
+            SELECT child_thread_id FROM orchestration_v2_projection_subagents
+            WHERE thread_id = blocked.thread_id AND origin = 'provider_native'
+              AND status IN ('pending', 'running', 'waiting')
+          ))
+      ) OR EXISTS (
+        SELECT 1
+        FROM orchestration_v2_projection_provider_threads AS provider_thread,
+          json_each(
+            CASE WHEN json_valid(provider_thread.payload_json)
+            THEN provider_thread.payload_json ELSE '{}' END,
+            '$.pendingBackgroundTasks'
+          ) AS task
+        WHERE provider_thread.thread_id = blocked.thread_id
+          AND json_extract(task.value, '$.needsUserAction') = 1
+      ) OR EXISTS (
+        -- A run that asked for a secret stays running. The IN term must match the partial index.
+        SELECT 1 FROM orchestration_v2_projection_turn_items AS secret
+          INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+        JOIN orchestration_v2_projection_runs AS run ON run.run_id = secret.run_id
+        WHERE secret.thread_id = blocked.thread_id
+          AND secret.status IN ('pending', 'running', 'waiting')
+          AND secret.type = 'secret_request' AND secret.status = 'waiting'
+          AND run.status IN ('preparing', 'starting', 'running', 'waiting')
+      )) AS "needsInput"
+    FROM blocked
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows[0] ?? { threads: 0, needsInput: 0 };
+});
+
+const changesWork = (event: OrchestrationV2DomainEvent) => workEvents.has(event.type);
+
+const changesRestartBlockers = (event: OrchestrationV2DomainEvent) =>
+  changesWork(event) ||
+  event.type === "runtime-request.updated" ||
+  event.type === "subagent.updated" ||
+  // Other items stream, and would read this again for every token.
+  (event.type === "turn-item.updated" && event.payload.type === "secret_request");
+
+/** `check`'s answer for this server's work, read again on every event that can change it. */
+export const activeWork = Effect.fn("KeepAwake.activeWork")(function* <A, E>(
+  check: Effect.Effect<A, E, SqlClient.SqlClient>,
+  changedBy = changesWork,
 ) {
   const events = yield* OrchestrationEventStore.OrchestrationEventStore;
   const sql = yield* SqlClient.SqlClient;
@@ -259,7 +339,7 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
           // Filter before the live buffer so streaming message updates are never queued or sized.
           events.streamProjectedApplicationEvents({
             afterSequence,
-            filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
+            filter: (stored) => "event" in stored && changedBy(stored.event),
             project: ({ sequence }) => ({ sequence }),
           }),
         ),
@@ -272,6 +352,8 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
     Stream.retry(backoff),
   );
 });
+
+export const restartBlockerChanges = activeWork(restartBlockers, changesRestartBlockers);
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {

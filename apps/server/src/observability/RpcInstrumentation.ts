@@ -70,6 +70,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverUpdateServer]: "server",
   [WS_METHODS.serverUpdateServerWithProgress]: "server",
   [WS_METHODS.serverCommitDesktopUpdate]: "server",
+  [WS_METHODS.serverGetScheduledUpdate]: "server",
+  [WS_METHODS.serverCancelScheduledUpdate]: "server",
   [WS_METHODS.serverUpsertKeybinding]: "server",
   [WS_METHODS.serverRemoveKeybinding]: "server",
   [WS_METHODS.serverRunStorageCleanup]: "server",

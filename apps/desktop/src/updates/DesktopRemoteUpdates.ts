@@ -349,6 +349,12 @@ export const listen: Effect.Effect<
                 return true;
               }
               const downloadedVersion = state.downloadedVersion;
+              // The server takes no new work once it commits, so a lost file downloads again first.
+              const file = yield* updates.forgetMissingDownload(downloadedVersion);
+              if (file !== "present") {
+                if (file === "refused") yield* retryLater();
+                return false;
+              }
               const expiresAt =
                 (yield* Clock.currentTimeMillis) + Duration.toMillis(PREPARED_UPDATE_TTL);
               // Check cancellation inside Ref.modify so a cancel completing before raceFirst

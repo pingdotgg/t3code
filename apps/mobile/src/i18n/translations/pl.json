@@ -1424,8 +1424,11 @@
   "513d89bb3dc1272b": ["Uzyskaj pomoc od ", ["organization"]],
   "785d723afe13e35d": "Sprawdź aktualizacje",
   "98221e86b713e652": "Sprawdzanie…",
+  "bc03a28db28170a4": "Uruchom ponownie teraz",
   "a6fb12d3c1a0859c": "Ponów aktualizację",
+  "6e0be51e3ed2974f": "Anuluj aktualizację",
   "72dea87608e4858d": ["Zaktualizuj do ", ["version"]],
+  "ea9f82078d21bd36": "Dotknij ponownie, aby zaktualizować. Ponowne uruchomienie nastąpi po zakończeniu działających wątków.",
   "b0178bf62f018fa3": "Tap again to update and restart. Running threads may be interrupted.",
   "a98dd2820514f1f8": "Aktualizacja w kolejce",
   "5c9c90869136d851": "Aktualizacja trwa",
@@ -4334,6 +4337,38 @@
   "bc5b3e98befaf0e5": ["Środowisko ", ["environmentId"], " jest offline."],
   "a73d2c3ed489108b": ["Środowisko ", ["environmentId"], " jest zablokowane."],
   "c1600e511e771dce": ["Środowisko ", ["environmentId"], " nie jest połączone."],
+  "0a06236bac049fa9": "Wkrótce uruchomi się ponownie",
+  "0f33004ab0a58557": [
+    [
+      "threads",
+      "plural",
+      { "few": ["Uruchomi się ponownie, gdy ", ["threads"], " wątki się zakończą"], "many": ["Uruchomi się ponownie, gdy ", ["threads"], " wątków się zakończy"], "one": ["Uruchomi się ponownie, gdy ", ["threads"], " wątek się zakończy"], "other": ["Uruchomi się ponownie, gdy ", ["threads"], " wątków się zakończy"] }
+    ]
+  ],
+  "a9b81d2414211613": [
+    [
+      "threads",
+      "plural",
+      {
+        "few": ["Uruchomi się ponownie, gdy ", ["threads"], " wątki otrzymają twoją odpowiedź i się zakończą"],
+        "many": ["Uruchomi się ponownie, gdy ", ["threads"], " wątków otrzyma twoją odpowiedź i się zakończy"],
+        "one": ["Uruchomi się ponownie, gdy ", ["threads"], " wątek otrzyma twoją odpowiedź i się zakończy"],
+        "other": ["Uruchomi się ponownie, gdy ", ["threads"], " wątków otrzyma twoją odpowiedź i się zakończy"]
+      }
+    ]
+  ],
+  "f94eab40817c451f": [
+    [
+      "needsInput",
+      "plural",
+      {
+        "few": ["Uruchomi się ponownie po zakończeniu wątków (", ["threads"], "). ", ["needsInput"], " czekają na twoją odpowiedź."],
+        "many": ["Uruchomi się ponownie po zakończeniu wątków (", ["threads"], "). ", ["needsInput"], " czeka na twoją odpowiedź."],
+        "one": ["Uruchomi się ponownie po zakończeniu wątków (", ["threads"], "). ", ["needsInput"], " czeka na twoją odpowiedź."],
+        "other": ["Uruchomi się ponownie po zakończeniu wątków (", ["threads"], "). ", ["needsInput"], " czeka na twoją odpowiedź."]
+      }
+    ]
+  ],
   "90164b8a5bf68c9f": ["Nie udało się potwierdzić, że serwer wznowił działanie na t3@", ["version"], ". Połącz się ponownie, aby sprawdzić wynik aktualizacji."],
   "0c081aa150cccda2": ["Aktualizacja t3@", ["version"], " zakończyła się, zanim serwer przyjął ponowne uruchomienie."],
   "a21dc78925a16ea3": "Aplikacja desktopowa wznowiła działanie bez zainstalowania przygotowanej aktualizacji.",
@@ -6864,10 +6899,12 @@
   "0f8f21eb6c71c604": "Czyszczenie pamięci podręcznych nigdy nie usuwa połączeń środowisk, danych uwierzytelniających, danych konta ani preferencji wyglądu.",
   "66c6b478f21bc67a": "Pamięć klienta jest chwilowo niedostępna. Spróbuj ponownie po ponownym uruchomieniu aplikacji.",
   "d1ea933de69c01dd": "Zaktualizować środowisko?",
+  "d05eab2cdb0e48f8": ["Zainstaluj ", ["product"], " ", ["version"], ". ", ["product"], " uruchomi się ponownie na tym komputerze po zakończeniu działających wątków."],
   "c83f1bb3e7755ff6": ["Instaluje ", ["product"], " ", ["version"], ". Aplikacja desktopowa zostanie zamknięta i uruchomiona ponownie. Działające wątki mogą zostać przerwane."],
   "11f1a4ff0c4d7992": ["Instaluje ", ["product"], " ", ["version"], ". Serwer uruchomi się ponownie i połączy ponownie. Działające wątki mogą zostać przerwane."],
   "cc6d88f9820517a8": "Zaktualizuj aplikację desktopową na tej maszynie.",
   "41b67c1c5549c994": ["Zaktualizuj i uruchom ponownie ", ["product"], " na tej maszynie."],
+  "56f4a07d3a111330": "Ponów",
   "3ca016f9b59fd6a9": "Stan dostawców odświeżony.",
   "765b349b61bb515d": "To środowisko nie jest już zapisane na tym urządzeniu.",
   "7489306a36fff015": "Połącz to środowisko, aby nim zarządzać.",
