@@ -1014,7 +1014,6 @@ interface StagePackageJson {
 }
 
 export const STAGE_INSTALL_ARGS = ["install", "--prod"] as const;
-export const DESKTOP_ELECTRON_LANGUAGES = ["en-US"] as const;
 export const DESKTOP_FILE_EXCLUSIONS = [
   // Cursor walks from argv[1] to platform assets; helpers and native addons need real paths outside ASAR.
   "!**/node_modules/@cursor/sdk-*/**/*",
@@ -1100,8 +1099,9 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
-// Loose files slow NSIS installs. Web assets over LARGE_ASSET_BYTES count toward this too.
-export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 90;
+// Loose files slow NSIS installs. Web assets over LARGE_ASSET_BYTES count toward this too, and so
+// do the 55 Chromium locale paks.
+export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 144;
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
   {
@@ -2965,7 +2965,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: "T3-Code-${version}-${arch}.${ext}",
-    electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
+    // No electronLanguages: Chromium falls back to en-US for any locale it does not ship, and
+    // built-in browser pages then get US dates whatever the OS language.
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
     electronFuses: {

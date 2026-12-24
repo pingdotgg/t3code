@@ -12,7 +12,14 @@ describe("resolveSpellCheckerLanguages", () => {
     ).toEqual(["en-GB", "pt-PT"]);
   });
 
-  it("replaces the packaged en-US default with the OS languages in order", () => {
+  it("adds the other OS languages when Chromium seeds a non-English default", () => {
+    expect(resolveSpellCheckerLanguages(["fr"], ["fr-FR", "en-US"], AVAILABLE)).toEqual([
+      "fr",
+      "en-US",
+    ]);
+  });
+
+  it("replaces a seeded en-US default with the OS languages in order", () => {
     expect(resolveSpellCheckerLanguages(["en-US"], ["en-GB", "pt-BR"], AVAILABLE)).toEqual([
       "en-GB",
       "pt-BR",

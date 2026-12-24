@@ -8,7 +8,7 @@ export const SUPPORTED_LOCALES: ReadonlyArray<string> = [DEFAULT_LOCALE, ...gtCo
 export function resolveWebLocaleSelection(
   language: string,
   browserLocales: ReadonlyArray<string>,
-  // Packaged desktop pins `navigator.languages` to en-US; the OS list matches the native menus.
+  // Desktop only: the OS list, which the native menus follow too.
   systemLocales: ReadonlyArray<string> = [],
 ) {
   const catalogLocale = resolveLocale(

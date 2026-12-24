@@ -1,4 +1,4 @@
-// Packaged desktop pins `navigator.languages` to en-US, so the OS's own list leads.
+// Desktop's `navigator.languages` starts with Chromium's own locale, so the OS's list leads.
 export function preferredSpeechLanguages() {
   const bridge = window.desktopBridge;
   let system = bridge?.getPreferredSystemLanguages?.() ?? [];

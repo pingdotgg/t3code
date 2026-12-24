@@ -89,7 +89,7 @@ export function Calendar({
   const lang = useLocale();
   const locale = useFormattingLocale();
   const localized = localizedFormatters(locale, timeZone);
-  // "System" formats with the host locale, which packaged desktop pins to en-US whatever the catalog.
+  // "System" formats with the host locale, which can be another language than the catalog.
   const hostLocale = resolvedLocale(locale);
   const labelLocale = languageOf(hostLocale) === languageOf(lang) ? hostLocale : lang;
   const weekday = new Intl.DateTimeFormat(labelLocale, { weekday: "long", timeZone });

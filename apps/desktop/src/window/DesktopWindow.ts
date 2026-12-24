@@ -916,7 +916,7 @@ export const make = Effect.gen(function* () {
     window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
       callback(permission !== "openExternal"),
     );
-    // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
+    // macOS's native checker follows the system languages; elsewhere Chromium picks only one.
     if (environment.platform !== "darwin") {
       const session = window.webContents.session;
       const spellCheckerLanguages = resolveSpellCheckerLanguages(

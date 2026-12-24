@@ -192,7 +192,7 @@ describe("BrowserSession", () => {
         setPermissionRequestHandler: vi.fn(),
         setPermissionCheckHandler: vi.fn(),
         setUserAgent: vi.fn(),
-        // Like Electron, a new session starts on the packaged en-US dictionary.
+        // Like Electron, a new session starts on the dictionary of Chromium's own locale.
         getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
         availableSpellCheckerLanguages: ["de-DE", "en-GB", "en-US", "fr-FR"],
         setSpellCheckerLanguages: vi.fn(),
