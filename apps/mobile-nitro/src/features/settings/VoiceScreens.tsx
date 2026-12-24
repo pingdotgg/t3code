@@ -73,6 +73,7 @@ import {
   voiceStatusAtom,
 } from "../../state/voice.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -227,7 +228,12 @@ function TranscribeOnRow(props: {
       menu={
         <MenuOverlay
           accessibilityTitle={`${title}, ${value}`}
-          items={items.map(({ selected, ...item }) => ({ ...item, group: "on", on: selected }))}
+          items={items.map(({ machine, selected, ...item }) => ({
+            ...item,
+            systemImage: machine === null ? "iphone" : ENVIRONMENT_MACHINE_SYMBOLS[machine],
+            group: "on",
+            on: selected,
+          }))}
           onSelect={(id) => void choose(id)}
         />
       }
