@@ -239,9 +239,10 @@ describe("composer file attachments", () => {
 
     it.each([1024, 300_000])("repairs a truncated %i-byte picker JPEG", async (size) => {
       const uri = "file:///picker/photo.jpg";
-      // A readable 1x1 frame header, with the end-of-image marker missing.
+      // The APP1 thumbnail ends, but the main 1x1 frame is truncated.
       const bytes = Buffer.alloc(size);
-      bytes.set([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0]);
+      bytes.set([0xff, 0xd8, 0xff, 0xe1, 0, 6, 0xff, 0xd8, 0xff, 0xd9]);
+      bytes.set([0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0], 10);
       imageFiles.set(uri, bytes.toString("base64"));
       mocks.pickMedia.mockResolvedValue({
         canceled: false,

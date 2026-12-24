@@ -27,11 +27,13 @@ function decodeBase64HeaderBytes(base64: string): Uint8Array {
 }
 
 // Android's photo picker can return a JPEG with a readable header but a truncated scan.
-// Allow trailing metadata and padding without scanning the whole file for an end marker.
+// Skip only padding so an embedded thumbnail's end marker cannot stand in for the main image.
 const JPEG_TAIL_BYTES = 4096;
 
 function missingJpegEnd(tail: Uint8Array): boolean {
-  return !tail.some((byte, index) => byte === 0xff && tail[index + 1] === 0xd9);
+  let end = tail.length - 1;
+  while (end > 0 && (tail[end] === 0 || tail[end] === 0xff)) end--;
+  return end < 1 || tail[end - 1] !== 0xff || tail[end] !== 0xd9;
 }
 
 async function readLocalImageHeader(uri: string) {

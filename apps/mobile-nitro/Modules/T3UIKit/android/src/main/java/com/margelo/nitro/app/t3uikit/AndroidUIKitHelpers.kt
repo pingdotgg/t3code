@@ -181,16 +181,15 @@ internal object AttachmentImporter {
   }
 
   // Match Expo's composerImageFit check. Android can read a cropped JPEG's dimensions
-  // even when the picker drops the end of the scan. Allow some trailing metadata.
+  // even when the picker drops the end of the scan. Skip only padding after the main image.
   private fun hasJpegEndMarker(source: File): Boolean {
     return RandomAccessFile(source, "r").use { file ->
       val size = file.length()
       val tail = ByteArray(minOf(size, 4096L).toInt())
       file.seek(size - tail.size)
       file.readFully(tail)
-      (0 until tail.lastIndex).any { i ->
-        tail[i] == 0xff.toByte() && tail[i + 1] == 0xd9.toByte()
-      }
+      val end = tail.indexOfLast { it != 0.toByte() && it != 0xff.toByte() }
+      end > 0 && tail[end - 1] == 0xff.toByte() && tail[end] == 0xd9.toByte()
     }
   }
 
