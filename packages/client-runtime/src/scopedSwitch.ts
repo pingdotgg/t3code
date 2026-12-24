@@ -42,7 +42,7 @@ export function scopedSwitch<Environment extends SwitchEnvironment>(
   const stuck = targets.filter((target) => reason(target) !== null);
   const shown = movable.length > 0 ? movable : targets;
   const mixed = mixedSwitchNote(
-    shown.map(({ environment: { label }, on }) => ({ label, on })),
+    movable.map(({ environment: { label }, on }) => ({ label, on })),
     resolve,
   );
   const reasons = new Set(stuck.map((target) => resolve(reason(target)!)));
@@ -55,6 +55,8 @@ export function scopedSwitch<Environment extends SwitchEnvironment>(
           ? resolve(msg`Can't change ${{ environment: stuck[0]!.environment.label }}`)
           : resolve(msg`Can't change ${{ count: stuck.length }} environments`);
   const note = mixed ?? stuckNote;
+  const noteIsReason = reasons.size === 1 && note === [...reasons][0];
+  const differ = targets.some(({ on }) => on !== targets[0]!.on);
   return {
     value: mixed === null && shown.length > 0 && shown.every(({ on }) => on),
     mixed: mixed !== null,
@@ -62,13 +64,13 @@ export function scopedSwitch<Environment extends SwitchEnvironment>(
     disabled: movable.length === 0,
     writes: (on) => movable.flatMap((target) => (target.on === on ? [] : [target.environment])),
     details:
-      (mixed === null && stuck.length === 0) || (reasons.size === 1 && note === [...reasons][0])
+      (mixed === null && stuck.length === 0) || (noteIsReason && !differ)
         ? null
-        : (mixed === null ? stuck : targets)
+        : (mixed === null && !noteIsReason ? stuck : targets)
             .map((target) => {
               const { on, environment } = target;
               const text =
-                reason(target) ??
+                (noteIsReason ? null : reason(target)) ??
                 (on
                   ? msg({ context: "state on one environment" })`On`
                   : msg({ context: "state on one environment" })`Off`);

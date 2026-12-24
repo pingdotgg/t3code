@@ -5,19 +5,28 @@ import {
   AuthRelayWriteScope,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource } from "gt-i18n";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
 import {
   accessSettingTarget,
   type AccessSettingsEnvironment,
+  createAccessSettingWriter,
   tunnelOffQuestion,
   tunnelUse,
 } from "./accessSettings.ts";
 import { BearerConnectionProfile, type ConnectionRoute } from "./connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
+import { setManagedRelaySession } from "./relay/index.ts";
 import { scopedSwitch, type SwitchTarget } from "./scopedSwitch.ts";
+import { createRuntimeCommand } from "./state/runtime.ts";
 
 const PHONE: ReadonlyArray<AuthEnvironmentScope> = [AuthRelayReadScope, AuthRelayWriteScope];
 const environment = (label: string, scopes = PHONE): AccessSettingsEnvironment["environment"] => ({
@@ -72,6 +81,96 @@ describe("scopedSwitch", () => {
       details: null,
     });
   });
+
+  it("gives the reason, not Mixed, when none of the differing environments can be changed", () => {
+    const locked = { on: "Locked", off: "Locked" };
+    expect(
+      scopedSwitch([target("mac", true, locked), target("mini", false, locked)], mSource),
+    ).toMatchObject({
+      mixed: false,
+      disabled: true,
+      note: "Locked",
+      details: "mac: On\nmini: Off",
+    });
+  });
+});
+
+describe("createAccessSettingWriter", () => {
+  it.effect("keeps what another switch or device changed when it saves a T3 Connect setting", () =>
+    Effect.gen(function* () {
+      const mini = environment("mini");
+      const server: EnvironmentCloudLinkStateResult = {
+        linked: true,
+        cloudUserId: "account",
+        relayUrl: null,
+        relayIssuer: null,
+        managedTunnelActive: true,
+        publishAgentActivity: false,
+        holdWebhooksWhileOffline: false,
+      };
+      let current = server;
+      const linkState = Atom.make(Effect.promise(async () => current)).pipe(
+        Atom.swr({ staleTime: 5_000, revalidateOnMount: true }),
+        Atom.keepAlive,
+      );
+      const settingsAtom = Atom.make((get): ReadonlyArray<AccessSettingsEnvironment> => [
+        {
+          environment: mini,
+          config: null,
+          link: AsyncResult.getOrElse(get(linkState), () => null),
+          linkPending: false,
+          linkFailure: null,
+          relayProviderKind: "cloudflare_tunnel",
+          connection: { throughTunnel: false, needsTunnel: false },
+        },
+      ]);
+      const command = <W, A>(label: string, execute: (input: W) => A) =>
+        createRuntimeCommand(Atom.runtime(Layer.empty), {
+          label,
+          execute: (input: W) => Effect.sync(() => execute(input)),
+        });
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      setManagedRelaySession(registry, {
+        accountId: "account",
+        readClerkToken: async () => "token",
+      });
+      const { write } = createAccessSettingWriter({
+        registry,
+        settingsAtom,
+        linkStateAtom: () => linkState,
+        commands: {
+          link: command("link", () => undefined),
+          unlink: command("unlink", () => current),
+          updatePreferences: command("preferences", ({ target: _, ...changed }) => {
+            current = { ...current, ...changed };
+            return current;
+          }),
+        },
+        updateSettings: command("settings", () => {}),
+        refreshRelayEnvironments: command("refresh", () => {}),
+        onTunnelsChanged: () => {},
+      });
+      yield* AtomRegistry.getResult(registry, linkState);
+
+      // Another device turns activity on, and this one still has the old answer.
+      current = { ...current, publishAgentActivity: true };
+      expect(registry.get(settingsAtom)[0]?.link?.publishAgentActivity).toBe(false);
+      yield* Effect.promise(() => write("webhooks", mini, true, mSource));
+      expect(current).toMatchObject({ publishAgentActivity: true, holdWebhooksWhileOffline: true });
+
+      yield* Effect.promise(() =>
+        Promise.all([
+          write("activity", mini, false, mSource),
+          write("webhooks", mini, false, mSource),
+        ]),
+      );
+      expect(current).toMatchObject({
+        publishAgentActivity: false,
+        holdWebhooksWhileOffline: false,
+      });
+    }),
+  );
 });
 
 describe("the managed tunnel", () => {
