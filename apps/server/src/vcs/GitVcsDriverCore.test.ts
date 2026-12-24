@@ -6545,7 +6545,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
     it.effect.each([
       { scenario: "removes its index lock once another program lets go of it", replaced: false },
-      { scenario: "keeps a lock that replaced its own while it waited", replaced: true },
+      { scenario: "keeps a lock that replaced its own after a failed removal", replaced: true },
     ])("$scenario", ({ replaced }) =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -6566,15 +6566,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             const { rm } = nodeFs.promises;
             const spies = [
               vi.spyOn(nodeFs, "rmSync").mockImplementation((file, options) => {
-                if (file === lockPath) throw sharingViolation();
-                return rmSync(file, options);
-              }),
-              vi.spyOn(nodeFs.promises, "rm").mockImplementation(async (file, options) => {
-                if (file !== lockPath || ++retries > 2) return rm(file, options);
-                if (replaced && retries === 2) {
+                if (file !== lockPath) return rmSync(file, options);
+                if (replaced) {
                   nodeFs.renameSync(lockPath, `${lockPath}.original`);
                   nodeFs.writeFileSync(lockPath, "another writer");
                 }
+                throw sharingViolation();
+              }),
+              vi.spyOn(nodeFs.promises, "rm").mockImplementation(async (file, options) => {
+                if (file !== lockPath || ++retries > 2) return rm(file, options);
                 throw sharingViolation();
               }),
             ];
@@ -6589,7 +6589,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             }),
         );
 
-        assert.equal(retries, replaced ? 2 : 3);
+        assert.equal(retries, replaced ? 0 : 3);
         assert.equal(yield* fileSystem.exists(lockPath), replaced);
       }),
     );

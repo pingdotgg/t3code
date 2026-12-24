@@ -64,7 +64,7 @@ import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
 import { gitBool } from "./checkpointCaptureIndex.ts";
-import { releaseIndexLock } from "./gitIndexLock.ts";
+import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
@@ -4904,14 +4904,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             return;
           }
           const lockPath = `${indexPath}.lock`;
-          let lockHeld = false;
+          let heldLock: string | undefined;
           yield* Effect.try({
             // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
             try: () => {
               const lock = NodeFS.openSync(lockPath, "wx");
-              lockHeld = true;
               try {
-                NodeFS.closeSync(lock);
+                try {
+                  heldLock = indexLockIdentity(NodeFS.fstatSync(lock, { bigint: true }));
+                } finally {
+                  NodeFS.closeSync(lock);
+                }
                 // Rename the file Git wrote to keep its timestamp and avoid a shared inode.
                 if (lockedIndexKey(indexPath) === original.key) {
                   NodeFS.renameSync(copyPath, indexPath);
@@ -4919,13 +4922,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 }
               } finally {
                 NodeFS.rmSync(lockPath, { force: true });
-                lockHeld = false;
+                heldLock = undefined;
               }
             },
             catch: saveFailed,
           }).pipe(
             Effect.ensuring(
-              Effect.suspend(() => (lockHeld ? releaseIndexLock(lockPath) : Effect.void)),
+              Effect.suspend(() =>
+                heldLock === undefined ? Effect.void : releaseIndexLock(lockPath, heldLock),
+              ),
             ),
           );
         }),
@@ -10494,19 +10499,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* refresh({ GIT_INDEX_FILE: copyPath });
       // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
       // link fails when the lock exists; once it is ours, release it on any failure.
-      let lockHeld = false;
+      let heldLock: string | undefined;
       yield* Effect.try({
         try: () => {
+          const identity = indexLockIdentity(NodeFS.statSync(copyPath, { bigint: true }));
           NodeFS.linkSync(copyPath, lockPath);
-          lockHeld = true;
+          heldLock = identity;
           if (lockedIndexKey(indexPath) === copied.key) NodeFS.renameSync(lockPath, indexPath);
           else NodeFS.rmSync(lockPath);
-          lockHeld = false;
+          heldLock = undefined;
         },
         catch: swapFailed,
       }).pipe(
         Effect.ensuring(
-          Effect.suspend(() => (lockHeld ? releaseIndexLock(lockPath) : Effect.void)),
+          Effect.suspend(() =>
+            heldLock === undefined ? Effect.void : releaseIndexLock(lockPath, heldLock),
+          ),
         ),
       );
     }).pipe(
