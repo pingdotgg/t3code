@@ -5547,6 +5547,41 @@ describe("OrchestratorMcpService provider resolution", () => {
               ],
             },
           },
+          {
+            name: "change provider to the user's default model takes that default's options",
+            settings: {
+              defaultModelSelection: {
+                instanceId: antigravityId,
+                model: "gemini-4-neon",
+                options: [{ id: "thought_level", value: "high" }],
+              },
+            },
+            target: { providerInstanceId: antigravityId, model: "gemini-4-neon" },
+            expected: {
+              instanceId: antigravityId,
+              model: "gemini-4-neon",
+              options: [{ id: "thought_level", value: "high" }],
+            },
+          },
+          {
+            name: "change provider to the user's default model leaves out a saved agent mode",
+            settings: {
+              defaultModelSelection: {
+                instanceId: antigravityId,
+                model: "gemini-4-neon",
+                options: [
+                  { id: "thought_level", value: "high" },
+                  { id: "agent_mode", value: "yolo" },
+                ],
+              },
+            },
+            target: { providerInstanceId: antigravityId, model: "gemini-4-neon" },
+            expected: {
+              instanceId: antigravityId,
+              model: "gemini-4-neon",
+              options: [{ id: "thought_level", value: "high" }],
+            },
+          },
         ] as const;
         for (const testCase of cases) {
           const commands: Array<unknown> = [];
@@ -5652,6 +5687,13 @@ describe("OrchestratorMcpService provider resolution", () => {
                             { id: "medium", label: "Medium" },
                             { id: "high", label: "High" },
                           ],
+                        },
+                        {
+                          id: "agent_mode",
+                          role: "mode",
+                          label: "Mode",
+                          type: "select",
+                          options: [{ id: "yolo", label: "YOLO" }],
                         },
                       ],
                     },
