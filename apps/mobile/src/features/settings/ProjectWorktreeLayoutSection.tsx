@@ -2,9 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  checkoutLabels,
   type LayoutCommandRow,
   layoutCommandRows,
-  WORKTREE_LAYOUT_COMMAND_LABELS,
   WORKTREE_LAYOUT_COMMAND_TITLES,
 } from "@t3tools/client-runtime/project-folders";
 import {
@@ -28,6 +28,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useReasonAlert } from "./components/ProblemRow";
 import { SettingsSection } from "./components/SettingsSection";
 import type { useSelectedProject } from "./useSelectedProject";
+import { useWorktreeCommandsSheet } from "./useWorktreeCommandsSheet";
 
 /** The worktree commands a project's `t3.json` declares, and whether they may run. */
 export function ProjectWorktreeLayoutSection({
@@ -38,6 +39,7 @@ export function ProjectWorktreeLayoutSection({
   const gt = useGT();
   const m = useMessages();
   const showReason = useReasonAlert();
+  const sheet = useWorktreeCommandsSheet();
   const { members } = project;
   const serverConfigs = useServerConfigs();
   const approvers = useEnvironmentsWithScope(members, AuthTerminalOperateScope);
@@ -56,10 +58,8 @@ export function ProjectWorktreeLayoutSection({
       };
     }),
   );
-  // A failed first read is not a project without commands.
-  const failedIndex = layouts.findIndex(
-    (layout) => layout?._tag === "Failure" && AsyncResult.getOrElse(layout, () => null) === null,
-  );
+  // Commands from an earlier read stay listed beside the error.
+  const failedIndex = layouts.findIndex((layout) => layout?._tag === "Failure");
   const failed = layouts[failedIndex];
   // Most projects declare none, and then there is nothing to show.
   if (rows.length === 0 && failed?._tag !== "Failure") return null;
@@ -70,9 +70,13 @@ export function ProjectWorktreeLayoutSection({
       "worktreeLayoutCommands",
       m,
     );
-  const labelOf = (checkout: EnvironmentProject) =>
-    project.targets.find((target) => target.environmentId === checkout.environmentId)?.label ??
-    gt`Environment`;
+  const labels = checkoutLabels(
+    members,
+    (checkout) =>
+      project.targets.find((target) => target.environmentId === checkout.environmentId)?.label ??
+      gt`Environment`,
+  );
+  const labelOf = (checkout: EnvironmentProject) => labels.get(checkout) ?? "";
   const denial = members.map(denialOf).find((reason) => reason !== undefined);
   const locked = members.some((member) => !approvers.has(member.environmentId));
 
@@ -101,81 +105,72 @@ export function ProjectWorktreeLayoutSection({
     setSavingKey(null);
   };
 
-  const show = (row: LayoutCommandRow<EnvironmentProject>) => {
-    const allowed =
-      row.checkouts.every((checkout) => approvers.has(checkout.environmentId)) &&
-      (row.approved || row.checkouts.every((checkout) => denialOf(checkout) === undefined));
-    Dialog.alert(
-      m(WORKTREE_LAYOUT_COMMAND_TITLES[row.kind]),
-      [
-        m(WORKTREE_LAYOUT_COMMAND_LABELS[row.kind]),
-        ...(members.length > 1 ? [row.checkouts.map(labelOf).join(", ")] : []),
-        row.command,
-      ].join("\n\n"),
-      [
-        { text: gt`Close`, style: "cancel" },
-        ...(allowed
-          ? [
-              row.approved
-                ? {
-                    text: gt`Revoke`,
-                    style: "destructive" as const,
-                    onPress: () => void save(row, false),
-                  }
-                : { text: gt`Approve`, onPress: () => void save(row, true) },
-            ]
-          : []),
-      ],
-    );
+  const show = async (row: LayoutCommandRow<EnvironmentProject>) => {
+    const allowed = row.checkouts.every((checkout) => approvers.has(checkout.environmentId));
+    const answer = await sheet.show({
+      title: m(WORKTREE_LAYOUT_COMMAND_TITLES[row.kind]),
+      intro: gt`Runs on the environment with your permissions, outside any agent sandbox.`,
+      commands: [row],
+      canApprove:
+        allowed &&
+        !row.approved &&
+        row.checkouts.every((checkout) => denialOf(checkout) === undefined),
+      canRevoke: allowed && row.anyApproved,
+    });
+    if (answer !== null) await save(row, answer === "approve");
   };
 
   return (
-    <SettingsSection
-      title={gt`Worktree layout`}
-      footer={
-        denial ??
-        (locked
-          ? gt`This connection cannot approve commands. Use a client that can use the terminal.`
-          : gt`Commands from t3.json that set up worktree threads. They run with your permissions, and only once you approve their exact text.`)
-      }
-    >
-      {rows.map((row) => (
-        <ListRow
-          key={row.key}
-          icon="terminal"
-          label={m(WORKTREE_LAYOUT_COMMAND_TITLES[row.kind])}
-          detail={
-            savingKey === row.key
-              ? gt`Saving…`
-              : row.checkouts.some((checkout) => denialOf(checkout) !== undefined)
-                ? gt`Off`
-                : row.approved
-                  ? gt`Approved`
-                  : gt`Needs approval`
-          }
-          {...(row.everywhere ? {} : { description: row.checkouts.map(labelOf).join(", ") })}
-          oneLine
-          disabled={savingKey !== null}
-          onPress={() => show(row)}
-        />
-      ))}
-      {failed?._tag === "Failure" ? (
-        <ListRow
-          label={gt`Could not load the worktree layout commands`}
-          tone="danger"
-          oneLine
-          onPress={() =>
-            showReason(
-              gt`Could not load the worktree layout commands`,
-              formatEnvironmentQueryError(failed.cause, m),
-              () => {
-                const checkout = members[failedIndex];
-                if (checkout) appAtomRegistry.refresh(projectDisk.layout(checkout));
-              },
-            )
-          }
-        />
-      ) : null}
-    </SettingsSection>
+    <>
+      <SettingsSection
+        title={gt`Worktree layout`}
+        footer={
+          denial ??
+          (locked
+            ? gt`This connection cannot approve commands.`
+            : gt`Commands from t3.json that set up worktrees. They only run once approved.`)
+        }
+      >
+        {rows.map((row) => (
+          <ListRow
+            key={row.key}
+            icon="terminal"
+            label={m(WORKTREE_LAYOUT_COMMAND_TITLES[row.kind])}
+            detail={
+              savingKey === row.key
+                ? gt`Saving…`
+                : row.checkouts.some((checkout) => denialOf(checkout) !== undefined)
+                  ? gt`Off`
+                  : row.approved
+                    ? gt`Approved`
+                    : gt`Needs approval`
+            }
+            {...(row.everywhere ? {} : { description: row.checkouts.map(labelOf).join(", ") })}
+            oneLine
+            disabled={savingKey !== null}
+            onPress={() => void show(row)}
+          />
+        ))}
+        {failed?._tag === "Failure" ? (
+          <ListRow
+            icon="exclamationmark.triangle"
+            label={gt`Could not load the commands`}
+            tone="danger"
+            oneLine
+            onPress={() =>
+              showReason(
+                gt`Could not load the commands`,
+                formatEnvironmentQueryError(failed.cause, m),
+                () => {
+                  const checkout = members[failedIndex];
+                  if (checkout) appAtomRegistry.refresh(projectDisk.layout(checkout));
+                },
+              )
+            }
+          />
+        ) : null}
+      </SettingsSection>
+      {sheet.sheet}
+    </>
   );
 }
