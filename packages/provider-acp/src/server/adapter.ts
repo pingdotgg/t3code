@@ -508,7 +508,6 @@ export interface AcpAdapterFlavor {
   readonly clientCapabilitiesMeta?: NonNullable<
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
-  readonly mcpOverHttp?: boolean;
   /**
    * The agent has no tool search of its own, so T3 lists optional tools on demand.
    * `"proxy"` keeps a fixed core set plus `tool_search` and `tool_call` for agents that freeze tools per turn.
@@ -1235,7 +1234,6 @@ function acpMcpProcessEnvironment(
 export function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
-  mcpOverHttp: boolean | undefined,
   deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
   resolveCommand: (server: string, command: string) => string = (_server, command) => command,
@@ -1272,7 +1270,6 @@ export function acpMcpContext(
       ],
     })),
   ];
-  // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
     servers: [
       {
@@ -1291,23 +1288,20 @@ export function acpMcpContext(
       ...bridgedUserServers,
     ],
     acpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }, ...bridgedUserServers],
-    httpServers:
-      mcpOverHttp === true
-        ? [
-            {
-              type: "http",
-              name: "t3-code",
-              url: session.endpoint,
-              headers: [
-                { name: "Authorization", value: session.authorizationHeader },
-                ...(exposure === undefined
-                  ? []
-                  : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: exposure }]),
-              ],
-            },
-            ...userServers,
-          ]
-        : [],
+    httpServers: [
+      {
+        type: "http",
+        name: "t3-code",
+        url: session.endpoint,
+        headers: [
+          { name: "Authorization", value: session.authorizationHeader },
+          ...(exposure === undefined
+            ? []
+            : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: exposure }]),
+        ],
+      },
+      ...userServers,
+    ],
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
     ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
@@ -2733,9 +2727,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
     workspaceEnvironment: NodeJS.ProcessEnv,
   ) =>
     threadId === null
-      ? Effect.succeed(
-          acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
-        )
+      ? Effect.succeed(acpMcpContext(undefined, self, flavor.deferMcpTools, callLauncher))
       : Effect.gen(function* () {
           const session = yield* McpProviderSession.withCommandsOnFirstUse(
             yield* mcpSessions.read(threadId),
@@ -2752,7 +2744,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return acpMcpContext(
             session,
             self,
-            flavor.mcpOverHttp,
             flavor.deferMcpTools,
             callLauncher,
             (server, command) => commands.get(server) ?? command,

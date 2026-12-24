@@ -1057,7 +1057,10 @@ describe("AcpRegistryAdapter", () => {
       );
 
       const gemini = yield* inspectTransport({ agentId: "gemini" });
-      assert.deepEqual(gemini.initial.httpMcpServers, []);
+      assert.deepEqual(
+        gemini.initial.httpMcpServers,
+        http("Bearer opened-token", "deferred-proxy"),
+      );
       assert.deepEqual(gemini.initial.mcpServers, stdio("Bearer opened-token", true));
 
       const agy = yield* inspectTransport({
@@ -1066,14 +1069,6 @@ describe("AcpRegistryAdapter", () => {
         commandArgs: ["acp"],
       });
       assert.deepEqual(agy.initial.mcpServers, stdio("Bearer opened-token", true));
-
-      const cmdc = yield* inspectTransport({
-        source: "local",
-        commandPath: "C:\\tools\\cmdc.exe",
-        commandArgs: ["acp"],
-      });
-      assert.deepEqual(cmdc.initial.httpMcpServers, http("Bearer opened-token", "deferred-proxy"));
-      assert.deepEqual(cmdc.initial.mcpServers, stdio("Bearer opened-token", true));
     }).pipe(Effect.provide(layerTest)),
   );
 

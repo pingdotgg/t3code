@@ -34,7 +34,6 @@ describe("acpMcpContext", () => {
         },
       },
       { command: "/usr/bin/t3", entrypoint: undefined },
-      true,
       undefined,
       undefined,
     );
