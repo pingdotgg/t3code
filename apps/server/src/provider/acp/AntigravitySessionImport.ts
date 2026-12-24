@@ -1,6 +1,7 @@
 import * as NodeSqlite from "node:sqlite";
 
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -483,8 +484,80 @@ export const importAntigravitySessionState = Effect.fn("importAntigravitySession
             : path.join(conversationsDirectory, `${input.conversationId}.meta`);
         const finalBrain =
           stagedBrain === undefined ? undefined : path.join(brainDirectory, input.conversationId);
-        const previousDirectory = path.join(stagingDirectory, "previous");
-        yield* fs.makeDirectory(previousDirectory, { mode: 0o700 });
+        // The previous snapshot lives outside the scoped staging
+        // directory: if a rollback restore fails, the staging cleanup
+        // must not recursively delete the only copy of the prior state.
+        // This directory is created here and owned by this install, so
+        // removing it below never touches pre-existing paths; it is
+        // removed once the install succeeds or the rollback restores
+        // every moved path, and preserved (named in the error) when a
+        // restore fails.
+        const previousDirectory =
+          existingPaths.length === 0
+            ? undefined
+            : yield* fs.makeTempDirectory({
+                directory: acpDirectory,
+                prefix: `.import-previous-${input.conversationId}-`,
+              });
+        let preservePrevious = false;
+        const removalFailures: Array<{ readonly path: string; readonly cause: unknown }> = [];
+        const restoreFailures: Array<unknown> = [];
+        let rollbackRan = false;
+        let rollbackCompleted = false;
+        const cleanupPrevious = Effect.suspend(() =>
+          preservePrevious ||
+          restoreFailures.length > 0 ||
+          (rollbackRan && !rollbackCompleted && movedPaths.length > 0) ||
+          previousDirectory === undefined
+            ? Effect.void
+            : fs
+                .remove(previousDirectory, { recursive: true, force: true })
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning(
+                      "Could not remove the previous Antigravity session snapshot directory.",
+                      { path: previousDirectory, cause },
+                    ),
+                  ),
+                ),
+        );
+        // A successful install supersedes preserved snapshots from earlier
+        // failed refreshes of this conversation, so remove those instead of
+        // letting them accumulate. They are deliberately not removed before
+        // or during an install: until a refresh succeeds, a preserved
+        // directory may hold the only copy of paths that failed to restore.
+        const cleanupOlderPreserved = Effect.gen(function* () {
+          const prefix = `.import-previous-${input.conversationId}-`;
+          const entries = yield* fs
+            .readDirectory(acpDirectory)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning(
+                  "Could not list preserved Antigravity session snapshots for cleanup.",
+                  { path: acpDirectory, cause },
+                ).pipe(Effect.as([] as Array<string>)),
+              ),
+            );
+          for (const entry of entries) {
+            if (!entry.startsWith(prefix)) continue;
+            const stale = path.join(acpDirectory, entry);
+            if (stale === previousDirectory) continue;
+            const info = yield* lstatOptional(stale).pipe(
+              Effect.catch(() => Effect.succeed(Option.none())),
+            );
+            if (Option.isNone(info) || info.value.type !== "Directory") continue;
+            yield* fs
+              .remove(stale, { recursive: true, force: true })
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning(
+                    "Could not remove a superseded preserved Antigravity session snapshot.",
+                    { path: stale, cause },
+                  ),
+                ),
+              );
+          }
+        });
         // Mask interruption around each mutation together with recording what
         // it created or moved, so cleanup below always knows exactly which
         // paths this install owns. Recording a path before its mutation
@@ -492,7 +565,7 @@ export const importAntigravitySessionState = Effect.fn("importAntigravitySession
         const install = Effect.uninterruptible(
           Effect.gen(function* () {
             for (const existingPath of existingPaths) {
-              const previousPath = path.join(previousDirectory, path.basename(existingPath));
+              const previousPath = path.join(previousDirectory!, path.basename(existingPath));
               yield* fs.rename(existingPath, previousPath);
               movedPaths.push({ from: existingPath, to: previousPath });
             }
@@ -510,23 +583,80 @@ export const importAntigravitySessionState = Effect.fn("importAntigravitySession
           }),
         );
         // Exit-based rollback covers typed failures and interruption alike: a
-        // partial install is removed and a refreshed snapshot is restored.
-        yield* install.pipe(
+        // partial install is removed and a refreshed snapshot is restored,
+        // in the same order as before. Removal failures and restore
+        // failures are tracked separately: only a restore that did not
+        // complete preserves the previous snapshot and fails with a typed
+        // error naming it, instead of silently losing it.
+        const installExit = yield* install.pipe(
           Effect.onExit(() =>
             installed
               ? Effect.void
               : Effect.gen(function* () {
+                  rollbackRan = true;
+                  // Preserve from the start of the rollback and clear only
+                  // once every restore is proven: a defect or interruption
+                  // mid-rollback then cannot delete the preserved snapshot.
+                  if (movedPaths.length > 0) preservePrevious = true;
                   for (const createdPath of createdPaths.toReversed()) {
                     yield* fs
                       .remove(createdPath, { recursive: true, force: true })
-                      .pipe(Effect.ignore);
+                      .pipe(
+                        Effect.catch((cause) =>
+                          Effect.sync(() => removalFailures.push({ path: createdPath, cause })),
+                        ),
+                      );
                   }
                   for (const movedPath of movedPaths.toReversed()) {
-                    yield* fs.rename(movedPath.to, movedPath.from).pipe(Effect.ignore);
+                    yield* fs.rename(movedPath.to, movedPath.from).pipe(
+                      Effect.catch((cause) =>
+                        Effect.sync(() => {
+                          restoreFailures.push(cause);
+                          preservePrevious = true;
+                        }),
+                      ),
+                    );
                   }
+                  if (restoreFailures.length === 0) preservePrevious = false;
+                  rollbackCompleted = true;
                 }),
           ),
+          Effect.exit,
+          // Runs on interruption too; preservePrevious (set by an
+          // incomplete rollback above) keeps the prior snapshot in that case.
+          Effect.ensuring(cleanupPrevious),
         );
+        if (removalFailures.length > 0) {
+          yield* Effect.logWarning(
+            "Could not remove partially installed Antigravity session state during rollback.",
+            {
+              paths: removalFailures.map((failure) => failure.path),
+              causes: removalFailures.map((failure) => failure.cause),
+            },
+          );
+        }
+        const restoreIncomplete =
+          restoreFailures.length > 0 ||
+          (rollbackRan && !rollbackCompleted && movedPaths.length > 0);
+        if (restoreIncomplete && previousDirectory !== undefined) {
+          const installErrors =
+            installExit._tag === "Failure" ? Cause.prettyErrors(installExit.cause) : [];
+          return yield* new AntigravitySessionImportError({
+            detail:
+              "Could not restore the previous Antigravity session state; " +
+              "the previous snapshot is preserved",
+            path: previousDirectory,
+            cause: new AggregateError(
+              [...installErrors, ...restoreFailures],
+              "The Antigravity session install failed and restoring the previous snapshot did not complete.",
+            ),
+          }).pipe(Effect.ensuring(cleanupPrevious));
+        }
+        if (installExit._tag === "Failure") {
+          return yield* Effect.failCause(installExit.cause).pipe(Effect.ensuring(cleanupPrevious));
+        }
+        yield* cleanupPrevious;
+        yield* cleanupOlderPreserved;
         return {
           status: existingPaths.length > 0 ? "refreshed" : "copied",
         } satisfies AntigravitySessionImportOutcome;

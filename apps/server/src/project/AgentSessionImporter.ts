@@ -344,9 +344,36 @@ const make = Effect.gen(function* () {
             // A transcript can change after the import. A thread without runs holds only
             // imported history, so it takes the changed messages; record the transcript
             // only once the thread holds exactly its messages.
+            // Hold the thread lock from the no-runs decision through the
+            // native-state refresh and its runtime writes: Orchestrator
+            // dispatch takes this same lock to create a run, so a send
+            // cannot start a turn between the check and the refresh
+            // replacing the snapshot that turn would advance. The copy is
+            // filesystem-only and the runtime writes are plain SQL, so
+            // neither re-acquires this (non-reentrant) lock.
             const current = yield* threadCommands.withLock(
               threadId,
               Effect.gen(function* () {
+                const finishExisting = () =>
+                  Effect.gen(function* () {
+                    yield* persistRuntime;
+                    yield* runtimes.recordImportedTranscript({ threadId, source });
+                    return "existing" as const;
+                  });
+                const finishRefreshed = () =>
+                  Effect.gen(function* () {
+                    // The thread has no runs, so its native snapshot is
+                    // still the imported one: refresh it with the history
+                    // just imported, or a native resume would continue
+                    // from the earlier snapshot. Only record the
+                    // transcript once the snapshot matches it.
+                    const copied = yield* copyAntigravityState(true);
+                    yield* persistRuntime;
+                    if (copied) {
+                      yield* runtimes.recordImportedTranscript({ threadId, source });
+                    }
+                    return "existing" as const;
+                  });
                 const {
                   thread: lockedThread,
                   messages: stored,
@@ -363,7 +390,7 @@ const make = Effect.gen(function* () {
                 if (changed.length === 0 && stored.length === thread.messages.length) {
                   // With runs, the native snapshot has advanced past the
                   // import and must not be refreshed from the transcript.
-                  return runs.length > 0 ? ("existing" as const) : ("imported" as const);
+                  return yield* runs.length > 0 ? finishExisting() : finishRefreshed();
                 }
                 if (runs.length > 0) {
                   // Turns run here shift positions against a capped transcript window, so match
@@ -379,7 +406,7 @@ const make = Effect.gen(function* () {
                     unmatched.set(key, left - 1);
                     return left > 0;
                   });
-                  return holdsAll ? ("existing" as const) : ("thread-diverged" as const);
+                  return holdsAll ? yield* finishExisting() : ("thread-diverged" as const);
                 }
                 if (stored.length > thread.messages.length) return "thread-diverged" as const;
                 const events = [
@@ -403,27 +430,13 @@ const make = Effect.gen(function* () {
                     })),
                   ),
                 });
-                return "imported" as const;
+                return yield* finishRefreshed();
               }),
             );
             if (current === "existing") {
-              yield* persistRuntime;
-              yield* runtimes.recordImportedTranscript({ threadId, source });
               importedThreadIds.add(threadId);
-              return "existing" as const;
             }
-            if (current !== "imported") return current;
-            // The thread has no runs, so its native snapshot is still the
-            // imported one: refresh it with the history just imported, or a
-            // native resume would continue from the earlier snapshot. Only
-            // record the transcript once the snapshot matches it.
-            const copied = yield* copyAntigravityState(true);
-            yield* persistRuntime;
-            if (copied) {
-              yield* runtimes.recordImportedTranscript({ threadId, source });
-            }
-            importedThreadIds.add(threadId);
-            return "existing" as const;
+            return current;
           }
 
           const model = thread.model ?? DEFAULT_MODEL_BY_PROVIDER[driver] ?? DEFAULT_MODEL;

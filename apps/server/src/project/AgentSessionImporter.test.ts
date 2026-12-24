@@ -256,6 +256,7 @@ const makeImporter = Effect.fn(function* (
     readonly realScanner?: boolean;
     readonly seedProject?: boolean;
     readonly baseDir?: string;
+    readonly runtimes?: ProviderSessionRuntime.ProviderSessionRuntimeRepository["Service"];
   } = {},
 ) {
   const workspaceRoot = options.workspaceRoot ?? "/workspace/project";
@@ -430,7 +431,7 @@ const makeImporter = Effect.fn(function* (
           ),
           Layer.succeed(
             ProviderSessionRuntime.ProviderSessionRuntimeRepository,
-            yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository,
+            options.runtimes ?? (yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository),
           ),
           Layer.succeed(AgentSessionScanner.AgentSessionScanner, scanner),
           Layer.succeed(
@@ -681,6 +682,82 @@ it.effect("re-import brings a continued transcript into an import thread with no
         (message) => message.text,
       ),
     ).toEqual(["Fix it", "Fixed", "Continue in the terminal", "Continued in the terminal"]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
+);
+
+it.effect("re-import refresh holds the thread lock through its runtime writes", () =>
+  Effect.gen(function* () {
+    const first = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5e",
+      "claudeAgent",
+    );
+    yield* (yield* makeImporter([first])).run;
+
+    const continued = candidate(
+      CLAUDE_MODEL_SELECTION,
+      first.source.providerSessionId,
+      "claudeAgent",
+    );
+    continued.source.size = 200;
+    continued.source.mtimeMs = 3;
+    continued.thread.messages.push(
+      { role: "user", text: "Continue in the terminal", createdAt: timestamp },
+      { role: "assistant", text: "Continued in the terminal", createdAt: timestamp },
+    );
+
+    // Dispatch creates runs under this same lock, so the no-runs decision,
+    // the native-state refresh between these writes, and the writes
+    // themselves must all happen inside one lock acquisition.
+    const lock = yield* ThreadCommandExecutor.make;
+    let held = false;
+    let acquisitions = 0;
+    const writes: Array<readonly [string, boolean]> = [];
+    const ambientRuntimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+    const importer = yield* makeImporter(
+      [continued],
+      Effect.void,
+      undefined,
+      {
+        ...lock,
+        withLock: (key, effect) =>
+          Effect.sync(() => {
+            acquisitions += 1;
+            held = true;
+          }).pipe(
+            Effect.andThen(lock.withLock(key, effect)),
+            Effect.ensuring(
+              Effect.sync(() => {
+                held = false;
+              }),
+            ),
+          ),
+      },
+      undefined,
+      {
+        runtimes: {
+          ...ambientRuntimes,
+          upsert: (runtime) =>
+            Effect.sync(() => writes.push(["upsert", held] as const)).pipe(
+              Effect.andThen(ambientRuntimes.upsert(runtime)),
+            ),
+          recordImportedTranscript: (input) =>
+            Effect.sync(() => writes.push(["recordImportedTranscript", held] as const)).pipe(
+              Effect.andThen(ambientRuntimes.recordImportedTranscript(input)),
+            ),
+        },
+      },
+    );
+
+    expect(yield* importer.run).toMatchObject({ skippedCount: 0 });
+    expect(acquisitions).toBe(1);
+    expect(writes).toEqual([
+      ["upsert", true],
+      ["recordImportedTranscript", true],
+    ]);
   }).pipe(
     Effect.scoped,
     Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
