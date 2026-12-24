@@ -213,8 +213,12 @@ function scriptWrappedCommand(tokens: ReadonlyArray<string>, index: number) {
 // macOS has no `timeout`, so agents write `perl -e 'alarm shift; exec @ARGV' 30 CMD`.
 const PERL_TIMEOUT = /^\s*alarm[\s(]+(shift|\d+)\)?\s*;\s*exec\s+@ARGV[\s;]*$/u;
 
-// `complete` options stand alone; a `valued` option takes the next token too.
-const OPTION_WRAPPERS: ReadonlyMap<string, { complete: RegExp; valued: RegExp }> = new Map([
+// `complete` options stand alone; a `valued` option takes the next token too. `operand` marks a
+// wrapper whose first argument is its own, such as the CPU list of `taskset -c 0-3 CMD`.
+const OPTION_WRAPPERS: ReadonlyMap<
+  string,
+  { complete: RegExp; valued: RegExp; operand?: boolean }
+> = new Map([
   [
     "stdbuf",
     {
@@ -231,6 +235,24 @@ const OPTION_WRAPPERS: ReadonlyMap<string, { complete: RegExp; valued: RegExp }>
       valued: /^(?:-t?[cn]|--class(?:data)?)$/u,
     },
   ],
+  [
+    "xvfb-run",
+    {
+      complete:
+        /^(?:-[al]+|-[al]*[efnpsw].+|--(?:auto-servernum|listen-tcp)|--(?:auth-file|error-file|server-num|xauth-protocol|server-args|wait)=.*)$/u,
+      valued:
+        /^(?:-[al]*[efnpsw]|--(?:auth-file|error-file|server-num|xauth-protocol|server-args|wait))$/u,
+    },
+  ],
+  [
+    "dbus-run-session",
+    {
+      complete: /^--(?:config-file|dbus-daemon)=.+$/u,
+      valued: /^--(?:config-file|dbus-daemon)$/u,
+    },
+  ],
+  ["doas", { complete: /^-(?:n+|n*[Cu].+)$/u, valued: /^-n*[Cu]$/u }],
+  ["taskset", { complete: /^(?:-[ac]+|--(?:all-tasks|cpu-list))$/u, valued: /^$/u, operand: true }],
 ]);
 
 export function wrappedCommand(
@@ -282,11 +304,14 @@ export function wrappedCommand(
 
   const options = OPTION_WRAPPERS.get(wrapper);
   if (options) {
+    const operands = options.operand ? 1 : 0;
     let targetIndex = index + 1;
     while (true) {
       const option = tokens[targetIndex];
-      if (option === "--") return tokens[targetIndex + 1] ? targetIndex + 1 : null;
-      if (!option?.startsWith("-")) return option ? targetIndex : null;
+      if (option === "--" || !option?.startsWith("-")) {
+        targetIndex += operands + (option === "--" ? 1 : 0);
+        return tokens[targetIndex] ? targetIndex : null;
+      }
       if (options.valued.test(option)) targetIndex += 2;
       else if (options.complete.test(option)) targetIndex += 1;
       else return null;
