@@ -7185,6 +7185,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     ).pipe(
       Effect.tap((skills) =>
         Effect.sync(() => {
+          hookSkills?.clear();
           for (const skill of skills) if (skill.addsSessionHooks) hookSkills?.add(skill.name);
         }),
       ),
@@ -7247,7 +7248,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         );
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const activeTurn = yield* Ref.make<ActiveClaudeTurnContext | null>(null);
-        // Every skill a turn start listed with hooks; a later edit cannot unload what Claude loaded.
+        // Skills with hooks as of the last turn start; Claude reloads edited skills too.
         const hookSkills = new Set<string>();
         const taskOutputTails = new Map<
           string,

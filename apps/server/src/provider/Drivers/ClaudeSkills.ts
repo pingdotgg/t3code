@@ -102,9 +102,10 @@ function parseSkillFrontmatter(
     ...(parseFrontmatterBoolean(record["user-invocable"]) === false
       ? { userInvocable: false }
       : {}),
-    // A forked skill's hooks end with its own agent.
+    // Claude ignores hooks written as a list. A forked skill's hooks end with its own agent.
     ...(typeof record.hooks === "object" &&
     record.hooks !== null &&
+    !Array.isArray(record.hooks) &&
     Object.keys(record.hooks).length > 0 &&
     record.context !== "fork"
       ? { addsSessionHooks: true }
