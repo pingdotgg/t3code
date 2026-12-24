@@ -73,10 +73,10 @@ memory or CPU, and you can force stop one there to free the machine for the
 rest. Their threads also show a warning icon in the thread list.
 
 If another connected machine has room, a thread that is busy working also offers
-**Ask to pause and move**. It stops the thread, including any command it is
-running, then asks its agent to request a move with what is left to do. Confirm
-the move in the thread and the work continues on the other machine. If you
-decline, the agent stays paused until you message it.
+**Ask to pause and move**. It stops the thread, including its commands,
+subagents and delegated tasks, then asks its agent to request a move with what
+is left to do. Confirm the move in the thread and the work continues on the
+other machine. If you decline, the agent stays paused until you message it.
 
 You can hide the notice until the problem clears, for an hour, or until tomorrow
 (on mobile, swipe the pill away to hide it until the problem clears). Hiding

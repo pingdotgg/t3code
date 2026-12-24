@@ -332,11 +332,13 @@ export const threadCanMoveNow = (
 
 /**
  * Whether a message can ask the working agent to move its own thread. Work another thread waits
- * on stays with it, and a message now could dismiss a request that waits on the user.
+ * on stays with it, and a message now could dismiss a request that waits on the user. A queued run
+ * is a follow-up that would run first, or this same request, already sent.
  */
 export const threadCanBeAskedToMove = (thread: EnvironmentThreadShell): boolean =>
   threadMayLeave(thread) &&
   thread.runtime?.status === "running" &&
+  thread.latestRun?.status !== "queued" &&
   thread.source.latestRunStopRequested !== true &&
   !thread.hasPendingApprovals &&
   !thread.hasPendingUserInput &&

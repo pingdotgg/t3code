@@ -552,9 +552,8 @@ function AskToMove(props: {
   };
   return (
     <Pressable
-      onPress={() => {
-        if (!asking) void ask();
-      }}
+      disabled={asking}
+      onPress={() => void ask()}
       accessibilityTitle={m(msg`Ask ${{ name: props.thread.title }} to pause and move`)}
       layout={{ minHeight: 48, justifyContent: "center", alignSelf: "flex-start" }}
       style={{ opacity: asking ? 0.5 : 1 }}
