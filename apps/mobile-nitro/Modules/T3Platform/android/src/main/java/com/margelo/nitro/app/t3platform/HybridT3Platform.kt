@@ -30,6 +30,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -348,6 +349,8 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     mainHandler.post {
       val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       manager?.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
+      activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     }
   }
 

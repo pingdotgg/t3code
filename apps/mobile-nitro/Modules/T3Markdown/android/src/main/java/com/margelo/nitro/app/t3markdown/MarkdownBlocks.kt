@@ -24,6 +24,7 @@ import android.text.TextUtils
 import android.text.style.BackgroundColorSpan
 import android.util.TypedValue
 import android.view.ActionMode
+import android.view.HapticFeedbackConstants
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
@@ -571,6 +572,7 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
     } catch (_: Throwable) {
       return
     }
+    performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     showCopied(true)
     removeCallbacks(clearCopied)
     postDelayed(clearCopied, COPIED_MS)

@@ -1,4 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
+import * as Haptics from "expo-haptics";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useGT } from "gt-react-native";
 import { memo, useState } from "react";
@@ -45,8 +46,10 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
         }
         props.onBeforeCopy?.();
         try {
-          if (props.onCopy) await props.onCopy();
-          else if (!(await tryCopyTextWithHaptic(props.text))) {
+          if (props.onCopy) {
+            await props.onCopy();
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          } else if (!(await tryCopyTextWithHaptic(props.text))) {
             Dialog.alert(gt`Could not copy`, gt`Try again.`);
             return;
           }

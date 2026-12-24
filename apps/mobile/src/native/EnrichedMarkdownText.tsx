@@ -1,5 +1,6 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
+import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -359,6 +360,11 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     () => decodeComposerContextFragment(props.contextClipboardFragment),
     [props.contextClipboardFragment],
   );
+  // The native code block has already written the clipboard when this fires.
+  const onCodeBlockCopy = () => {
+    notifyClipboardWriteStart();
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  };
   const onSelectionCopy = (event: SelectionCopyEvent) => {
     notifyClipboardWriteStart();
     if (contextClipboardFragment) {
@@ -484,7 +490,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
               : undefined
           }
           copyLinksAs={contextClipboardFragment ? "markdown" : undefined}
-          onCopyPress={notifyClipboardWriteStart}
+          onCopyPress={onCodeBlockCopy}
           onSelectionCopy={onSelectionCopy}
           selectionMenuConfig={selectionMenuConfig}
           selectionColor={props.textStyle.selectionColor}
