@@ -845,6 +845,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         message: "Request failed. Resets at 2026-11-02T20:00:00Z.",
       },
     },
+    {
+      name: "an overloaded model service behind provider.rate-limit (429)",
+      failureClass: "provider_error",
+      error: {
+        type: "provider.rate-limit",
+        message: "The inference service is overloaded. Please try again later.",
+        status: 429,
+        response: { body: JSON.stringify({ error: { type: "server_error" } }) },
+      },
+    },
   ] as const)("classifies $name as $failureClass", ({ error, failureClass, ...rest }) =>
     Effect.gen(function* () {
       const resetAt = "resetAt" in rest ? rest.resetAt : undefined;
