@@ -496,7 +496,8 @@ function FormField(props: {
       </Text>
       {props.secret === true ? (
         <SecureTextField
-          placeholder={props.placeholder ?? ""}
+          // The masked field starts empty, so a value typed before it was last hidden shows as dots.
+          placeholder={props.defaultValue === "" ? (props.placeholder ?? "") : "••••••••"}
           editable={props.disabled !== true}
           onChangeText={props.onChange}
         />
@@ -1657,7 +1658,7 @@ function WebhookSignatureRows(props: {
             placeholder={
               props.hasStoredSecret ? m(msg("Saved. Type to replace it.")) : m(msg("Shared secret"))
             }
-            defaultValue=""
+            defaultValue={props.schedule.signatureSecret}
             secret
             disabled={props.disabled}
             onChange={(signatureSecret) => props.onChange({ signatureSecret })}

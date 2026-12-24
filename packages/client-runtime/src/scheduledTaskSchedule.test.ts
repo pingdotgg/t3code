@@ -69,7 +69,11 @@ describe("scheduleDraftForTask", () => {
     expect(scheduleFromDraft(draft, false, stored)).toMatchObject({ signature: stored });
     expect(
       scheduleFromDraft({ ...draft, signatureSecret: " s3cret " }, false, stored),
-    ).toMatchObject({ signature: { ...signature, secret: "s3cret" } });
+    ).toMatchObject({ signature: { ...stored, secret: "s3cret" } });
+    const edited = { ...signature, header: "x-mine" };
+    expect(scheduleFromDraft({ ...draft, signature: edited }, false, stored)).toMatchObject({
+      signature: edited,
+    });
     expect(scheduleFromDraft({ ...draft, signature: null }, false, stored)).toMatchObject({
       signature: null,
     });
