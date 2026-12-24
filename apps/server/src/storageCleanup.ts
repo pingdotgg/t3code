@@ -3152,14 +3152,13 @@ const make = Effect.gen(function* () {
           );
         });
         if (refs.length > 0) {
-          const removeRefs = git.execute({
+          yield* git.execute({
             operation: "StorageCleanup.deleteCheckpointRefs",
             cwd,
             // Remove a symbolic checkpoint itself, never its branch/tag target.
-            args: ["update-ref", "--no-deref", "-z", "--stdin"],
+            args: ["-c", "core.hooksPath=/dev/null", "update-ref", "--no-deref", "-z", "--stdin"],
             stdin: refs.map((ref) => `delete ${ref}\0\0`).join(""),
           });
-          yield* Effect.provideService(removeRefs, GitVcsDriver.RepositoryHooks, { _tag: "none" });
           yield* Effect.logInfo("storage cleanup removed checkpoint refs", {
             refCount: refs.length,
           });
