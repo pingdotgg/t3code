@@ -690,7 +690,8 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.catch(failStorage));
       if (written.length === 0) {
         // Through the link that landed: it may be encrypted, and this one's other addresses never saw the token.
-        const kept = Option.isSome(previous) ? previous.value.urls_json : urlsJson;
+        const landed = yield* readRow(peer.environmentId);
+        const kept = Option.isSome(landed) ? landed.value.urls_json : urlsJson;
         yield* revokeAtPeer(peer.environmentId, kept, issued.access_token);
         return yield* new PeerLinkError({
           reason: "pairing_rejected",
