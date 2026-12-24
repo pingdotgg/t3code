@@ -1,8 +1,5 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Electron from "electron";
-
-import { isWaylandSession } from "../snapShot/snapShot.ts";
 
 export const windowFocused = Effect.callback<void>((resume) => {
   if (Electron.BrowserWindow.getFocusedWindow()) return resume(Effect.void);
@@ -17,7 +14,8 @@ export const windowFocused = Effect.callback<void>((resume) => {
  * anything copied later in another app.
  */
 export const clipboardWritable = Effect.gen(function* () {
-  if (isWaylandSession(yield* HostProcess.Platform, yield* HostProcess.Environment)) {
+  // Electron sets this to the backend it chose, so XWayland reads "x11" and does not wait.
+  if (Electron.app.commandLine.getSwitchValue("ozone-platform") === "wayland") {
     yield* windowFocused;
   }
 });
