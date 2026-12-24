@@ -87,6 +87,9 @@ export const make = Effect.gen(function* () {
   const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
     Electron.app.on("child-process-gone", keepAliveAfterLastGpuFallback);
+    // A right-to-left OS language would move the macOS window buttons onto the panel controls. This
+    // keeps only native UI left to right; pages still get the OS language and their own direction.
+    Electron.app.commandLine.appendSwitch("force-ui-direction", "ltr");
     const linuxPasswordStoreCommandLine =
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")
