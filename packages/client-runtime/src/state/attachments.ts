@@ -54,7 +54,7 @@ const additionById = new Map<string, number>();
 /** Call when the user adds attachments, before preparing them. */
 export const nextAttachmentAddition = () => ++lastAddition;
 
-/** Remembers when attachments were added; the first call for an id counts. */
+/** Remembers when attachments were added; the first call for an id counts. 0: before a reload. */
 export function rankAttachments(
   attachments: ReadonlyArray<{ readonly id: string }>,
   addition = nextAttachmentAddition(),
@@ -64,8 +64,7 @@ export function rankAttachments(
 
 /**
  * Puts prepared attachments ahead of any the user added later that were ready sooner.
- * `added` keeps its own order: a restored draft can hold attachments from before a reload,
- * which have no rank yet.
+ * `added` keeps its own order.
  */
 export function insertInAddedOrder<T extends { readonly id: string }>(
   held: ReadonlyArray<T>,

@@ -681,11 +681,11 @@ describe("mobile composer drafts", () => {
 
     it("keeps images in the order they were added, whichever finishes preparing first", () => {
       const key = "environment-1:overlapping-images-draft";
-      const [held, slow, fast] = ["held", "slow", "fast"].map((id, index) => ({
+      const [held, slow, fast, sent] = ["held", "slow", "fast", "sent"].map((id, index) => ({
         ...image,
         id,
         sizeBytes: 10 + index,
-      })) as [typeof image, typeof image, typeof image];
+      })) as [typeof image, typeof image, typeof image, typeof image];
       appendComposerDraftAttachments(key, [held]);
       const slowPaste = captureComposerDraftInsertion(key);
       const fastPaste = captureComposerDraftInsertion(key);
@@ -693,6 +693,9 @@ describe("mobile composer drafts", () => {
       expect(getComposerDraftSnapshot(key).attachments).toEqual([held, fast]);
       appendComposerDraftAttachments(key, [slow], { insertion: slowPaste });
       expect(getComposerDraftSnapshot(key).attachments).toEqual([held, slow, fast]);
+      // A failed send returns a picture from before a restart.
+      appendComposerDraftAttachments(key, [sent], { restore: true });
+      expect(getComposerDraftSnapshot(key).attachments).toEqual([sent, held, slow, fast]);
     });
 
     it("adds image chips only once the prompt has text, and always chips other files", () => {

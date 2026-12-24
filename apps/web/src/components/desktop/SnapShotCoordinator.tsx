@@ -173,7 +173,6 @@ export async function deliverSnapShot(
   item: DesktopPendingSnapShot,
   resolveTarget: () => CaptureTarget,
 ): Promise<void> {
-  rankAttachments([item]);
   const m = await getMessages();
   const store = useComposerDraftStore.getState();
   updateSnapShotAnimationSource(item.id, item.source);
@@ -377,6 +376,8 @@ function Active({
       do {
         rerunRequestedRef.current = false;
         const pending = await bridge.listPendingSnapShots();
+        // Recovered captures had no requested event.
+        rankAttachments(pending);
         for (const item of pending) {
           if (!getClientSettings().snapShotEnabled) return;
           playCaptureSound(item.id);
@@ -461,6 +462,7 @@ function Active({
       if (!getClientSettings().snapShotEnabled) return;
       switch (event.type) {
         case "requested": {
+          rankAttachments([event]);
           const current = readSettledTarget(readLastRouteTarget());
           const target = current ? resolveExistingSnapShotTarget(current, routeThreadRef) : null;
           // Creating a new draft would navigate the renderer before a self-capture finishes.

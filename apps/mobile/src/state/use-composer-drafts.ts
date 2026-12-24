@@ -1750,7 +1750,7 @@ export function appendComposerDraftAttachments(
     if (accepted.length === 0 || (options?.allOrNothing && rejected.length > 0)) {
       return current;
     }
-    rankAttachments(accepted, options?.insertion?.addition);
+    rankAttachments(accepted, options?.restore ? 0 : options?.insertion?.addition);
     let draft = { ...existing, attachments: insertInAddedOrder(existing.attachments, accepted) };
     const referenced = accepted.filter(needsReference);
     if (referenced.length > 0) {

@@ -1,4 +1,5 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { rankAttachments } from "@t3tools/client-runtime/state/attachments";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   DesktopBridge,
@@ -199,6 +200,8 @@ describe("durable snapshot delivery", () => {
         windowTitle: "main.ts",
       },
     };
+    const earlier = { ...capture, id: "earlier", name: "earlier.png" };
+    rankAttachments([earlier]);
     const acknowledgeSnapShot = vi.fn(async () => undefined);
     const bridge = {
       readSnapShot: async () => capture,
@@ -220,6 +223,13 @@ describe("durable snapshot delivery", () => {
     expect(acknowledgeSnapShot).not.toHaveBeenCalled();
     await deliverSnapShot(bridge, capture, () => target);
     expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(capture.id);
+
+    await deliverSnapShot({ ...bridge, readSnapShot: async () => earlier }, earlier, () => target);
+    await useComposerDraftStore.persist.rehydrate();
+    expect(store.getComposerDraft(target)?.images.map(({ id }) => id)).toEqual([
+      earlier.id,
+      capture.id,
+    ]);
   });
 });
 
@@ -266,13 +276,18 @@ describe("snapshot destination ownership", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
     const capture = {
-      id: "12345678-1234-1234-1234-123456789abc" as DesktopSnapShotId,
+      id: "12345678-1234-1234-1234-123456789abe" as DesktopSnapShotId,
       name: "window.png",
       dataUrl:
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
       mimeType: "image/png" as const,
       sizeBytes: 68,
-      source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
+      source: {
+        kind: "snap-shot" as const,
+        capturedAt: "2026-09-01T00:00:00.000Z",
+        appName: "Editor",
+        windowTitle: "main.ts",
+      },
     };
     let routeIsDraft = true;
     vi.mocked(useHandleNewThread).mockImplementation(() => ({
@@ -310,6 +325,10 @@ describe("snapshot destination ownership", () => {
     store.finalizePromotedDraftThread(draftId);
     routeIsDraft = false;
     await screen.rerender(createElement(SnapShotCoordinator));
+    store.addImages(
+      threadRef,
+      hydrateImagesFromPersisted([{ ...capture, id: "pasted", name: "pasted.png" }]),
+    );
     await act(async () => {
       pending = true;
       receive?.({ type: "ready", id: capture.id });
@@ -318,6 +337,7 @@ describe("snapshot destination ownership", () => {
     await vi.waitFor(() =>
       expect(store.getComposerDraft(threadRef)?.images.map(({ name }) => name) ?? []).toEqual([
         "window.png",
+        "pasted.png",
       ]),
     );
   });
