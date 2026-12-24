@@ -93,7 +93,11 @@ export function BranchNamesSection(props: {
         ? m(msg("Append instructions to the naming prompt."))
         : undefined);
   return (
-    <GroupedSection title={m(msg("Branch names"))} {...(footer === undefined ? {} : { footer })}>
+    <GroupedSection
+      separated
+      title={m(msg("Branch names"))}
+      {...(footer === undefined ? {} : { footer })}
+    >
       {props.children}
       {mode === "static" ? (
         <FieldRow
@@ -254,6 +258,7 @@ export function WorktreeCleanupSection(props: {
       : managed(...Object.keys(rules).map((rule) => `storageCleanup.${rule}`)));
   return (
     <GroupedSection
+      separated
       title={title}
       footer={
         lock ??

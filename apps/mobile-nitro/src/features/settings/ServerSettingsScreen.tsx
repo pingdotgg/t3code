@@ -554,18 +554,18 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description?: string) => {
+  const toggle = (key: BooleanSettingKey, title: string, description: string, icon?: string) => {
     const lockedReason = managed(key);
     const envOnlyNote =
       projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
         ? m(msg("Environment-wide setting. Select All projects to change it."))
         : description;
-    const line = lockedReason ?? envOnlyNote;
     return (
       <ToggleRow
+        {...(icon === undefined ? {} : { icon })}
         title={title}
-        {...(line === undefined ? {} : { description: line })}
+        description={lockedReason ?? envOnlyNote}
         value={uniform(key)}
         mixed={uniform(key) === null}
         disabled={disabledFor(key)}
@@ -828,6 +828,17 @@ export function ServerSettingsScreen() {
           <>
             <GroupedSection
               title={m(msg("New worktrees"))}
+              footer={m(msg("Uses your local branch if the remote one is missing."))}
+            >
+              {toggle(
+                "newWorktreesStartFromOrigin",
+                m(msg("Start from remote")),
+                m(msg("Use the latest remote commit")),
+                "arrow.triangle.branch",
+              )}
+            </GroupedSection>
+            <GroupedSection
+              separated
               {...footerOf(
                 managed("worktreeSubmodules", ...(offersLocation ? ["worktreesDirectory"] : [])) ??
                   (offersLocation
@@ -835,11 +846,6 @@ export function ServerSettingsScreen() {
                     : undefined),
               )}
             >
-              {toggle(
-                "newWorktreesStartFromOrigin",
-                m(msg("Start from remote")),
-                m(msg("Otherwise from the local branch")),
-              )}
               {choiceRow("worktreeSubmodules", m(msg("Submodules")), SUBMODULE_CHOICES)}
               {offersLocation ? (
                 <WorktreeLocationRow

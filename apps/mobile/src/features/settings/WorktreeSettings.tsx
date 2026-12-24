@@ -85,6 +85,7 @@ export function BranchNamesSection(props: {
   const instructions = texts.field("branchNameInstructions");
   return (
     <SettingsSection
+      separated
       title={gt`Branch names`}
       footer={
         props.managed ??
@@ -230,6 +231,7 @@ export function WorktreeCleanupSection(props: {
       : managed(...Object.keys(rules).map((rule) => `storageCleanup.${rule}`)));
   return (
     <SettingsSection
+      separated
       title={title}
       footer={
         lock ??
@@ -255,37 +257,35 @@ export function WorktreeCleanupSection(props: {
           }}
         />
       ) : null}
-      {showsRules ? (
-        <>
-          {toggle("worktreeOnDelete", gt`With deleted threads`)}
-          {toggle("worktreeOnMerge", gt`After merging`)}
-          {toggle("worktreeUnchanged", gt`Without changes`)}
-          {age("worktreeAfterDays", gt`Thread inactive`)}
-          {cleanup.offersSettled ? age("worktreeSettledAfterDays", gt`Thread settled`) : null}
-          {cleanup.offersKeepWhen ? (
-            <SettingsSelectRow
-              label={gt`Keep if it has`}
-              value={
-                isMixed("worktreeKeepWhen")
-                  ? mixed
-                  : m(WORKTREE_KEEP_WHEN[rules.worktreeKeepWhen].label)
-              }
-              disabled={disabledFor("worktreeKeepWhen")}
-              actions={Object.entries(WORKTREE_KEEP_WHEN).map(([id, { label, description }]) => ({
-                id,
-                title: m(label),
-                subtitle: m(description),
-                state:
-                  !isMixed("worktreeKeepWhen") && id === rules.worktreeKeepWhen
-                    ? ("on" as const)
-                    : ("off" as const),
-              }))}
-              onSelect={(id) =>
-                save({ worktreeKeepWhen: id as WorktreeCleanupRules["worktreeKeepWhen"] })
-              }
-            />
-          ) : null}
-        </>
+      {showsRules ? toggle("worktreeOnDelete", gt`With deleted threads`) : null}
+      {showsRules ? toggle("worktreeOnMerge", gt`After merging`) : null}
+      {showsRules ? toggle("worktreeUnchanged", gt`Without changes`) : null}
+      {showsRules ? age("worktreeAfterDays", gt`Thread inactive`) : null}
+      {showsRules && cleanup.offersSettled
+        ? age("worktreeSettledAfterDays", gt`Thread settled`)
+        : null}
+      {showsKeep ? (
+        <SettingsSelectRow
+          label={gt`Keep if it has`}
+          value={
+            isMixed("worktreeKeepWhen")
+              ? mixed
+              : m(WORKTREE_KEEP_WHEN[rules.worktreeKeepWhen].label)
+          }
+          disabled={disabledFor("worktreeKeepWhen")}
+          actions={Object.entries(WORKTREE_KEEP_WHEN).map(([id, { label, description }]) => ({
+            id,
+            title: m(label),
+            subtitle: m(description),
+            state:
+              !isMixed("worktreeKeepWhen") && id === rules.worktreeKeepWhen
+                ? ("on" as const)
+                : ("off" as const),
+          }))}
+          onSelect={(id) =>
+            save({ worktreeKeepWhen: id as WorktreeCleanupRules["worktreeKeepWhen"] })
+          }
+        />
       ) : null}
     </SettingsSection>
   );

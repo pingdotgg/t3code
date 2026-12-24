@@ -69,7 +69,10 @@ export function parseWorktreeCleanupAge(rule: WorktreeCleanupAgeRule, text: stri
   return Math.min(MAXIMUM_AGE_DAYS, Math.max(AGE_RULES[rule].minimum, Number(text.trim())));
 }
 
-/** An environment that saved its rules as `worktreeCleanup` reads them only from there. */
+/**
+ * An environment that saved its rules as `worktreeCleanup` reads them only from there. It fills in
+ * the rules a patch leaves out from its own, so only an edit to switched-off cleanup sends them all.
+ */
 export function environmentWorktreeCleanupPatch(
   settings: ServerSettings,
   patch: ServerSettingsPatch,
@@ -82,7 +85,10 @@ export function environmentWorktreeCleanupPatch(
     ...patch,
     worktreeCleanup: {
       mode: "custom",
-      rules: { ...resolveWorktreeCleanup(settings, null), ...rules },
+      rules:
+        settings.worktreeCleanup.mode === "custom"
+          ? rules
+          : { ...resolveWorktreeCleanup(settings, null), ...rules },
     },
   };
 }

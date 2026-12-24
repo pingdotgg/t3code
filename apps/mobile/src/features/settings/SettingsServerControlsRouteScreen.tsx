@@ -668,6 +668,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
               <>
                 <SettingsSection
                   title={gt`New worktrees`}
+                  footer={gt`Uses your local branch if the remote one is missing.`}
+                >
+                  <SettingsSwitchRow
+                    icon="arrow.triangle.branch"
+                    label={gt`Start from remote`}
+                    subtitle={
+                      managed("newWorktreesStartFromOrigin") ?? gt`Use the latest remote commit`
+                    }
+                    value={uniform("newWorktreesStartFromOrigin")}
+                    disabled={disabledFor("newWorktreesStartFromOrigin")}
+                    onValueChange={(value) => write({ newWorktreesStartFromOrigin: value })}
+                  />
+                </SettingsSection>
+                <SettingsSection
+                  separated
                   footer={
                     managed(
                       "worktreeSubmodules",
@@ -678,15 +693,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       : undefined)
                   }
                 >
-                  <SettingsSwitchRow
-                    label={gt`Start from remote`}
-                    subtitle={
-                      managed("newWorktreesStartFromOrigin") ?? gt`Otherwise from the local branch`
-                    }
-                    value={uniform("newWorktreesStartFromOrigin")}
-                    disabled={disabledFor("newWorktreesStartFromOrigin")}
-                    onValueChange={(value) => write({ newWorktreesStartFromOrigin: value })}
-                  />
                   {choiceRow("worktreeSubmodules", gt`Submodules`, SUBMODULE_CHOICES)}
                   {offersLocation ? (
                     <WorktreeLocationRow
