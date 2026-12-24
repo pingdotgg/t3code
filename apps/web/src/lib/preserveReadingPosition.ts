@@ -109,7 +109,8 @@ export function preserveReadingPosition(
   // A virtualized list measures its rows after a width change and then scrolls by itself, a frame
   // later for rows that shrank. Hold the line until then. The main window also measures a thread
   // pop-out's rows, several frames late while it is idle. Content height changes report before paint.
-  const holdFrames = document.defaultView === window ? 3 : 10;
+  // An editor has no such rows, and a longer hold would undo a drag of its scrollbar.
+  const holdFrames = scroller.isContentEditable ? 1 : document.defaultView === window ? 3 : 10;
   const content = scroller.isContentEditable ? null : scroller.firstElementChild;
   const settle = (frames: number) => {
     frame = requestAnimationFrame(() => {
