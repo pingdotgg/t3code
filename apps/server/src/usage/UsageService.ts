@@ -344,34 +344,49 @@ function appendKeyedRecordRef<Owner>(
   bucket.push(ref);
 }
 
-function findBestMatchingKeyedRecord<Owner>(
-  candidates: readonly KeyedRecordRef<Owner>[] | undefined,
-  recordTimestampMs: number,
-  claimed: ReadonlySet<KeyedRecordRef<Owner>> | undefined,
+function matchKeylessIndicesToKeyed<Owner>(
+  keylessBySignature: ReadonlyMap<
+    string,
+    readonly { readonly index: number; readonly timestampMs: number }[]
+  >,
+  keyedBySignature: ReadonlyMap<string, readonly KeyedRecordRef<Owner>[]>,
+  preClaimed?: ReadonlySet<KeyedRecordRef<Owner>>,
   excludeOwner?: Owner,
-): KeyedRecordRef<Owner> | undefined {
-  if (candidates === undefined) return undefined;
-  let best: KeyedRecordRef<Owner> | undefined;
-  let bestFollows = false;
-  let bestDelta = Number.POSITIVE_INFINITY;
-  for (const candidate of candidates) {
-    if (excludeOwner !== undefined && candidate.owners?.has(excludeOwner)) continue;
-    if (claimed?.has(candidate)) continue;
-    const lag = recordTimestampMs - candidate.timestampMs;
-    if (lag < -KEYED_COVERAGE_MAX_LEAD_MS || lag > KEYED_COVERAGE_MAX_LAG_MS) continue;
-    const follows = lag >= 0;
-    const delta = Math.abs(lag);
-    if (
-      best === undefined ||
-      (follows && !bestFollows) ||
-      (follows === bestFollows && delta < bestDelta)
-    ) {
-      best = candidate;
-      bestFollows = follows;
-      bestDelta = delta;
+): Set<number> {
+  const matched = new Set<number>();
+  for (const [signature, keyless] of keylessBySignature) {
+    const rawKeyed = keyedBySignature.get(signature);
+    if (rawKeyed === undefined || rawKeyed.length === 0) continue;
+    const eligibleKeyed: KeyedRecordRef<Owner>[] = [];
+    for (const candidate of rawKeyed) {
+      if (excludeOwner !== undefined && candidate.owners?.has(excludeOwner)) continue;
+      if (preClaimed?.has(candidate)) continue;
+      eligibleKeyed.push(candidate);
+    }
+    if (eligibleKeyed.length === 0) continue;
+    const sortedKeyless =
+      keyless.length <= 1
+        ? keyless
+        : [...keyless].sort((a, b) => a.timestampMs - b.timestampMs || a.index - b.index);
+    if (eligibleKeyed.length > 1) {
+      eligibleKeyed.sort((a, b) => a.timestampMs - b.timestampMs);
+    }
+    // Equal-width eligibility intervals mean earliest-deadline-first guarantees a maximum-cardinality 1-to-1 match.
+    let kPos = 0;
+    for (const item of sortedKeyless) {
+      const minKeyedMs = item.timestampMs - KEYED_COVERAGE_MAX_LAG_MS;
+      const maxKeyedMs = item.timestampMs + KEYED_COVERAGE_MAX_LEAD_MS;
+      while (kPos < eligibleKeyed.length && eligibleKeyed[kPos]!.timestampMs < minKeyedMs) {
+        kPos += 1;
+      }
+      if (kPos >= eligibleKeyed.length) break;
+      if (eligibleKeyed[kPos]!.timestampMs <= maxKeyedMs) {
+        matched.add(item.index);
+        kPos += 1;
+      }
     }
   }
-  return best;
+  return matched;
 }
 
 // Only shared sessions need cross-file dedupe; per-file occurrence counts make other keys unique.
@@ -1694,6 +1709,7 @@ export const make = Effect.gen(function* () {
     readonly dir: string;
     readonly volumeId: string;
     readonly transcriptDirs?: readonly string[];
+    readonly supplementalDirs?: readonly string[];
     readonly physicalSourceId?: string;
     readonly hostId?: string;
     readonly status?: UsageSource["status"];
@@ -1724,6 +1740,7 @@ export const make = Effect.gen(function* () {
       dir,
       volumeId,
       transcriptDirs,
+      ...(supplementalDirs === undefined ? {} : { supplementalDirs }),
       ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
     };
     const rootPresence = yield* Effect.forEach(
@@ -1844,7 +1861,10 @@ export const make = Effect.gen(function* () {
         if (deletedCandidates.length > 0) {
           const liveNativeKeys = new Map<string, KeyedRecordRef>();
           const liveKeyedBySignature = new Map<string, KeyedRecordRef[]>();
-          const liveKeylessByStem = new Map<string, Map<string, number>>();
+          const liveKeylessFiles: Array<{
+            readonly stem: string;
+            readonly records: UsageRecord[];
+          }> = [];
           const indexedLivePaths = new Set<string>();
           const indexLiveRecords = (
             filePath: string,
@@ -1852,8 +1872,7 @@ export const make = Effect.gen(function* () {
             alreadyCorrected: boolean,
           ) => {
             indexedLivePaths.add(filePath);
-            const stem = transcriptBasenameStem(filePath);
-            let stemKeyless: Map<string, number> | undefined;
+            let fileKeyless: UsageRecord[] | undefined;
             for (const rawRecord of records) {
               if (!candidateSessions.has(rawRecord.sessionId)) continue;
               const record = alreadyCorrected ? rawRecord : correctedRecord(rawRecord);
@@ -1863,14 +1882,15 @@ export const make = Effect.gen(function* () {
                 liveNativeKeys.set(record.dedupeKey, ref);
                 appendKeyedRecordRef(liveKeyedBySignature, record, ref);
               } else {
-                stemKeyless ??= liveKeylessByStem.get(stem);
-                if (stemKeyless === undefined) {
-                  stemKeyless = new Map();
-                  liveKeylessByStem.set(stem, stemKeyless);
-                }
-                const exactKey = usageExactKey(record);
-                stemKeyless.set(exactKey, (stemKeyless.get(exactKey) ?? 0) + 1);
+                fileKeyless ??= [];
+                fileKeyless.push(record);
               }
+            }
+            if (fileKeyless !== undefined) {
+              liveKeylessFiles.push({
+                stem: transcriptBasenameStem(filePath),
+                records: fileKeyless,
+              });
             }
           };
           for (const file of read) {
@@ -1898,45 +1918,93 @@ export const make = Effect.gen(function* () {
             if (!getFileMeta(entry).sessionIds.some((id) => candidateSessions.has(id))) continue;
             indexLiveRecords(filePath, cachedEntryRecords(entry), true);
           }
+
+          // Count only distinct uncovered keyless occurrences per stem (taking the per-file max,
+          // not the sum across duplicate live copies, and excluding live keyless mirrors of live keyed records).
+          const liveKeylessByStem = new Map<string, Map<string, number>>();
+          for (const { stem, records } of liveKeylessFiles) {
+            let coveredByKeyed: Set<number> | undefined;
+            if (liveKeyedBySignature.size > 0) {
+              const bySig = new Map<string, Array<{ index: number; timestampMs: number }>>();
+              for (let index = 0; index < records.length; index += 1) {
+                const record = records[index]!;
+                const sig = usageRequestSignature(record);
+                if (!liveKeyedBySignature.has(sig)) continue;
+                let list = bySig.get(sig);
+                if (list === undefined) {
+                  list = [];
+                  bySig.set(sig, list);
+                }
+                list.push({ index, timestampMs: record.timestampMs });
+              }
+              if (bySig.size > 0) {
+                coveredByKeyed = matchKeylessIndicesToKeyed(bySig, liveKeyedBySignature);
+              }
+            }
+            const fileCounts = new Map<string, number>();
+            for (let index = 0; index < records.length; index += 1) {
+              if (coveredByKeyed?.has(index)) continue;
+              const exactKey = usageExactKey(records[index]!);
+              fileCounts.set(exactKey, (fileCounts.get(exactKey) ?? 0) + 1);
+            }
+            if (fileCounts.size === 0) continue;
+            let stemCounts = liveKeylessByStem.get(stem);
+            if (stemCounts === undefined) {
+              stemCounts = new Map();
+              liveKeylessByStem.set(stem, stemCounts);
+            }
+            for (const [exactKey, count] of fileCounts) {
+              if (count > (stemCounts.get(exactKey) ?? 0)) stemCounts.set(exactKey, count);
+            }
+          }
+
           if (liveNativeKeys.size > 0 || liveKeylessByStem.size > 0) {
             for (const { filePath, entry } of deletedCandidates) {
               const stemKeyless = liveKeylessByStem.get(transcriptBasenameStem(filePath));
               const records = cachedEntryRecords(entry);
-              const claimedKeyed = new Set<KeyedRecordRef>();
-              const claimedStemKeyless = new Map<string, number>();
+              const preClaimed = new Set<KeyedRecordRef>();
+              const keylessBySig = new Map<string, Array<{ index: number; timestampMs: number }>>();
               let covered = true;
               // Pre-claim all native keys first so one live keyed record cannot cover both a keyed and keyless copy.
-              for (const record of records) {
-                if (record.dedupeKey === null) continue;
-                const liveRef = liveNativeKeys.get(record.dedupeKey);
-                if (liveRef === undefined) {
-                  covered = false;
-                  break;
+              for (let index = 0; index < records.length; index += 1) {
+                const record = records[index]!;
+                if (record.dedupeKey !== null) {
+                  const liveRef = liveNativeKeys.get(record.dedupeKey);
+                  if (liveRef === undefined) {
+                    covered = false;
+                    break;
+                  }
+                  preClaimed.add(liveRef);
+                } else {
+                  const sig = usageRequestSignature(record);
+                  let list = keylessBySig.get(sig);
+                  if (list === undefined) {
+                    list = [];
+                    keylessBySig.set(sig, list);
+                  }
+                  list.push({ index, timestampMs: record.timestampMs });
                 }
-                claimedKeyed.add(liveRef);
               }
-              if (covered) {
-                for (const record of records) {
-                  if (record.dedupeKey !== null) continue;
-                  const keyedMatch = findBestMatchingKeyedRecord(
-                    liveKeyedBySignature.get(usageRequestSignature(record)),
-                    record.timestampMs,
-                    claimedKeyed,
-                  );
-                  if (keyedMatch !== undefined) {
-                    claimedKeyed.add(keyedMatch);
-                    continue;
+              if (covered && keylessBySig.size > 0) {
+                const matchedByKeyed =
+                  liveKeyedBySignature.size === 0
+                    ? undefined
+                    : matchKeylessIndicesToKeyed(keylessBySig, liveKeyedBySignature, preClaimed);
+                const claimedStemKeyless = new Map<string, number>();
+                for (let index = 0; index < records.length; index += 1) {
+                  const record = records[index]!;
+                  if (record.dedupeKey !== null || matchedByKeyed?.has(index)) continue;
+                  if (stemKeyless === undefined) {
+                    covered = false;
+                    break;
                   }
-                  if (stemKeyless !== undefined) {
-                    const exactKey = usageExactKey(record);
-                    const used = claimedStemKeyless.get(exactKey) ?? 0;
-                    if (used < (stemKeyless.get(exactKey) ?? 0)) {
-                      claimedStemKeyless.set(exactKey, used + 1);
-                      continue;
-                    }
+                  const exactKey = usageExactKey(record);
+                  const used = claimedStemKeyless.get(exactKey) ?? 0;
+                  if (used >= (stemKeyless.get(exactKey) ?? 0)) {
+                    covered = false;
+                    break;
                   }
-                  covered = false;
-                  break;
+                  claimedStemKeyless.set(exactKey, used + 1);
                 }
               }
               if (covered && deleteFileCache(filePath)) {
@@ -2525,16 +2593,23 @@ export const make = Effect.gen(function* () {
     }
 
     const allFiles: DirFileEntry[] = [];
+    const supplementalFiles = new Set<DirFileEntry>();
     const activeCachedFiles = new Map<DirFileEntry, CachedFile>();
     const seenCachedFiles = new Set<CachedFile>();
     const duplicateCachedFiles = new Set<CachedFile>();
     const externalCollisions = new Set<string>();
     let staleFileSnapshot = false;
     for (const [dirIndex, files] of filesByDir.entries()) {
-      const dirProvider = scannedDirs[dirIndex]!.provider;
+      const scannedDir = scannedDirs[dirIndex]!;
+      const dirProvider = scannedDir.provider;
       const isTranscriptProvider = transcriptFormats.has(dirProvider);
+      const isSupplemental =
+        scannedDir.supplementalDirs !== undefined && scannedDir.supplementalDirs.length > 0
+          ? withinDirs(scannedDir.supplementalDirs)
+          : undefined;
       for (const file of files) {
         allFiles.push(file);
+        if (isSupplemental?.(file.path)) supplementalFiles.add(file);
         const resolvedCached =
           file.cached === undefined
             ? undefined
@@ -2572,6 +2647,9 @@ export const make = Effect.gen(function* () {
     if (crossFileSessions.size > 0) {
       const seenKeyedByDedupeKey = new Map<string, KeyedRecordRef<DirFileEntry>>();
       for (const file of allFiles) {
+        // Supplemental receipts (e.g. codex-samples) never supersede keyless retained transcripts;
+        // native-keyed copies still deduplicate via their shared response_id in UsageAggregator.
+        if (supplementalFiles.has(file)) continue;
         if (file.cached !== undefined && !getFileMeta(file.cached).hasDedupeKey) continue;
         for (const rawRecord of file.records) {
           if (
@@ -2717,29 +2795,45 @@ export const make = Effect.gen(function* () {
         }
         scannedFiles += 1;
         const eventOccurrences = new Map<string, number>();
-        let claimedKeyed: Set<KeyedRecordRef<DirFileEntry>> | undefined;
-        for (const rawRecord of records) {
-          const record = correctedRecord(rawRecord);
+        let reconciledKeylessIndices: Set<number> | undefined;
+        let correctedRecords: UsageRecord[] | undefined;
+        if (sharedSessionProviders.has(provider) && crossFileKeyedBySignature.size > 0) {
+          let keylessBySig: Map<string, Array<{ index: number; timestampMs: number }>> | undefined;
+          for (let index = 0; index < records.length; index += 1) {
+            const rawRecord = records[index]!;
+            if (rawRecord.dedupeKey !== null || !crossFileSessions.has(rawRecord.sessionId)) {
+              continue;
+            }
+            correctedRecords ??= records.map(correctedRecord);
+            const record = correctedRecords[index]!;
+            const sig = usageRequestSignature(record);
+            if (!crossFileKeyedBySignature.has(sig)) continue;
+            keylessBySig ??= new Map();
+            let list = keylessBySig.get(sig);
+            if (list === undefined) {
+              list = [];
+              keylessBySig.set(sig, list);
+            }
+            list.push({ index, timestampMs: record.timestampMs });
+          }
+          if (keylessBySig !== undefined) {
+            reconciledKeylessIndices = matchKeylessIndicesToKeyed(
+              keylessBySig,
+              crossFileKeyedBySignature,
+              undefined,
+              file,
+            );
+          }
+        }
+        for (let index = 0; index < records.length; index += 1) {
+          if (reconciledKeylessIndices?.has(index)) continue;
+          const record = correctedRecords?.[index] ?? correctedRecord(records[index]!);
           let usageRecord = record;
           if (
             record.dedupeKey === null &&
             sharedSessionProviders.has(record.provider) &&
             crossFileSessions.has(record.sessionId)
           ) {
-            const keyedMatch =
-              crossFileKeyedBySignature.size === 0
-                ? undefined
-                : findBestMatchingKeyedRecord(
-                    crossFileKeyedBySignature.get(usageRequestSignature(record)),
-                    record.timestampMs,
-                    claimedKeyed,
-                    file,
-                  );
-            if (keyedMatch !== undefined) {
-              claimedKeyed ??= new Set();
-              claimedKeyed.add(keyedMatch);
-              continue;
-            }
             // Dedupe moved copies but retain repeated equal events within a file, including second-precision timestamps.
             const key = usageExactKey(record);
             const occurrence = (eventOccurrences.get(key) ?? 0) + 1;

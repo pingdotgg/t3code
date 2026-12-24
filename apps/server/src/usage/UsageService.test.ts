@@ -4062,6 +4062,78 @@ describe("UsageService", () => {
           // must NOT evict mixedPath (its keyless R is not covered once resp_mix is pre-claimed).
           yield* Effect.promise(() => NodeFSP.rm(mixedPath));
           assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 230);
+
+          // EDF 1-to-1 assignment (not greedy): K_a@10:01:39Z and K_b@10:00:00Z across two keyed files
+          // must both pair with R1@10:01:40Z and R2@10:10:50Z in one keyless file (2 requests = 40, not 60).
+          const edfKeyedA = NodePath.join(archived, "rollout-2026-08-01T10-01-39-edf-assign.jsonl");
+          const edfKeyedB = NodePath.join(archived, "rollout-2026-08-01T10-00-00-edf-assign.jsonl");
+          const edfKeyless = NodePath.join(dayDir, "rollout-2026-08-01T10-01-40-edf-assign.jsonl");
+          yield* Effect.promise(async () => {
+            await NodeFSP.writeFile(
+              edfKeyedA,
+              keyedRollout("edf-assign", [
+                { id: "resp_edf_a", ts: "2026-08-01T10:01:39Z", out: 20 },
+              ]),
+            );
+            await NodeFSP.writeFile(
+              edfKeyedB,
+              keyedRollout("edf-assign", [
+                { id: "resp_edf_b", ts: "2026-08-01T10:00:00Z", out: 20 },
+              ]),
+            );
+            await NodeFSP.writeFile(
+              edfKeyless,
+              [
+                { type: "session_meta", payload: { id: "edf-assign" } },
+                { type: "turn_context", payload: { model: "gpt-6-astra" } },
+                {
+                  type: "event_msg",
+                  timestamp: "2026-08-01T10:01:40Z",
+                  payload: {
+                    type: "token_count",
+                    info: {
+                      total_token_usage: { input_tokens: 100, output_tokens: 20 },
+                      last_token_usage: { input_tokens: 100, output_tokens: 20 },
+                    },
+                  },
+                },
+                {
+                  type: "event_msg",
+                  timestamp: "2026-08-01T10:10:50Z",
+                  payload: {
+                    type: "token_count",
+                    info: {
+                      total_token_usage: { input_tokens: 200, output_tokens: 40 },
+                      last_token_usage: { input_tokens: 100, output_tokens: 20 },
+                    },
+                  },
+                },
+              ]
+                .map((line) => encodeUnknownJsonString(line))
+                .join("\n") + "\n",
+            );
+          });
+          // 230 + 40 = 270
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 270);
+
+          // A supplemental receipt with matching (session, model, totals) near a keyless retained transcript
+          // must NEVER suppress that keyless transcript (270 + 25 = 295, not 270).
+          yield* TestClock.setTime(Date.parse("2026-08-01T10:00:12Z"));
+          yield* receipts.record({
+            instanceId: ProviderInstanceId.make("codex"),
+            nativeThreadId: "sample-only-live",
+            nativeTurnId: "turn-2",
+            model: "gpt-6-astra",
+            serviceTier: undefined,
+            response: {
+              responseId: "resp_sample_same_totals",
+              inputTokens: 100,
+              cachedInputTokens: 0,
+              outputTokens: 25,
+            },
+          });
+          yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 295);
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-codex-superseded", home, settings })),
