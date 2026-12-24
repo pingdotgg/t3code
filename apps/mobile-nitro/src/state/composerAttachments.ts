@@ -13,6 +13,9 @@ import {
   createAttachmentEnvironmentAtoms,
   deletePendingAttachmentUpload,
   fileAttachmentTooLargeMessage,
+  insertInAddedOrder,
+  nextAttachmentAddition,
+  rankAttachments,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
@@ -94,15 +97,16 @@ const pendingImportsAtom = Atom.family((_key: string) => Atom.make<ReadonlyArray
 
 // A picker can dismiss before its files have been copied into the draft.
 function trackImport<Input extends { readonly key: string }, Result>(
-  run: (input: Input, isCurrent: () => boolean) => Promise<Result>,
+  run: (input: Input, isCurrent: () => boolean, addition: number) => Promise<Result>,
 ) {
   return async (input: Input) => {
     const pending = pendingImportsAtom(input.key);
     const release = appAtomRegistry.mount(pending);
     const id = Symbol();
+    const addition = nextAttachmentAddition();
     appAtomRegistry.update(pending, (ids) => [...ids, id]);
     try {
-      return await run(input, () => appAtomRegistry.get(pending).includes(id));
+      return await run(input, () => appAtomRegistry.get(pending).includes(id), addition);
     } finally {
       appAtomRegistry.update(pending, (ids) => ids.filter((other) => other !== id));
       release();
@@ -385,6 +389,15 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
+function addToDraft(
+  { key, environmentId }: { readonly key: string; readonly environmentId: EnvironmentId },
+  added: ReadonlyArray<DraftAttachment>,
+  addition: number,
+) {
+  rankAttachments(added, addition);
+  setDraft(key, environmentId, insertInAddedOrder(readDraftAttachments(key), added));
+}
+
 export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
   const attachments = readDraftAttachments(key);
   setDraft(
@@ -591,6 +604,7 @@ export async function addVoiceRecording(input: {
   readonly existingCount: number;
 }): Promise<void> {
   if (input.signal.aborted) return;
+  const addition = nextAttachmentAddition();
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
   const name = m4aRecordingName(
     input.path,
@@ -615,7 +629,7 @@ export async function addVoiceRecording(input: {
       message: mNow(ATTACHMENT_LIMIT_MESSAGE),
     });
   }
-  setDraft(input.key, input.environmentId, [...existing, attachment]);
+  addToDraft(input, [attachment], addition);
 }
 
 async function copyM4aRecording(
@@ -698,6 +712,7 @@ async function importPastedImages(
     readonly onFailure: () => void;
   },
   isCurrent: () => boolean,
+  addition: number,
 ): Promise<void> {
   const pastesFiles = input.fileURLs.some(
     (url) => pastedFileName(url.slice(url.lastIndexOf("/") + 1)) !== null,
@@ -770,7 +785,7 @@ async function importPastedImages(
   }
   discardAttachmentFiles(rejected);
   if (kept.length > 0) {
-    setDraft(input.key, input.environmentId, [...current, ...kept]);
+    addToDraft(input, kept, addition);
   }
   if (problems.length > 0) fail(problems.join("\n\n"));
 }
@@ -790,6 +805,7 @@ async function importPastedText(
     readonly existingAttachmentNames?: ReadonlyArray<string>;
   },
   isCurrent: () => boolean,
+  addition: number,
 ): Promise<boolean> {
   const title = mNow(msg("Could not attach pasted text"));
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
@@ -828,21 +844,19 @@ async function importPastedText(
     if (isCurrent()) void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
-  setDraft(input.key, input.environmentId, [
-    ...current,
-    {
-      id,
-      kind: "file",
-      path,
-      name,
-      mimeType: "text/plain;charset=utf-8",
-      sizeBytes,
-      width: 0,
-      height: 0,
-      thumbnailPath: "",
-      source: { _tag: "pasted-text" },
-    },
-  ]);
+  const attachment: DraftAttachment = {
+    id,
+    kind: "file",
+    path,
+    name,
+    mimeType: "text/plain;charset=utf-8",
+    sizeBytes,
+    width: 0,
+    height: 0,
+    thumbnailPath: "",
+    source: { _tag: "pasted-text" },
+  };
+  addToDraft(input, [attachment], addition);
   return true;
 }
 
@@ -910,6 +924,7 @@ async function importPickedAttachments(
     readonly readExistingCount: () => number;
   },
   isCurrent: () => boolean,
+  addition: number,
 ): Promise<void> {
   const { key, environmentId, source } = input;
   const title =
@@ -984,7 +999,7 @@ async function importPickedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(key, environmentId, [...current, ...accepted]);
+    addToDraft(input, accepted, addition);
   }
   if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
 }
@@ -1002,6 +1017,7 @@ async function importSharedAttachments(
     readonly fileURLs: ReadonlyArray<string>;
   },
   isCurrent: () => boolean,
+  addition: number,
 ): Promise<{ readonly addedCount: number; readonly warnings: ReadonlyArray<string> }> {
   if (input.fileURLs.length === 0) return { addedCount: 0, warnings: [] };
   const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
@@ -1065,7 +1081,7 @@ async function importSharedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
+    addToDraft(input, accepted, addition);
   }
   return { addedCount: accepted.length, warnings };
 }

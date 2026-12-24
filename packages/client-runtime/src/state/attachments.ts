@@ -48,6 +48,44 @@ export function createAttachmentEnvironmentAtoms<R, E>(
   };
 }
 
+let lastAddition = 0;
+const additionById = new Map<string, number>();
+
+/** Call when the user adds attachments, before preparing them. */
+export const nextAttachmentAddition = () => ++lastAddition;
+
+/** Remembers when attachments were added; the first call for an id counts. */
+export function rankAttachments(
+  attachments: ReadonlyArray<{ readonly id: string }>,
+  addition = nextAttachmentAddition(),
+): void {
+  for (const { id } of attachments) if (!additionById.has(id)) additionById.set(id, addition);
+}
+
+/**
+ * Puts prepared attachments ahead of any the user added later that were ready sooner.
+ * `added` keeps its own order: a restored draft can hold attachments from before a reload,
+ * which have no rank yet.
+ */
+export function insertInAddedOrder<T extends { readonly id: string }>(
+  held: ReadonlyArray<T>,
+  added: ReadonlyArray<T>,
+): T[] {
+  rankAttachments(added);
+  const result = [...held];
+  let from = 0;
+  for (const item of added) {
+    const addition = additionById.get(item.id) ?? 0;
+    const later = result.findIndex(
+      ({ id }, index) => index >= from && (additionById.get(id) ?? 0) > addition,
+    );
+    const place = later < 0 ? result.length : later;
+    result.splice(place, 0, item);
+    from = place + 1;
+  }
+  return result;
+}
+
 /**
  * Pending uploads expire, so this is the signal to upload the bytes again rather than retry the
  * lookup. A structural `_tag` check rather than a schema check: the squashed cause of a failed

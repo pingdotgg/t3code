@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { rankAttachments } from "@t3tools/client-runtime/state/attachments";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { RefObject } from "react";
@@ -365,6 +366,7 @@ export function useComposerContextImport(input: {
     // the transfer against its own draft so a send cannot snapshot a message whose chip has no
     // attachment behind it, and so bytes for an abandoned draft never enter the next one.
     const importTargetKey = attachmentTargetKey;
+    rankAttachments([{ id: localId }]);
     pendingDraftWork.begin(importTargetKey);
     const releaseRequests = questionRequests ? appAtomRegistry.mount(questionRequests) : undefined;
     const questionPreparation = questionAttachmentTarget

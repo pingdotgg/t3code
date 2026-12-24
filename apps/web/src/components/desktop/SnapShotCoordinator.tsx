@@ -25,6 +25,7 @@ import {
   useHandleNewThread,
 } from "../../hooks/useHandleNewThread";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { rankAttachments } from "@t3tools/client-runtime/state/attachments";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import type { ThreadRouteTarget } from "../../threadRoutes";
@@ -172,6 +173,7 @@ export async function deliverSnapShot(
   item: DesktopPendingSnapShot,
   resolveTarget: () => CaptureTarget,
 ): Promise<void> {
+  rankAttachments([item]);
   const m = await getMessages();
   const store = useComposerDraftStore.getState();
   updateSnapShotAnimationSource(item.id, item.source);

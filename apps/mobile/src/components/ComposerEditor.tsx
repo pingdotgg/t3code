@@ -9,6 +9,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { nextAttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useState } from "react";
@@ -124,7 +125,11 @@ export function ComposerEditor({
       props.editable === false
     )
       return;
-    const insertion = { text: clipboard.value, ...clipboard.selection };
+    const insertion = {
+      text: clipboard.value,
+      ...clipboard.selection,
+      addition: nextAttachmentAddition(),
+    };
     const operation = startComposerDraftOperation(draftKey);
     const { signal } = operation;
     const finishPaste = onContextPasteStart?.();

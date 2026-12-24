@@ -5,7 +5,10 @@ import { useRef } from "react";
 
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
+import {
+  clampFileAttachmentUploadBytes,
+  nextAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { imageMimeType, isHeicImage } from "@t3tools/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
@@ -222,6 +225,7 @@ export function useComposerAttachmentActions(props: {
     if (!key || props.locked) return false;
     const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
     if (maxBytes === undefined) return false;
+    const addition = nextAttachmentAddition();
     // Names still being written are reserved until the draft holds them (or drops them).
     const names = reservedNames.current.get(key) ?? new Set<string>();
     reservedNames.current.set(key, names);
@@ -241,6 +245,7 @@ export function useComposerAttachmentActions(props: {
         const rejected = await append(key, signal, [attachment], {
           text: paste.value,
           ...paste.selection,
+          addition,
         });
         if (rejected) await removePersistedComposerAttachmentFile(attachment.fileUri);
         report(m(msg("Could not attach pasted text")), null, rejected);

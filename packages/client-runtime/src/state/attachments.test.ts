@@ -10,7 +10,11 @@ import * as Fiber from "effect/Fiber";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { AtomCommand } from "./runtime.ts";
-import { previewFileMimeType, runAttachmentUploadCycle } from "./attachments.ts";
+import {
+  insertInAddedOrder,
+  previewFileMimeType,
+  runAttachmentUploadCycle,
+} from "./attachments.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const registry = {} as AtomRegistry.AtomRegistry;
@@ -124,4 +128,9 @@ describe("previewFileMimeType", () => {
       previewFileMimeType({ kind: "video", reportedType: "application/octet-stream", head: png }),
     ).toBe("application/octet-stream");
   });
+});
+
+it("puts a failed send's attachments back in the order they were sent", () => {
+  const sent = insertInAddedOrder([{ id: "from-before-reload" }], [{ id: "pasted" }]);
+  expect(insertInAddedOrder([], sent)).toEqual(sent);
 });

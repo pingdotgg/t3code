@@ -46,6 +46,11 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  insertInAddedOrder,
+  nextAttachmentAddition,
+  rankAttachments,
+} from "@t3tools/client-runtime/state/attachments";
+import {
   mergeSavedDraftAttachments,
   readSavedDrafts,
   UnreadableSavedDraft,
@@ -221,6 +226,8 @@ export interface ComposerDraftInsertion {
   readonly text: string;
   readonly start: number;
   readonly end: number;
+  /** From `nextAttachmentAddition`: keeps the attachments ahead of any added later. */
+  readonly addition?: number;
 }
 
 export function captureComposerDraftInsertion(
@@ -230,6 +237,7 @@ export function captureComposerDraftInsertion(
   const { text } = getComposerDraftSnapshot(draftKey);
   return {
     text,
+    addition: nextAttachmentAddition(),
     ...(selection ??
       readComposerDraftSelection(draftKey, text) ?? { start: text.length, end: text.length }),
   };
@@ -463,9 +471,10 @@ export function insertComposerDraftContext(
       retained.attachments.length + attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS
     )
       return current;
+    rankAttachments(attachments, target?.addition);
     const nextDraft = draftWithInsertedContext(
       draftKey,
-      { ...draft, attachments: [...draft.attachments, ...attachments] },
+      { ...draft, attachments: insertInAddedOrder(draft.attachments, attachments) },
       content,
       target,
     );
@@ -1741,7 +1750,8 @@ export function appendComposerDraftAttachments(
     if (accepted.length === 0 || (options?.allOrNothing && rejected.length > 0)) {
       return current;
     }
-    let draft = { ...existing, attachments: [...existing.attachments, ...accepted] };
+    rankAttachments(accepted, options?.insertion?.addition);
+    let draft = { ...existing, attachments: insertInAddedOrder(existing.attachments, accepted) };
     const referenced = accepted.filter(needsReference);
     if (referenced.length > 0) {
       const records = referenced.map((attachment) => attachmentContextRecord(attachment));
@@ -2090,6 +2100,7 @@ export function mergeComposerDraftContentState(
     attachmentIds.add(attachment.id);
     return true;
   });
+  if (content.sourceShareId) rankAttachments(incomingAttachments);
   const attachments = [...existing.attachments, ...incomingAttachments].slice(
     0,
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS,

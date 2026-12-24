@@ -4,6 +4,7 @@ import {
   type ComposerMediaSource,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
+import { nextAttachmentAddition, rankAttachments } from "@t3tools/client-runtime/state/attachments";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {
@@ -17,6 +18,7 @@ const imagePreparations = new Map<string, Set<(threadKey: string | null) => void
 
 /** A paste or accepted picker selection can finish in the thread draft. */
 export function startQuestionImagePreparation(key: string, waitingForSelection = false) {
+  const addition = nextAttachmentAddition();
   let destination: string | null = key;
   let threadOperation: ReturnType<typeof startComposerDraftOperation> | undefined;
   const resolve = (threadKey: string | null) => {
@@ -44,6 +46,7 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
         await releaseUnusedComposerAttachmentFiles(result.attachments);
         return { error: null, rejected: 0 };
       }
+      rankAttachments(result.attachments, addition);
       const rejected =
         target === key
           ? scope.append(result.attachments)

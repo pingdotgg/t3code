@@ -1,6 +1,8 @@
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
+  nextAttachmentAddition,
+  rankAttachments,
 } from "@t3tools/client-runtime/state/attachments";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
@@ -33,6 +35,7 @@ export async function attachVoiceRecording(input: {
   readonly maxBytes: number;
   readonly readExistingCount: () => number | null;
 }) {
+  const addition = nextAttachmentAddition();
   const operation = startComposerDraftOperation(input.draftKey);
   const cancelled = () => input.signal.aborted || operation.signal.aborted;
   try {
@@ -60,6 +63,7 @@ export async function attachVoiceRecording(input: {
       await removePersistedComposerAttachmentFile(attachment.fileUri);
       return "cancelled" as const;
     }
+    rankAttachments([attachment], addition);
     const rejected = appendComposerDraftAttachments(input.draftKey, [attachment], {
       maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - existingCount,
     });

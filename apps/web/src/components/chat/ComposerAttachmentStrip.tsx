@@ -5,7 +5,10 @@ import type {
   SnapShotSource,
 } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import {
+  formatAttachmentSize,
+  insertInAddedOrder,
+} from "@t3tools/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
@@ -249,11 +252,12 @@ export function ComposerAttachmentMediaRow({
     >
       {/* A preparing image renders through the same tile, keyed by the id its compressed image
           takes, so the thumbnail element survives the swap. */}
-      {[
-        ...expandedImages.map((image) => ({ image, ready: image })),
-        ...preparingImages.map((image) => ({ image, ready: null })),
-      ]
-        .map(({ image, ready }) => {
+      {insertInAddedOrder<ComposerImageAttachment | PreparingComposerImage>(
+        expandedImages,
+        preparingImages,
+      )
+        .map((image) => {
+          const ready = "previewUrl" in image ? image : null;
           const upload =
             ready && supportsAttachmentUploads ? uploadsByImageId[image.id] : undefined;
           const source = ready?.source;

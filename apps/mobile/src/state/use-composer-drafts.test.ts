@@ -679,6 +679,22 @@ describe("mobile composer drafts", () => {
     };
     const options = { appendReference: true, skipImageReferencesWithoutText: true } as const;
 
+    it("keeps images in the order they were added, whichever finishes preparing first", () => {
+      const key = "environment-1:overlapping-images-draft";
+      const [held, slow, fast] = ["held", "slow", "fast"].map((id, index) => ({
+        ...image,
+        id,
+        sizeBytes: 10 + index,
+      })) as [typeof image, typeof image, typeof image];
+      appendComposerDraftAttachments(key, [held]);
+      const slowPaste = captureComposerDraftInsertion(key);
+      const fastPaste = captureComposerDraftInsertion(key);
+      appendComposerDraftAttachments(key, [fast], { insertion: fastPaste });
+      expect(getComposerDraftSnapshot(key).attachments).toEqual([held, fast]);
+      appendComposerDraftAttachments(key, [slow], { insertion: slowPaste });
+      expect(getComposerDraftSnapshot(key).attachments).toEqual([held, slow, fast]);
+    });
+
     it("adds image chips only once the prompt has text, and always chips other files", () => {
       const key = "environment-1:image-only-draft";
       expect(appendComposerDraftAttachments(key, [image, pickedImage, video, notes], options)).toBe(

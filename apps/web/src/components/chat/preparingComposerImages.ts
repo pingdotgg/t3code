@@ -1,4 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { rankAttachments } from "@t3tools/client-runtime/state/attachments";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Equal from "effect/Equal";
 import { useEffect, useRef } from "react";
@@ -105,6 +106,7 @@ export function addPreparingComposerImages(
   targetKey: string,
   images: ReadonlyArray<PreparingComposerImage>,
 ): void {
+  rankAttachments(images);
   if (images.length > 0) {
     heldSends.get(targetKey)?.({ status: "cancelled" });
   }
