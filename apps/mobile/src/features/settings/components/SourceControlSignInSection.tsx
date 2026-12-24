@@ -12,11 +12,12 @@ import { useRef, useState } from "react";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 
 import * as Dialog from "../../../components/ui/Dialog";
-import { serverEnvironment } from "../../../state/server";
 import { sourceControlEnvironment } from "../../../state/sourceControl";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { SettingsRow } from "./SettingsRow";
+import { useSettingsWriter } from "../useSettingsWriter";
+import { planEnvironmentPatches } from "@t3tools/client-runtime/state/scoped-server-settings";
 
 const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
@@ -49,9 +50,7 @@ export function AppSignInRow(props: {
   // The attempt a pending `wait` belongs to; a cancel or a newer attempt makes its outcome stale.
   const attempt = useRef<SourceControlSignInPrompt | null>(null);
   const input = { provider: definition.kind, host };
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: `sign out of ${appSignIn.appName}`,
-  });
+  const saveSettings = useSettingsWriter();
   const [pending, setPending] = useState<SourceControlSignInPrompt | "starting" | null>(null);
 
   const showCode = (prompt: SourceControlSignInPrompt) => {
@@ -99,15 +98,23 @@ export function AppSignInRow(props: {
   };
 
   const signOut = () =>
-    void updateSettings({
-      environmentId,
-      // Send the whole map; other hosts' redaction markers preserve their sessions.
-      input: {
-        patch: {
-          sourceControlHosts: { [definition.kind]: { signIns: { ...signIns, [host]: "" } } },
-        },
-      },
-    });
+    void saveSettings([environment], (current) =>
+      planEnvironmentPatches(
+        current,
+        (_environmentId, latest) => ({
+          sourceControlHosts: {
+            [definition.kind]: {
+              // Send the whole map; other hosts' redaction markers preserve their sessions.
+              signIns: {
+                ...readHostCredentialSettings(latest, definition.kind).signIns,
+                [host]: "",
+              },
+            },
+          },
+        }),
+        m,
+      ),
+    );
 
   const onPress = () => {
     if (signedIn) {

@@ -51,7 +51,9 @@ it("removes a deleted action's shortcut only once no other project has the actio
   };
   const removed: string[] = [];
   const commands: ProjectActionCommands = {
-    updateSettings: async (_, patch) => {
+    save: async (_, patchFor) => {
+      const previous = settings;
+      const patch = patchFor(previous);
       settings = {
         ...settings,
         projectSettingsOverrides: {
@@ -59,7 +61,7 @@ it("removes a deleted action's shortcut only once no other project has the actio
           ...(patch.projectSettingsOverrides as ServerSettings["projectSettingsOverrides"]),
         },
       };
-      return AsyncResult.success(settings);
+      return AsyncResult.success({ settings, previous });
     },
     upsertKeybinding: async () => AsyncResult.success(undefined),
     removeKeybinding: async (_, rule) => {
@@ -100,7 +102,9 @@ it("finishes an import that reached one checkout, before the server's push of it
     serverConfigsAtom: Atom.make(new Map([[environmentId, { settings: stale, keybindings: [] }]])),
     projectsAtom: Atom.make([first, second]),
     commands: {
-      updateSettings: async (_, patch) => {
+      save: async (_, patchFor) => {
+        const previous = saved;
+        const patch = patchFor(previous);
         const overrides =
           patch.projectSettingsOverrides as ServerSettings["projectSettingsOverrides"];
         if (failing !== null && failing in overrides) return AsyncResult.fail("offline");
@@ -108,7 +112,7 @@ it("finishes an import that reached one checkout, before the server's push of it
           ...saved,
           projectSettingsOverrides: { ...saved.projectSettingsOverrides, ...overrides },
         };
-        return AsyncResult.success(saved);
+        return AsyncResult.success({ settings: saved, previous });
       },
       upsertKeybinding: async () => AsyncResult.success(undefined),
       removeKeybinding: async () => AsyncResult.success(undefined),

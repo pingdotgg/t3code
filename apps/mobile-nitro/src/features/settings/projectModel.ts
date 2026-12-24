@@ -1,33 +1,29 @@
 import { useAtomValue } from "@effect/atom-react";
+import { projectModelState } from "@t3tools/client-runtime/project-model-settings";
+import { skipTargetsWithoutModel } from "@t3tools/client-runtime/settings-models";
 import {
-  environmentWithoutModel,
-  projectModelState,
-} from "@t3tools/client-runtime/project-model-settings";
-import {
-  atomCommandFailureMessage,
-  isAtomCommandInterrupted,
-  runAtomCommand,
-} from "@t3tools/client-runtime/state/runtime";
+  planScopedSettingsClear,
+  planScopedSettingsPatch,
+  resolveScopedSettingsTargets,
+  settingAvailability,
+  settingsFilterScope,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Atom from "effect/reactivity/Atom";
-import { msg } from "gt-i18n";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, serverEnvironment, sessionHasScope } from "../../state/server.ts";
+import { environmentSession, sessionHasScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { alert } from "../../ui/uikit.ts";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
 import { openModelPickerForDraft } from "../modelPicker/ModelPicker.tsx";
 import { settingsTargetsAtom } from "./EnvironmentPicker.tsx";
-import {
-  managedSettingReason,
-  planMobileScopedSettingsClear,
-  planServerSettingsWrites,
-  resolveMobileSettingsTargets,
-} from "./scopedServerSettings.ts";
+import { saveSettings, useWithPendingSettings } from "./settingsWriter.ts";
+import { canWriteSettingsNow } from "./useScopedSettingsTargets.ts";
+
+const SHEET_CLOSE_MS = 600;
 
 /** Connected environments whose settings this session may change. */
 export const settingsWritersAtom = Atom.make(
@@ -44,43 +40,22 @@ export const settingsWritersAtom = Atom.make(
     ),
 ).pipe(Atom.withLabel("nitro:settings-writers"));
 
-/** Reports the first failure; the environments before it keep the new value. */
-async function writeAll(
-  writes: ReturnType<typeof planServerSettingsWrites>,
-  labelOf: (environmentId: string) => string,
-) {
-  const results = await Promise.all(
-    writes.map(async ({ environmentId, patch }) => ({
-      environmentId,
-      result: await runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        { environmentId, input: { patch } },
-        { reportFailure: false },
-      ),
-    })),
-  );
-  const failures = results.flatMap(({ environmentId, result }) =>
-    result._tag === "Failure" && !isAtomCommandInterrupted(result)
-      ? [`${labelOf(environmentId)}: ${atomCommandFailureMessage(result, mNow)}`]
-      : [],
-  );
-  if (failures.length > 0) alert(mNow(msg("Could not save settings")), failures.join("\n\n"));
-}
-
 /** The model new threads of a project start with, and how to change or reset it. */
 export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
   const m = useMessages();
   const environments = useAtomValue(settingsTargetsAtom);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const writers = useAtomValue(settingsWritersAtom);
-  const targets = resolveMobileSettingsTargets(environments, members);
+  const scope = settingsFilterScope(environments, members);
+  const targets = resolveScopedSettingsTargets(scope, useWithPendingSettings(environments));
   const models = targets.map((target) => {
     const config = configs.get(target.environment.environmentId) ?? null;
     const find = (selection: ModelSelection) =>
       findModelOption(config, buildModelOptions(config, selection, target.projectId), selection);
     return {
-      label: target.environment.label,
+      environmentId: target.environmentId,
+      projectId: target.projectId,
+      label: target.label,
       settings: target.settings,
       source: target.sources.defaultModelSelection === "project" ? "project" : "environment",
       modelLabel: (selection: ModelSelection) => find(selection)?.label ?? null,
@@ -88,31 +63,35 @@ export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
     } as const;
   });
   const state = projectModelState(models, m);
-  const labelOf = (id: string) =>
-    environments.find((entry) => entry.environmentId === id)?.label ?? id;
   const save = (selection: ModelSelection) => {
-    const missing = environmentWithoutModel(models, selection);
-    if (missing !== null) {
-      alert(
-        mNow(msg("Model not saved")),
-        mNow(msg`${{ environment: missing }} doesn't have this model. Pick another one.`),
-      );
-      return;
-    }
-    void writeAll(
-      planServerSettingsWrites(targets, true, { defaultModelSelection: selection }),
-      labelOf,
+    const { refuses, note } = skipTargetsWithoutModel(
+      models,
+      (target) => target.canRun(selection),
+      mNow,
     );
+    void saveSettings(environments, (current) =>
+      planScopedSettingsPatch(
+        scope,
+        current,
+        { defaultModelSelection: selection },
+        { canWrite: canWriteSettingsNow, refuses },
+        mNow,
+      ),
+    );
+    // An alert opened over the model sheet would leave with it.
+    if (note !== null) setTimeout(() => alert(note, ""), SHEET_CLOSE_MS);
   };
+  const { disabled, note: lock } = settingAvailability(
+    targets,
+    ["defaultModelSelection"],
+    (id) => writers.has(id),
+    m,
+  );
   const [first] = targets;
   return {
     ...state,
     /** Why the model can't be changed here, or null. */
-    lock:
-      managedSettingReason(targets, ["defaultModelSelection"], m) ??
-      (targets.some((target) => !writers.has(target.environment.environmentId))
-        ? m(msg("Your session on this environment cannot change its settings."))
-        : null),
+    lock: disabled ? (lock ?? null) : null,
     available:
       first !== undefined &&
       buildModelOptions(configs.get(first.environment.environmentId) ?? null, null, first.projectId)
@@ -127,6 +106,14 @@ export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
       });
     },
     reset: () =>
-      void writeAll(planMobileScopedSettingsClear(targets, ["defaultModelSelection"]), labelOf),
+      void saveSettings(environments, (current) =>
+        planScopedSettingsClear(
+          scope,
+          current,
+          ["defaultModelSelection"],
+          { canWrite: canWriteSettingsNow },
+          mNow,
+        ),
+      ),
   };
 }

@@ -15,7 +15,6 @@ import {
   type SourceControlCredential,
   sourceControlCredentials,
 } from "@t3tools/client-runtime/source-control-credentials";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useAtomValue } from "@effect/atom-react";
@@ -29,7 +28,6 @@ import { openUrl } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { commandError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -43,6 +41,7 @@ import {
   secretValueSections,
 } from "./ProviderSecretScreens.tsx";
 import { useGuardedDraft } from "./useGuardedDraft.ts";
+import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
 const EMPTY_DRAFT: SecretSettingDraft = { sourceId: null, text: "" };
 
@@ -162,13 +161,7 @@ function CredentialForm(props: {
   const send = async (patchOf: ReturnType<SourceControlCredential["patch"]>) => {
     setBusy(true);
     setProblem(undefined);
-    const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch: patchOf(latest ?? settings) } },
-      { reportFailure: false },
-    );
+    const result = await saveEnvironmentSettings(environmentId, patchOf);
     setBusy(false);
     if (result._tag !== "Success") {
       setProblem(commandError(result) ?? m(msg("The settings could not be saved.")));

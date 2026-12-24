@@ -5,22 +5,21 @@ import {
   isLongSettingValue,
   type MobileSourcesPage,
   mobileSettingSources,
-  noteSavedSettings,
   type OverridingProject,
+  planSourceWrites,
   resetSettingQuestion,
   resetSettingsWrites,
   restoreDefaults,
   type SettingSource,
   settingSourcesSummary,
   withProjectFiles,
-  withSavedSettings,
 } from "@t3tools/client-runtime/state/mobile-setting-sources";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
+import { type ComponentProps, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -36,8 +35,11 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { pushSettingsPage } from "./settings-navigation";
-import { resolveMobileSettingsTargets } from "./settings-scoped-server";
-import { useSettingsWriter } from "./useSettingsWriter";
+import {
+  resolveScopedSettingsTargets,
+  settingsFilterScope,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
+import { useSettingsWriter, useWithPendingSettings } from "./useSettingsWriter";
 
 const projectFilesAtom = createProjectFilesAtom(projectEnvironment.readFile);
 
@@ -49,7 +51,7 @@ function useSettingSources(page: MobileSourcesPage) {
   const m = useMessages();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const writable = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const writeSettings = useSettingsWriter();
+  const saveSettings = useSettingsWriter();
   const [saving, setSaving] = useState(false);
   const project = projectGroups.find(({ key }) => key === selectedProjectKey);
   const members =
@@ -67,13 +69,13 @@ function useSettingSources(page: MobileSourcesPage) {
       ]),
     ),
   );
-  const targets = withProjectFiles(resolveMobileSettingsTargets(selectedTargets, members), files);
-  // A question can stay open while the settings change, and a project's values are written whole.
-  const latest = useRef(targets);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native alert calls back later, and must write from the settings of that moment
-  useLayoutEffect(() => {
-    latest.current = targets;
-  });
+  const targets = withProjectFiles(
+    resolveScopedSettingsTargets(
+      settingsFilterScope(selectedTargets, members),
+      useWithPendingSettings(selectedTargets),
+    ),
+    files,
+  );
   const projectSelected = members !== null;
   return {
     targets,
@@ -86,12 +88,7 @@ function useSettingSources(page: MobileSourcesPage) {
       targets.every(({ environment }) => writable.has(environment.environmentId)),
     save: async (plan: WritePlan) => {
       setSaving(true);
-      const current = latest.current;
-      const replies: Parameters<typeof noteSavedSettings>[1][number][] = [];
-      await writeSettings(current, plan(withSavedSettings(current)), (reply) => {
-        replies.push(reply);
-      });
-      noteSavedSettings(latest.current, replies);
+      await saveSettings(selectedTargets, (current) => planSourceWrites(current, targets, plan, m));
       setSaving(false);
     },
   };

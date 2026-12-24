@@ -23,12 +23,7 @@ import {
   storageRetentionDeletesMore,
   storageRetentionLabel,
 } from "@t3tools/client-runtime/storage-cleanup";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  AgentFeedbackMode,
-  type ServerSettingsPatch,
-  type StorageCleanupSettings,
-} from "@t3tools/contracts/settings";
+import { AgentFeedbackMode, type StorageCleanupSettings } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
@@ -44,20 +39,19 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import type { SettingsTarget } from "./settings-environment-filter";
-import { managedSettingReason, type ScopedMobileSettingsTarget } from "./settings-scoped-server";
+import { settingAvailability } from "@t3tools/client-runtime/state/scoped-server-settings";
+import type { ScopedSettings } from "./useScopedSettingsTargets";
 
 const isAgentFeedbackMode = Schema.is(AgentFeedbackMode);
 
 interface SectionProps {
-  readonly targets: readonly ScopedMobileSettingsTarget[];
-  readonly disabled: boolean;
-  readonly write: (patch: ServerSettingsPatch) => void;
+  readonly page: ScopedSettings;
 }
 
 /** The value every target shares, or undefined when they differ. */
 function shared<T>(
-  targets: SectionProps["targets"],
-  read: (target: ScopedMobileSettingsTarget) => T,
+  targets: ScopedSettings["targets"],
+  read: (target: ScopedSettings["targets"][number]) => T,
 ): T | undefined {
   const first = targets[0];
   if (first === undefined) return undefined;
@@ -65,15 +59,15 @@ function shared<T>(
   return targets.every((target) => read(target) === value) ? value : undefined;
 }
 
-export function BackgroundActivitySection({ targets, disabled, write }: SectionProps) {
+export function BackgroundActivitySection({ page }: SectionProps) {
   const gt = useGT();
   const m = useMessages();
+  const { targets, disabled, note } = page.availability(["backgroundActivity"]);
   const option = shared(targets, (target) =>
     resolveBackgroundActivityProfileOption(target.settings),
   );
-  const managed = managedSettingReason(targets, ["backgroundActivity"], m);
   return (
-    <SettingsSection footer={managed}>
+    <SettingsSection footer={note}>
       <SettingsSelectRow
         icon="timer"
         label={gt`Background activity`}
@@ -81,7 +75,7 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
           option === undefined ? gt`Mixed` : m(BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS[option])
         }
         actions={
-          disabled || managed !== undefined
+          disabled
             ? []
             : BACKGROUND_ACTIVITY_PROFILES.map((profile) => ({
                 id: profile,
@@ -92,7 +86,7 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
         }
         onSelect={(id) => {
           const profile = BACKGROUND_ACTIVITY_PROFILES.find((entry) => entry === id);
-          if (profile !== undefined) write(backgroundActivityProfileSettings(profile));
+          if (profile !== undefined) void page.write(backgroundActivityProfileSettings(profile));
         }}
       />
     </SettingsSection>
@@ -106,9 +100,7 @@ function RetentionRow({
   label,
   setting,
   borderTop,
-  targets,
-  disabled,
-  write,
+  page,
 }: SectionProps & {
   readonly icon: "globe" | "doc.text";
   readonly label: string;
@@ -117,9 +109,8 @@ function RetentionRow({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { targets, disabled } = page.availability([`storageCleanup.${setting}`]);
   const days = shared(targets, (target) => target.settings.storageCleanup[setting]);
-  const locked =
-    disabled || managedSettingReason(targets, [`storageCleanup.${setting}`], m) !== undefined;
   const save = (next: number | null) => {
     if (next === days) return;
     const storageCleanup: Partial<StorageCleanupSettings> = { [setting]: next };
@@ -137,7 +128,7 @@ function RetentionRow({
         next,
       )
     )
-      return write({ storageCleanup });
+      return void page.write({ storageCleanup });
     void Dialog.confirm({
       ...storageRetentionConfirmation(
         next,
@@ -145,7 +136,7 @@ function RetentionRow({
         m,
       ),
       destructive: true,
-      onConfirm: () => write({ storageCleanup }),
+      onConfirm: () => void page.write({ storageCleanup }),
     });
   };
   const choices = [
@@ -158,7 +149,7 @@ function RetentionRow({
       value={days === undefined ? gt`Mixed` : storageRetentionLabel(days, m)}
       borderTop={borderTop === true}
       actions={
-        locked
+        disabled
           ? []
           : [
               {
@@ -192,20 +183,13 @@ function RetentionRow({
   );
 }
 
-export function StorageCleanupSections({
-  environments,
-  pending,
-  writable,
-  ...section
-}: SectionProps & {
-  readonly environments: readonly SettingsTarget[];
-  readonly pending: boolean;
-  readonly writable: ReadonlySet<EnvironmentId>;
-}) {
+export function StorageCleanupSections({ page }: SectionProps) {
   const gt = useGT();
   const m = useMessages();
   const run = useAtomCommand(serverEnvironment.runStorageCleanup, { reportFailure: false });
   const [running, setRunning] = useState(false);
+  const { selectedTargets: environments, targets } = page;
+  const pending = targets.some(({ environment }) => !environments.includes(environment));
   if (
     !environments.every(
       (environment) => environment.serverConfig.environment.capabilities.storageCleanup === true,
@@ -217,7 +201,7 @@ export function StorageCleanupSections({
   );
   const runnable = reporting.filter(
     (environment) =>
-      writable.has(environment.environmentId) &&
+      page.canWrite(environment.environmentId) &&
       hasStorageCleanupRules(environment.serverConfig.settings),
   );
   const deleteNow = async () => {
@@ -233,25 +217,24 @@ export function StorageCleanupSections({
     const reasons = failures.filter((failure) => failure !== null);
     if (reasons.length > 0) Dialog.alert(gt`Cleanup failed`, reasons.join("\n\n"));
   };
-  const managed = managedSettingReason(
-    section.targets,
-    ["storageCleanup.browserArtifactsAfterDays", "storageCleanup.logsAfterDays"],
-    m,
-  );
+  const { note } = page.availability([
+    "storageCleanup.browserArtifactsAfterDays",
+    "storageCleanup.logsAfterDays",
+  ]);
   return (
     <>
       <SettingsSection
         title={gt`Storage cleanup`}
-        footer={managed ?? gt`Browser captures and old logs past this age are deleted.`}
+        footer={note ?? gt`Browser captures and old logs past this age are deleted.`}
       >
         <RetentionRow
-          {...section}
+          page={page}
           icon="globe"
           label={gt`Browser artifacts`}
           setting="browserArtifactsAfterDays"
         />
         <RetentionRow
-          {...section}
+          page={page}
           icon="doc.text"
           label={gt`Rotated logs`}
           setting="logsAfterDays"
@@ -326,20 +309,24 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
 }
 
 /** Which feedback agents send about T3 Code, on every selected environment that offers it. */
-export function AgentFeedbackSection({ targets, disabled, write }: SectionProps) {
+export function AgentFeedbackSection({ page }: SectionProps) {
   const gt = useGT();
   const m = useMessages();
-  const supported = targets.filter(
+  const supported = page.targets.filter(
     (target) => target.environment.serverConfig.environment.capabilities.agentFeedback === true,
   );
   if (supported.length === 0) return null;
-  const mode = shared(supported, (target) => target.settings.agentFeedback.mode);
-  const managed = managedSettingReason(supported, ["agentFeedback"], m);
+  const { targets, disabled, note } = settingAvailability(
+    supported,
+    ["agentFeedback"],
+    page.canWrite,
+    m,
+  );
+  const mode = shared(targets, (target) => target.settings.agentFeedback.mode);
   return (
     <SettingsSection
       footer={
-        managed ??
-        gt`Reports go to the T3 team. Ones you ask for include an outline of recent turns.`
+        note ?? gt`Reports go to the T3 team. Ones you ask for include an outline of recent turns.`
       }
     >
       <SettingsSelectRow
@@ -347,7 +334,7 @@ export function AgentFeedbackSection({ targets, disabled, write }: SectionProps)
         label={gt`Agent feedback`}
         value={mode === undefined ? gt`Mixed` : m(AGENT_FEEDBACK_MODE_LABELS[mode])}
         actions={
-          disabled || managed !== undefined
+          disabled
             ? []
             : AgentFeedbackMode.literals.map((choice) => ({
                 id: choice,
@@ -357,7 +344,12 @@ export function AgentFeedbackSection({ targets, disabled, write }: SectionProps)
               }))
         }
         onSelect={(id) => {
-          if (isAgentFeedbackMode(id)) write({ agentFeedback: { mode: id } });
+          if (!isAgentFeedbackMode(id)) return;
+          void page.write({ agentFeedback: { mode: id } }, ({ environmentId }) =>
+            supported.some((target) => target.environmentId === environmentId)
+              ? null
+              : gt`Needs an update`,
+          );
         }}
       />
     </SettingsSection>

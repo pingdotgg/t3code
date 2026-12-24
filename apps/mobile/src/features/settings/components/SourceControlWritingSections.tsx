@@ -1,23 +1,23 @@
-import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import {
+  scopedSettingsAreMixed,
+  uniformMobileSetting,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
   modelSettingName,
   SOURCE_CONTROL_WRITING_STYLES,
   type SourceControlModelSetting,
   uniformWritingStyle,
 } from "@t3tools/client-runtime/source-control-writing";
-import {
-  type ServerSettingsPatch,
-  SourceControlWritingStyleMode,
-} from "@t3tools/contracts/settings";
+import { SourceControlWritingStyleMode } from "@t3tools/contracts/settings";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useEnvironmentServerConfig } from "../../../state/entities";
-import { type ScopedMobileSettingsTarget, uniformMobileSetting } from "../settings-scoped-server";
+import type { ScopedSettings } from "../useScopedSettingsTargets";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { SettingsSelectRow } from "./SettingsSelectRow";
-import { SettingSwitch, type SettingsPageWrites } from "./SettingSwitch";
+import { SettingSwitch } from "./SettingSwitch";
 
 export type WritingInstructions = "sourceControlWritingStyle" | "reviewGuideInstructions";
 
@@ -25,25 +25,29 @@ const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
 
 /** How commits and pull requests are written, then the review guides an agent adds to them. */
 export function SourceControlWritingSections(props: {
-  readonly targets: readonly ScopedMobileSettingsTarget[];
-  readonly projectSelected: boolean;
   readonly disabledFor: (key: string) => boolean;
-  readonly managed: (...keys: string[]) => string | undefined;
-  readonly page: SettingsPageWrites;
+  readonly lockNote: (...keys: string[]) => string | undefined;
+  readonly page: ScopedSettings;
   readonly onEditInstructions: (setting: WritingInstructions) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { targets, disabledFor, managed, page, onEditInstructions } = props;
-  const onChange = page.write;
+  const { disabledFor, lockNote, page, onEditInstructions } = props;
+  const { availability, projectSelected } = page;
   const mixed = gt({ context: "values differ across targets" })`Mixed`;
   const none = gt({ context: "no instructions are set" })`None`;
-  const style = uniformWritingStyle(targets);
+  const style = uniformWritingStyle(availability(["sourceControlWritingStyle"]).targets);
   const styleLocked = disabledFor("sourceControlWritingStyle");
-  const guides = uniformMobileSetting(targets, "reviewGuidesEnabled");
-  const guideInstructions = uniformMobileSetting(targets, "reviewGuideInstructions");
+  const guides = uniformMobileSetting(
+    availability(["reviewGuidesEnabled"]).targets,
+    "reviewGuidesEnabled",
+  );
+  const guideInstructions = uniformMobileSetting(
+    availability(["reviewGuideInstructions"]).targets,
+    "reviewGuideInstructions",
+  );
   const footer = (text: string, ...keys: string[]) =>
-    [text, managed(...keys)].filter(Boolean).join(" ");
+    [text, lockNote(...keys)].filter(Boolean).join(" ");
   return (
     <>
       <SettingsSection
@@ -69,7 +73,7 @@ export function SourceControlWritingSections(props: {
           }
           onSelect={(id) => {
             const mode = SourceControlWritingStyleMode.literals.find((entry) => entry === id);
-            if (mode) onChange({ sourceControlWritingStyle: { mode } });
+            if (mode) void page.write({ sourceControlWritingStyle: { mode } });
           }}
         />
         {style.mode === "custom" || style.mode === null ? (
@@ -100,12 +104,11 @@ export function SourceControlWritingSections(props: {
           setting="sourceControlWriterModelSelection"
           label={gt`Writing model`}
           fallback={gt`Text generation model`}
-          targets={targets}
+          page={page}
           disabled={disabledFor("sourceControlWriterModelSelection")}
-          onChange={onChange}
         />
       </SettingsSection>
-      {props.projectSelected && guides === false ? null : (
+      {projectSelected && guides === false ? null : (
         <SettingsSection
           title={gt`Review guides`}
           footer={footer(
@@ -115,7 +118,7 @@ export function SourceControlWritingSections(props: {
             "reviewGuideInstructions",
           )}
         >
-          {props.projectSelected ? null : (
+          {projectSelected ? null : (
             <SettingSwitch
               page={page}
               setting="reviewGuidesEnabled"
@@ -129,9 +132,8 @@ export function SourceControlWritingSections(props: {
                 setting="reviewGuideModelSelection"
                 label={gt({ context: "the AI model setting" })`Model`}
                 fallback={gt`Writing model`}
-                targets={targets}
+                page={page}
                 disabled={disabledFor("reviewGuideModelSelection")}
-                onChange={onChange}
               />
               <SettingsRow
                 icon="text.alignleft"
@@ -153,13 +155,13 @@ function ModelRow(props: {
   readonly setting: SourceControlModelSetting;
   readonly label: string;
   readonly fallback: string;
-  readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly page: ScopedSettings;
   readonly disabled: boolean;
-  readonly onChange: (patch: ServerSettingsPatch) => void;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
-  const { setting, targets } = props;
+  const { setting, page } = props;
+  const { targets } = page.availability([setting]);
   const target = targets[0];
   const config = useEnvironmentServerConfig(target?.environment.environmentId ?? null);
   const mixed = scopedSettingsAreMixed(targets, [setting]);
@@ -189,7 +191,7 @@ function ModelRow(props: {
             ]
       }
       onSelect={(id) => {
-        if (id === "fallback") props.onChange({ [setting]: null });
+        if (id === "fallback") void page.write({ [setting]: null });
         else navigation.navigate("SettingsModelPicker", { setting });
       }}
     />

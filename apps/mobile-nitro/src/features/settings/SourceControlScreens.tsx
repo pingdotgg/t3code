@@ -58,6 +58,8 @@ import { SourceControlHostSections } from "./SourceControlProviderList.tsx";
 import { SourceControlAccountSections } from "./SourceControlAccounts.tsx";
 import { SourceControlCredentialsSection } from "./SourceControlCredentials.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
+import { planEnvironmentPatches } from "@t3tools/client-runtime/state/scoped-server-settings";
+import { saveSettings } from "./settingsWriter.ts";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -499,19 +501,22 @@ function AppSignInRow(props: {
   };
 
   const signOut = () =>
-    void runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      {
-        environmentId,
-        // Send the whole map; other hosts' redaction markers preserve their sessions.
-        input: {
-          patch: {
-            sourceControlHosts: { [definition.kind]: { signIns: { ...signIns, [host]: "" } } },
+    void saveSettings([environment], (current) =>
+      planEnvironmentPatches(
+        current,
+        (_environmentId, latest) => ({
+          sourceControlHosts: {
+            [definition.kind]: {
+              // Send the whole map; other hosts' redaction markers preserve their sessions.
+              signIns: {
+                ...readHostCredentialSettings(latest, definition.kind).signIns,
+                [host]: "",
+              },
+            },
           },
-        },
-      },
-      { label: `sign out of ${appSignIn.appName}` },
+        }),
+        m,
+      ),
     );
 
   const onPress = () => {

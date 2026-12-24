@@ -30,14 +30,12 @@ import { ListSection } from "../../../components/ui/ListSection";
 import { ListToggleRow } from "../../../components/ui/ListToggleRow";
 import { Menu } from "../../../components/ui/Menu";
 import { useProjects } from "../../../state/entities";
-import { serverEnvironment } from "../../../state/server";
 import { sourceControlEnvironment } from "../../../state/sourceControl";
-import { useAtomCommand } from "../../../state/use-atom-command";
 import type { SettingsTarget } from "../settings-environment-filter";
-import type { ScopedMobileSettingsTarget } from "../settings-scoped-server";
-import { queueSettingsSave } from "../useSettingsWriter";
+import type { ScopedSettings } from "../useScopedSettingsTargets";
 import { MatrixListRow, type MatrixNote } from "./EnvironmentMatrix";
 import { saveFailure } from "./SourceControlProvidersSection";
+import { saveEnvironmentSettings } from "../useSettingsWriter";
 
 /** Logins can't contain spaces, so this never names one. */
 const DEFAULT = "default login";
@@ -47,7 +45,6 @@ type AccountChange = ReturnType<Parameters<typeof hostAccountsUpdate>[3]>;
 
 function useAccountSave() {
   const m = useMessages();
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
   return {
@@ -55,16 +52,11 @@ function useAccountSave() {
     problem,
     save: async (
       environmentId: EnvironmentId,
-      shown: ServerSettings,
       patchOf: (settings: ServerSettings) => ServerSettingsPatch,
     ) => {
       setSaving(true);
       setProblem(undefined);
-      const result = await queueSettingsSave(
-        environmentId,
-        (settings) => patchOf(settings ?? shown),
-        (patch) => updateSettings({ environmentId, input: { patch } }),
-      );
+      const result = await saveEnvironmentSettings(environmentId, patchOf);
       setSaving(false);
       if (result._tag === "Success") return true;
       setProblem(saveFailure(result, m));
@@ -183,7 +175,7 @@ export function SourceControlAccountSections(props: {
   }
   const change = (host: string, next: AccountChange | ((now: HostChoice) => AccountChange)) => {
     setChangedHost(host);
-    void save(environmentId, serverConfig.settings, (latest) =>
+    void save(environmentId, (latest) =>
       hostAccountsUpdate(latest, definition.kind, host, (now) =>
         typeof next === "function" ? next(now) : next,
       ),
@@ -342,7 +334,7 @@ function OverridesSection(props: {
 
 /** The selected project's own login on its forge, on every environment that has a checkout. */
 export function ProjectAccountSection(props: {
-  readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly targets: ScopedSettings["targets"];
   readonly disabled: boolean;
 }) {
   const gt = useGT();
@@ -408,7 +400,7 @@ export function ProjectAccountSection(props: {
               ...loginActions(group.selectable, rule ?? null),
             ]}
             onSelect={(id) =>
-              void save(environment.environmentId, environment.serverConfig.settings, (latest) =>
+              void save(environment.environmentId, (latest) =>
                 account.patch(latest, id === DEFAULT ? null : id),
               )
             }

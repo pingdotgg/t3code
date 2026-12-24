@@ -3,31 +3,28 @@ import { type StaticScreenProps, useNavigation } from "@react-navigation/native"
 import {
   describeModelSetting,
   type ModelSettingKey,
-  modelSettingRefusal,
+  offersPickedModel,
+  skipTargetsWithoutModel,
   textGenerationConfig,
   UNSET_MODEL_LABELS,
   unsetModelSetting,
 } from "@t3tools/client-runtime/settings-models";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
 
+import * as Dialog from "../../components/ui/Dialog";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { ListRow } from "../../components/ui/ListRow";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
-import {
-  planServerSettingsWrites,
-  type ScopedMobileSettingsTarget,
-} from "./settings-scoped-server";
-import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
-import { useSettingsWriter } from "./useSettingsWriter";
+import { type ScopedSettings, useScopedSettingsTargets } from "./useScopedSettingsTargets";
 
-function useModelSettingTargets(targets: readonly ScopedMobileSettingsTarget[]) {
+function useModelSettingTargets(targets: ScopedSettings["targets"]) {
   const configs = useAtomValue(environmentServerConfigsAtom);
-  return targets.map(({ environment, projectId, settings }) => ({
-    label: environment.label,
+  return targets.map(({ environment, environmentId, label, projectId, settings }) => ({
+    environmentId,
+    label,
     projectId,
     settings,
     providers: configs.get(environment.environmentId)?.providers ?? null,
@@ -39,7 +36,7 @@ export function ModelSettingRow(props: {
   readonly icon: AppSymbolName;
   readonly setting: ModelSettingKey;
   readonly label: string;
-  readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly targets: ScopedSettings["targets"];
   readonly disabled: boolean;
 }) {
   const m = useMessages();
@@ -69,31 +66,26 @@ export function SettingsModelRouteScreen({
   const m = useMessages();
   const navigation = useNavigation();
   const configs = useAtomValue(environmentServerConfigsAtom);
-  const { targets, projectSelected } = useScopedSettingsTargets();
+  const { availability, write } = useScopedSettingsTargets();
+  const { targets } = availability([setting]);
   const modelTargets = useModelSettingTargets(targets);
-  const saved = describeModelSetting(modelTargets, setting, m);
-  // Shown ahead of the server, so a second option changed right away builds on the first.
-  const [picked, setPicked] = useState<{ readonly selection: ModelSelection | null } | null>(null);
-  const selection = picked === null ? saved.selection : picked.selection;
-  const saving = useRef<Promise<unknown>>(Promise.resolve());
-  const writeSettings = useSettingsWriter();
-  const save = (next: ModelSelection | null) => {
-    const pick = { selection: next };
-    setPicked(pick);
-    const writes = planServerSettingsWrites(targets, projectSelected, {
-      [setting]: next ?? unsetModelSetting(setting),
-    });
-    saving.current = saving.current.then(async () => {
-      if (!(await writeSettings(targets, writes))) {
-        // A later pick is still to be saved, and stays shown.
-        setPicked((current) => (current === pick ? null : current));
-      }
-    });
-  };
-
+  const { selection, unset } = describeModelSetting(modelTargets, setting, m);
   const textGeneration = setting === "textGenerationModelSelection";
   const shown = targets[0];
   const shownModels = modelTargets[0];
+  const save = (next: ModelSelection | null) => {
+    if (next === null || shownModels === undefined) {
+      void write({ [setting]: next ?? unsetModelSetting(setting) });
+      return;
+    }
+    const { refuses, note } = skipTargetsWithoutModel(
+      modelTargets,
+      offersPickedModel({ shown: shownModels, selection: next, textGeneration }),
+      m,
+    );
+    void write({ [setting]: next }, refuses);
+    if (note !== null) Dialog.alert(note);
+  };
   const environmentConfig = shown && configs.get(shown.environment.environmentId);
   const config =
     textGeneration && environmentConfig
@@ -112,17 +104,9 @@ export function SettingsModelRouteScreen({
       onPromptChange={() => {}}
       noModel={{
         label: m(UNSET_MODEL_LABELS[setting]),
-        selected: picked === null ? saved.unset : picked.selection === null,
+        selected: unset,
         onSelect: () => save(null),
       }}
-      refuseModel={(next) =>
-        shownModels
-          ? modelSettingRefusal(
-              { targets: modelTargets, shown: shownModels, selection: next, textGeneration },
-              m,
-            )
-          : null
-      }
       onSelectModel={(option) => save(option.selection)}
       onUpdateOptionSelections={(options) => {
         if (selection) save({ ...selection, options });

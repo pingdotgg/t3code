@@ -1,23 +1,23 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
-import { SettingSwitch, type SettingsPageWrites } from "./SettingSwitch.tsx";
+import {
+  planScopedSettingsPatch,
+  scopedSettingsAreMixed,
+  uniformMobileSetting,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
+import { SettingSwitch } from "./SettingSwitch.tsx";
 import {
   CUSTOM_WRITING_PLACEHOLDER,
-  environmentWithoutModel,
   modelSettingName,
   providerFitsModelSetting,
   REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER,
   SOURCE_CONTROL_WRITING_STYLES,
   type SourceControlModelSetting,
+  targetsWithoutModel,
   uniformWritingStyle,
 } from "@t3tools/client-runtime/source-control-writing";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type ServerSettings,
-  type ServerSettingsPatch,
-  SourceControlWritingStyleMode,
-} from "@t3tools/contracts/settings";
+import { type ServerSettings, SourceControlWritingStyleMode } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
@@ -33,14 +33,13 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft } from "../modelPicker/ModelPicker.tsx";
 import { FieldRow, SETTINGS_SECTION_GAP, SettingsPage, ValueRow } from "./controls.tsx";
-import { useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { trySaveSettings } from "./settingsWriter.ts";
 import {
-  planServerSettingsWrites,
-  resolveMobileSettingsTargets,
-  type ScopedMobileSettingsTarget,
-  uniformMobileSetting,
-} from "./scopedServerSettings.ts";
-import { saveSettingsWrites } from "./settingsWrites.ts";
+  canWriteSettingsNow,
+  type ScopedSettings,
+  useScopedSettingsTargets,
+} from "./useScopedSettingsTargets.ts";
+import { skipTargetsWithoutModel } from "@t3tools/client-runtime/settings-models";
 import { useGuardedDraft } from "./useGuardedDraft.ts";
 
 // An alert opened over the model sheet would leave with it.
@@ -53,22 +52,26 @@ const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
 
 /** How commits and pull requests are written, then the review guides an agent adds to them. */
 export function SourceControlWritingSections(props: {
-  readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
-  readonly projectSelected: boolean;
   readonly disabledFor: (key: keyof ServerSettings) => boolean;
-  readonly managed: (...keys: ReadonlyArray<keyof ServerSettings>) => string | undefined;
-  readonly page: SettingsPageWrites;
+  readonly lockNote: (...keys: ReadonlyArray<string>) => string | undefined;
+  readonly page: ScopedSettings;
 }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { targets, disabledFor, managed, page } = props;
-  const onChange = page.write;
+  const { disabledFor, lockNote, page } = props;
+  const { availability, projectSelected } = page;
   const mixed = m(msg({ context: "values differ across targets" })`Mixed`);
   const none = m(msg({ context: "no instructions are set" })`None`);
-  const style = uniformWritingStyle(targets);
+  const style = uniformWritingStyle(availability(["sourceControlWritingStyle"]).targets);
   const styleLocked = disabledFor("sourceControlWritingStyle");
-  const guides = uniformMobileSetting(targets, "reviewGuidesEnabled");
-  const guideInstructions = uniformMobileSetting(targets, "reviewGuideInstructions");
+  const guides = uniformMobileSetting(
+    availability(["reviewGuidesEnabled"]).targets,
+    "reviewGuidesEnabled",
+  );
+  const guideInstructions = uniformMobileSetting(
+    availability(["reviewGuideInstructions"]).targets,
+    "reviewGuideInstructions",
+  );
   const footer = (text: string | null, reason: string | undefined) => {
     const joined = [text, reason].filter(Boolean).join(" ");
     return joined === "" ? {} : { footer: joined };
@@ -79,7 +82,7 @@ export function SourceControlWritingSections(props: {
         title={m(msg("Commits & pull requests"))}
         {...footer(
           style.mode === null ? null : m(SOURCE_CONTROL_WRITING_STYLES[style.mode].description),
-          managed("sourceControlWritingStyle", "sourceControlWriterModelSelection"),
+          lockNote("sourceControlWritingStyle", "sourceControlWriterModelSelection"),
         )}
       >
         <ValueRow
@@ -97,7 +100,7 @@ export function SourceControlWritingSections(props: {
               }))}
               onSelect={(id) => {
                 const mode = SourceControlWritingStyleMode.literals.find((entry) => entry === id);
-                if (mode) onChange({ sourceControlWritingStyle: { mode } });
+                if (mode) void page.write({ sourceControlWritingStyle: { mode } });
               }}
             />
           }
@@ -130,20 +133,19 @@ export function SourceControlWritingSections(props: {
           setting="sourceControlWriterModelSelection"
           label={m(msg("Writing model"))}
           fallback={m(msg("Text generation model"))}
-          targets={targets}
+          page={page}
           disabled={disabledFor("sourceControlWriterModelSelection")}
-          onChange={onChange}
         />
       </GroupedSection>
-      {props.projectSelected && guides === false ? null : (
+      {projectSelected && guides === false ? null : (
         <GroupedSection
           title={m(msg("Review guides"))}
           {...footer(
             m(msg("An agent explains each pull request and points out what needs review.")),
-            managed("reviewGuidesEnabled", "reviewGuideModelSelection", "reviewGuideInstructions"),
+            lockNote("reviewGuidesEnabled", "reviewGuideModelSelection", "reviewGuideInstructions"),
           )}
         >
-          {props.projectSelected ? null : (
+          {projectSelected ? null : (
             <SettingSwitch page={page} setting="reviewGuidesEnabled" title={m(msg("Guide tab"))} />
           )}
           {guides === false ? null : (
@@ -151,9 +153,8 @@ export function SourceControlWritingSections(props: {
               setting="reviewGuideModelSelection"
               label={m(msg({ context: "the AI model setting" })`Model`)}
               fallback={m(msg("Writing model"))}
-              targets={targets}
+              page={page}
               disabled={disabledFor("reviewGuideModelSelection")}
-              onChange={onChange}
             />
           )}
           {guides === false ? null : (
@@ -177,16 +178,16 @@ function ModelRow(props: {
   readonly setting: SourceControlModelSetting;
   readonly label: string;
   readonly fallback: string;
-  readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
+  readonly page: ScopedSettings;
   readonly disabled: boolean;
-  readonly onChange: (patch: ServerSettingsPatch) => void;
 }) {
   const m = useMessages();
-  const { setting, targets } = props;
+  const { setting, page } = props;
+  const { targets } = page.availability([setting]);
   // The picker keeps the callback it was opened with while it changes the model's options.
-  const latest = useRef(props);
+  const latest = useRef(page);
   useLayoutEffect(() => {
-    latest.current = props;
+    latest.current = page;
   });
   const target = targets[0];
   const config = useAtomValue(
@@ -196,26 +197,16 @@ function ModelRow(props: {
   const selection = target?.settings[setting] ?? null;
   const name = target && selection ? modelSettingName(config?.providers, selection) : null;
   const pick = (next: ModelSelection) => {
-    const environment = environmentWithoutModel(
-      latest.current.targets,
-      readProviders,
-      setting,
-      next,
+    const current = latest.current;
+    const { targets: open } = current.availability([setting]);
+    const lacking = targetsWithoutModel(open, readProviders, setting, next);
+    const { refuses, note } = skipTargetsWithoutModel(
+      open,
+      (candidate) => !lacking.includes(candidate),
+      mNow,
     );
-    if (environment === null) {
-      latest.current.onChange({ [setting]: next });
-      return;
-    }
-    setTimeout(
-      () =>
-        void showAlert(
-          mNow(msg("Model not saved")),
-          mNow(
-            msg`This model is unavailable on ${{ environment }}. Select that environment to choose its model separately.`,
-          ),
-        ),
-      SHEET_CLOSE_MS,
-    );
+    void current.write({ [setting]: next }, refuses);
+    if (note !== null) setTimeout(() => void showAlert(note, ""), SHEET_CLOSE_MS);
   };
   return (
     <ValueRow
@@ -245,7 +236,7 @@ function ModelRow(props: {
           ]}
           onSelect={(id) => {
             if (id === "fallback") {
-              props.onChange({ [setting]: null });
+              void page.write({ [setting]: null });
             } else if (target) {
               openModelPickerForDraft({
                 environmentId: target.environment.environmentId,
@@ -268,15 +259,7 @@ export function WritingInstructionsScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const m = useMessages();
   const guide = setting === "reviewGuideInstructions";
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsScopeFilter();
-  const targets = resolveMobileSettingsTargets(
-    selectedTargets,
-    selectedProjectKey === null
-      ? null
-      : (projectGroups
-          .find((group) => group.key === selectedProjectKey)
-          ?.members.map((member) => member.project) ?? []),
-  );
+  const { selectedTargets, scope, targets } = useScopedSettingsTargets();
   const [saved] = useState(() => savedInstructions(targets, setting));
   const { draft, setDraft, leave } = useGuardedDraft<string | null>({
     key: `instructions:${setting}`,
@@ -297,18 +280,20 @@ export function WritingInstructionsScreen() {
     const text = draft.trim();
     setSaving(true);
     setProblem(undefined);
-    const failure = await saveSettingsWrites(targets, (current) =>
-      planServerSettingsWrites(
+    const failure = await trySaveSettings(selectedTargets, (current) =>
+      planScopedSettingsPatch(
+        scope,
         current,
-        selectedProjectKey !== null,
         guide
           ? { reviewGuideInstructions: text }
           : { sourceControlWritingStyle: { mode: "custom", customInstructions: text } },
+        { canWrite: canWriteSettingsNow },
+        mNow,
       ),
     );
     setSaving(false);
     if (failure === null) leave();
-    else setProblem(failure.message);
+    else setProblem(failure.description);
   };
   return (
     <View layout={{ flex: 1 }}>
@@ -344,10 +329,7 @@ export function WritingInstructionsScreen() {
   );
 }
 
-const savedInstructions = (
-  targets: ReadonlyArray<ScopedMobileSettingsTarget>,
-  setting: WritingInstructions,
-) =>
+const savedInstructions = (targets: ScopedSettings["targets"], setting: WritingInstructions) =>
   setting === "reviewGuideInstructions"
     ? uniformMobileSetting(targets, "reviewGuideInstructions")
     : uniformWritingStyle(targets).customInstructions;

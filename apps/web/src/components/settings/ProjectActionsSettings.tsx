@@ -6,7 +6,7 @@ import {
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
-import { scopedSettingsTargetMember } from "./scopedSettings";
+import { scopedSettingsTargetMember } from "@t3tools/client-runtime/state/scoped-server-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { T3ProjectFileScript } from "@t3tools/contracts/t3ProjectFile";

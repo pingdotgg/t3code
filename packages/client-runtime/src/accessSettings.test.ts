@@ -147,7 +147,7 @@ describe("createAccessSettingWriter", () => {
             return current;
           }),
         },
-        updateSettings: command("settings", () => {}),
+        saveSettings: async () => AsyncResult.success(undefined),
         refreshRelayEnvironments: command("refresh", () => {}),
         onTunnelsChanged: () => {},
       });

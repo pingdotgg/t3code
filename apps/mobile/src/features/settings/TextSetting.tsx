@@ -4,6 +4,10 @@ import {
   type TextSettingKey,
   textSettingValue,
 } from "@t3tools/client-runtime/settings-text";
+import {
+  planScopedSettingsPatch,
+  settingsFilterScope,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard } from "react-native";
@@ -15,17 +19,14 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Sheet } from "../../components/ui/Sheet";
 import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
-import {
-  planServerSettingsWrites,
-  type ScopedMobileSettingsTarget,
-} from "./settings-scoped-server";
+import { canWriteSettingsNow, type ScopedSettings } from "./useScopedSettingsTargets";
 import { useSettingsSave } from "./useSettingsWriter";
 
 /** The text saved on every target, opening its form. */
 export function TextSettingRow(props: {
   readonly icon: AppSymbolName;
   readonly setting: TextSettingKey;
-  readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly targets: ScopedSettings["targets"];
   readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
@@ -41,13 +42,13 @@ export function TextSettingRow(props: {
   );
 }
 
-const targetKeys = (targets: readonly ScopedMobileSettingsTarget[]) =>
+const targetKeys = (targets: ScopedSettings["targets"]) =>
   targets.map((target) => `${target.environment.environmentId}:${target.projectId}`);
 
 /** Edits one text setting for everything the Settings filter selected when it opened. */
 export function TextSettingSheet(props: {
   readonly setting: TextSettingKey;
-  readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly targets: ScopedSettings["targets"];
   readonly projectSelected: boolean;
   readonly onClose: () => void;
 }) {
@@ -86,13 +87,27 @@ export function TextSettingSheet(props: {
     setSaving(true);
     setTried(true);
     setProblem(null);
-    const failure = await save(
-      shown,
-      planServerSettingsWrites(shown, props.projectSelected, { [setting]: text.trim() }),
+    const environments = shown.map(({ environment }) => environment);
+    const scope = settingsFilterScope(
+      environments,
+      props.projectSelected
+        ? shown.flatMap(({ environmentId, projectId }) =>
+            projectId === null ? [] : [{ environmentId, id: projectId }],
+          )
+        : null,
+    );
+    const failure = await save(environments, (current) =>
+      planScopedSettingsPatch(
+        scope,
+        current,
+        { [setting]: text.trim() },
+        { canWrite: canWriteSettingsNow },
+        m,
+      ),
     );
     setSaving(false);
     if (failure === null) setOpen(false);
-    else setProblem(failure);
+    else setProblem(failure.description);
   };
 
   return (

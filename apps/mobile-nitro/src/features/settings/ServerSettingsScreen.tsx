@@ -8,19 +8,20 @@ import {
   alwaysAllowedCount,
   projectToolApprovals,
   revokeToolApprovalWrites,
-  supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
-import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import type { ModelSettingKey } from "@t3tools/client-runtime/settings-models";
 import {
   TEXT_SETTINGS,
   type TextSettingKey,
   textSettingValue,
 } from "@t3tools/client-runtime/settings-text";
-import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
-import { allowedSettingChanges, autoSettleDays } from "@t3tools/client-runtime/setting-switch";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { autoSettleDays } from "@t3tools/client-runtime/setting-switch";
+import {
+  clampAutoSettleDays,
+  planEnvironmentPatches,
+  scopedSettingsAreMixed,
+  uniformMobileSetting,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
 import type { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -35,48 +36,35 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
 } from "@t3tools/contracts/settings";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
-import { readEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, dismissKeyboard, prompt } from "../../ui/uikit.ts";
+import { dismissKeyboard, prompt } from "../../ui/uikit.ts";
 import { Note, SettingsPage, ValueRow, SettingsJumpTarget } from "./controls.tsx";
 import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
-import {
-  type SettingsTarget,
-  SettingsFilterBar,
-  useSettingsScopeFilter,
-} from "./EnvironmentPicker.tsx";
+import { SettingsFilterBar } from "./EnvironmentPicker.tsx";
 import { ModelSettingRow } from "./ModelSettingRow.tsx";
-import {
-  clampAutoSettleDays,
-  managedSettingReason,
-  planMobileScopedSettingsClear,
-  planServerSettingsWrites,
-  resolveMobileSettingsTargets,
-  type ScopedMobileSettingsTarget,
-  uniformMobileSetting,
-} from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
-import { saveSettingsWrites } from "./settingsWrites.ts";
+import { saveSettings } from "./settingsWriter.ts";
+import { type ScopedSettings, useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
 import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
 import { SettingSourcesRow } from "./SettingSourcesScreen.tsx";
 import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
 import { VersionControlSection } from "./VersionControlSection.tsx";
 import { SourceControlProviderList } from "./SourceControlProviderList.tsx";
 import { IssueTrackerSection } from "./SourceControlScreens.tsx";
-import { SettingSwitch, type SettingsPageWrites, usePicked } from "./SettingSwitch.tsx";
-import { useWorktreeTexts } from "./useWorktreeTexts.ts";
+import { SettingSwitch } from "./SettingSwitch.tsx";
+import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts.ts";
 import {
   BRANCH_NAMING_CHOICES,
   BranchNamesSection,
@@ -286,92 +274,36 @@ export function ServerSettingsScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const theme = useTheme();
   const m = useMessages();
-  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
-    useSettingsScopeFilter();
-  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
-  const projectSelected = selectedProjectKey !== null;
-  const projectMembers = projectSelected
-    ? (selectedProject?.members.map((member) => member.project) ?? [])
-    : null;
-  const targets = resolveMobileSettingsTargets(selectedTargets, projectMembers);
+  const settingsPage = useScopedSettingsTargets();
+  const {
+    selectedTargets,
+    scopeConfigPending,
+    projectGroups,
+    selectedProject,
+    projectSelected,
+    targets,
+    availability,
+    write,
+  } = settingsPage;
   const targetsKey = targets
-    .map((target) => `${target.environment.environmentId}:${target.projectId ?? ""}`)
+    .map((target) => `${target.environmentId}:${target.projectId ?? ""}`)
     .join(",");
-
-  const [pendingWrites, setPendingWrites] = useState(0);
-  const [failedWrites, setFailedWrites] = useState(0);
-  const [pendingTargets, setPendingTargets] = useState<
-    readonly ScopedMobileSettingsTarget<SettingsTarget>[] | null
-  >(null);
-  const writeInFlight = useRef(false);
-  const queuedPatch = useRef<{ readonly key: string; readonly patch: ServerSettingsPatch } | null>(
-    null,
-  );
-
-  const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
-  const reference = displayTargets[0] ?? null;
-  const canWrite =
-    targets.length > 0 &&
-    targets.every((target) =>
-      readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
-    );
-  const pending = pendingWrites > 0;
+  const reference = targets[0] ?? null;
+  /** The value where it can be changed, so a locked environment does not read as Mixed. */
+  const uniform = <K extends keyof ServerSettings>(key: K) =>
+    uniformMobileSetting(availability([key]).targets, key);
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
     page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
-  const executeWrites = (
-    writes: ReadonlyArray<{
-      readonly environmentId: EnvironmentId;
-      readonly patch: ServerSettingsPatch;
-    }>,
-    after?: () => void,
-  ) => {
-    if (writes.length === 0) return;
-    writeInFlight.current = true;
-    setPendingTargets(targets);
-    setPendingWrites((count) => count + 1);
-    void saveSettingsWrites(targets, writes)
-      .then((failure) => {
-        if (failure === null) return;
-        setFailedWrites((count) => count + 1);
-        alert(failure.title, failure.message);
-      })
-      .finally(() => {
-        writeInFlight.current = false;
-        setPendingTargets(null);
-        setPendingWrites((count) => count - 1);
-        after?.();
-      });
-  };
-
-  const write = (patch: ServerSettingsPatch): boolean => {
-    if (writeInFlight.current) {
-      const queued = queuedPatch.current;
-      queuedPatch.current = {
-        key: targetsKey,
-        patch: queued?.key === targetsKey ? { ...queued.patch, ...patch } : patch,
-      };
-      return true;
-    }
-    const writes = allowedSettingChanges(targets, patch, {
-      projectSelected,
-      canWrite: (environmentId) => readEnvironmentScope(environmentId, AuthSettingsWriteScope),
-    }).flatMap((change) => planServerSettingsWrites(change.targets, projectSelected, change.patch));
-    if (writes.length === 0) return false;
-    executeWrites(writes, () => {
-      const queued = queuedPatch.current;
-      queuedPatch.current = null;
-      if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
-    });
-    return true;
-  };
-
-  const clearProjectOverrides = (keys = PAGE_PROJECT_KEYS[page]) => {
-    if (writeInFlight.current || !canWrite) return;
-    const writes = planMobileScopedSettingsClear(targets, keys);
-    executeWrites(writes, () => {
-      queuedPatch.current = null;
-    });
+  const revokeApprovals = (entries: Parameters<typeof revokeToolApprovalWrites>[0]) => {
+    const writes = revokeToolApprovalWrites(entries);
+    void saveSettings(selectedTargets, (current) =>
+      planEnvironmentPatches(
+        current,
+        (id) => writes.find(({ environmentId }) => environmentId === id)?.patch ?? null,
+        m,
+      ),
+    );
   };
 
   // Older environments always use the T3 home folder.
@@ -386,9 +318,9 @@ export function ServerSettingsScreen() {
   const texts = useWorktreeTexts({
     targetsKey,
     saved: {
-      worktreesDirectory: uniformMobileSetting(displayTargets, "worktreesDirectory"),
-      branchNamePrefix: uniformMobileSetting(displayTargets, "branchNamePrefix"),
-      branchNameInstructions: uniformMobileSetting(displayTargets, "branchNameInstructions"),
+      worktreesDirectory: uniform("worktreesDirectory"),
+      branchNamePrefix: uniform("branchNamePrefix"),
+      branchNameInstructions: uniform("branchNameInstructions"),
     },
     write,
   });
@@ -399,7 +331,6 @@ export function ServerSettingsScreen() {
         ? {
             confirm: {
               label: m(msg("Save")),
-              busyLabel: pending ? m(msg("Saving…")) : undefined,
               onPress: () => {
                 dismissKeyboard();
                 texts.save();
@@ -415,6 +346,7 @@ export function ServerSettingsScreen() {
     return (
       <View layout={{ flex: 1 }}>
         {navBar}
+        <SaveTextsOnLeave key={targetsKey} save={texts.save} />
         <SettingsPage lazy>
           <Note>
             {scopeConfigPending
@@ -428,20 +360,17 @@ export function ServerSettingsScreen() {
     );
   }
 
-  const uniform = <K extends keyof ServerSettings>(key: K) =>
-    uniformMobileSetting(displayTargets, key);
-  const isMixed = (key: keyof ServerSettings) => scopedSettingsAreMixed(displayTargets, [key]);
-  const managed = (...keys: ReadonlyArray<string>) => managedSettingReason(displayTargets, keys, m);
+  const isMixed = (key: keyof ServerSettings) =>
+    scopedSettingsAreMixed(availability([key]).targets, [key]);
+  const lockNote = (...keys: ReadonlyArray<string>) => availability(keys).note;
   const disabledFor = (key: keyof ServerSettings) =>
-    !canWrite ||
-    pending ||
-    managed(key) !== undefined ||
+    availability([key]).disabled ||
     (projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey));
 
   const managedOrganizations = [
     ...new Set(
-      displayTargets.flatMap((target) => {
+      targets.flatMap((target) => {
         const policy = target.environment.serverConfig.managedPolicy;
         return policy !== undefined && policy.lockedSettings.length > 0
           ? [policy.organization]
@@ -455,25 +384,21 @@ export function ServerSettingsScreen() {
 
   const hasProjectOverrides =
     projectSelected &&
-    targets.some((target) =>
-      PAGE_PROJECT_KEYS[page].some((key) => target.sources[key] === "project"),
-    );
+    PAGE_PROJECT_KEYS[page].some((key) => {
+      const { targets: open, disabled } = availability([key]);
+      return !disabled && open.some((target) => target.sources[key] === "project");
+    });
 
-  const autoSettleTargets = resolveMobileSettingsTargets(
-    selectedTargets.filter(supportsSharedSettingsSync),
-    projectMembers,
-  );
   /** One setting with a few choices: its value, and a menu that explains each of them. */
   const choiceRow = <K extends keyof ServerSettings>(
     key: K,
     icon: string | undefined,
     label: string,
     options: ReadonlyArray<Choice<ServerSettings[K]>>,
-    denial?: (value: ServerSettings[K]) => string | undefined,
   ) => {
     const selected = isMixed(key)
       ? undefined
-      : options.find((option) => option.value === reference.settings[key]);
+      : options.find((option) => option.value === availability([key]).targets[0]?.settings[key]);
     const offered = options.filter((option) => option.value !== null || !projectSelected);
     const value = selected
       ? m(selected.title)
@@ -489,19 +414,23 @@ export function ServerSettingsScreen() {
           <MenuOverlay
             accessibilityTitle={`${label}, ${value}`}
             items={offered.map((option) => {
-              const denied = denial?.(option.value);
+              // A policy can allow only some of the modes, on some of the environments.
+              const { disabled, note } = availability({
+                [key]: option.value,
+              } as ServerSettingsPatch);
               return {
                 id: String(option.value),
                 title: m(option.title),
-                subtitle: denied ?? m(option.description),
+                subtitle:
+                  note === undefined || note === lockNote(key) ? m(option.description) : note,
                 group: "",
                 on: option === selected,
-                disabled: denied !== undefined,
+                disabled,
               };
             })}
             onSelect={(id) => {
               const option = offered.find((candidate) => String(candidate.value) === id);
-              if (option) write({ [key]: option.value } as ServerSettingsPatch);
+              if (option) void write({ [key]: option.value } as ServerSettingsPatch);
             }}
           />
         }
@@ -509,31 +438,20 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const settingsPage: SettingsPageWrites = {
-    scope: targetsKey,
-    targets,
-    checkouts: projectMembers,
-    projectSelected,
-    canWrite: (environmentId) => readEnvironmentScope(environmentId, AuthSettingsWriteScope),
-    saving: pending,
-    failures: failedWrites,
-    write,
-  };
   const modelRow = (setting: ModelSettingKey, icon: string, label: string) => (
     <ModelSettingRow
       icon={icon}
       setting={setting}
       label={label}
-      targets={displayTargets}
+      page={settingsPage}
       disabled={disabledFor(setting)}
-      onChange={write}
     />
   );
   const textRow = (setting: TextSettingKey, icon: string) => (
     <ValueRow
       icon={icon}
       label={m(TEXT_SETTINGS[setting].title)}
-      value={textSettingValue(displayTargets, setting, m)}
+      value={textSettingValue(targets, setting, m)}
       chevron="right"
       disabled={disabledFor(setting)}
       onPress={() => navigation.push("TextSetting", { setting })}
@@ -541,13 +459,15 @@ export function ServerSettingsScreen() {
   );
 
   const firstTarget = selectedTargets[0] ?? null;
-  const readOnly = targets.find(
-    ({ environment }) => !readEnvironmentScope(environment.environmentId, AuthSettingsWriteScope),
-  );
+  // Rows name the environments they can't change while there are others that they can.
+  const readOnly = targets.every((target) => !settingsPage.canWrite(target.environmentId))
+    ? reference
+    : undefined;
 
   return (
     <View layout={{ flex: 1 }}>
       {navBar}
+      <SaveTextsOnLeave key={targetsKey} save={texts.save} />
       <SettingsPage lazy>
         {readOnly === undefined ? null : (
           <Note>
@@ -580,12 +500,11 @@ export function ServerSettingsScreen() {
               <Text fontSize={16} color={theme.foreground} numberOfLines={2} layout={{ flex: 1 }}>
                 {selectedProject?.label ?? m(msg("Unavailable project"))}
               </Text>
-              {!pending && hasProjectOverrides ? (
+              {hasProjectOverrides ? (
                 <Button
                   label={m(msg("Use defaults"))}
                   tone="text"
-                  disabled={!canWrite}
-                  onPress={() => clearProjectOverrides()}
+                  onPress={() => void settingsPage.clear(PAGE_PROJECT_KEYS[page])}
                 />
               ) : null}
             </View>
@@ -598,7 +517,7 @@ export function ServerSettingsScreen() {
               separated
               title={m(msg("New threads"))}
               {...footerOf(
-                managed(
+                lockNote(
                   "defaultModelSelection",
                   "fallbackModelSelection",
                   "defaultThreadEnvMode",
@@ -623,12 +542,6 @@ export function ServerSettingsScreen() {
                 "exclamationmark.shield",
                 m(msg("Permissions")),
                 RUNTIME_MODE_CHOICES,
-                (mode) =>
-                  displayTargets
-                    .map(({ environment }) =>
-                      managedRuntimeModeDenial(environment.serverConfig.managedPolicy, mode, m),
-                    )
-                    .find((denied) => denied !== undefined),
               )}
             </GroupedSection>
             <GroupedSection
@@ -639,7 +552,7 @@ export function ServerSettingsScreen() {
                   projectSelected
                     ? undefined
                     : m(msg("Each suggested prompt costs an extra request on your plan.")),
-                  managed("responseStreamingMode"),
+                  lockNote("responseStreamingMode"),
                 ]
                   .filter(Boolean)
                   .join(" ") || undefined,
@@ -668,26 +581,24 @@ export function ServerSettingsScreen() {
                 description={m(msg("Let agents use the browser"))}
               />
             </GroupedSection>
-            {projectSelected || autoSettleTargets.length === 0 ? null : (
+            {projectSelected ? null : (
               <SettingsJumpTarget title={m(msg("Resume threads"))}>
                 <SettingsJumpTarget title={m(msg("Snooze threads"))}>
-                  <UsageLimitsSection page={settingsPage} targets={autoSettleTargets} />
+                  <UsageLimitsSection page={settingsPage} />
                 </SettingsJumpTarget>
               </SettingsJumpTarget>
             )}
-            {autoSettleTargets.length === 0 ? null : (
-              <SettingsJumpTarget title={m(msg("Merged threads"))}>
-                <SettingsJumpTarget title={m(msg("Inactive threads"))}>
-                  <SettingsJumpTarget title={m(msg("Keep threads with a PR"))}>
-                    <AutoSettleSection page={settingsPage} targets={autoSettleTargets} />
-                  </SettingsJumpTarget>
+            <SettingsJumpTarget title={m(msg("Merged threads"))}>
+              <SettingsJumpTarget title={m(msg("Inactive threads"))}>
+                <SettingsJumpTarget title={m(msg("Keep threads with a PR"))}>
+                  <AutoSettleSection page={settingsPage} />
                 </SettingsJumpTarget>
               </SettingsJumpTarget>
-            )}
+            </SettingsJumpTarget>
             <GroupedSection
               separated
               title={m(msg("Text generation"))}
-              {...footerOf(managed("textGenerationModelSelection", "threadTitleInstructions"))}
+              {...footerOf(lockNote("textGenerationModelSelection", "threadTitleInstructions"))}
             >
               {modelRow("textGenerationModelSelection", "brain", m(msg("Model")))}
               {textRow("threadTitleInstructions", "textformat")}
@@ -695,7 +606,7 @@ export function ServerSettingsScreen() {
             {projectSelected ? null : (
               <GroupedSection
                 title={m(msg("New projects"))}
-                {...footerOf(managed("addProjectBaseDirectory"))}
+                {...footerOf(lockNote("addProjectBaseDirectory"))}
               >
                 {textRow("addProjectBaseDirectory", "folder")}
               </GroupedSection>
@@ -730,10 +641,8 @@ export function ServerSettingsScreen() {
                         <Button
                           label={m(msg("Revoke"))}
                           tone="secondary"
-                          disabled={
-                            pending || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
-                          }
-                          onPress={() => executeWrites(revokeToolApprovalWrites([entry]))}
+                          disabled={!settingsPage.canWrite(environmentId)}
+                          onPress={() => revokeApprovals([entry])}
                         />
                       }
                     />
@@ -745,12 +654,11 @@ export function ServerSettingsScreen() {
                 title={m(msg("Reset all"))}
                 tint={theme.danger}
                 disabled={
-                  pending ||
                   !rememberedApprovals.every(({ environmentId }) =>
-                    readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+                    settingsPage.canWrite(environmentId),
                   )
                 }
-                onPress={() => executeWrites(revokeToolApprovalWrites(rememberedApprovals))}
+                onPress={() => revokeApprovals(rememberedApprovals)}
               />
             ) : null}
           </GroupedSection>
@@ -766,21 +674,19 @@ export function ServerSettingsScreen() {
             {projectSelected ? (
               <ProjectAccountSection
                 targets={targets}
-                disabled={!canWrite || managed("sourceControlHosts") !== undefined}
+                disabled={availability(["sourceControlHosts"]).disabled}
               />
             ) : null}
             <SourceControlWritingSections
-              targets={displayTargets}
-              projectSelected={projectSelected}
               disabledFor={disabledFor}
-              managed={managed}
+              lockNote={lockNote}
               page={settingsPage}
             />
             <GroupedSection
               separated
               title={m(msg("Merging"))}
               footer={
-                managed("pullRequestMergeMethod") ??
+                lockNote("pullRequestMergeMethod") ??
                 m(msg("Human co-authors stay. Merge queues and stack merges keep the credits."))
               }
             >
@@ -808,7 +714,7 @@ export function ServerSettingsScreen() {
                       const method = DEFAULT_MERGE_METHODS.find(
                         (entry) => (entry ?? "last") === id,
                       );
-                      if (method !== undefined) write({ pullRequestMergeMethod: method });
+                      if (method !== undefined) void write({ pullRequestMergeMethod: method });
                     }}
                   />
                 }
@@ -862,7 +768,7 @@ export function ServerSettingsScreen() {
             <GroupedSection
               separated
               {...footerOf(
-                managed("worktreeSubmodules", ...(offersLocation ? ["worktreesDirectory"] : [])) ??
+                lockNote("worktreeSubmodules", ...(offersLocation ? ["worktreesDirectory"] : [])) ??
                   (offersLocation
                     ? m(msg("A new location does not move existing worktrees."))
                     : undefined),
@@ -879,7 +785,7 @@ export function ServerSettingsScreen() {
             <BranchNamesSection
               mode={uniform("branchNamingMode")}
               texts={texts}
-              managed={managed("branchNamingMode", "branchNamePrefix", "branchNameInstructions")}
+              managed={lockNote("branchNamingMode", "branchNamePrefix", "branchNameInstructions")}
               disabled={{
                 prefix: disabledFor("branchNamePrefix"),
                 instructions: disabledFor("branchNameInstructions"),
@@ -892,14 +798,7 @@ export function ServerSettingsScreen() {
                 BRANCH_NAMING_CHOICES,
               )}
             </BranchNamesSection>
-            <WorktreeCleanupSection
-              targets={displayTargets}
-              projectSelected={projectSelected}
-              disabled={!canWrite || pending}
-              managed={managed}
-              page={settingsPage}
-              onInherit={() => clearProjectOverrides(["worktreeCleanup"])}
-            />
+            <WorktreeCleanupSection page={settingsPage} />
           </>
         ) : null}
 
@@ -952,23 +851,9 @@ export function ServerSettingsScreen() {
             </GroupedSection>
             {projectSelected ? null : (
               <>
-                <BackgroundActivitySection
-                  targets={displayTargets}
-                  disabled={!canWrite || pending}
-                  write={write}
-                />
-                <StorageCleanupSections
-                  targets={displayTargets}
-                  environments={selectedTargets}
-                  pending={pending}
-                  disabled={!canWrite || pending}
-                  write={write}
-                />
-                <AgentFeedbackSection
-                  targets={displayTargets}
-                  disabled={!canWrite || pending}
-                  write={write}
-                />
+                <BackgroundActivitySection page={settingsPage} />
+                <StorageCleanupSections page={settingsPage} />
+                <AgentFeedbackSection page={settingsPage} />
               </>
             )}
           </>
@@ -983,12 +868,10 @@ export function ServerSettingsScreen() {
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
 
 interface AutoSettleProps {
-  readonly page: SettingsPageWrites;
-  /** The ones that settle threads on their own. */
-  readonly targets: ReadonlyArray<ScopedMobileSettingsTarget<SettingsTarget>>;
+  readonly page: ScopedSettings;
 }
 
-function UsageLimitsSection({ page, targets }: AutoSettleProps) {
+function UsageLimitsSection({ page }: AutoSettleProps) {
   const m = useMessages();
   return (
     <GroupedSection
@@ -1002,7 +885,6 @@ function UsageLimitsSection({ page, targets }: AutoSettleProps) {
     >
       <SettingSwitch
         page={page}
-        targets={targets}
         setting="autoResumeLimitedThreads"
         icon="clock"
         title={m(msg("Resume threads"))}
@@ -1010,7 +892,6 @@ function UsageLimitsSection({ page, targets }: AutoSettleProps) {
       />
       <SettingSwitch
         page={page}
-        targets={targets}
         setting="snoozeLimitedThreads"
         icon="alarm"
         title={m(msg("Snooze threads"))}
@@ -1020,8 +901,9 @@ function UsageLimitsSection({ page, targets }: AutoSettleProps) {
   );
 }
 
-function AutoSettleSection({ page, targets }: AutoSettleProps) {
+function AutoSettleSection({ page }: AutoSettleProps) {
   const m = useMessages();
+  const { targets } = page;
   const { days, onEverywhere } = autoSettleDays(targets, page);
   // An older environment would settle these threads anyway.
   const offersKeepPullRequests =
@@ -1034,7 +916,6 @@ function AutoSettleSection({ page, targets }: AutoSettleProps) {
     <GroupedSection separated title={m(msg("Auto-settle"))}>
       <SettingSwitch
         page={page}
-        targets={targets}
         setting="sidebarAutoSettleOnMerge"
         icon="arrow.triangle.merge"
         title={m(msg("Merged threads"))}
@@ -1042,7 +923,6 @@ function AutoSettleSection({ page, targets }: AutoSettleProps) {
       />
       <SettingSwitch
         page={page}
-        targets={targets}
         setting="sidebarAutoSettleAfterDays"
         icon="clock"
         title={m(msg("Inactive threads"))}
@@ -1050,11 +930,10 @@ function AutoSettleSection({ page, targets }: AutoSettleProps) {
         isOn={(settings) => settings.sidebarAutoSettleAfterDays !== null}
         patch={(on) => ({ sidebarAutoSettleAfterDays: on ? days : null })}
       />
-      {onEverywhere ? <InactiveDaysRow page={page} targets={targets} /> : null}
+      {onEverywhere ? <InactiveDaysRow page={page} /> : null}
       {offersKeepPullRequests ? (
         <SettingSwitch
           page={page}
-          targets={targets}
           setting="sidebarAutoSettleKeepPullRequests"
           icon="arrow.triangle.pull"
           title={m(msg("Keep threads with a PR"))}
@@ -1065,23 +944,13 @@ function AutoSettleSection({ page, targets }: AutoSettleProps) {
   );
 }
 
-function InactiveDaysRow({
-  page,
-  targets,
-}: {
-  readonly page: SettingsPageWrites;
-  readonly targets: SettingsPageWrites["targets"];
-}) {
+function InactiveDaysRow({ page }: AutoSettleProps) {
   const m = useMessages();
   const theme = useTheme();
-  const { days, inUse, disabled } = autoSettleDays(targets, page);
-  const { picked, pick } = usePicked<number>(page, (value) =>
-    inUse.every((count) => count === value),
-  );
-  const write = (value: number) => pick(value, { sidebarAutoSettleAfterDays: value });
-  const locked = disabled || page.saving;
+  const { days, inUse, disabled } = autoSettleDays(page.targets, page);
+  const write = (value: number) => void page.write({ sidebarAutoSettleAfterDays: value });
   const title = m(msg("Inactive days"));
-  if (picked === null && inUse.length > 1) {
+  if (inUse.length > 1) {
     const mixed = m(msg("Mixed"));
     return (
       <ValueRow
@@ -1089,7 +958,7 @@ function InactiveDaysRow({
         label={title}
         value={mixed}
         chevron="down"
-        disabled={locked}
+        disabled={disabled}
         menu={
           <MenuOverlay
             accessibilityTitle={`${title}, ${mixed}`}
@@ -1126,7 +995,7 @@ function InactiveDaysRow({
       <Text fontSize={17} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
         {title}
       </Text>
-      <AutoSettleDaysField value={picked ?? days} disabled={locked} onValueChange={write} />
+      <AutoSettleDaysField value={days} disabled={disabled} onValueChange={write} />
     </View>
   );
 }

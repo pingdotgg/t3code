@@ -41,3 +41,27 @@ export function withSettingsTextDraft<Key extends string>(
   const texts = drafts?.targetsKey === targetsKey ? drafts.texts : {};
   return { targetsKey, texts: { ...texts, [key]: draft } };
 }
+
+/**
+ * After `sent` was saved as `patch`, or not. A saved text is no longer a draft. After a failure the
+ * fields go back to the values the drafts replaced, also for a text typed while the save ran.
+ */
+export function settleSettingsTextDrafts<Key extends string>(
+  drafts: SettingsTextDrafts<Key> | null,
+  sent: SettingsTextDrafts<Key> | null,
+  patch: Partial<Record<Key, string>>,
+  saved: boolean,
+): SettingsTextDrafts<Key> | null {
+  if (drafts === null || sent === null || drafts.targetsKey !== sent.targetsKey) return drafts;
+  const texts = { ...drafts.texts };
+  for (const key of Object.keys(patch) as Key[]) {
+    const draft = texts[key];
+    const before = sent.texts[key];
+    if (draft === undefined || before === undefined) continue;
+    if (saved && draft === before) delete texts[key];
+    if (!saved && draft !== before && draft.over === patch[key]) {
+      texts[key] = { ...draft, over: before.over };
+    }
+  }
+  return { ...drafts, texts };
+}

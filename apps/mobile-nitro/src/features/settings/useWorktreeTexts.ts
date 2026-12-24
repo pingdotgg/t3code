@@ -1,35 +1,34 @@
 import {
   readSettingsTextDrafts,
   type SettingsTextDrafts,
+  settleSettingsTextDrafts,
   withSettingsTextDraft,
 } from "@t3tools/client-runtime/settings-text-drafts";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-export type WorktreeTextKey = "worktreesDirectory" | "branchNamePrefix" | "branchNameInstructions";
+export type WorktreeTextKey = "branchNamePrefix" | "branchNameInstructions" | "worktreesDirectory";
 
 /** The page's text fields, saved together from the header or on leaving the page. */
 export function useWorktreeTexts(props: {
   readonly targetsKey: string;
   /** Null where the targets differ. */
   readonly saved: Readonly<Record<WorktreeTextKey, string | null>>;
-  readonly write: (patch: ServerSettingsPatch) => void;
+  /** Resolves whether everything saved. */
+  readonly write: (patch: ServerSettingsPatch) => Promise<boolean>;
 }) {
   const { targetsKey, saved, write } = props;
   const [drafts, setDrafts] = useState<SettingsTextDrafts<WorktreeTextKey> | null>(null);
   const { typed, patch } = readSettingsTextDrafts(drafts, targetsKey, saved);
   const changed = Object.keys(patch).length > 0;
-  const save = () => {
-    if (changed) write(patch);
-  };
-  const saveRef = useRef(save);
-  useLayoutEffect(() => {
-    saveRef.current = save;
-  });
-  useEffect(() => () => saveRef.current(), []);
   return {
     changed,
-    save,
+    save: () => {
+      if (!changed) return;
+      void write(patch).then((done) =>
+        setDrafts((current) => settleSettingsTextDrafts(current, drafts, patch, done)),
+      );
+    },
     field: (key: WorktreeTextKey) => ({
       /** Remounts the field, which holds its own text, when what it edits changes. */
       fieldKey: `${targetsKey}:${saved[key] ?? "mixed"}`,
@@ -44,3 +43,13 @@ export function useWorktreeTexts(props: {
 }
 
 export type WorktreeTexts = ReturnType<typeof useWorktreeTexts>;
+
+/** Keyed by what the texts are saved to, so choosing something else saves them there first. */
+export function SaveTextsOnLeave(props: { readonly save: () => void }) {
+  const save = useRef(props.save);
+  useLayoutEffect(() => {
+    save.current = props.save;
+  });
+  useEffect(() => () => save.current(), []);
+  return null;
+}

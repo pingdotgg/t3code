@@ -9,12 +9,11 @@ import { expect, it } from "vite-plus/test";
 import {
   clearSettingsInProjects,
   mobileSettingSources,
-  noteSavedSettings,
+  planSourceWrites,
   resetSettingsWrites,
   restoreDefaults,
   type SourcesTarget,
   withProjectFiles,
-  withSavedSettings,
 } from "./mobileSettingSources.ts";
 import type { ProjectGroup } from "./projectGrouping.ts";
 
@@ -72,8 +71,19 @@ it("resets a project to its environment, and an environment to the default", () 
   expect(streaming([target(mac, followed, app)])).toMatchObject({ resettable: false });
 
   // The next reset must not bring that value back while the page still shows the old settings.
-  noteSavedSettings([project], [{ environmentId: mac, settings: followed }]);
-  const [next] = resetSettingsWrites(withSavedSettings([project]), ["defaultAutoPull"]);
+  const [next] = planSourceWrites(
+    [
+      {
+        environmentId: mac,
+        label: "Mac",
+        connection: { phase: "connected" },
+        serverConfig: { settings: followed },
+      },
+    ],
+    [project],
+    (current) => resetSettingsWrites(current, ["defaultAutoPull"]),
+    mSource,
+  ).serverWrites;
   expect(
     applyServerSettingsPatch(followed, next!.patch).projectSettingsOverrides[app] ?? {},
   ).toEqual({});

@@ -32,7 +32,12 @@ import { environmentProjects } from "../../state/threads.ts";
 import { alert } from "../../ui/uikit.ts";
 import { settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { settingsWritersAtom } from "./projectModel.ts";
-import { managedSettingReason, resolveMobileSettingsTargets } from "./scopedServerSettings.ts";
+import {
+  resolveScopedSettingsTargets,
+  settingAvailability,
+  settingsFilterScope,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
+import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
 const QUIET = { reportFailure: false } as const;
 
@@ -41,13 +46,7 @@ const store = createProjectActionStore({
   serverConfigsAtom: environmentServerConfigsAtom,
   projectsAtom: environmentProjects.projectsAtom,
   commands: {
-    updateSettings: (environmentId, patch) =>
-      runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        { environmentId, input: { patch } },
-        QUIET,
-      ),
+    save: saveEnvironmentSettings,
     upsertKeybinding: (environmentId, input) =>
       runAtomCommand(
         appAtomRegistry,
@@ -70,7 +69,11 @@ export function useProjectActions(members: ReadonlyArray<EnvironmentProject>) {
   const m = useMessages();
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const writable = useAtomValue(settingsWritersAtom);
-  const scoped = resolveMobileSettingsTargets(useAtomValue(settingsTargetsAtom), members);
+  const environments = useAtomValue(settingsTargetsAtom);
+  const scoped = resolveScopedSettingsTargets(
+    settingsFilterScope(environments, members),
+    environments,
+  );
   const saving = useAtomValue(store.savingAtom);
   const targets = store.targetsOf(members, serverConfigs);
   const rows = projectActionRows(targets);
@@ -94,12 +97,10 @@ export function useProjectActions(members: ReadonlyArray<EnvironmentProject>) {
     saving,
     /** Why actions can't be changed here, or null. */
     lock:
-      managedSettingReason(scoped, ["defaultProjectScripts"], m) ??
+      settingAvailability(scoped, ["defaultProjectScripts"], (id) => writable.has(id), m).note ??
       (targets.length < members.length
         ? m(msg("Connect every machine with this project to change this."))
-        : targets.some((target) => !writable.has(target.environmentId))
-          ? m(msg("Your session on this environment cannot change its settings."))
-          : null),
+        : null),
     overridden: scoped.some((target) => target.sources.defaultProjectScripts === "project"),
     invalidFile: file.invalid,
     importable: missingProjectActions(file.scripts, targets),

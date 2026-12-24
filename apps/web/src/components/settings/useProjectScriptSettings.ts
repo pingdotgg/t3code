@@ -22,6 +22,7 @@ import { useRef, useState } from "react";
 import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { saveEnvironmentSettings } from "./useScopedSettings";
 import type { NewProjectScriptInput } from "../projectScriptEditor";
 import { toastManager } from "../ui/toast";
 
@@ -45,7 +46,6 @@ export function useProjectScriptSettings(targets: ReadonlyArray<ProjectActionTar
   const projects = useProjects();
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, "project actions update");
   const upsertKeybinding = useAtomCommand(
     serverEnvironment.upsertKeybinding,
     "action shortcut update",
@@ -55,7 +55,7 @@ export function useProjectScriptSettings(targets: ReadonlyArray<ProjectActionTar
     "action shortcut removal",
   );
   const commands: ProjectActionCommands = {
-    updateSettings: (environmentId, patch) => updateSettings({ environmentId, input: { patch } }),
+    save: (environmentId, patchFor) => saveEnvironmentSettings(environmentId, patchFor, m),
     upsertKeybinding: (environmentId, input) => upsertKeybinding({ environmentId, input }),
     removeKeybinding: (environmentId, input) => removeKeybinding({ environmentId, input }),
   };

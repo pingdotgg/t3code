@@ -21,6 +21,11 @@ import { type M, type Msg, msg, part, plural } from "gt-i18n";
 
 import type { ProjectGroup } from "./projectGrouping.ts";
 import {
+  planEnvironmentPatches,
+  type ScopedSettingsEnvironment,
+  type ScopedSettingsPlan,
+} from "./scopedServerSettings.ts";
+import {
   formatSettingValue,
   type InheritanceLayer,
   isEnvironmentSettingCustomized,
@@ -324,42 +329,32 @@ interface SettingsWrite {
   readonly patch: ServerSettingsPatch;
 }
 
-/** What an environment answered to a write, by the settings it still showed at that moment. */
-const savedSettings = new WeakMap<ServerSettings, ServerSettings>();
-
-export function noteSavedSettings(
+/** Plans `writes` from the settings an environment has when the save's turn comes. */
+export const planSourceWrites = (
+  current: ReadonlyArray<ScopedSettingsEnvironment>,
   targets: ReadonlyArray<SourcesTarget>,
-  replies: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly settings: ServerSettings;
-  }>,
-): void {
-  for (const { environmentId, settings } of replies) {
-    const shown = targets.find(({ environment }) => environment.environmentId === environmentId);
-    if (shown) savedSettings.set(shown.environment.serverConfig.settings, settings);
-  }
-}
-
-/**
- * The targets with what was last saved. A project's values are written whole, so a reset built
- * from settings that don't show the one before it yet would bring that value back.
- */
-export const withSavedSettings = (
-  targets: ReadonlyArray<SourcesTarget>,
-): ReadonlyArray<SourcesTarget> =>
-  targets.map((target) => {
-    const { environment } = target;
-    const settings = savedSettings.get(environment.serverConfig.settings);
-    return settings === undefined
-      ? target
-      : {
-          ...target,
-          environment: {
-            ...environment,
-            serverConfig: { ...environment.serverConfig, settings },
-          },
-        };
-  });
+  writes: (targets: ReadonlyArray<SourcesTarget>) => ReadonlyArray<SettingsWrite>,
+  resolve: M,
+): ScopedSettingsPlan =>
+  planEnvironmentPatches(
+    current,
+    (environmentId, settings) =>
+      writes(
+        targets.map((target) => {
+          const { environment } = target;
+          return environment.environmentId !== environmentId
+            ? target
+            : {
+                ...target,
+                environment: {
+                  ...environment,
+                  serverConfig: { ...environment.serverConfig, settings },
+                },
+              };
+        }),
+      ).find((write) => write.environmentId === environmentId)?.patch ?? null,
+    resolve,
+  );
 
 /** Drops projects' own values for settings, so they follow their environment again. */
 export function clearSettingsInProjects(

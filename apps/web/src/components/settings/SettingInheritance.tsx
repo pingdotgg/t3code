@@ -1,3 +1,4 @@
+import { type ScopedSettingsTarget } from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
   formatSettingValue,
   isProjectScopedSettingKey,
@@ -20,7 +21,6 @@ import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
-import type { ScopedSettingsTarget } from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";

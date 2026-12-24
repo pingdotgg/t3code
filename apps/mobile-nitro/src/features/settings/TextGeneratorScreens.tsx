@@ -68,6 +68,7 @@ import { secretValueSections } from "./ProviderSecretScreens.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
 import { sheetForm, useCloseWithForm } from "./sheetForm.ts";
+import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
 const useSettingsNavigation = () => useNavigation<StackNavigationProp<SettingsRoutes>>();
 
@@ -81,13 +82,7 @@ const generatorModels = createTextGeneratorModelAtoms(serverEnvironment.listText
 const commands: TextGeneratorCommands = {
   settings: (environmentId) =>
     appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
-  update: (environmentId, patch) =>
-    runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch } },
-      SILENT,
-    ),
+  update: (environmentId, patch) => saveEnvironmentSettings(environmentId, patch),
   listModels: (target) =>
     runAtomCommand(appAtomRegistry, serverEnvironment.listTextGeneratorModels, target, SILENT),
   rereadModels: (environmentId, id) => generatorModels.reread(appAtomRegistry, environmentId, id),

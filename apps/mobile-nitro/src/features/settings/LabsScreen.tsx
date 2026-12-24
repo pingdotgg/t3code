@@ -3,17 +3,15 @@ import {
   deleteOldToolCallsConfirmation,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   parseWorkflowSkippedRunsKept,
   skippedRunsConfirmation,
   WORKFLOW_SKIPPED_RUNS_CHOICES,
 } from "@t3tools/client-runtime/workflow-history-setting";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
-import { type ReactNode, useState } from "react";
+import { type ReactNode } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
@@ -23,14 +21,14 @@ import {
   savePreferences,
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, confirm, prompt } from "../../ui/uikit.ts";
+import { confirm, prompt } from "../../ui/uikit.ts";
 import { Note, SettingsPage, ScopedToggleRow, ToggleRow, ValueRow } from "./controls.tsx";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import {
@@ -39,10 +37,14 @@ import {
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
 import {
-  managedSettingReason,
-  resolveMobileSettingsTargets,
+  planScopedSettingsPatch,
+  resolveScopedSettingsTargets,
+  settingAvailability,
+  settingsFilterScope,
   uniformMobileSetting,
-} from "./scopedServerSettings.ts";
+} from "@t3tools/client-runtime/state/scoped-server-settings";
+import { saveSettings, useWithPendingSettings } from "./settingsWriter.ts";
+import { canWriteSettingsNow } from "./useScopedSettingsTargets.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 type ServerBeta =
@@ -255,46 +257,23 @@ function useServerBeta(
   capability?: "fastWorktreeCheckout" | "deleteOldToolCalls" | "threadGroups",
 ) {
   const m = useMessages();
-  const targets = resolveMobileSettingsTargets(
-    environments.filter(
-      (target) =>
-        capability === undefined ||
-        target.serverConfig.environment.capabilities[capability] === true,
-    ),
-    null,
+  const offering = useWithPendingSettings(environments).filter(
+    (target) =>
+      capability === undefined || target.serverConfig.environment.capabilities[capability] === true,
   );
-  const [saving, setSaving] = useState(false);
-  const managed = managedSettingReason(targets, settings, m);
+  const scope = settingsFilterScope(offering, null);
+  const all = resolveScopedSettingsTargets(scope, offering);
+  const availability = settingAvailability(all, settings, canWriteSettingsNow, m);
   return {
-    targets,
-    managed,
-    disabled:
-      saving ||
-      managed !== undefined ||
-      !targets.every((target) =>
-        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
+    targets: availability.targets,
+    note: availability.note,
+    disabled: availability.disabled,
+    write: (patch: ServerSettingsPatch) =>
+      void saveSettings(
+        all.map((target) => target.environment),
+        (current) =>
+          planScopedSettingsPatch(scope, current, patch, { canWrite: canWriteSettingsNow }, m),
       ),
-    write: async (patch: ServerSettingsPatch) => {
-      setSaving(true);
-      const failures = await Promise.all(
-        targets.map(async ({ environment }) => {
-          const result = await runAtomCommand(
-            appAtomRegistry,
-            serverEnvironment.updateSettings,
-            { environmentId: environment.environmentId, input: { patch } },
-            { reportFailure: false },
-          );
-          if (result._tag === "Success") return null;
-          const error = squashAtomCommandFailure(result);
-          return `${environment.label}: ${error instanceof Error ? error.message : String(error)}`;
-        }),
-      );
-      setSaving(false);
-      const reasons = failures.filter((failure) => failure !== null);
-      if (reasons.length > 0) {
-        alert(mNow(msg("Could not save settings")), reasons.join("\n\n"));
-      }
-    },
   };
 }
 
@@ -313,7 +292,7 @@ function ServerBetaSection(
 ) {
   const { setting, confirmOn } = props;
   const m = useMessages();
-  const { targets, managed, disabled, write } = useServerBeta(
+  const { targets, note, disabled, write } = useServerBeta(
     props.environments,
     [setting],
     props.capability,
@@ -342,10 +321,10 @@ function ServerBetaSection(
       }))
     )
       return;
-    await write({ [setting]: next });
+    write({ [setting]: next });
   };
   return (
-    <GroupedSection footer={managed ?? denied ?? props.description}>
+    <GroupedSection footer={note ?? denied ?? props.description}>
       <ScopedToggleRow
         title={props.label}
         state={{ ...state, disabled: disabled || state.disabled }}
@@ -387,7 +366,7 @@ function SkippedRunsRow({ environments }: BetaProps) {
       }))
     )
       return;
-    await write({ workflowSkippedRunsKept: next });
+    write({ workflowSkippedRunsKept: next });
   };
   const enterCount = async () => {
     const text = await prompt({

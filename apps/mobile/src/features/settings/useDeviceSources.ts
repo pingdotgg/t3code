@@ -22,6 +22,7 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useScopedServerSettings } from "./useScopedServerSettings";
 import { useSettingsWriter } from "./useSettingsWriter";
+import { planEnvironmentPatches } from "@t3tools/client-runtime/state/scoped-server-settings";
 
 const deviceStatesAtom = Atom.family((key: string) => {
   const ids = JSON.parse(key) as EnvironmentId[];
@@ -103,6 +104,15 @@ export function useDeviceSources() {
         readonly environmentId: EnvironmentId;
         readonly patch: ServerSettingsPatch;
       }>,
-    ) => save(scoped.targets, writes),
+    ) =>
+      save(
+        targets.map(({ environment }) => environment),
+        (current) =>
+          planEnvironmentPatches(
+            current,
+            (id) => writes.find(({ environmentId }) => environmentId === id)?.patch ?? null,
+            m,
+          ),
+      ),
   };
 }

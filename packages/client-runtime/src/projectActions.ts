@@ -311,10 +311,11 @@ type Result<A> = Promise<AtomCommandResult<A, unknown>>;
 
 /** The commands a client saves actions with. */
 export interface ProjectActionCommands {
-  readonly updateSettings: (
+  /** Saves in line with every other settings change; `previous` is what `patchFor` planned from. */
+  readonly save: (
     environmentId: EnvironmentId,
-    patch: ServerSettingsPatch,
-  ) => Result<ServerSettings>;
+    patchFor: (latest: ServerSettings) => ServerSettingsPatch,
+  ) => Result<{ readonly settings: ServerSettings; readonly previous: ServerSettings }>;
   readonly upsertKeybinding: (
     environmentId: EnvironmentId,
     rule: KeybindingRule & { readonly replace?: KeybindingRule },
@@ -351,31 +352,30 @@ export async function writeProjectActions({
   readonly keybinding?: string | null | undefined;
   readonly onSettingsSaved?: (() => void) | undefined;
 }): Promise<AtomCommandResult<void, unknown>> {
-  const savedSettings = new Map<EnvironmentId, ServerSettings>();
-  for (const { environmentId, keybindings, project, settings: snapshot } of targets) {
-    let settings = savedSettings.get(environmentId) ?? snapshot;
-    const current = targetScripts({ settings, ...(project ? { project } : {}) });
-    const nextScripts = transform(current);
-    const effectiveScripts = nextScripts ?? settings.defaultProjectScripts;
-    const result = await commands.updateSettings(
-      environmentId,
-      project
-        ? {
-            projectSettingsOverrides: {
-              [project.id]:
-                nextScripts === null
-                  ? clearProjectSettingsOverrides(settings, project.id, ["defaultProjectScripts"])
-                  : {
-                      ...settings.projectSettingsOverrides[project.id],
-                      defaultProjectScripts: nextScripts,
-                    },
-            },
-          }
-        : { defaultProjectScripts: nextScripts ?? [] },
-    );
+  for (const { environmentId, keybindings, project } of targets) {
+    const scriptsIn = (settings: ServerSettings) =>
+      targetScripts({ settings, ...(project ? { project } : {}) });
+    // A project's entry is replaced whole, so it's built from the settings held when the save starts.
+    const result = await commands.save(environmentId, (latest) => {
+      const nextScripts = transform(scriptsIn(latest));
+      if (!project) return { defaultProjectScripts: nextScripts ?? [] };
+      return {
+        projectSettingsOverrides: {
+          [project.id]:
+            nextScripts === null
+              ? clearProjectSettingsOverrides(latest, project.id, ["defaultProjectScripts"])
+              : {
+                  ...latest.projectSettingsOverrides[project.id],
+                  defaultProjectScripts: nextScripts,
+                },
+        },
+      };
+    });
     if (result._tag === "Failure") return mapAtomCommandResult(result, () => undefined);
-    settings = result.value;
-    savedSettings.set(environmentId, settings);
+    const { settings, previous } = result.value;
+    const current = scriptsIn(previous);
+    const nextScripts = transform(current);
+    const effectiveScripts = nextScripts ?? previous.defaultProjectScripts;
     onSettingsSaved?.();
     const changedIds = scriptId
       ? [scriptId]
@@ -532,11 +532,11 @@ export function createProjectActionStore(input: {
   >();
   const commands: ProjectActionCommands = {
     ...input.commands,
-    updateSettings: async (environmentId, patch) => {
-      const result = await input.commands.updateSettings(environmentId, patch);
+    save: async (environmentId, patchFor) => {
+      const result = await input.commands.save(environmentId, patchFor);
       const before = registry.get(input.serverConfigsAtom).get(environmentId)?.settings;
       if (result._tag === "Success" && before !== undefined) {
-        written.set(environmentId, { before, after: result.value });
+        written.set(environmentId, { before, after: result.value.settings });
       }
       return result;
     },

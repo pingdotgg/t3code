@@ -14,7 +14,6 @@ import {
   type SourceControlDefinition,
   type SourceControlHostCredentials,
 } from "@t3tools/client-runtime/source-control-clients";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { SourceControlProviderAuth } from "@t3tools/contracts/sourceControl";
@@ -24,8 +23,6 @@ import { type ReactNode, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { commandError } from "../../state/forge.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -36,8 +33,8 @@ import { showAlert } from "../../ui/uikit.ts";
 import { ActionRow, ToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
-import { queueSettingsSave } from "./settingsWrites.ts";
-import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
+import type { ScopedSettings } from "./useScopedSettingsTargets.ts";
+import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
 /** Logins can't contain spaces, so this never names one. */
 const DEFAULT = "default login";
@@ -54,22 +51,11 @@ function useAccountSave() {
     problem,
     save: async (
       environmentId: EnvironmentId,
-      shown: ServerSettings,
       patchOf: (settings: ServerSettings) => ServerSettingsPatch,
     ) => {
       setSaving(true);
       setProblem(undefined);
-      const result = await queueSettingsSave(
-        environmentId,
-        (settings) => patchOf(settings ?? shown),
-        (patch) =>
-          runAtomCommand(
-            appAtomRegistry,
-            serverEnvironment.updateSettings,
-            { environmentId, input: { patch } },
-            { reportFailure: false },
-          ),
-      );
+      const result = await saveEnvironmentSettings(environmentId, patchOf);
       setSaving(false);
       if (result._tag === "Success") return true;
       setProblem(commandError(result) ?? m(msg("The settings could not be saved.")));
@@ -129,7 +115,7 @@ export function SourceControlAccountSections(props: {
   }
   const change = (host: string, next: AccountChange | ((now: HostChoice) => AccountChange)) => {
     setChangedHost(host);
-    void save(environmentId, serverConfig.settings, (latest) =>
+    void save(environmentId, (latest) =>
       hostAccountsUpdate(latest, definition.kind, host, (now) =>
         typeof next === "function" ? next(now) : next,
       ),
@@ -312,7 +298,7 @@ function OverridesSection(props: {
 
 /** The selected project's own login on its forge, on every environment that has a checkout. */
 export function ProjectAccountSection(props: {
-  readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
+  readonly targets: ScopedSettings["targets"];
   readonly disabled: boolean;
 }) {
   const m = useMessages();
@@ -384,10 +370,8 @@ export function ProjectAccountSection(props: {
                       ...loginItems(group.selectable, rule ?? null),
                     ],
                     onSelect: (id) =>
-                      void save(
-                        environment.environmentId,
-                        environment.serverConfig.settings,
-                        (latest) => account.patch(latest, id === DEFAULT ? null : id),
+                      void save(environment.environmentId, (latest) =>
+                        account.patch(latest, id === DEFAULT ? null : id),
                       ),
                   },
                 })}

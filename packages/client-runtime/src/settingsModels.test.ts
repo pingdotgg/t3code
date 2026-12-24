@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -6,8 +7,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   describeModelSetting,
-  modelSettingRefusal,
   type ModelSettingTarget,
+  offersPickedModel,
+  skipTargetsWithoutModel,
 } from "./settingsModels.ts";
 
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -26,17 +28,21 @@ const target = (
   settings: Partial<ServerSettings> = {},
   providers: ModelSettingTarget["providers"] = [provider],
 ): ModelSettingTarget => ({
+  environmentId: EnvironmentId.make(label),
   label,
   projectId: null,
   settings: { ...DEFAULT_SERVER_SETTINGS, ...settings },
   providers,
 });
 
-const refusal = (targets: ReadonlyArray<ModelSettingTarget>, model = "opus") =>
-  modelSettingRefusal({ targets, shown: targets[0]!, selection: { instanceId: claude, model } });
+const skipped = (targets: ReadonlyArray<ModelSettingTarget>, model = "opus") =>
+  skipTargetsWithoutModel(
+    targets,
+    offersPickedModel({ shown: targets[0]!, selection: { instanceId: claude, model } }),
+  ).note;
 
 describe("a model setting over several environments", () => {
-  it("refuses a model one of them cannot run, and names it", () => {
+  it("skips and names the ones that cannot run a picked model", () => {
     const off = target("Studio", {
       providerInstances: { [claude]: { driver: provider.driver, enabled: false } },
     });
@@ -49,12 +55,12 @@ describe("a model setting over several environments", () => {
       },
     });
 
-    expect(refusal([target("Laptop"), target("Studio")])).toBeNull();
-    expect(refusal([target("Laptop"), target("Studio", {}, null)])).toBeNull();
+    expect(skipped([target("Laptop"), target("Studio")])).toBeNull();
+    expect(skipped([target("Laptop"), target("Studio", {}, null)])).toBeNull();
     for (const other of [off, hidden, target("Studio", {}, [])]) {
-      expect(refusal([target("Laptop"), other])).toContain("unavailable on Studio");
+      expect(skipped([target("Laptop"), other])).toContain("unavailable on Studio");
     }
-    expect(refusal([custom, target("Laptop")], "my-model")).toContain("unavailable on Laptop");
+    expect(skipped([custom, target("Laptop")], "my-model")).toContain("unavailable on Laptop");
   });
 
   it("shows one value only when they all have it", () => {

@@ -1,0 +1,336 @@
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as Effect from "effect/Effect";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import {
+  planEnvironmentPatches,
+  planScopedSettingsClear,
+  planScopedSettingsPatch,
+  settingsFilterScope,
+} from "./scopedServerSettings.ts";
+import {
+  applyPendingScopedWrites,
+  createScopedSettingsWriter,
+  pendingScopedWritesAtom,
+} from "./scopedSettingsWriter.ts";
+
+const projectId = ProjectId.make("project");
+
+function environment(id: string, settings: ServerSettings = DEFAULT_SERVER_SETTINGS) {
+  return {
+    environmentId: EnvironmentId.make(id),
+    label: id,
+    connection: { phase: "connected" as const },
+    serverConfig: { settings },
+  };
+}
+
+const laptop = environment("Laptop");
+const server = environment("Server");
+const all = settingsFilterScope([laptop, server], null);
+const checkout = settingsFilterScope(
+  [server],
+  [{ environmentId: server.environmentId, id: projectId }],
+);
+
+interface Request {
+  readonly environmentId: EnvironmentId;
+  readonly input: { readonly patch: ServerSettingsPatch };
+}
+
+function writer(options: {
+  readonly update: (request: Request) => Promise<ServerSettings>;
+  readonly copy?: () => ServerSettings;
+}) {
+  const registry = AtomRegistry.make();
+  const update = vi.fn(options.update);
+  const write = createScopedSettingsWriter({
+    registry,
+    updateSettings: {
+      label: "update settings",
+      run: (_registry, request) => Effect.promise(() => update(request)),
+    },
+    readSettings: options.copy ?? (() => DEFAULT_SERVER_SETTINGS),
+    hasScope: () => true,
+    isServerCurrent: (version) => version === "999.0.0",
+  });
+  return { registry, update, write };
+}
+
+describe("scoped settings writer", () => {
+  describe("an environment that saves but drops keys it does not know", () => {
+    const outcome = async (
+      target: Parameters<ReturnType<typeof writer>["write"]>[0][number],
+      reviewGuidesEnabled: boolean,
+    ) => {
+      const { write } = writer({
+        update: async ({ environmentId }) => ({
+          ...DEFAULT_SERVER_SETTINGS,
+          reviewGuidesEnabled: environmentId === laptop.environmentId && reviewGuidesEnabled,
+        }),
+      });
+      const result = await write([laptop, target], (current) =>
+        planScopedSettingsPatch(all, current, { reviewGuidesEnabled }),
+      );
+      return {
+        saved: result.savedEnvironments.map(({ label }) => label),
+        failed: result.failedEnvironments.map(({ label, message }) => ({ label, message })),
+      };
+    };
+
+    it("reports a dropped toggle", async () => {
+      expect(await outcome(server, true)).toEqual({
+        saved: [laptop.label],
+        failed: [
+          {
+            label: server.label,
+            message: "This environment does not support this setting. Update T3 Code on it.",
+          },
+        ],
+      });
+    });
+
+    it("does not tell the user to update an environment newer than this app", async () => {
+      // A newer server drops a key retired after this client shipped.
+      const newerServer = {
+        ...server,
+        serverConfig: { ...server.serverConfig, environment: { serverVersion: "999.0.0" } },
+      };
+      const { failed } = await outcome(newerServer, true);
+      expect(failed).toHaveLength(1);
+      expect(failed[0]!.message).not.toContain("Update T3 Code on it");
+    });
+
+    it("accepts a write that matches what the environment already had", async () => {
+      expect(await outcome(server, false)).toEqual({
+        saved: [laptop.label, server.label],
+        failed: [],
+      });
+    });
+
+    it("accepts a revoke, which no saved setting mirrors", async () => {
+      const { write } = writer({ update: async () => DEFAULT_SERVER_SETTINGS });
+      const result = await write([server], (current) =>
+        planEnvironmentPatches(current, () => ({ revokeCodexMcpToolApprovals: [] })),
+      );
+      expect(result.failedEnvironments).toEqual([]);
+    });
+  });
+
+  it("waits for every target and names the ones that failed", async () => {
+    const third = environment("Third");
+    const { write } = writer({
+      update: async ({ environmentId, input }) => {
+        if (environmentId === server.environmentId) {
+          throw new EnvironmentAuthorizationError({
+            requiredScope: "settings:write",
+            message: "This connection lacks permission to change settings.",
+          });
+        }
+        return applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, input.patch);
+      },
+    });
+    const environments = [laptop, server, third];
+    const result = await write(environments, (current) =>
+      planScopedSettingsPatch(settingsFilterScope(environments, null), current, {
+        enableAgentBrowserAccess: false,
+      }),
+    );
+    expect(result.savedEnvironments.map(({ label }) => label)).toEqual([laptop.label, third.label]);
+    expect(result.failedEnvironments).toMatchObject([
+      { label: server.label, message: "This connection lacks permission to change settings." },
+    ]);
+  });
+
+  describe("rapid project saves on one environment", () => {
+    const saving = (copy: () => ServerSettings) => {
+      let stored = copy();
+      const save = async ({ input }: { readonly input: Request["input"] }) => {
+        stored = applyServerSettingsPatch(stored, input.patch);
+        return stored;
+      };
+      const { update, write } = writer({ update: save, copy });
+      return {
+        update,
+        /** Another client saves. */
+        save,
+        stored: () => stored,
+        write: (plan: Parameters<typeof write>[1]) => write([environment("Server", copy())], plan),
+      };
+    };
+
+    // regression: #18426 rapid project saves rebuilt overrides from a copy that trailed them
+    it("keeps every edit and reset while the client's copy trails its saves", async () => {
+      let copy: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: { [projectId]: { enableAgentBrowserAccess: false } },
+      };
+      // No config push arrives, so the client's copy stays as it was before the first save.
+      const host = saving(() => copy);
+      const save = host.write;
+      await Promise.all([
+        save((current) => planScopedSettingsPatch(checkout, current, { defaultAutoPull: true })),
+        save((current) => planScopedSettingsClear(checkout, current, ["enableAgentBrowserAccess"])),
+        save((current) =>
+          planScopedSettingsPatch(checkout, current, { removeAgentCreditsOnMerge: true }),
+        ),
+      ]);
+      expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
+        defaultAutoPull: true,
+        removeAgentCreditsOnMerge: true,
+      });
+      // The first save's push arrives late, after the newer saves have finished.
+      copy = await host.update.mock.results[0]!.value;
+      await save((current) =>
+        planScopedSettingsPatch(checkout, current, { defaultThreadEnvMode: "worktree" }),
+      );
+      expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
+        defaultAutoPull: true,
+        removeAgentCreditsOnMerge: true,
+        defaultThreadEnvMode: "worktree",
+      });
+    });
+
+    it("holds a second page's change until the first page's save is answered, and keeps both", async () => {
+      const answer = Promise.withResolvers<void>();
+      const sent = Promise.withResolvers<void>();
+      const host = saving(() => DEFAULT_SERVER_SETTINGS);
+      host.update.mockImplementationOnce(async (request) => {
+        sent.resolve();
+        await answer.promise;
+        return host.save(request);
+      });
+      const model = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
+      const first = host.write((current) =>
+        planScopedSettingsPatch(checkout, current, { defaultModelSelection: model }),
+      );
+      await sent.promise;
+      const second = host.write((current) =>
+        planScopedSettingsPatch(checkout, current, { defaultAutoPull: true }),
+      );
+      expect(host.update).toHaveBeenCalledOnce();
+      answer.resolve();
+      await Promise.all([first, second]);
+      expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
+        defaultModelSelection: model,
+        defaultAutoPull: true,
+      });
+    });
+
+    it("keeps a state another client restores once its own saves have come back", async () => {
+      let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
+      const host = saving(() => copy);
+      const edit = async (patch: ServerSettingsPatch) => {
+        await host.write((current) => planScopedSettingsPatch(checkout, current, patch));
+        copy = host.stored();
+      };
+      await edit({ defaultAutoPull: true });
+      const restored = host.stored().projectSettingsOverrides[projectId]!;
+      await edit({ removeAgentCreditsOnMerge: true });
+      // Another client restores the first save's override, and its push reaches this client.
+      await host.save({
+        input: { patch: { projectSettingsOverrides: { [projectId]: restored } } },
+      });
+      copy = host.stored();
+      await edit({ defaultThreadEnvMode: "worktree" });
+      expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
+        defaultAutoPull: true,
+        defaultThreadEnvMode: "worktree",
+      });
+    });
+
+    it("keeps later saves when a repeated response's first echo arrives", async () => {
+      let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
+      const host = saving(() => copy);
+      const edit = (patch: ServerSettingsPatch) =>
+        host.write((current) => planScopedSettingsPatch(checkout, current, patch));
+      await edit({ defaultAutoPull: true });
+      await edit({ defaultAutoPull: false });
+      await edit({ defaultAutoPull: true });
+      const [first, second] = await Promise.all(host.update.mock.results.map(({ value }) => value));
+      copy = first!;
+      await edit({ removeAgentCreditsOnMerge: true });
+      // The same copy is still current for the next edit.
+      await edit({ enableAgentBrowserAccess: true });
+      copy = second!;
+      await edit({ defaultThreadEnvMode: "worktree" });
+      expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
+        defaultAutoPull: true,
+        removeAgentCreditsOnMerge: true,
+        enableAgentBrowserAccess: true,
+        defaultThreadEnvMode: "worktree",
+      });
+    });
+
+    it("plans from a copy that changed after the last save, and saves again after a failure", async () => {
+      let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
+      const host = saving(() => copy);
+      const edit = (patch: ServerSettingsPatch) =>
+        host.write((current) => planScopedSettingsPatch(checkout, current, patch));
+      host.update.mockRejectedValueOnce(new Error("Disconnected"));
+      expect((await edit({ defaultAutoPull: true })).failedEnvironments).toMatchObject([
+        { message: "Disconnected" },
+      ]);
+      expect((await edit({ defaultAutoPull: true })).savedEnvironments).toHaveLength(1);
+      // Another client replaces the override, and its push reaches this client.
+      await host.save({
+        input: {
+          patch: { projectSettingsOverrides: { [projectId]: { enableAgentBrowserAccess: false } } },
+        },
+      });
+      copy = host.stored();
+      await edit({ removeAgentCreditsOnMerge: true });
+      expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
+        enableAgentBrowserAccess: false,
+        removeAgentCreditsOnMerge: true,
+      });
+    });
+
+    it("shows every queued edit, and drops an earlier edit once its save fails", async () => {
+      const first = Promise.withResolvers<ServerSettings>();
+      const second = Promise.withResolvers<ServerSettings>();
+      const secondSent = Promise.withResolvers<void>();
+      const { registry, update, write } = writer({ update: () => first.promise });
+      update.mockReturnValueOnce(first.promise).mockImplementationOnce(() => {
+        secondSent.resolve();
+        return second.promise;
+      });
+      const edit = (patch: ServerSettingsPatch) =>
+        write([server], (current) => planScopedSettingsPatch(checkout, current, patch));
+      const shown = () =>
+        applyPendingScopedWrites([server], registry.get(pendingScopedWritesAtom))[0]!.serverConfig
+          .settings.projectSettingsOverrides[projectId];
+
+      void edit({ defaultAutoPull: true });
+      void edit({ removeAgentCreditsOnMerge: true });
+      const last = edit({ enableAgentBrowserAccess: true });
+      expect(shown()).toEqual({
+        defaultAutoPull: true,
+        removeAgentCreditsOnMerge: true,
+        enableAgentBrowserAccess: true,
+      });
+
+      first.reject(new Error("Disconnected"));
+      await secondSent.promise;
+      expect(update).toHaveBeenLastCalledWith({
+        environmentId: server.environmentId,
+        input: {
+          patch: { projectSettingsOverrides: { [projectId]: { removeAgentCreditsOnMerge: true } } },
+        },
+      });
+      expect(shown()).toEqual({ removeAgentCreditsOnMerge: true, enableAgentBrowserAccess: true });
+      second.reject(new Error("Disconnected"));
+      await last;
+      expect(shown()).toBeUndefined();
+    });
+  });
+});

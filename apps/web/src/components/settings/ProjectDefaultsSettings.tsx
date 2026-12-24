@@ -1,7 +1,7 @@
 import {
+  PULL_REQUEST_MERGE_METHOD_LABELS,
   resolveEnvModeLabel,
   WORKTREE_SUBMODULES_LABELS,
-  PULL_REQUEST_MERGE_METHOD_LABELS,
 } from "@t3tools/client-runtime/state/setting-inheritance";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";

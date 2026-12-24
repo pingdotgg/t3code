@@ -6,6 +6,7 @@ import {
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
+import { saveEnvironmentSettings } from "./useSettingsWriter";
 
 // A failure's cause can hold the key, so it's shown and not logged.
 const SILENT = { reportFailure: false, reportDefect: false };
@@ -17,13 +18,7 @@ export const textGeneratorModels = createTextGeneratorModelAtoms(
 export const textGeneratorCommands: TextGeneratorCommands = {
   settings: (environmentId) =>
     appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
-  update: (environmentId, patch) =>
-    runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch } },
-      SILENT,
-    ),
+  update: (environmentId, patch) => saveEnvironmentSettings(environmentId, patch),
   listModels: (target) =>
     runAtomCommand(appAtomRegistry, serverEnvironment.listTextGeneratorModels, target, SILENT),
   rereadModels: (environmentId, id) =>

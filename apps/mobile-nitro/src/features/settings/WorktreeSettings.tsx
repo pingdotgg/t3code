@@ -1,4 +1,4 @@
-import { SettingSwitch, type SettingsPageWrites } from "./SettingSwitch.tsx";
+import { SettingSwitch } from "./SettingSwitch.tsx";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import {
   describeWorktreeCleanup,
@@ -21,7 +21,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { FieldRow, StatusRow, ValueRow } from "./controls.tsx";
-import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
+import type { ScopedSettings } from "./useScopedSettingsTargets.ts";
 import type { WorktreeTexts } from "./useWorktreeTexts.ts";
 
 /** The folder new worktrees go in, as a row. */
@@ -141,25 +141,19 @@ const PROJECT_MODES = {
 const OTHER_AGE = "other";
 
 /** When worktrees are deleted by themselves: for the environments, or for the selected project. */
-export function WorktreeCleanupSection(props: {
-  readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
-  readonly projectSelected: boolean;
-  readonly disabled: boolean;
-  readonly managed: (...paths: string[]) => string | undefined;
-  readonly page: SettingsPageWrites;
-  /** Drops the project's own rules. */
-  readonly onInherit: () => void;
-}) {
+export function WorktreeCleanupSection({ page }: { readonly page: ScopedSettings }) {
   const m = useMessages();
-  const { projectSelected, managed, page } = props;
-  const { write } = page;
+  const { availability, projectSelected } = page;
+  const write = (patch: ServerSettingsPatch) => void page.write(patch);
   const cleanup = describeWorktreeCleanup(
-    props.targets.map(({ environment, projectId, settings, sources }) => ({
-      projectId,
-      settings,
-      sources,
-      capabilities: environment.serverConfig.environment.capabilities,
-    })),
+    availability(["worktreeCleanup"]).targets.map(
+      ({ environment, projectId, settings, sources }) => ({
+        projectId,
+        settings,
+        sources,
+        capabilities: environment.serverConfig.environment.capabilities,
+      }),
+    ),
   );
   if (cleanup === null) return null;
   const title = m(msg("Delete worktrees"));
@@ -177,12 +171,11 @@ export function WorktreeCleanupSection(props: {
       ? { worktreeCleanup: { mode: "custom", rules: patch } }
       : { storageCleanup: patch };
   const save = (patch: Partial<WorktreeCleanupRules>) => write(patchOf(patch));
-  const lockOf = (rule: keyof WorktreeCleanupRules) =>
-    projectSelected
-      ? managed("worktreeCleanup")
-      : managed("worktreeCleanup", `storageCleanup.${rule}`);
-  const disabledFor = (rule: keyof WorktreeCleanupRules) =>
-    props.disabled || lockOf(rule) !== undefined;
+  const disabledFor = (...rules: (keyof WorktreeCleanupRules)[]) =>
+    availability([
+      "worktreeCleanup",
+      ...(projectSelected ? [] : rules.map((rule) => `storageCleanup.${rule}`)),
+    ]).disabled;
   const toggle = (
     rule: "worktreeOnDelete" | "worktreeOnMerge" | "worktreeUnchanged",
     label: string,
@@ -255,10 +248,10 @@ export function WorktreeCleanupSection(props: {
   const showsRules = !projectSelected || projectMode === "custom";
   const showsKeep = showsRules && cleanup.offersKeepWhen;
   const lock =
-    managed("worktreeCleanup") ??
+    availability(["worktreeCleanup"]).note ??
     (projectSelected
       ? undefined
-      : managed(...Object.keys(rules).map((rule) => `storageCleanup.${rule}`)));
+      : availability(Object.keys(rules).map((rule) => `storageCleanup.${rule}`)).note);
   return (
     <GroupedSection
       separated
@@ -279,9 +272,9 @@ export function WorktreeCleanupSection(props: {
               title: m(PROJECT_MODES[mode]),
               on: mode === projectMode,
             })),
-            props.disabled || managed("worktreeCleanup") !== undefined,
+            disabledFor(),
             (mode) => {
-              if (mode === "inherit") props.onInherit();
+              if (mode === "inherit") void page.clear(["worktreeCleanup"]);
               else if (mode === "off") write({ worktreeCleanup: { mode: "off" } });
               else write({ worktreeCleanup: { mode: "custom", rules: {} } });
             },

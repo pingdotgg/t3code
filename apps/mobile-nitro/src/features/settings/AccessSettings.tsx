@@ -37,7 +37,7 @@ import { openUrl } from "../../platform/native.ts";
 import { managedRelayQueries, relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, serverEnvironment } from "../../state/server.ts";
+import { environmentSession } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
@@ -47,6 +47,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ScopedToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
 const linkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
 
@@ -68,7 +69,7 @@ const { write, refreshLink, refreshLinks } = createAccessSettingWriter({
     "nitro",
     Effect.sync(() => ({ relayUrl: RELAY_URL, m: mNow, prepareTunnel: requireRelayClient(mNow) })),
   ),
-  updateSettings: serverEnvironment.updateSettings,
+  saveSettings: saveEnvironmentSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,
   onTunnelsChanged: () => {
     const session = appAtomRegistry.get(managedRelaySessionAtom);

@@ -96,13 +96,13 @@ export function modelSettingName(
   return findModel(provider, selection.model)?.name ?? selection.model;
 }
 
-/** The first target that can't run a model picked on another one, by its environment's name. */
-export function environmentWithoutModel(
-  targets: readonly ModelTarget[],
+/** The targets that can't run a model picked on another one. */
+export function targetsWithoutModel<Target extends ModelTarget>(
+  targets: readonly Target[],
   providersOf: (environmentId: EnvironmentId) => readonly ServerProvider[] | null,
   setting: SourceControlModelSetting,
   selection: ModelSelection,
-): string | null {
+): readonly Target[] {
   const candidates = targets.map((target) => ({
     target,
     provider: providersOf(target.environment.environmentId)?.find(
@@ -110,17 +110,17 @@ export function environmentWithoutModel(
     ),
   }));
   const driver = candidates.find(({ provider }) => provider !== undefined)?.provider?.driver;
-  const without = candidates.find(
-    ({ target, provider }) =>
-      textGeneratorForSelection(target.settings, selection.instanceId) !== undefined ||
-      provider === undefined ||
-      provider.driver !== driver ||
-      !provider.installed ||
-      provider.auth.status === "unauthenticated" ||
-      provider.availability === "unavailable" ||
-      !providerFitsModelSetting(setting, provider) ||
-      !resolveReportedProviderEnabled(target.settings, target.projectId, provider) ||
-      findModel(provider, selection.model) === undefined,
+  return candidates.flatMap(({ target, provider }) =>
+    textGeneratorForSelection(target.settings, selection.instanceId) !== undefined ||
+    provider === undefined ||
+    provider.driver !== driver ||
+    !provider.installed ||
+    provider.auth.status === "unauthenticated" ||
+    provider.availability === "unavailable" ||
+    !providerFitsModelSetting(setting, provider) ||
+    !resolveReportedProviderEnabled(target.settings, target.projectId, provider) ||
+    findModel(provider, selection.model) === undefined
+      ? [target]
+      : [],
   );
-  return without?.target.environment.label ?? null;
 }

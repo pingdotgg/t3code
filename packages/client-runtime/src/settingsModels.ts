@@ -1,4 +1,4 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
@@ -21,6 +21,7 @@ export type ModelSettingKey =
   | "textGenerationModelSelection";
 
 export interface ModelSettingTarget {
+  readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly projectId: ProjectId | null;
   readonly settings: ServerSettings;
@@ -195,24 +196,47 @@ function offersModel(
   );
 }
 
-/** Names an environment that cannot run a picked model, which would then be saved there too. */
-export function modelSettingRefusal(
-  input: {
+/** Whether a target can run a model picked from the list of `shown`. */
+export const offersPickedModel =
+  (input: {
     readonly textGeneration?: boolean;
-    readonly targets: ReadonlyArray<ModelSettingTarget>;
     /** The one whose models the picker lists. */
     readonly shown: ModelSettingTarget;
     readonly selection: Pick<ModelSelection, "instanceId" | "model">;
+  }) =>
+  (target: ModelSettingTarget): boolean =>
+    offersModel(target, input.shown, input.selection, input);
+
+/** Keeps the saved model on every target that can't run a picked one, and says which those are. */
+export function skipTargetsWithoutModel<
+  Target extends {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId | null;
+    readonly label: string;
   },
+>(
+  targets: ReadonlyArray<Target>,
+  canRun: (target: Target) => boolean,
   resolve: M = mSource,
-): string | null {
-  const { targets, shown, selection } = input;
-  const refusing = targets.find((target) => !offersModel(target, shown, selection, input));
-  return refusing === undefined
-    ? null
-    : resolve(
-        msg`This model is unavailable on ${{ environment: refusing.label }}. Select that environment to choose its model separately.`,
-      );
+): {
+  /** For the save's plan. */
+  readonly refuses: (target: Pick<Target, "environmentId" | "projectId">) => string | null;
+  /** To show next to the save, or null when the model goes everywhere or, with an error, nowhere. */
+  readonly note: string | null;
+} {
+  const lacking = targets.filter((target) => !canRun(target));
+  const note = resolve(
+    msg`Model unavailable on ${{ environments: [...new Set(lacking.map(({ label }) => label))].join(", ") }}. Kept the existing selection there.`,
+  );
+  return {
+    refuses: ({ environmentId, projectId }) =>
+      lacking.some(
+        (target) => target.environmentId === environmentId && target.projectId === projectId,
+      )
+        ? note
+        : null,
+    note: lacking.length === 0 || lacking.length === targets.length ? null : note,
+  };
 }
 
 const textGenerationConfigs = new WeakMap<ServerConfig, ServerConfig>();

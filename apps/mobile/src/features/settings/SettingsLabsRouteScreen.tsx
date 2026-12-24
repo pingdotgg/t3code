@@ -13,7 +13,7 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -37,11 +37,14 @@ import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import {
-  managedSettingReason,
-  resolveMobileSettingsTargets,
+  planScopedSettingsPatch,
+  resolveScopedSettingsTargets,
+  settingAvailability,
+  settingsFilterScope,
   uniformMobileSetting,
-} from "./settings-scoped-server";
-import { useSettingsWriter } from "./useSettingsWriter";
+} from "@t3tools/client-runtime/state/scoped-server-settings";
+import { canWriteSettingsNow } from "./useScopedSettingsTargets";
+import { useSettingsWriter, useWithPendingSettings } from "./useSettingsWriter";
 
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
@@ -208,32 +211,25 @@ function useServerBeta(
 ) {
   const m = useMessages();
   const { selectedTargets } = useSettingsEnvironmentFilter();
-  const targets = resolveMobileSettingsTargets(
-    selectedTargets.filter(
-      (target) =>
-        capability === undefined ||
-        target.serverConfig.environment.capabilities[capability] === true,
-    ),
-    null,
+  const offering = useWithPendingSettings(selectedTargets).filter(
+    (target) =>
+      capability === undefined || target.serverConfig.environment.capabilities[capability] === true,
   );
+  const scope = settingsFilterScope(offering, null);
+  const all = resolveScopedSettingsTargets(scope, offering);
   const writable = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const writeSettings = useSettingsWriter();
-  const [saving, setSaving] = useState(false);
-  const managed = managedSettingReason(targets, settings, m);
+  const save = useSettingsWriter();
+  const availability = settingAvailability(all, settings, (id) => writable.has(id), m);
   return {
-    targets,
-    managed,
-    disabled:
-      saving ||
-      managed !== undefined ||
-      !targets.every((target) => writable.has(target.environment.environmentId)),
-    write: (patch: ServerSettingsPatch) => {
-      setSaving(true);
-      void writeSettings(
-        targets,
-        targets.map((target) => ({ environmentId: target.environment.environmentId, patch })),
-      ).finally(() => setSaving(false));
-    },
+    targets: availability.targets,
+    note: availability.note,
+    disabled: availability.disabled,
+    write: (patch: ServerSettingsPatch) =>
+      void save(
+        all.map((target) => target.environment),
+        (current) =>
+          planScopedSettingsPatch(scope, current, patch, { canWrite: canWriteSettingsNow }, m),
+      ),
   };
 }
 
@@ -251,7 +247,7 @@ function ServerBetaSection(props: {
 }) {
   const { setting, confirmOn } = props;
   const m = useMessages();
-  const { targets, managed, disabled, write } = useServerBeta([setting], props.capability);
+  const { targets, note, disabled, write } = useServerBeta([setting], props.capability);
   if (targets.length === 0) return null;
   const value = uniformMobileSetting(targets, setting);
   const denied = value === true ? undefined : props.deniedOn;
@@ -276,7 +272,7 @@ function ServerBetaSection(props: {
     });
   };
   return (
-    <SettingsSection footer={managed ?? denied ?? props.description}>
+    <SettingsSection footer={note ?? denied ?? props.description}>
       <ScopedSwitchRow
         icon={props.icon}
         label={props.label}

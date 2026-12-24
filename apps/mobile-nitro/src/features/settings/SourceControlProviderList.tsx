@@ -13,7 +13,6 @@ import {
   sourceControlHostStatus,
   sourceControlOfferTargets,
 } from "@t3tools/client-runtime/source-control-hosts";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -23,8 +22,7 @@ import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import { readEnvironmentScope } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -35,6 +33,7 @@ import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { Mark } from "./SourceControlScreens.tsx";
+import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
 function useHostRows(targets: ReadonlyArray<SettingsTarget>) {
   const environments = targets.map(
@@ -158,12 +157,7 @@ function OfferSwitch(props: {
   const save = async (to: ReadonlyArray<SourceControlEnvironment>, on: boolean) => {
     setPending({ on, busy: true });
     const outcome = await writeToEnvironments(to, ({ environmentId }) =>
-      runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        { environmentId, input: { patch: { offeredSourceControlProviders: { [kind]: on } } } },
-        { reportFailure: false },
-      ),
+      saveEnvironmentSettings(environmentId, { offeredSourceControlProviders: { [kind]: on } }),
     );
     const failure = environmentWriteFailure(outcome, m);
     setPending(failure === null ? { on, busy: false } : null);

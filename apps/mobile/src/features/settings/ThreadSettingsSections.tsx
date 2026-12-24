@@ -1,5 +1,5 @@
 import { part, plural, useGT } from "gt-react-native";
-import { SettingSwitch, type SettingsPageWrites, usePicked } from "./components/SettingSwitch";
+import { SettingSwitch } from "./components/SettingSwitch";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { useAtomValue } from "@effect/atom-react";
@@ -7,29 +7,18 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { View } from "react-native";
 
 import { autoSettleDays } from "@t3tools/client-runtime/setting-switch";
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { resolveMobileSettingsTargets } from "./settings-scoped-server";
+import type { ScopedSettings } from "./useScopedSettingsTargets";
 
-/**
- * Usage-limit and auto-settle rows. The Threads page owns their writes, so they share its queue
- * with the page's other project overrides, and their project override reset.
- */
-export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWrites }) {
+/** Usage-limit and auto-settle rows of the Threads page, which also resets their overrides. */
+export function AutoSettleSettingsRows({ page }: { readonly page: ScopedSettings }) {
   const gt = useGT();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
-  const targets = resolveMobileSettingsTargets(
-    selectedTargets.filter(supportsSharedSettingsSync),
-    page.checkouts,
-  );
-  if (targets.length === 0) return null;
-
+  const { targets } = page;
   const { days, onEverywhere } = autoSettleDays(targets, page);
   // An older environment would settle these threads anyway.
   const offersKeepPullRequests =
@@ -49,7 +38,6 @@ export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWr
         >
           <SettingSwitch
             page={page}
-            targets={targets}
             setting="autoResumeLimitedThreads"
             icon="clock"
             label={gt`Resume threads`}
@@ -57,7 +45,6 @@ export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWr
           />
           <SettingSwitch
             page={page}
-            targets={targets}
             setting="snoozeLimitedThreads"
             icon="alarm"
             label={gt`Snooze threads`}
@@ -68,7 +55,6 @@ export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWr
       <SettingsSection separated title={gt`Auto-settle`}>
         <SettingSwitch
           page={page}
-          targets={targets}
           setting="sidebarAutoSettleOnMerge"
           icon={PullRequestGlyph.merged}
           label={gt`Merged threads`}
@@ -76,7 +62,6 @@ export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWr
         />
         <SettingSwitch
           page={page}
-          targets={targets}
           setting="sidebarAutoSettleAfterDays"
           isOn={(settings) => settings.sidebarAutoSettleAfterDays !== null}
           patch={(on) => ({ sidebarAutoSettleAfterDays: on ? days : null })}
@@ -84,11 +69,10 @@ export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWr
           label={gt`Inactive threads`}
           description={gt`After days without activity`}
         />
-        {onEverywhere ? <InactiveDaysRow page={page} targets={targets} /> : null}
+        {onEverywhere ? <InactiveDaysRow page={page} /> : null}
         {offersKeepPullRequests ? (
           <SettingSwitch
             page={page}
-            targets={targets}
             setting="sidebarAutoSettleKeepPullRequests"
             icon={PullRequestGlyph.pullRequest}
             label={gt`Keep threads with a PR`}
@@ -100,28 +84,18 @@ export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWr
   );
 }
 
-function InactiveDaysRow({
-  page,
-  targets,
-}: {
-  readonly page: SettingsPageWrites;
-  readonly targets: SettingsPageWrites["targets"];
-}) {
+function InactiveDaysRow({ page }: { readonly page: ScopedSettings }) {
   const gt = useGT();
-  const { days, inUse, disabled } = autoSettleDays(targets, page);
-  const { picked, pick } = usePicked<number>(page, (value) =>
-    inUse.every((count) => count === value),
-  );
-  const write = (value: number) => pick(value, { sidebarAutoSettleAfterDays: value });
-  const locked = disabled || page.saving;
-  if (picked === null && inUse.length > 1) {
+  const { days, inUse, disabled } = autoSettleDays(page.targets, page);
+  const write = (value: number) => void page.write({ sidebarAutoSettleAfterDays: value });
+  if (inUse.length > 1) {
     return (
       <SettingsSelectRow
         indented
         label={gt`Inactive days`}
         value={gt`Mixed`}
         actions={
-          locked
+          disabled
             ? []
             : inUse.map((count) => ({
                 id: String(count),
@@ -141,7 +115,7 @@ function InactiveDaysRow({
       <Text textRole="body" className="flex-1 text-foreground">
         {gt`Inactive days`}
       </Text>
-      <AutoSettleDaysField value={picked ?? days} disabled={locked} onValueChange={write} />
+      <AutoSettleDaysField value={days} disabled={disabled} onValueChange={write} />
     </View>
   );
 }

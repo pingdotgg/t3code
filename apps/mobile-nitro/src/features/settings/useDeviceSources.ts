@@ -17,7 +17,6 @@ import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { deviceEnvironment } from "../../state/device.ts";
@@ -25,6 +24,8 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { alert } from "../../ui/uikit.ts";
 import { useScopedServerSettings } from "./useScopedServerSettings.ts";
+import { planEnvironmentPatches } from "@t3tools/client-runtime/state/scoped-server-settings";
+import { saveSettings } from "./settingsWriter.ts";
 
 const deviceStatesAtom = Atom.family((key: string) => {
   const ids = JSON.parse(key) as EnvironmentId[];
@@ -137,13 +138,12 @@ export function useDeviceSources() {
         readonly patch: ServerSettingsPatch;
       }>,
     ) =>
-      onEach(
-        m(msg("Could not save settings")),
-        writes.map(({ environmentId, patch }) => ({
-          environmentId,
-          ask: () =>
-            answerOf(serverEnvironment.updateSettings, { environmentId, input: { patch } }),
-        })),
+      saveSettings(environments, (current) =>
+        planEnvironmentPatches(
+          current,
+          (id) => writes.find(({ environmentId }) => environmentId === id)?.patch ?? null,
+          m,
+        ),
       ),
   };
 }

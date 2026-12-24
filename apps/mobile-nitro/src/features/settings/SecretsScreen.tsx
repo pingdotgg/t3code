@@ -22,7 +22,6 @@ import {
   secretProviderRows,
   writeSecretProvider,
 } from "@t3tools/client-runtime/secret-providers";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -35,8 +34,6 @@ import { useState } from "react";
 import onePassword from "../../assets/one-password.svg";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -47,14 +44,10 @@ import { EnvironmentMatrix } from "./EnvironmentMatrix.tsx";
 import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { useProvidersEnvironments } from "./providers.ts";
 import { useGuardedDraft } from "./useGuardedDraft.ts";
+import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
 const save = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
-  runAtomCommand(
-    appAtomRegistry,
-    serverEnvironment.updateSettings,
-    { environmentId, input: { patch } },
-    { reportFailure: false },
-  );
+  saveEnvironmentSettings(environmentId, patch);
 
 /** Settings → Secrets: every 1Password account that settings can read from, once. */
 export function SecretsScreen() {

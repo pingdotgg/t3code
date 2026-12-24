@@ -5,39 +5,36 @@ import {
   createProjectFilesAtom,
   isLongSettingValue,
   mobileSettingSources,
-  noteSavedSettings,
   type OverridingProject,
+  planSourceWrites,
   resetSettingQuestion,
   resetSettingsWrites,
   restoreDefaults,
   type SettingSource,
   settingSourcesSummary,
   withProjectFiles,
-  withSavedSettings,
 } from "@t3tools/client-runtime/state/mobile-setting-sources";
 import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+  resolveScopedSettingsTargets,
+  settingsFilterScope,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import { projectEnvironment } from "../../state/projects.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import { readEnvironmentScope } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { alert, confirm } from "../../ui/uikit.ts";
 import { ActionRow, Note, SettingsPage } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
-import { resolveMobileSettingsTargets } from "./scopedServerSettings.ts";
+import { saveSettings, useWithPendingSettings } from "./settingsWriter.ts";
 
 const projectFilesAtom = createProjectFilesAtom(projectEnvironment.readFile);
 
@@ -65,12 +62,13 @@ function useSettingSources(page: ServerSettingsPage) {
       ]),
     ),
   );
-  const targets = withProjectFiles(resolveMobileSettingsTargets(selectedTargets, members), files);
-  // A question can stay open while the settings change, and a project's values are written whole.
-  const latest = useRef(targets);
-  useLayoutEffect(() => {
-    latest.current = targets;
-  });
+  const targets = withProjectFiles(
+    resolveScopedSettingsTargets(
+      settingsFilterScope(selectedTargets, members),
+      useWithPendingSettings(selectedTargets),
+    ),
+    files,
+  );
   const projectSelected = members !== null;
   return {
     targets,
@@ -85,32 +83,8 @@ function useSettingSources(page: ServerSettingsPage) {
       ),
     save: async (plan: WritePlan) => {
       setSaving(true);
-      const failures = await Promise.all(
-        plan(withSavedSettings(latest.current)).map(async ({ environmentId, patch }) => {
-          const result = await runAtomCommand(
-            appAtomRegistry,
-            serverEnvironment.updateSettings,
-            { environmentId, input: { patch } },
-            { reportFailure: false },
-          );
-          if (result._tag !== "Failure") {
-            noteSavedSettings(latest.current, [{ environmentId, settings: result.value }]);
-            return [];
-          }
-          if (isAtomCommandInterrupted(result)) return [];
-          const error = squashAtomCommandFailure(result);
-          const label = targets.find(
-            ({ environment }) => environment.environmentId === environmentId,
-          )?.environment.label;
-          return [
-            `${label ?? environmentId}: ${error instanceof Error ? error.message : String(error)}`,
-          ];
-        }),
-      );
+      await saveSettings(selectedTargets, (current) => planSourceWrites(current, targets, plan, m));
       setSaving(false);
-      if (failures.flat().length > 0) {
-        alert(mNow(msg("Could not save settings")), failures.flat().join("\n\n"));
-      }
     },
   };
 }

@@ -20,8 +20,8 @@ import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
-import { SettingSwitch, type SettingsPageWrites } from "./components/SettingSwitch";
-import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
+import { SettingSwitch } from "./components/SettingSwitch";
+import type { ScopedSettings } from "./useScopedSettingsTargets";
 import type { WorktreeTexts } from "./useWorktreeTexts";
 
 /** The folder new worktrees go in, as a row. */
@@ -136,26 +136,20 @@ const PROJECT_MODES = {
 const OTHER_AGE = "other";
 
 /** When worktrees are deleted by themselves: for the environments, or for the selected project. */
-export function WorktreeCleanupSection(props: {
-  readonly targets: readonly ScopedMobileSettingsTarget[];
-  readonly projectSelected: boolean;
-  readonly disabled: boolean;
-  readonly managed: (...paths: string[]) => string | undefined;
-  readonly page: SettingsPageWrites;
-  /** Drops the project's own rules. */
-  readonly onInherit: () => void;
-}) {
+export function WorktreeCleanupSection({ page }: { readonly page: ScopedSettings }) {
   const gt = useGT();
   const m = useMessages();
-  const { projectSelected, managed, page } = props;
-  const { write } = page;
+  const { availability, projectSelected } = page;
+  const write = (patch: ServerSettingsPatch) => void page.write(patch);
   const cleanup = describeWorktreeCleanup(
-    props.targets.map(({ environment, projectId, settings, sources }) => ({
-      projectId,
-      settings,
-      sources,
-      capabilities: environment.serverConfig.environment.capabilities,
-    })),
+    availability(["worktreeCleanup"]).targets.map(
+      ({ environment, projectId, settings, sources }) => ({
+        projectId,
+        settings,
+        sources,
+        capabilities: environment.serverConfig.environment.capabilities,
+      }),
+    ),
   );
   if (cleanup === null) return null;
   const title = gt`Delete worktrees`;
@@ -173,12 +167,11 @@ export function WorktreeCleanupSection(props: {
       ? { worktreeCleanup: { mode: "custom", rules: patch } }
       : { storageCleanup: patch };
   const save = (patch: Partial<WorktreeCleanupRules>) => write(patchOf(patch));
-  const lockOf = (rule: keyof WorktreeCleanupRules) =>
-    projectSelected
-      ? managed("worktreeCleanup")
-      : managed("worktreeCleanup", `storageCleanup.${rule}`);
-  const disabledFor = (rule: keyof WorktreeCleanupRules) =>
-    props.disabled || lockOf(rule) !== undefined;
+  const disabledFor = (...rules: (keyof WorktreeCleanupRules)[]) =>
+    availability([
+      "worktreeCleanup",
+      ...(projectSelected ? [] : rules.map((rule) => `storageCleanup.${rule}`)),
+    ]).disabled;
   const toggle = (
     rule: "worktreeOnDelete" | "worktreeOnMerge" | "worktreeUnchanged",
     label: string,
@@ -228,10 +221,10 @@ export function WorktreeCleanupSection(props: {
   const showsRules = !projectSelected || projectMode === "custom";
   const showsKeep = showsRules && cleanup.offersKeepWhen;
   const lock =
-    managed("worktreeCleanup") ??
+    availability(["worktreeCleanup"]).note ??
     (projectSelected
       ? undefined
-      : managed(...Object.keys(rules).map((rule) => `storageCleanup.${rule}`)));
+      : availability(Object.keys(rules).map((rule) => `storageCleanup.${rule}`)).note);
   return (
     <SettingsSection
       separated
@@ -247,14 +240,14 @@ export function WorktreeCleanupSection(props: {
         <SettingsSelectRow
           label={gt`Cleanup rules`}
           value={projectMode === null ? mixed : m(PROJECT_MODES[projectMode])}
-          disabled={props.disabled || managed("worktreeCleanup") !== undefined}
+          disabled={disabledFor()}
           actions={(["inherit", "off", "custom"] as const).map((mode) => ({
             id: mode,
             title: m(PROJECT_MODES[mode]),
             state: mode === projectMode ? ("on" as const) : ("off" as const),
           }))}
           onSelect={(mode) => {
-            if (mode === "inherit") props.onInherit();
+            if (mode === "inherit") void page.clear(["worktreeCleanup"]);
             else if (mode === "off") write({ worktreeCleanup: { mode: "off" } });
             else write({ worktreeCleanup: { mode: "custom", rules: {} } });
           }}

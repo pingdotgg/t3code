@@ -1,140 +1,78 @@
-import { useGT, useMessages } from "gt-react-native";
+import { useAtomValue } from "@effect/atom-react";
+import type { ScopedSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
-  environmentWriteFailure,
-  writeToEnvironments,
-} from "@t3tools/client-runtime/environment-matrix";
-import { replanScopedWrite } from "@t3tools/client-runtime/scoped-settings";
-import { createSettingsSaveQueue } from "@t3tools/client-runtime/settings-save-queue";
+  applyPendingScopedWrites,
+  createScopedSettingsWriter,
+  type EnvironmentSettingsChange,
+  pendingScopedWritesAtom,
+  saveEnvironmentSettingsWith,
+  scopedSettingsSaveFailure,
+  type ScopedSettingsWriter,
+} from "@t3tools/client-runtime/state/scoped-settings-writer";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { getMessages, useMessages } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { formatEnvironmentQueryError } from "../../state/query";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import {
-  planServerSettingsWrites,
-  resolveMobileSettingsTargets,
-  type ScopedMobileSettingsTarget,
-} from "./settings-scoped-server";
+import { readEnvironmentScope } from "../../state/session";
 
-type Targets = readonly ScopedMobileSettingsTarget[];
+const saveScopedSettings = createScopedSettingsWriter({
+  registry: appAtomRegistry,
+  updateSettings: serverEnvironment.updateSettings,
+  readSettings: (environmentId) =>
+    appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId)?.serverConfig
+      ?.settings ?? null,
+  hasScope: readEnvironmentScope,
+});
 
-interface SettingsWrite {
-  readonly environmentId: EnvironmentId;
-  readonly patch: ServerSettingsPatch;
-}
+const readEnvironment = (environmentId: EnvironmentId): ScopedSettingsEnvironment | null => {
+  const found = appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
+  return found === undefined
+    ? null
+    : {
+        environmentId,
+        label: found.entry.target.label,
+        connection: found.connection,
+        serverConfig: found.serverConfig,
+      };
+};
 
-/** What to save. A function is run again when the save's turn comes, on the newest settings. */
-type SettingsWrites = readonly SettingsWrite[] | ((targets: Targets) => readonly SettingsWrite[]);
+/** One environment's save, for a row or form that shows its own error. */
+export const saveEnvironmentSettings = async (
+  environmentId: EnvironmentId,
+  change: EnvironmentSettingsChange,
+) =>
+  saveEnvironmentSettingsWith(
+    saveScopedSettings,
+    readEnvironment(environmentId),
+    change,
+    await getMessages(),
+  );
 
-const environmentLabel = (targets: Targets, environmentId: EnvironmentId) =>
-  targets.find((target) => target.environment.environmentId === environmentId)?.environment.label ??
-  environmentId;
-
-/** Every save that sends a setting whole goes through this, so none is built from older settings. */
-export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
-  appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
-);
-
-function useQueuedSave() {
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "environment settings update",
-    reportFailure: true,
-  });
-  return (targets: Targets, writes: SettingsWrites) => {
-    const plan = typeof writes === "function" ? writes : () => writes;
-    return {
-      writes: plan(targets),
-      save: (write: SettingsWrite) =>
-        queueSettingsSave(
-          write.environmentId,
-          (settings) => replanScopedWrite(targets, plan, write, settings),
-          (patch) => updateSettings({ environmentId: write.environmentId, input: { patch } }),
-        ),
-    };
-  };
-}
-
-/** For a form: resolves what to show when a write did not land, or null once all did. */
+/** For a form: resolves to what to show when the save failed somewhere, or null. */
 export function useSettingsSave() {
   const m = useMessages();
-  const queued = useQueuedSave();
-  return async (targets: Targets, planned: SettingsWrites): Promise<string | null> => {
-    const { writes, save } = queued(targets, planned);
-    const outcome = await writeToEnvironments(
-      writes.map((write) => ({
-        ...write,
-        label: environmentLabel(targets, write.environmentId),
-      })),
-      save,
-    );
-    return environmentWriteFailure(outcome, m)?.message ?? null;
-  };
-}
-
-/** Saves to each environment and resolves to whether all did; an alert says which did not. */
-export function useSettingsWriter() {
-  const gt = useGT();
-  const m = useMessages();
-  const queued = useQueuedSave();
   return async (
-    targets: Targets,
-    planned: SettingsWrites,
-    /** What an environment saved, which its settings here can take a moment to show. */
-    onSaved?: (reply: {
-      readonly environmentId: EnvironmentId;
-      readonly settings: ServerSettings;
-    }) => void,
-  ) => {
-    const { writes, save } = queued(targets, planned);
-    const outcomes = await Promise.all(
-      writes.map(async (write) => {
-        const result = await save(write);
-        if (result._tag !== "Failure") {
-          onSaved?.({ environmentId: write.environmentId, settings: result.value });
-          return null;
-        }
-        // A dropped connection counts too: the environment may not have saved it.
-        const label = environmentLabel(targets, write.environmentId);
-        const error = formatEnvironmentQueryError(result.cause, m);
-        return gt`${{ environment: label }}: ${{ error }}`;
-      }),
-    );
-    const failures = outcomes.filter((outcome) => outcome !== null);
-    if (failures.length > 0) {
-      Dialog.alert(gt`Could not save settings`, failures.join("\n\n"));
-    }
-    return failures.length === 0;
+    environments: Parameters<ScopedSettingsWriter>[0],
+    plan: Parameters<ScopedSettingsWriter>[1],
+  ) => scopedSettingsSaveFailure(await saveScopedSettings(environments, plan, m), m);
+}
+
+/** Saves to each environment, and says which ones failed. Resolves whether all of them saved. */
+export function useSettingsWriter() {
+  const save = useSettingsSave();
+  return async (...change: Parameters<typeof save>) => {
+    const failure = await save(...change);
+    if (failure !== null) Dialog.alert(failure.title, failure.description);
+    return failure === null;
   };
 }
 
-/** What the Settings filter selects, and a save to all of it, for a form opened from a page. */
-export function useScopedSettings() {
-  const gt = useGT();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
-  const writeSettings = useSettingsWriter();
-  const targets = resolveMobileSettingsTargets(
-    selectedTargets,
-    selectedProjectKey === null
-      ? null
-      : (projectGroups
-          .find((group) => group.key === selectedProjectKey)
-          ?.members.map((member) => member.project) ?? []),
-  );
-  const save = async (patch: ServerSettingsPatch) => {
-    if (targets.length === 0) {
-      Dialog.alert(
-        gt`Could not save settings`,
-        gt`The environment is not connected. Reconnect it and try again.`,
-      );
-      return false;
-    }
-    return writeSettings(targets, (current) =>
-      planServerSettingsWrites(current, selectedProjectKey !== null, patch),
-    );
-  };
-  return { targets, save };
+/** The environments with every settings page's unfinished saves already in them. */
+export function useWithPendingSettings<T extends ScopedSettingsEnvironment>(
+  environments: readonly T[],
+): readonly T[] {
+  return applyPendingScopedWrites(environments, useAtomValue(pendingScopedWritesAtom));
 }

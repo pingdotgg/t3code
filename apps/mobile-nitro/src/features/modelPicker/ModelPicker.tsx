@@ -74,7 +74,6 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
 import { SwitchGlyph } from "../settings/controls.tsx";
 import {
   buildModelOptions,
@@ -108,8 +107,6 @@ export type DraftModelPickerTarget = {
     readonly selected: boolean;
     readonly onSelect: () => void;
   };
-  /** Why a model cannot be chosen, shown instead of choosing it. */
-  readonly refuseModel?: (selection: ModelSelection) => string | null;
 };
 type PickerTarget = ThreadRef | DraftModelPickerTarget;
 type Rail = "favorites" | string;
@@ -837,14 +834,7 @@ function ModelPickerContent() {
       selectModel: (key) => {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
-        if (key !== current?.key) {
-          const refusal = draftTarget?.refuseModel?.(option.selection) ?? null;
-          if (refusal !== null) {
-            alert(mNow(msg("Model unavailable")), refusal);
-            return;
-          }
-          applySelection(option.selection);
-        }
+        if (key !== current?.key) applySelection(option.selection);
         uikit().dismissSheet();
       },
       selectNoModel: () => {

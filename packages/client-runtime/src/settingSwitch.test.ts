@@ -2,7 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { allowedSettingChanges, autoSettleDays, type SettingTarget } from "./settingSwitch.ts";
+import { autoSettleDays, type SettingTarget } from "./settingSwitch.ts";
 
 const target = (environmentId: string, settings: Partial<ServerSettings>): SettingTarget => ({
   environment: {
@@ -17,29 +17,6 @@ const target = (environmentId: string, settings: Partial<ServerSettings>): Setti
 const access = (...readOnly: ReadonlyArray<string>) => ({
   projectSelected: false,
   canWrite: (environmentId: EnvironmentId) => !readOnly.includes(environmentId),
-});
-
-describe("allowedSettingChanges", () => {
-  it("leaves out read-only environments, and a locked setting only where it is locked", () => {
-    const patch = { defaultAutoPull: true, keepAwakeWhileAgentsWork: true };
-    const mac = target("mac", {});
-    const managed = target("managed", {});
-    const locked: SettingTarget = {
-      ...managed,
-      environment: {
-        ...managed.environment,
-        serverConfig: {
-          managedPolicy: { organization: "Acme", lockedSettings: ["defaultAutoPull"] },
-        },
-      },
-    };
-    expect(
-      allowedSettingChanges([mac, locked, target("guest", {})], patch, access("guest")),
-    ).toEqual([
-      { targets: [mac], patch },
-      { targets: [locked], patch: { keepAwakeWhileAgentsWork: true } },
-    ]);
-  });
 });
 
 describe("autoSettleDays", () => {

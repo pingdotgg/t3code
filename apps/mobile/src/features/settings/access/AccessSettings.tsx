@@ -39,13 +39,13 @@ import { connectionAtomRuntime } from "../../../connection/runtime";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
 import { relayEnvironmentDiscovery } from "../../../state/relay";
-import { serverEnvironment } from "../../../state/server";
 import { environmentSession } from "../../../state/session";
 import { refreshManagedRelayEnvironments } from "../../cloud/managedRelayState";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import { openAccount } from "../../layout/account-presentation";
 import { SettingsSection } from "../components/SettingsSection";
 import { accessEnvironmentsAtom } from "./accessClients";
+import { saveEnvironmentSettings } from "../useSettingsWriter";
 
 const linkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
 
@@ -74,7 +74,7 @@ const { write, refreshLink, refreshLinks } = createAccessSettingWriter({
       }),
     ),
   ),
-  updateSettings: serverEnvironment.updateSettings,
+  saveSettings: saveEnvironmentSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,
   onTunnelsChanged: refreshManagedRelayEnvironments,
 });

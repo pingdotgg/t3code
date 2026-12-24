@@ -34,12 +34,11 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { relayEnvironmentDiscovery } from "../../state/relay";
-import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope } from "../../state/session";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { useReasonAlert } from "./components/ProblemRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
+import { saveEnvironmentSettings } from "./useSettingsWriter";
 
 /** The environment's name and icon, which its server keeps for every device, and its MCP address. */
 export function EnvironmentIdentitySection({
@@ -54,7 +53,6 @@ export function EnvironmentIdentitySection({
   const { environmentId, label } = entry.target;
   const connected = entry.enabled && presentation.connection.phase === "connected";
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const access = {
     environment: connected ? (serverConfig?.environment ?? null) : null,
     canWriteSettings,
@@ -67,7 +65,7 @@ export function EnvironmentIdentitySection({
   const mcpUrl = useEnvironmentMcpUrl(presentation, connected);
 
   const save = async (patch: ServerSettingsPatch, title: string, retry?: () => void) => {
-    const result = await updateSettings({ environmentId, input: { patch } });
+    const result = await saveEnvironmentSettings(environmentId, patch);
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     showReason(
       title,

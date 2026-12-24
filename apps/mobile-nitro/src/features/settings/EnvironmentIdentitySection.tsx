@@ -12,7 +12,6 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
-  runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -29,14 +28,14 @@ import { useState } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { environmentSession, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { prompt } from "../../ui/uikit.ts";
 import { ValueRow } from "./controls.tsx";
 import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { showReason } from "./ProblemRow.tsx";
+import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
 /** The environment's name and icon, which its server keeps for every device, and its MCP address. */
 export function EnvironmentIdentitySection({
@@ -63,12 +62,7 @@ export function EnvironmentIdentitySection({
   const mcpUrl = useEnvironmentMcpUrl(presentation, connected);
 
   const save = async (patch: ServerSettingsPatch, title: string, retry?: () => void) => {
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch } },
-      { reportFailure: false },
-    );
+    const result = await saveEnvironmentSettings(environmentId, patch);
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     await showReason(
       title,

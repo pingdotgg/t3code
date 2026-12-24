@@ -10,7 +10,6 @@ interface ProjectModelTarget {
   readonly source: "project" | "environment";
   /** The model's name there, also when it can't run. */
   readonly modelLabel: (selection: ModelSelection) => string | null;
-  readonly canRun: (selection: ModelSelection) => boolean;
 }
 
 /** What a project's checkouts start new threads with, for one row about all of them. */
@@ -43,12 +42,4 @@ export function projectModelState(
     selection,
     overridden,
   };
-}
-
-/** The first environment that can't run `selection`, which a write to every checkout would break. */
-export function environmentWithoutModel(
-  targets: ReadonlyArray<ProjectModelTarget>,
-  selection: ModelSelection,
-): string | null {
-  return targets.find((target) => !target.canRun(selection))?.label ?? null;
 }

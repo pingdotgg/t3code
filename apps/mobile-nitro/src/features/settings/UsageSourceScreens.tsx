@@ -7,7 +7,6 @@ import {
   sortMatrixEnvironments,
 } from "@t3tools/client-runtime/environment-matrix";
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   addUsageSourceTo,
   buildUsageSourceRows,
@@ -43,19 +42,14 @@ import { showReason } from "./ProblemRow.tsx";
 import { secretValueSections } from "./ProviderSecretScreens.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { sheetForm, useCloseWithForm } from "./sheetForm.ts";
+import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
 const useSettingsNavigation = () => useNavigation<StackNavigationProp<SettingsRoutes>>();
 
 const newSource = sheetForm<UsageSourceForm>("nitro:usage-source-form");
 
 const updateUsageSources: Parameters<typeof addUsageSourceTo>[3] = (environmentId, patch) =>
-  runAtomCommand(
-    appAtomRegistry,
-    serverEnvironment.updateSettings,
-    { environmentId, input: { patch } },
-    // A failure's cause can hold the key, so it's shown and not logged.
-    { reportFailure: false, reportDefect: false },
-  );
+  saveEnvironmentSettings(environmentId, patch);
 
 /** Where quotas are read from besides the providers themselves, each once for all environments. */
 export function UsageSourcesSection(props: {

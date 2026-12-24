@@ -1,8 +1,13 @@
 import { useNavigation } from "@react-navigation/native";
+import { projectModelState } from "@t3tools/client-runtime/project-model-settings";
+import { skipTargetsWithoutModel } from "@t3tools/client-runtime/settings-models";
 import {
-  environmentWithoutModel,
-  projectModelState,
-} from "@t3tools/client-runtime/project-model-settings";
+  planScopedSettingsClear,
+  planScopedSettingsPatch,
+  resolveScopedSettingsTargets,
+  settingAvailability,
+  settingsFilterScope,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -14,23 +19,22 @@ import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
-import {
-  managedSettingReason,
-  planMobileScopedSettingsClear,
-  planServerSettingsWrites,
-  resolveMobileSettingsTargets,
-} from "./settings-scoped-server";
+import type { SettingsTarget } from "./settings-environment-filter";
+import { canWriteSettingsNow } from "./useScopedSettingsTargets";
 import { useSelectedProject } from "./useSelectedProject";
-import { useSettingsWriter } from "./useSettingsWriter";
+import { useSettingsWriter, useWithPendingSettings } from "./useSettingsWriter";
+
+const NO_ENVIRONMENTS: readonly SettingsTarget[] = [];
 
 /** The model new threads of the picked project start with, and how to change or reset it. */
 export function useProjectModel(project: ReturnType<typeof useSelectedProject>) {
-  const gt = useGT();
   const m = useMessages();
-  const write = useSettingsWriter();
+  const save = useSettingsWriter();
   const serverConfigs = useServerConfigs();
-  const targets = resolveMobileSettingsTargets(project?.targets ?? [], project?.members ?? []);
-  const writable = useEnvironmentsWithScope(project?.targets ?? [], AuthSettingsWriteScope);
+  const environments = project?.targets ?? NO_ENVIRONMENTS;
+  const scope = settingsFilterScope(environments, project?.members ?? []);
+  const targets = resolveScopedSettingsTargets(scope, useWithPendingSettings(environments));
+  const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
   const models = targets.map((target) => {
     const config = serverConfigs.get(target.environment.environmentId);
     const { projectId } = target;
@@ -48,7 +52,9 @@ export function useProjectModel(project: ReturnType<typeof useSelectedProject>) 
       );
     };
     return {
-      label: target.environment.label,
+      environmentId: target.environmentId,
+      projectId,
+      label: target.label,
       settings: target.settings,
       source: target.sources.defaultModelSelection === "project" ? "project" : "environment",
       options,
@@ -58,31 +64,44 @@ export function useProjectModel(project: ReturnType<typeof useSelectedProject>) 
         find(buildModelOptions(config, null, undefined, projectId), selection) !== undefined,
     } as const;
   });
+  const { disabled, note: lock } = settingAvailability(
+    targets,
+    ["defaultModelSelection"],
+    (id) => writable.has(id),
+    m,
+  );
   return {
     ...projectModelState(models, m),
     options: models[0]?.options ?? [],
     /** Why the model can't be changed here, or null. */
-    lock:
-      managedSettingReason(targets, ["defaultModelSelection"], m) ??
-      (targets.some((target) => !writable.has(target.environment.environmentId))
-        ? gt`Your session on this environment cannot change its settings.`
-        : null),
+    lock: disabled ? (lock ?? null) : null,
     save: (selection: ModelSelection) => {
-      const missing = environmentWithoutModel(models, selection);
-      if (missing !== null) {
-        Dialog.alert(
-          gt`Model not saved`,
-          gt`${{ environment: missing }} doesn't have this model. Pick one environment with the filter, or another model.`,
-        );
-        return;
-      }
-      void write(
-        targets,
-        planServerSettingsWrites(targets, true, { defaultModelSelection: selection }),
+      const { refuses, note } = skipTargetsWithoutModel(
+        models,
+        (target) => target.canRun(selection),
+        m,
       );
+      void save(environments, (current) =>
+        planScopedSettingsPatch(
+          scope,
+          current,
+          { defaultModelSelection: selection },
+          { canWrite: canWriteSettingsNow, refuses },
+          m,
+        ),
+      );
+      if (note !== null) Dialog.alert(note);
     },
     reset: () =>
-      void write(targets, planMobileScopedSettingsClear(targets, ["defaultModelSelection"])),
+      void save(environments, (current) =>
+        planScopedSettingsClear(
+          scope,
+          current,
+          ["defaultModelSelection"],
+          { canWrite: canWriteSettingsNow },
+          m,
+        ),
+      ),
   };
 }
 

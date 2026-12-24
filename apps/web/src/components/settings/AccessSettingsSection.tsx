@@ -38,7 +38,6 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
 import { relayEnvironmentDiscovery } from "../../state/relay";
-import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { textDirection } from "../../textDirection";
@@ -55,6 +54,7 @@ import { Switch } from "../ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { accessEnvironmentsAtom } from "./accessEnvironments";
+import { saveEnvironmentSettings } from "./useScopedSettings";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -75,7 +75,7 @@ const { write, refreshLink, refreshLinks } = createAccessSettingWriter({
   settingsAtom,
   linkStateAtom: cloudLinkStateAtom,
   commands: cloudLinkCommands,
-  updateSettings: serverEnvironment.updateSettings,
+  saveSettings: saveEnvironmentSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,
   onTunnelsChanged: refreshManagedTunnelUsage,
 });

@@ -10,7 +10,6 @@ import {
   providerModelLocks,
   settleModelWrite,
 } from "@t3tools/client-runtime/provider-models";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -23,6 +22,7 @@ import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { alert } from "../../ui/uikit.ts";
 import { type SettingsTarget, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
+import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
 /** A provider's models and the changes to them, or null once the provider is gone. */
 export function useProviderModels(
@@ -62,12 +62,7 @@ export function useProviderModels(
     /** Hides, stars or orders models. The page shows it at once and takes it back if it fails. */
     write: async (patch: ServerSettingsPatch) => {
       setWrites((current) => [...current, { patch, saved: null }]);
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        { environmentId, input: { patch } },
-        { reportFailure: false, reportDefect: false },
-      );
+      const result = await saveEnvironmentSettings(environmentId, patch);
       const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
       setWrites((current) =>
         settleModelWrite(current, patch, result._tag === "Success" ? (latest ?? settings) : null),

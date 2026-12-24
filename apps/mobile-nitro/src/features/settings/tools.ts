@@ -25,6 +25,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
 const toolsEnvironmentsAtom = createToolsEnvironmentsAtom({
   presentationsAtom: environmentPresentations.presentationsAtom,
@@ -102,13 +103,7 @@ export const toolCommands = (environmentId: EnvironmentId): McpServerCommands =>
       { environmentId, input },
       quiet,
     ),
-  save: (patch) =>
-    runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch } },
-      quiet,
-    ),
+  save: (patch) => saveEnvironmentSettings(environmentId, patch),
 });
 
 /**

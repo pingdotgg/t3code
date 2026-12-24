@@ -2,13 +2,17 @@ import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
-import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import {
+  planEnvironmentPatches,
+  scopedSettingsAreMixed,
+  type ScopedSettingsTarget,
+  uniformMobileSetting,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
   CUSTOM_WRITING_PLACEHOLDER,
   REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER,
   uniformWritingStyle,
 } from "@t3tools/client-runtime/source-control-writing";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
 import {
   codexMcpToolApprovalKey,
@@ -18,24 +22,19 @@ import {
   type ServerSettingsPatch,
   type ProjectScopedServerSettingKey,
 } from "@t3tools/contracts/settings";
-import { readEnvironmentScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import {
-  RUNTIME_MODE_CHOICES,
-  withManagedRuntimeModeLimits,
-} from "../threads/thread-settings-options";
+import { RUNTIME_MODE_CHOICES } from "../threads/thread-settings-options";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
-import { allowedSettingChanges } from "@t3tools/client-runtime/setting-switch";
-import { SettingSwitch, type SettingsPageWrites } from "./components/SettingSwitch";
+import { SettingSwitch } from "./components/SettingSwitch";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
 import { ProjectAccountSection } from "./components/SourceControlAccounts";
 import { VersionControlSection } from "./components/VersionControlSection";
@@ -49,22 +48,16 @@ import { SettingsProjectOverridesSection } from "./components/SettingsProjectOve
 import { ModelSettingRow } from "./ModelSetting";
 import { TextSettingRow, TextSettingSheet } from "./TextSetting";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
-import { useScopedSettings, useSettingsWriter } from "./useSettingsWriter";
+import { useSettingsWriter } from "./useSettingsWriter";
 import { InstructionsSheet } from "./InstructionsSheet";
-import {
-  managedSettingReason,
-  planMobileScopedSettingsClear,
-  planServerSettingsWrites,
-  uniformMobileSetting,
-  type ScopedMobileSettingsTarget,
-} from "./settings-scoped-server";
+import type { SettingsTarget } from "./settings-environment-filter";
 import {
   BRANCH_NAMING_CHOICES,
   BranchNamesSection,
   WorktreeCleanupSection,
   WorktreeLocationRow,
 } from "./WorktreeSettings";
-import { useWorktreeTexts } from "./useWorktreeTexts";
+import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts";
 import { MERGE_METHODS } from "../pull-requests/pullRequestActions";
 import { SettingSourcesRow } from "./SettingSourcesRouteScreen";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
@@ -214,6 +207,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
+  const page = useScopedSettingsTargets();
   const {
     selectedTargets,
     scopeConfigPending,
@@ -222,114 +216,42 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     projectSelected,
     targets,
     writableEnvironments,
-    canWriteSettings,
-  } = useScopedSettingsTargets();
-  const [pendingWrites, setPendingWrites] = useState(0);
-  const [failedWrites, setFailedWrites] = useState(0);
-  const writeInFlight = useRef(false);
-  // Closing views can save after controls disable; queue those patches behind the pending write.
-  const queuedPatch = useRef<{ key: string; patch: ServerSettingsPatch } | null>(null);
+    availability,
+    write,
+  } = page;
   const targetsKey = targets
-    .map((target) => `${target.environment.environmentId}:${target.projectId}`)
+    .map((target) => `${target.environmentId}:${target.projectId}`)
     .join(",");
-  const [pendingTargets, setPendingTargets] = useState<
-    readonly ScopedMobileSettingsTarget[] | null
-  >(null);
-  const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
-  const hasConnectedSelection = targets.length > 0;
-  const reference = displayTargets[0] ?? null;
+  const reference = targets[0] ?? null;
+  /** The value where it can be changed, so a locked environment does not read as Mixed. */
   const uniform = <K extends keyof ServerSettings>(key: K) =>
-    uniformMobileSetting(displayTargets, key);
+    uniformMobileSetting(availability([key]).targets, key);
   // `uniform` folds a real null into "mixed"; nullable keys need the distinction.
   const isMixed = (key: keyof ServerSettings) =>
-    reference === null || scopedSettingsAreMixed(displayTargets, [key]);
-  const writeSettings = useSettingsWriter();
+    scopedSettingsAreMixed(availability([key]).targets, [key]);
+  const saveSettings = useSettingsWriter();
   const [textSetting, setTextSetting] = useState<TextSettingKey | null>(null);
-  const scoped = useScopedSettings();
   const [instructions, setInstructions] = useState<WritingInstructions | null>(null);
   const mergeMethodLabel = (method: ServerSettings["pullRequestMergeMethod"]) =>
     method === null ? gt`Last selected` : m(MERGE_METHODS[method].title);
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
     props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
-  const write = (patch: ServerSettingsPatch): boolean => {
-    if (writeInFlight.current) {
-      const queued = queuedPatch.current;
-      queuedPatch.current = {
-        key: targetsKey,
-        patch: queued?.key === targetsKey ? { ...queued.patch, ...patch } : patch,
-      };
-      return true;
-    }
-    const writes = allowedSettingChanges(targets, patch, {
-      projectSelected,
-      canWrite: (environmentId) => readEnvironmentScope(environmentId, AuthSettingsWriteScope),
-    }).flatMap((change) => planServerSettingsWrites(change.targets, projectSelected, change.patch));
-    if (writes.length === 0) return false;
-    writeInFlight.current = true;
-    setPendingTargets(targets);
-    setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).then((saved) => {
-      writeInFlight.current = false;
-      if (!saved) setFailedWrites((count) => count + 1);
-      setPendingTargets(null);
-      setPendingWrites((count) => count - 1);
-      const queued = queuedPatch.current;
-      queuedPatch.current = null;
-      // These targets may not show this write yet, so send it again with the
-      // queued patch; project overrides are replaced whole.
-      if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
-    });
-    return true;
+  const revokeApprovals = (entries: Parameters<typeof revokeToolApprovalWrites>[0]) => {
+    const writes = revokeToolApprovalWrites(entries);
+    void saveSettings(selectedTargets, (current) =>
+      planEnvironmentPatches(
+        current,
+        (id) => writes.find(({ environmentId }) => environmentId === id)?.patch ?? null,
+        m,
+      ),
+    );
   };
-  const clearProjectOverrides = (keys = PAGE_PROJECT_KEYS[props.page]) => {
-    if (
-      writeInFlight.current ||
-      !targets.every((target) =>
-        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
-      )
-    )
-      return;
-    const writes = planMobileScopedSettingsClear(targets, keys);
-    if (writes.length === 0) return;
-    writeInFlight.current = true;
-    setPendingTargets(targets);
-    setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).finally(() => {
-      writeInFlight.current = false;
-      // Resending a draft over these pre-clear targets would undo the clear.
-      queuedPatch.current = null;
-      setPendingTargets(null);
-      setPendingWrites((count) => count - 1);
-    });
-  };
-  const disabled = !canWriteSettings || pendingWrites > 0 || !hasConnectedSelection;
-  const managed = (...keys: string[]) => managedSettingReason(targets, keys, m);
-  const runtimeModeChoices = withManagedRuntimeModeLimits(
-    RUNTIME_MODE_CHOICES,
-    targets.map((target) => target.environment.serverConfig.managedPolicy),
-    m,
-  );
+  const lockNote = (...keys: string[]) => availability(keys).note;
   const disabledFor = (key: string) =>
-    disabled ||
-    managed(key) !== undefined ||
+    availability([key]).disabled ||
     (projectSelected &&
-      !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(
-        key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
-      ));
-
-  const page: SettingsPageWrites = {
-    scope: targetsKey,
-    targets,
-    checkouts: projectSelected
-      ? (selectedProject?.members.map((member) => member.project) ?? [])
-      : null,
-    projectSelected,
-    canWrite: (environmentId) => writableEnvironments.has(environmentId),
-    saving: pendingWrites > 0,
-    failures: failedWrites,
-    write,
-  };
+      !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey));
 
   /** One setting with a few choices: its value, and a menu that explains each of them. */
   const choiceRow = <K extends keyof ServerSettings>(
@@ -340,12 +262,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       readonly mode: ServerSettings[K];
       readonly label: string | Msg;
       readonly description: string | Msg;
-      readonly disabledReason?: string;
     }>,
   ) => {
     const selected = isMixed(key)
       ? undefined
-      : choices.find((choice) => choice.mode === reference?.settings[key]);
+      : choices.find((choice) => choice.mode === availability([key]).targets[0]?.settings[key]);
     const offered = choices.filter((choice) => choice.mode !== null || !projectSelected);
     return (
       <SettingsSelectRow
@@ -354,17 +275,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         value={
           selected ? m(selected.label) : gt({ context: "values differ across targets" })`Mixed`
         }
-        actions={offered.map((choice) => ({
-          id: String(choice.mode),
-          title: m(choice.label),
-          subtitle: choice.disabledReason ?? m(choice.description),
-          state: choice === selected ? "on" : "off",
-          attributes: { disabled: choice.disabledReason !== undefined },
-        }))}
+        actions={offered.map((choice) => {
+          // A policy can allow only some of the modes, on some of the environments.
+          const { disabled, note } = availability({ [key]: choice.mode } as ServerSettingsPatch);
+          return {
+            id: String(choice.mode),
+            title: m(choice.label),
+            subtitle: note === undefined || note === lockNote(key) ? m(choice.description) : note,
+            state: choice === selected ? "on" : "off",
+            attributes: { disabled },
+          };
+        })}
         disabled={disabledFor(key)}
         onSelect={(id) => {
           const choice = offered.find(({ mode }) => String(mode) === id);
-          if (choice) write({ [key]: choice.mode } as ServerSettingsPatch);
+          if (choice) void write({ [key]: choice.mode } as ServerSettingsPatch);
         }}
       />
     );
@@ -396,7 +321,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         ? {
             confirm: {
               label: gt`Save`,
-              loading: pendingWrites > 0,
               onPress: () => {
                 Keyboard.dismiss();
                 texts.save();
@@ -405,6 +329,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
           }
         : {})}
     >
+      <SaveTextsOnLeave key={targetsKey} save={texts.save} />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
@@ -414,7 +339,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {!hasConnectedSelection || reference === null ? (
+        {reference === null ? (
           <Text className="px-2 text-base text-foreground-muted">
             {scopeConfigPending
               ? gt`Loading…`
@@ -428,12 +353,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {projectSelected ? (
               <SettingsProjectOverridesSection
                 projectLabel={selectedProject?.label ?? gt`Unavailable project`}
-                hasOverrides={targets.some((target) =>
-                  PAGE_PROJECT_KEYS[props.page].some((key) => target.sources[key] === "project"),
-                )}
-                pending={pendingWrites > 0}
-                disabled={!canWriteSettings}
-                onClear={() => clearProjectOverrides()}
+                hasOverrides={PAGE_PROJECT_KEYS[props.page].some((key) => {
+                  const { targets: open, disabled } = availability([key]);
+                  return !disabled && open.some((target) => target.sources[key] === "project");
+                })}
+                onClear={() => void page.clear(PAGE_PROJECT_KEYS[props.page])}
               />
             ) : null}
             {props.page === "threads" ? (
@@ -442,7 +366,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   separated
                   title={gt`New threads`}
                   footer={
-                    managed(
+                    lockNote(
                       "defaultModelSelection",
                       "fallbackModelSelection",
                       "defaultThreadEnvMode",
@@ -457,7 +381,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     icon="brain"
                     setting="defaultModelSelection"
                     label={gt`Model`}
-                    targets={displayTargets}
+                    targets={targets}
                     disabled={disabledFor("defaultModelSelection")}
                   />
                   {projectSelected ? null : (
@@ -465,7 +389,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       icon="arrow.triangle.2.circlepath"
                       setting="fallbackModelSelection"
                       label={gt`Fallback model`}
-                      targets={displayTargets}
+                      targets={targets}
                       disabled={disabledFor("fallbackModelSelection")}
                     />
                   )}
@@ -474,7 +398,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     "defaultRuntimeMode",
                     "exclamationmark.shield",
                     gt`Permissions`,
-                    runtimeModeChoices,
+                    RUNTIME_MODE_CHOICES,
                   )}
                 </SettingsSection>
                 <SettingsSection
@@ -485,7 +409,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       projectSelected
                         ? undefined
                         : gt`Each suggested prompt costs an extra request on your plan.`,
-                      managed("responseStreamingMode"),
+                      lockNote("responseStreamingMode"),
                     ]
                       .filter(Boolean)
                       .join(" ") || undefined
@@ -518,19 +442,19 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 <SettingsSection
                   separated
                   title={gt`Text generation`}
-                  footer={managed("textGenerationModelSelection", "threadTitleInstructions")}
+                  footer={lockNote("textGenerationModelSelection", "threadTitleInstructions")}
                 >
                   <ModelSettingRow
                     icon="brain"
                     setting="textGenerationModelSelection"
                     label={gt`Model`}
-                    targets={displayTargets}
+                    targets={targets}
                     disabled={disabledFor("textGenerationModelSelection")}
                   />
                   <TextSettingRow
                     icon="textformat"
                     setting="threadTitleInstructions"
-                    targets={displayTargets}
+                    targets={targets}
                     disabled={disabledFor("threadTitleInstructions")}
                     onPress={() => setTextSetting("threadTitleInstructions")}
                   />
@@ -538,12 +462,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 {projectSelected ? null : (
                   <SettingsSection
                     title={gt`New projects`}
-                    footer={managed("addProjectBaseDirectory")}
+                    footer={lockNote("addProjectBaseDirectory")}
                   >
                     <TextSettingRow
                       icon="folder"
                       setting="addProjectBaseDirectory"
-                      targets={displayTargets}
+                      targets={targets}
                       disabled={disabledFor("addProjectBaseDirectory")}
                       onPress={() => setTextSetting("addProjectBaseDirectory")}
                     />
@@ -607,9 +531,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                                 accessibilityLabel={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
                                 className="min-h-[48px] justify-center px-3 active:opacity-60 disabled:opacity-45"
                                 disabled={disabled}
-                                onPress={() =>
-                                  void writeSettings(targets, revokeToolApprovalWrites([entry]))
-                                }
+                                onPress={() => revokeApprovals([entry])}
                               >
                                 <Text className="text-sm font-t3-medium text-primary-text">{gt`Revoke`}</Text>
                               </Pressable>
@@ -625,12 +547,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                               writableEnvironments.has(environmentId),
                             )
                           }
-                          onPress={() =>
-                            void writeSettings(
-                              targets,
-                              revokeToolApprovalWrites(rememberedApprovals),
-                            )
-                          }
+                          onPress={() => revokeApprovals(rememberedApprovals)}
                         >
                           <Text
                             textRole="body"
@@ -653,14 +570,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 {projectSelected ? (
                   <ProjectAccountSection
                     targets={targets}
-                    disabled={!canWriteSettings || managed("sourceControlHosts") !== undefined}
+                    disabled={availability(["sourceControlHosts"]).disabled}
                   />
                 ) : null}
                 <SourceControlWritingSections
-                  targets={displayTargets}
-                  projectSelected={projectSelected}
                   disabledFor={disabledFor}
-                  managed={managed}
+                  lockNote={lockNote}
                   page={page}
                   onEditInstructions={setInstructions}
                 />
@@ -668,7 +583,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   separated
                   title={gt`Merging`}
                   footer={
-                    managed("pullRequestMergeMethod") ??
+                    lockNote("pullRequestMergeMethod") ??
                     gt`Human co-authors stay. Merge queues and stack merges keep the credits.`
                   }
                 >
@@ -697,7 +612,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       const method = DEFAULT_MERGE_METHODS.find(
                         (entry) => (entry ?? "last") === id,
                       );
-                      if (method !== undefined) write({ pullRequestMergeMethod: method });
+                      if (method !== undefined) void write({ pullRequestMergeMethod: method });
                     }}
                   />
                   <SettingSwitch
@@ -749,7 +664,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 <SettingsSection
                   separated
                   footer={
-                    managed(
+                    lockNote(
                       "worktreeSubmodules",
                       ...(offersLocation ? ["worktreesDirectory"] : []),
                     ) ??
@@ -769,7 +684,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 <BranchNamesSection
                   mode={uniform("branchNamingMode")}
                   texts={texts}
-                  managed={managed(
+                  managed={lockNote(
                     "branchNamingMode",
                     "branchNamePrefix",
                     "branchNameInstructions",
@@ -786,14 +701,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     BRANCH_NAMING_CHOICES,
                   )}
                 </BranchNamesSection>
-                <WorktreeCleanupSection
-                  targets={displayTargets}
-                  projectSelected={projectSelected}
-                  disabled={disabled}
-                  managed={managed}
-                  page={page}
-                  onInherit={() => clearProjectOverrides(["worktreeCleanup"])}
-                />
+                <WorktreeCleanupSection page={page} />
               </>
             ) : null}
 
@@ -848,24 +756,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 </SettingsSection>
                 {!projectSelected ? (
                   <>
-                    <BackgroundActivitySection
-                      targets={displayTargets}
-                      disabled={disabled}
-                      write={write}
-                    />
-                    <StorageCleanupSections
-                      targets={displayTargets}
-                      environments={selectedTargets}
-                      writable={writableEnvironments}
-                      pending={pendingWrites > 0}
-                      disabled={disabled}
-                      write={write}
-                    />
-                    <AgentFeedbackSection
-                      targets={displayTargets}
-                      disabled={disabled}
-                      write={write}
-                    />
+                    <BackgroundActivitySection page={page} />
+                    <StorageCleanupSections page={page} />
+                    <AgentFeedbackSection page={page} />
                   </>
                 ) : null}
               </>
@@ -893,7 +786,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
           saved={
             instructions === "reviewGuideInstructions"
               ? uniform("reviewGuideInstructions")
-              : uniformWritingStyle(displayTargets).customInstructions
+              : uniformWritingStyle(availability(["sourceControlWritingStyle"]).targets)
+                  .customInstructions
           }
           placeholder={m(
             instructions === "reviewGuideInstructions"
@@ -901,7 +795,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
               : CUSTOM_WRITING_PLACEHOLDER,
           )}
           onSave={(text) =>
-            scoped.save(
+            write(
               instructions === "reviewGuideInstructions"
                 ? { reviewGuideInstructions: text }
                 : { sourceControlWritingStyle: { mode: "custom", customInstructions: text } },
@@ -915,7 +809,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 }
 
 /** Locked settings are refused when saved; say so before the user tries. */
-function ManagedPolicyNotice(props: { readonly targets: readonly ScopedMobileSettingsTarget[] }) {
+function ManagedPolicyNotice(props: {
+  readonly targets: readonly ScopedSettingsTarget<SettingsTarget>[];
+}) {
   const organizations = [
     ...new Set(
       props.targets.flatMap((target) => {

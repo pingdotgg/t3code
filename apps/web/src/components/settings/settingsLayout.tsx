@@ -1,11 +1,15 @@
-import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import {
-  type ProjectOverrideEntry,
-  type SettingField,
+  scopedSettingsAreMixed,
+  scopedSettingsSource,
+  type ScopedSettingsTarget,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
+import {
   isEnvironmentSettingCustomized,
   isProjectScopedSettingKey,
   listProjectOverrides,
   overrideChangesField,
+  type ProjectOverrideEntry,
+  type SettingField,
 } from "@t3tools/client-runtime/state/setting-inheritance";
 import { SettingsGroup } from "./SettingsGroup";
 import { textDirection } from "../../textDirection";
@@ -38,7 +42,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeSentence } from "./SettingsScopeSentence";
-import { type ScopedSettingsTarget, scopedSettingsSource } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
   SettingInheritance,

@@ -28,7 +28,12 @@ import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
+import {
+  resolveScopedSettingsTargets,
+  settingAvailability,
+  settingsFilterScope,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
+import { saveEnvironmentSettings } from "./useSettingsWriter";
 import type { useSelectedProject } from "./useSelectedProject";
 
 const QUIET = { reportFailure: false } as const;
@@ -38,13 +43,7 @@ const store = createProjectActionStore({
   serverConfigsAtom: environmentServerConfigsAtom,
   projectsAtom: environmentProjects.projectsAtom,
   commands: {
-    updateSettings: (environmentId, patch) =>
-      runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        { environmentId, input: { patch } },
-        QUIET,
-      ),
+    save: saveEnvironmentSettings,
     upsertKeybinding: (environmentId, input) =>
       runAtomCommand(
         appAtomRegistry,
@@ -71,7 +70,10 @@ export function useProjectActions(project: ReturnType<typeof useSelectedProject>
   const members = project?.members ?? NO_MEMBERS;
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const writable = useEnvironmentsWithScope(project?.targets ?? [], AuthSettingsWriteScope);
-  const scoped = resolveMobileSettingsTargets(project?.targets ?? [], members);
+  const scoped = resolveScopedSettingsTargets(
+    settingsFilterScope(project?.targets ?? [], members),
+    project?.targets ?? [],
+  );
   const saving = useAtomValue(store.savingAtom);
   const targets = store.targetsOf(members, serverConfigs);
   const rows = projectActionRows(targets);
@@ -95,12 +97,10 @@ export function useProjectActions(project: ReturnType<typeof useSelectedProject>
     saving,
     /** Why actions can't be changed here, or null. */
     lock:
-      managedSettingReason(scoped, ["defaultProjectScripts"], m) ??
+      settingAvailability(scoped, ["defaultProjectScripts"], (id) => writable.has(id), m).note ??
       (targets.length < members.length
         ? gt`Connect every machine with this project to change this.`
-        : targets.some((target) => !writable.has(target.environmentId))
-          ? gt`Your session on this environment cannot change its settings.`
-          : null),
+        : null),
     overridden: scoped.some((target) => target.sources.defaultProjectScripts === "project"),
     invalidFile: file.invalid,
     importable: missingProjectActions(file.scripts, targets),

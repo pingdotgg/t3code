@@ -41,14 +41,13 @@ import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
 import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
-import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { SourceControlIcon } from "../projects/SourceControlIcon";
 import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useProvidersEnvironments } from "./providers";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { saveEnvironmentSettings } from "./useSettingsWriter";
 
 const ONE_PASSWORD_ICON = {
   viewBox: "0 0 24 24",
@@ -184,9 +183,8 @@ function SecretProviderSheet(props: {
   const issues = attempted && Result.isFailure(result) ? result.failure : {};
   const environmentProblem = environmentFormProblem(targets, attempted && !saving, m);
   const fixedNote = environmentFormFixedNote(targets);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const write = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
-    updateSettings({ environmentId, input: { patch } });
+    saveEnvironmentSettings(environmentId, patch);
 
   const save = async () => {
     setAttempted(true);

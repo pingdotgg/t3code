@@ -25,13 +25,11 @@ import { ListSection } from "../../../components/ui/ListSection";
 import { Sheet } from "../../../components/ui/Sheet";
 import { SheetFormScrollView } from "../../../components/ui/SheetFormScrollView";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
-import { appAtomRegistry } from "../../../state/atom-registry";
-import { serverEnvironment } from "../../../state/server";
-import { useAtomCommand } from "../../../state/use-atom-command";
 import { SecretCheckSection, SecretValueSections } from "../ProviderSecretSheets";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { MatrixListRow } from "./EnvironmentMatrix";
 import { saveFailure } from "./SourceControlProvidersSection";
+import { saveEnvironmentSettings } from "../useSettingsWriter";
 
 const EMPTY_DRAFT: SecretSettingDraft = { sourceId: null, text: "" };
 
@@ -108,18 +106,13 @@ export function SourceControlCredentialSheet(props: {
   const [problem, setProblem] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(true);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const sources = credential.acceptsReference
     ? settingSecretSources(serverConfig, credential.saved, m)
     : [];
   const send = async (patchOf: ReturnType<SourceControlCredential["patch"]>) => {
     setBusy(true);
     setProblem(undefined);
-    const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
-    const result = await updateSettings({
-      environmentId,
-      input: { patch: patchOf(latest ?? settings) },
-    });
+    const result = await saveEnvironmentSettings(environmentId, patchOf);
     setBusy(false);
     if (result._tag !== "Success") {
       setProblem(saveFailure(result, m));

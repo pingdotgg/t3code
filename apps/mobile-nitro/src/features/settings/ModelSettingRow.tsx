@@ -2,20 +2,24 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   describeModelSetting,
   type ModelSettingKey,
-  modelSettingRefusal,
+  offersPickedModel,
+  skipTargetsWithoutModel,
   UNSET_MODEL_LABELS,
   unsetModelSetting,
 } from "@t3tools/client-runtime/settings-models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { useLayoutEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { alert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft } from "../modelPicker/ModelPicker.tsx";
 import { ValueRow } from "./controls.tsx";
-import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
+import type { ScopedSettings } from "./useScopedSettingsTargets.ts";
+
+// An alert opened over the model sheet would leave with it.
+const SHEET_CLOSE_MS = 600;
 
 const providersAtom = Atom.family((environmentIds: string) =>
   Atom.make((get) =>
@@ -30,17 +34,18 @@ export function ModelSettingRow(props: {
   readonly icon: string;
   readonly setting: ModelSettingKey;
   readonly label: string;
-  readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
+  readonly page: ScopedSettings;
   readonly disabled: boolean;
-  readonly onChange: (patch: ServerSettingsPatch) => void;
 }) {
   const m = useMessages();
-  const { setting, targets } = props;
+  const { setting, page } = props;
+  const { targets } = page.availability([setting]);
   const providers = useAtomValue(
-    providersAtom(JSON.stringify(targets.map(({ environment }) => environment.environmentId))),
+    providersAtom(JSON.stringify(targets.map(({ environmentId }) => environmentId))),
   );
-  const modelTargets = targets.map(({ environment, projectId, settings }, index) => ({
-    label: environment.label,
+  const modelTargets = targets.map(({ environmentId, label, projectId, settings }, index) => ({
+    environmentId,
+    label,
     projectId,
     settings,
     providers: providers[index] ?? null,
@@ -48,9 +53,9 @@ export function ModelSettingRow(props: {
   const { selection, unset, value, note } = describeModelSetting(modelTargets, setting, m);
   // The picker stays open over later renders. Its picks are checked for and saved to the
   // environments selected by then.
-  const latest = useRef({ modelTargets, onChange: props.onChange });
+  const latest = useRef({ modelTargets, write: page.write });
   useLayoutEffect(() => {
-    latest.current = { modelTargets, onChange: props.onChange };
+    latest.current = { modelTargets, write: page.write };
   });
   const shown = targets[0];
   const shownModels = modelTargets[0];
@@ -73,19 +78,18 @@ export function ModelSettingRow(props: {
           noModel: {
             label: m(UNSET_MODEL_LABELS[setting]),
             selected: unset,
-            onSelect: () => latest.current.onChange({ [setting]: unsetModelSetting(setting) }),
+            onSelect: () => void latest.current.write({ [setting]: unsetModelSetting(setting) }),
           },
-          refuseModel: (next) =>
-            modelSettingRefusal(
-              {
-                targets: latest.current.modelTargets,
-                shown: shownModels,
-                selection: next,
-                textGeneration,
-              },
+          onSelectModel: (next) => {
+            const current = latest.current;
+            const { refuses, note } = skipTargetsWithoutModel(
+              current.modelTargets,
+              offersPickedModel({ shown: shownModels, selection: next, textGeneration }),
               m,
-            ),
-          onSelectModel: (next) => latest.current.onChange({ [setting]: next }),
+            );
+            void current.write({ [setting]: next }, refuses);
+            if (note !== null) setTimeout(() => alert(note, ""), SHEET_CLOSE_MS);
+          },
         });
       }}
     />

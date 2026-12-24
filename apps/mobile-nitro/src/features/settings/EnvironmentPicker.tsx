@@ -6,6 +6,7 @@ import type {
 import { hasSecretProviders } from "@t3tools/client-runtime/secret-providers";
 import { selectedProjectIds } from "@t3tools/client-runtime/provider-instance-settings";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { toggleSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
   isSettingsConfigPending,
   isSettingsScopeConfigPending,
@@ -21,7 +22,6 @@ import { projectGroupingAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { NavigationBar, type NavigationFilter } from "../../ui/NavigationBar.tsx";
-import { toggleSettingsEnvironment } from "./scopedServerSettings.ts";
 
 export interface SettingsTarget {
   readonly environmentId: EnvironmentId;

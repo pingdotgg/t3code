@@ -5,7 +5,6 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
-  type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { type M, msg, type Msg } from "gt-i18n";
 
@@ -68,30 +67,6 @@ function settingBlockedReason(
     return msg`Managed by ${{ organization: policy.organization }}.`;
   }
   return access.canWrite(environment.environmentId) ? null : msg("You don't have permission");
-}
-
-/**
- * Splits a change by environment, each with only the settings that can be changed there. A server
- * refuses a whole write for one locked setting, so those are left out.
- */
-export function allowedSettingChanges<Target extends SettingTarget>(
-  targets: ReadonlyArray<Target>,
-  patch: ServerSettingsPatch,
-  access: SettingAccess,
-): ReadonlyArray<{ readonly targets: ReadonlyArray<Target>; readonly patch: ServerSettingsPatch }> {
-  const groups = new Map<EnvironmentId, Target[]>();
-  for (const target of targets) {
-    const { environmentId } = target.environment;
-    groups.set(environmentId, [...(groups.get(environmentId) ?? []), target]);
-  }
-  return [...groups.values()].flatMap((group) => {
-    const allowed = Object.entries(patch).filter(
-      ([key]) => settingBlockedReason(group[0]!, key, access) === null,
-    );
-    return allowed.length === 0
-      ? []
-      : [{ targets: group, patch: Object.fromEntries(allowed) as ServerSettingsPatch }];
-  });
 }
 
 /** One switch for a setting on every target of a settings page. */

@@ -26,14 +26,13 @@ import { useState } from "react";
 import { EnvironmentMachineSymbol } from "../../../components/EnvironmentMachineSymbol";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ScopedSwitchRow } from "../../../components/ui/ScopedSwitchRow";
-import { serverEnvironment } from "../../../state/server";
 import { useEnvironmentsWithScope } from "../../../state/session";
 import { sourceControlEnvironment } from "../../../state/sourceControl";
-import { useAtomCommand } from "../../../state/use-atom-command";
 import { SourceControlIcon } from "../../projects/SourceControlIcon";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { MatrixListRow } from "./EnvironmentMatrix";
 import { SettingsSection } from "./SettingsSection";
+import { saveEnvironmentSettings } from "../useSettingsWriter";
 
 function useHostRows(targets: readonly SettingsTarget[]) {
   const environments = targets.map(
@@ -152,7 +151,6 @@ function OfferSwitch(props: {
   const m = useMessages();
   const { kind, environments } = props;
   const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [pending, setPending] = useState<{ readonly on: boolean; readonly busy: boolean } | null>(
     null,
   );
@@ -165,10 +163,7 @@ function OfferSwitch(props: {
   const save = async (to: ReadonlyArray<SourceControlEnvironment>, on: boolean) => {
     setPending({ on, busy: true });
     const outcome = await writeToEnvironments(to, ({ environmentId }) =>
-      updateSettings({
-        environmentId,
-        input: { patch: { offeredSourceControlProviders: { [kind]: on } } },
-      }),
+      saveEnvironmentSettings(environmentId, { offeredSourceControlProviders: { [kind]: on } }),
     );
     const failure = environmentWriteFailure(outcome, m);
     setPending(failure === null ? { on, busy: false } : null);

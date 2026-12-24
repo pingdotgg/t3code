@@ -1,7 +1,9 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Effect from "effect/Effect";
+import * as Atom from "effect/reactivity/Atom";
+import { RegistryContext } from "@effect/atom-react";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -26,6 +28,7 @@ vi.mock("./SettingSourcesRouteScreen", () => ({ SettingSourcesRow: () => null })
 vi.mock("react-native", () => ({
   View: Children,
   Alert: { alert: mocks.alert },
+  Keyboard: { dismiss: () => {} },
   Pressable: ({
     children,
     disabled,
@@ -42,9 +45,12 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
-vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => AsyncResult.success({}),
-  useAtomSet: () => () => {},
+vi.mock("../../state/presentation", () => ({
+  environmentPresentations: {
+    presentationsAtom: Atom.make({
+      get: (id: string) => mocks.targets.find(({ environmentId }) => environmentId === id),
+    }),
+  },
 }));
 vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
@@ -74,16 +80,18 @@ vi.mock("../../state/session", () => ({
     ),
 }));
 vi.mock("../../state/server", () => ({
-  serverEnvironment: { updateSettings: {}, settingsValueAtom: () => null },
+  serverEnvironment: {
+    updateSettings: {
+      label: "update settings",
+      run: (_registry: unknown, request: unknown) =>
+        Effect.promise(async () => mocks.updateSettings(request)),
+    },
+  },
 }));
-vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { get: () => null } }));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
-vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => mocks.updateSettings,
-}));
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => () => {} }));
 vi.mock("../threads/thread-settings-options", () => ({
   RUNTIME_MODE_CHOICES: [],
-  withManagedRuntimeModeLimits: (choices: readonly unknown[]) => choices,
 }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
@@ -104,7 +112,19 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
+vi.mock("./components/SettingsScreen", () => ({
+  SettingsScreen: (props: {
+    children?: ReactNode;
+    confirm?: { label: string; onPress: () => void };
+  }) => (
+    <>
+      {props.confirm ? (
+        <button onClick={props.confirm.onPress}>{props.confirm.label}</button>
+      ) : null}
+      {props.children}
+    </>
+  ),
+}));
 vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   useSettingsEnvironmentMenu: () => ({
     title: "Filter",
@@ -193,6 +213,8 @@ import {
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
 
+import { appAtomRegistry } from "../../state/atom-registry";
+
 function environment(environmentId: string, label: string) {
   return {
     environmentId,
@@ -211,6 +233,10 @@ function environment(environmentId: string, label: string) {
   };
 }
 
+const page = (screen: ReactNode) => (
+  <RegistryContext.Provider value={appAtomRegistry}>{screen}</RegistryContext.Provider>
+);
+
 let root: Root;
 let container: HTMLDivElement;
 
@@ -226,7 +252,7 @@ beforeEach(() => {
   mocks.readOnly = new Set();
   mocks.alert.mockReset();
   mocks.updateSettings.mockReset();
-  mocks.updateSettings.mockResolvedValue(AsyncResult.success(undefined));
+  mocks.updateSettings.mockReturnValue(DEFAULT_SERVER_SETTINGS);
 });
 
 afterEach(() => {
@@ -234,36 +260,24 @@ afterEach(() => {
 });
 
 describe("SettingsServerControlsRouteScreen", () => {
-  it("sends text saved during a pending write once that write settles", async () => {
-    const pending = Promise.withResolvers<AsyncResult.Success<void>>();
-    mocks.updateSettings.mockReturnValueOnce(pending.promise);
-    act(() => root.render(<SettingsWorktreesRouteScreen />));
-
-    act(() => mocks.selects.get("Naming")!("custom"));
-    act(() => mocks.worktree.texts!.field("branchNameInstructions").setText("Use issue IDs."));
-    await act(async () => mocks.worktree.texts!.save());
-    expect(mocks.updateSettings).toHaveBeenCalledOnce();
-
-    await act(async () => pending.resolve(AsyncResult.success(undefined)));
-
-    expect(mocks.updateSettings).toHaveBeenCalledTimes(2);
-    expect(mocks.updateSettings).toHaveBeenLastCalledWith({
-      environmentId: "local",
-      input: {
-        patch: { branchNamingMode: "custom", branchNameInstructions: "Use issue IDs." },
-      },
-    });
-  });
-
   // regression: #18381 branch naming text saves when you leave the screen
-  it("saves everything typed in one patch when the screen closes", async () => {
-    act(() => root.render(<SettingsWorktreesRouteScreen />));
+  it("keeps typed text after a failed save, to save again on leaving the page", async () => {
+    mocks.updateSettings.mockRejectedValue(new Error("Disconnected"));
+    act(() => root.render(page(<SettingsWorktreesRouteScreen />)));
+    const saveButton = () =>
+      [...container.querySelectorAll("button")].find((button) => button.textContent === "Save");
+    expect(saveButton()).toBeUndefined();
     act(() => mocks.worktree.texts!.field("branchNamePrefix").setText("feat/"));
     act(() => mocks.worktree.texts!.field("branchNameInstructions").setText("New rules."));
-    await act(async () => root.unmount());
-    root = createRoot(container);
+    await act(async () => saveButton()!.click());
 
-    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+    expect(mocks.alert).toHaveBeenCalledOnce();
+    expect(mocks.worktree.texts!.field("branchNamePrefix").text).toBe("feat/");
+    expect(saveButton()).toBeDefined();
+
+    await act(async () => root.render(null));
+    expect(mocks.updateSettings).toHaveBeenCalledTimes(2);
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({
       environmentId: "local",
       input: { patch: { branchNamePrefix: "feat/", branchNameInstructions: "New rules." } },
     });
@@ -275,10 +289,10 @@ describe("SettingsServerControlsRouteScreen", () => {
     local.serverConfig.settings.newWorktreesStartFromOrigin = true;
     remote.serverConfig.settings.newWorktreesStartFromOrigin = false;
     mocks.targets = [local, remote];
-    const refusal = Promise.withResolvers<AsyncResult.Failure<void, Error>>();
-    mocks.updateSettings.mockResolvedValueOnce(AsyncResult.success(undefined));
+    const refusal = Promise.withResolvers<never>();
+    mocks.updateSettings.mockReturnValueOnce(DEFAULT_SERVER_SETTINGS);
     mocks.updateSettings.mockReturnValueOnce(refusal.promise);
-    act(() => root.render(<SettingsWorktreesRouteScreen />));
+    act(() => root.render(page(<SettingsWorktreesRouteScreen />)));
     const row = settingSwitch("Start from remote");
     expect(row.getAttribute("aria-checked")).toBe("false");
     expect(container.textContent).toContain("Mixed · off on Remote");
@@ -292,7 +306,7 @@ describe("SettingsServerControlsRouteScreen", () => {
       })),
     );
 
-    await act(async () => refusal.resolve(AsyncResult.fail(new Error("Disk full"))));
+    await act(async () => refusal.reject(new Error("Disk full")));
     expect(row.getAttribute("aria-checked")).toBe("false");
     expect(container.textContent).toContain("Mixed · off on Remote");
   });
@@ -300,7 +314,7 @@ describe("SettingsServerControlsRouteScreen", () => {
   it("saves to the environments that allow it and names the one that doesn't", async () => {
     mocks.targets = [environment("local", "Local"), environment("remote", "Remote")];
     mocks.readOnly = new Set(["remote"]);
-    act(() => root.render(<SettingsThreadsRouteScreen />));
+    act(() => root.render(page(<SettingsThreadsRouteScreen />)));
 
     expect(container.textContent).toContain("Can't change Remote");
     await act(async () => settingSwitch("Merged threads").click());
@@ -321,7 +335,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     const second = { ...approval, projectId: ProjectId.make("second-checkout") };
     remote.serverConfig.settings.codexMcpToolApprovals = [approval, second];
     mocks.targets = [environment("local", "Local"), remote];
-    act(() => root.render(<SettingsThreadsRouteScreen />));
+    act(() => root.render(page(<SettingsThreadsRouteScreen />)));
 
     const header = container.querySelector<HTMLButtonElement>(
       'button[aria-label="T3 Code tools, 2 always allowed"]',
@@ -357,7 +371,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     remote.serverConfig.settings.codexMcpToolApprovals = [schedule];
     mocks.targets = [local, remote];
     mocks.projectSelected = true;
-    act(() => root.render(<SettingsThreadsRouteScreen />));
+    act(() => root.render(page(<SettingsThreadsRouteScreen />)));
     const header = container.querySelector<HTMLButtonElement>(
       'button[aria-label="T3 Code tools, 3 always allowed"]',
     )!;

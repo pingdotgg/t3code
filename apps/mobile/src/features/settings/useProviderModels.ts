@@ -23,9 +23,9 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
+import { saveEnvironmentSettings } from "./useSettingsWriter";
 
 /** A provider's models and the changes to them, or null once the provider is gone. */
 export function useProviderModels(
@@ -42,10 +42,6 @@ export function useProviderModels(
   const { row, providers, save } = useProviderInstanceEditor(environment, instanceId, projectIds);
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    reportFailure: false,
-    reportDefect: false,
-  });
   const [storedWrites, setWrites] = useState<ReadonlyArray<ModelPreferenceWrite>>([]);
   const writes = outstandingModelWrites(storedWrites, settings);
   if (writes !== storedWrites) setWrites(writes);
@@ -80,7 +76,7 @@ export function useProviderModels(
     /** Hides, stars or orders models. The page shows it at once and takes it back if it fails. */
     write: async (patch: ServerSettingsPatch) => {
       setWrites((current) => [...current, { patch, saved: null }]);
-      const result = await updateSettings({ environmentId, input: { patch } });
+      const result = await saveEnvironmentSettings(environmentId, patch);
       const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
       setWrites((current) =>
         settleModelWrite(current, patch, result._tag === "Success" ? (latest ?? settings) : null),

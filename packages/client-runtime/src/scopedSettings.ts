@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   isNullableProjectSettingsOverride,
   type ProjectScopedServerSettingKey,
@@ -7,7 +7,6 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import * as Equal from "effect/Equal";
 
 import { projectWorktreeCleanupOverride } from "./worktreeCleanupSettings.ts";
 
@@ -57,53 +56,4 @@ export function patchProjectOverrides(
         : { ...base, ...value };
   }
   return next as ProjectSettingsOverrides;
-}
-
-export function scopedSettingsAreMixed(
-  targets: readonly { readonly settings: ServerSettings }[],
-  keys: readonly (keyof ServerSettings)[],
-): boolean {
-  const first = targets[0];
-  return (
-    first !== undefined &&
-    targets.some((candidate) =>
-      keys.some((key) => !Equal.equals(first.settings[key], candidate.settings[key])),
-    )
-  );
-}
-
-interface ScopedWrite {
-  readonly environmentId: EnvironmentId;
-  readonly patch: ServerSettingsPatch;
-}
-
-/** What `plan` sends to one environment once its settings are `settings`; `write` is the first plan. */
-export function replanScopedWrite<
-  Target extends {
-    readonly environment: {
-      readonly environmentId: EnvironmentId;
-      readonly serverConfig: { readonly settings: ServerSettings };
-    };
-  },
->(
-  targets: readonly Target[],
-  plan: (targets: readonly Target[]) => readonly ScopedWrite[],
-  write: ScopedWrite,
-  settings: ServerSettings | null,
-): ServerSettingsPatch {
-  if (settings === null) return write.patch;
-  const current = targets.map((target) =>
-    target.environment.environmentId === write.environmentId
-      ? {
-          ...target,
-          environment: {
-            ...target.environment,
-            serverConfig: { ...target.environment.serverConfig, settings },
-          },
-        }
-      : target,
-  );
-  return (
-    plan(current).find((next) => next.environmentId === write.environmentId)?.patch ?? write.patch
-  );
 }
