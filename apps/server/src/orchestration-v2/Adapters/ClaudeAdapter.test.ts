@@ -9954,6 +9954,55 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           }),
         );
 
+        // Two finish together -> an empty result, then the wake that answers both
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            const second = { taskId: "second-together", toolUseId: "toolu_second_together" };
+            const endOnEmptyNotice = Effect.fnUntraced(function* (run: number) {
+              yield* h.claude.emitAll([
+                F.init(),
+                F.result({
+                  result: "",
+                  numTurns: 0,
+                  origin: { kind: "task-notification" },
+                  terminalReason: null,
+                }),
+              ]);
+              yield* h.awaitContinuation(run - 1);
+              yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: run });
+              yield* h.awaitTerminal(run);
+            });
+            const blocked = Effect.suspend(() =>
+              h.runtime.preparedCompactionBlocked!(h.lastProviderThread()),
+            );
+            yield* h.startTurn("Run both in background.");
+            yield* h.claude.emitAll([
+              firstStarted,
+              taskStarted(second.taskId, second.toolUseId),
+              wakeNotification,
+              F.taskNotification({ ...second, summary: WAKE_SUMMARY }),
+              turnOneResult,
+            ]);
+            yield* h.awaitTerminal(1);
+            yield* endOnEmptyNotice(2);
+            assert.isTrue(yield* blocked);
+            yield* h.claude.emitAndWait(F.init());
+            yield* h.awaitContinuation(2);
+            yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
+            yield* h.claude.emitAll([wakeAssistant, wakeResult]);
+            yield* h.awaitTerminal(3);
+            assert.isFalse(yield* blocked);
+
+            // Without that wake, the next message ends the wait for it.
+            yield* endOnEmptyNotice(4);
+            assert.isTrue(yield* blocked);
+            yield* h.startTurn("Go on.", { providerTurnOrdinal: 5 });
+            yield* h.finishTurn();
+            assert.isFalse(yield* blocked);
+          }),
+        );
+
         // Finishes while Claude reports another one -> the wake owes a wake
         yield* Effect.scoped(
           Effect.gen(function* () {
@@ -11152,6 +11201,33 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           WAKE_ASSISTANT_TEXT,
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a compacted copy waiting while a resumed process may have started a turn", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const blocked = Effect.suspend(() =>
+        h.runtime.preparedCompactionBlocked!(h.lastProviderThread()),
+      );
+      yield* h.startTurn("Say hi.");
+      yield* h.finishTurn();
+      const updates = h.harness.eventsOf("provider_session.updated").length;
+      yield* h.claude.endProcess(0);
+      yield* h.harness.awaitMatchingEvent(
+        () => h.harness.eventsOf("provider_session.updated").length > updates,
+      );
+      yield* h.startWakeTurn("Background task stopped.", {
+        providerTurnOrdinal: 2,
+        nativeThreadHasTurns: true,
+      });
+      yield* h.awaitTerminal(2);
+      assert.isFalse(yield* blocked);
+      yield* h.claude.emitAndWait(F.init(), 1);
+      assert.isTrue(yield* blocked);
+      yield* h.startTurn("Go on.", { providerTurnOrdinal: 3 });
+      yield* h.finishTurn();
+      assert.isFalse(yield* blocked);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("opens no run for what a stopped agent still sent", () =>

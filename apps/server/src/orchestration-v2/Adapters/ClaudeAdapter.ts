@@ -6354,6 +6354,8 @@ interface ActiveClaudeTurnContext {
   unansweredRequestWatch?: Fiber.Fiber<unknown> | undefined;
   // A background subagent reported and no request has carried that yet. Claude wakes up for it.
   owesSubagentWake?: boolean;
+  // Ended on an empty notice. When two tasks report together, the wake that answers both comes next.
+  endedOnEmptyNotice?: boolean;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   input: ProviderAdapter.ProviderAdapterTurnInput;
   // Loaded at turn start; a catalog refresh applies from the next turn.
@@ -12039,6 +12041,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? { ...requested, status: "failed" as const, failure: retryBudgetFailure }
               : requested;
           input.context.steersClosed = true;
+          input.context.endedOnEmptyNotice =
+            input.result !== undefined && isClaudeEmptyTaskNotificationSuccess(input.result);
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
             yield* reportStartupPhase(undefined);
           }
@@ -18863,8 +18867,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const live = yield* Ref.get(queryContext);
           return (
             (yield* Ref.get(activeTurn)) !== null ||
-            // A subagent reported during the last request; Claude has not started the wake for it.
-            (live?.nativeThreadId === source && live.lastTurn?.owesSubagentWake === true) ||
+            // Claude still owes a wake, or may have just started a turn.
+            (live?.nativeThreadId === source &&
+              (live.lastTurn?.owesSubagentWake === true ||
+                live.lastTurn?.endedOnEmptyNotice === true ||
+                live.unprovenInit !== undefined)) ||
             scheduledWakeupsByNativeThread.has(source) ||
             sessionCronsByNativeThread.has(source) ||
             // An idle rate limit report starts no wake, so it would stay buffered and block for good.
