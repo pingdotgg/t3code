@@ -55,10 +55,12 @@ function AttachPreviewFileButton(props: {
   readonly source: MediaActionSource;
   readonly disabled: boolean;
   readonly onAttach: AttachPreviewFile;
+  readonly itemKey: number;
 }) {
   const gt = useGT();
   const { readAttachmentFile, canReadMedia } = useMediaActions(props.source);
-  const [attaching, setAttaching] = useState(false);
+  const [attachingKey, setAttachingKey] = useState<number | null>(null);
+  const attaching = attachingKey === props.itemKey;
   const disabled = props.disabled || !canReadMedia || attaching;
   const label = gt`Add to chat`;
   return (
@@ -70,8 +72,12 @@ function AttachPreviewFileButton(props: {
           aria-disabled={disabled}
           onClick={() => {
             if (disabled) return;
-            setAttaching(true);
-            void props.onAttach(readAttachmentFile).finally(() => setAttaching(false));
+            setAttachingKey(props.itemKey);
+            void props
+              .onAttach(readAttachmentFile)
+              .finally(() =>
+                setAttachingKey((current) => (current === props.itemKey ? null : current)),
+              );
           }}
           size="icon"
           variant="media-action"
@@ -383,6 +389,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               {onAttachFile ? (
                 <AttachPreviewFileButton
                   source={actionsSource}
+                  itemKey={index}
                   disabled={
                     (item.src === null && actionsSource.asset === undefined) ||
                     (!isVideo && failedImageSrc === item.src)
