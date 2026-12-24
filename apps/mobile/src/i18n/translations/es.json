@@ -4088,7 +4088,6 @@
   "c1600e511e771dce": ["El entorno ", ["environmentId"], " no está conectado."],
   "c7f85d43a613a2fb": "No se pudieron cambiar los permisos",
   "4851c6608e783a20": ["Tu elección se aplicará a tu próximo mensaje. ", ["detail"]],
-  "fc830c263eadfbc5": "Vuelve a elegir cuando este hilo esté inactivo.",
   "2f60e4243a3df3da": "Los permisos cambiarán con tu próximo mensaje",
   "0863797c35b4e037": "Los permisos cambiarán cuando este hilo esté inactivo",
   "62099dc7bfba7aa4": "Hasta entonces este hilo conserva sus permisos actuales.",

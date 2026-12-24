@@ -90,6 +90,9 @@ const {
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
 
+// Picked before the saved drafts are read, which must not cost the text saved with it.
+setComposerDraftRuntimeModePick("env:typing", "approval-required");
+
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");
   addComposerDraftRecord("renamed", before);
@@ -129,7 +132,10 @@ it("returns an edit left open at quit to its thread's composer only when that is
   });
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(readComposerDraft("env:stale").text).toBe("Recovered over a deleted mention");
-  expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
+  expect(readComposerDraft("env:typing")).toMatchObject({
+    text: "Unsent draft",
+    runtimeModePick: "approval-required",
+  });
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
 });
 

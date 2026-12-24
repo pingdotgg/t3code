@@ -4069,7 +4069,6 @@
   "c1600e511e771dce": ["Environment ", ["environmentId"], " is not connected."],
   "c7f85d43a613a2fb": "Could not change permissions",
   "4851c6608e783a20": ["Your pick applies to your next message. ", ["detail"]],
-  "fc830c263eadfbc5": "Pick again when this thread is idle.",
   "2f60e4243a3df3da": "Permissions change with your next message",
   "0863797c35b4e037": "Permissions change when this thread is idle",
   "62099dc7bfba7aa4": "Until then this thread keeps its current permissions.",

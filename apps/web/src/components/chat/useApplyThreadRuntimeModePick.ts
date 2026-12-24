@@ -35,7 +35,6 @@ export function useApplyThreadRuntimeModePick() {
       held,
       release: () => useComposerDraftStore.getState().setRuntimeMode(threadRef, null),
       save: setRuntimeMode,
-      sentWithNextMessage: true,
       tell: (type, title, description) =>
         toastManager.add(
           stackedThreadToast({

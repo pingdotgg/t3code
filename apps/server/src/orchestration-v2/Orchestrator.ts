@@ -5610,7 +5610,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} branch changed before the metadata update could be applied.`,
       });
     }
-    // Until the import is sent, a stricter mode is taken and stops the move.
+    // Until the import is sent, a stricter mode is taken and stops the move: the import still names
+    // the old one, which is above the limit `PeerForwarding` reads from the thread as it sends.
     if (
       command.type === "thread.runtime-mode.set" &&
       (thread.handoff?.state !== "departing" || thread.handoff.confirmingImport)

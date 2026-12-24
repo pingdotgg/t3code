@@ -103,7 +103,6 @@ export function selectThreadRuntimeMode(
       runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, command, {
         label: "change permissions",
       }),
-    sentWithNextMessage: true,
     tell: (kind, title, description) => {
       const shown = rootNavigationRef.getCurrentRoute()?.params as
         | { threadId?: string }

@@ -166,8 +166,15 @@ function load() {
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
       const drafts = { ...saved, ...current };
-      for (const [key, { runtimeModePick }] of Object.entries(saved)) {
-        if (runtimeModePick) drafts[key] = { runtimeModePick, ...drafts[key]! };
+      for (const [key, draft] of Object.entries(saved)) {
+        const edited = current[key];
+        if (edited === undefined) continue;
+        // A permission pick alone says nothing about the text.
+        const onlyPicked =
+          "runtimeModePick" in edited && edited.text === "" && edited.records.length === 0;
+        drafts[key] = onlyPicked
+          ? { ...draft, ...edited, text: draft.text, records: draft.records }
+          : { runtimeModePick: draft.runtimeModePick, ...edited };
       }
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
@@ -298,7 +305,10 @@ export function setNewChatTarget(
 export function forgetNewChatTarget(key: string): void {
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat === undefined && newChatPicks === undefined) return;
-  update(key, ({ text, records, runtimeModePick }) => ({ text, records, runtimeModePick }));
+  update(
+    key,
+    ({ newChat: _chat, newChatFromCache: _cached, newChatPicks: _picks, ...draft }) => draft,
+  );
 }
 
 export function setComposerDraftRuntimeModePick(key: string, pick: RuntimeMode | undefined): void {

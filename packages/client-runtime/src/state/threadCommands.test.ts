@@ -946,7 +946,6 @@ describe("a permission pick on an existing thread", () => {
           });
           return settled.promise;
         },
-        sentWithNextMessage: true,
         tell: (kind, _title, description) => {
           told.push(kind);
           descriptions.push(description);

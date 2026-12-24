@@ -35,7 +35,8 @@ const runtimeModeCanChange = ({ runtime }: PickedThread) =>
 /**
  * Saves a composer's pick on its thread, so every later turn runs with it. One stricter than the
  * thread is saved as soon as the thread can take it. A wider one is saved only as it is made: later
- * it could beat a stricter choice this client has not seen, so it waits for the next message.
+ * it could beat a stricter choice this client has not seen, so it waits for the next message, which
+ * every client's send saves on the thread first.
  */
 export function applyRuntimeModePick(input: {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -54,8 +55,6 @@ export function applyRuntimeModePick(input: {
     readonly environmentId: ScopedThreadRef["environmentId"];
     readonly input: SetThreadRuntimeModeInput;
   }) => Promise<AtomCommandResult<unknown, unknown>>;
-  /** Whether the composer's next message saves a pick that was not saved here. */
-  readonly sentWithNextMessage: boolean;
   readonly tell: (kind: "info" | "error", title: string, description: string) => void;
   readonly m: M;
 }): void {
@@ -70,6 +69,7 @@ export function applyRuntimeModePick(input: {
   let first = true;
   let saving = false;
   let told: "info" | "error" | undefined;
+  let waited = previous?.unanswered !== undefined;
   let pickedOver: RuntimeMode | undefined;
   let unsubscribe = () => {};
   const entry: ThreadPick = {
@@ -97,10 +97,11 @@ export function applyRuntimeModePick(input: {
   };
   const tell = (kind: "info" | "error", title: string, description: string) => {
     if (told === "error" || told === kind) return;
-    // After that wait, another thread can be on screen.
-    const waited = told === "info" && shown.thread?.title;
+    // After a wait, another thread can be on screen.
+    const threadTitle = kind === "error" && waited && shown.thread?.title;
     told = kind;
-    input.tell(kind, title, waited ? `${waited}: ${description}` : description);
+    waited ||= kind === "info";
+    input.tell(kind, title, threadTitle ? `${threadTitle}: ${description}` : description);
   };
 
   const save = async (expectedRuntimeMode: RuntimeMode) => {
@@ -127,7 +128,6 @@ export function applyRuntimeModePick(input: {
     if (changedElsewhere || thread === null || runtimeModeCanChange(thread)) {
       // A pick wider than the thread is not kept, as the next message would save it.
       const kept =
-        input.sentWithNextMessage &&
         !changedElsewhere &&
         thread?.handoff?.state !== "departed" &&
         !isRuntimeModeAbove(pick, thread?.runtimeMode ?? expectedRuntimeMode);
@@ -162,17 +162,7 @@ export function applyRuntimeModePick(input: {
     if (mode === pick) return fresh ? release() : undefined;
     const wider = isRuntimeModeAbove(pick, mode);
     if (canChange && !wider) return void save(mode);
-    if (wider) {
-      if (resumed || mode !== pickedOver) return release();
-      if (!input.sentWithNextMessage) {
-        tell(
-          "error",
-          m(msg("Could not change permissions")),
-          m(canChange ? msg("Try again.") : msg("Pick again when this thread is idle.")),
-        );
-        return release();
-      }
-    }
+    if (wider && (resumed || mode !== pickedOver)) return release();
     tell(
       "info",
       wider

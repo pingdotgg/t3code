@@ -376,8 +376,6 @@ export function selectThreadRuntimeMode(
     held: () => appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode,
     release: () => hold(undefined),
     save: (command) => runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, command),
-    // `sendMessage` does not save the mode, so an unsaved pick would never apply.
-    sentWithNextMessage: false,
   });
 }
 
@@ -433,26 +431,25 @@ export function sendMessage(
         });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
-  const compaction = input.compactFirst
-    ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-        environmentId: input.environmentId,
-        input: {
-          threadId: input.threadId,
-          message: {
-            messageId: MessageId.make(randomUUID()),
-            role: "user",
-            text: "/compact",
-            attachments: [],
-            idleCompaction: "onReturn",
-          },
-          ...(modelSelection ? { modelSelection } : {}),
-          runtimeMode,
-          interactionMode,
-          dispatchMode: "queue",
-          waitForSession: input.onSent !== undefined,
+  const compact = () =>
+    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        message: {
+          messageId: MessageId.make(randomUUID()),
+          role: "user",
+          text: "/compact",
+          attachments: [],
+          idleCompaction: "onReturn",
         },
-      })
-    : null;
+        ...(modelSelection ? { modelSelection } : {}),
+        runtimeMode,
+        interactionMode,
+        dispatchMode: "queue",
+        waitForSession: input.onSent !== undefined,
+      },
+    });
   const send = () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
       environmentId: input.environmentId,
@@ -476,11 +473,26 @@ export function sendMessage(
         ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
       },
     });
-  return (
-    compaction === null
-      ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
-  ).then((result) => {
+  const deliver = () =>
+    input.compactFirst
+      ? compact().then((result) => (result._tag === "Success" ? send() : result))
+      : send();
+  // A turn on an existing thread runs with the thread's saved mode, not the turn's.
+  const threadMode =
+    appAtomRegistry.get(environmentThreadShells.threadShellAtom(input))?.runtimeMode ??
+    thread.projection.thread.runtimeMode;
+  const delivered =
+    settings.runtimeMode === undefined || settings.runtimeMode === threadMode
+      ? deliver()
+      : runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
+          environmentId: input.environmentId,
+          input: {
+            threadId: input.threadId,
+            runtimeMode: settings.runtimeMode,
+            waitForSession: input.onSent !== undefined,
+          },
+        }).then((saved) => (saved._tag === "Success" ? deliver() : saved));
+  return delivered.then((result) => {
     if (result._tag === "Success" && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
         current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
