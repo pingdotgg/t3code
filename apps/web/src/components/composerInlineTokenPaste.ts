@@ -68,6 +68,14 @@ export function readPastedComposerClipboard(
   return { text, context, hasCopiedContext };
 }
 
+/** Reads a Paste as Text, without the line break a browser copies after a triple-clicked line. */
+export function readPasteAsText(
+  clipboardData: Pick<DataTransfer, "getData">,
+): PastedComposerClipboard {
+  const text = readPastedPlainText(clipboardData).replace(/(?<!\n)\n+$/, "");
+  return { text, context: null, hasCopiedContext: false };
+}
+
 export type PastedComposerClipboard = ReturnType<typeof readPastedComposerClipboard>;
 
 export function importPastedComposerText(

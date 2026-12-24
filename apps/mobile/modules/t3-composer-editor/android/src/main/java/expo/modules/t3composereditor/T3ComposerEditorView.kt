@@ -974,12 +974,25 @@ internal class SelectionAwareEditText(
       id == android.R.id.copy || id == android.R.id.cut -> copyContext(id == android.R.id.cut)
       id == android.R.id.pasteAsPlainText -> {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        pasteInterceptedText(clipboard?.primaryClip, foldLargeText = false)
+        val clip = clipboard?.primaryClip
+        pasteInterceptedText(clip, foldLargeText = false) ||
+          pasteWithoutFinalLineBreak(clip?.plainText())
       }
       pasting -> pasteContextOrImages()
       else -> false
     }
     return handled || super.onTextContextMenuItem(id)
+  }
+
+  /** Paste as Text leaves out the line break a browser copies after a triple-clicked line. */
+  private fun pasteWithoutFinalLineBreak(pasted: String?): Boolean {
+    val line = pasted?.trimEnd('\n', '\r')
+    if (line.isNullOrEmpty() || line.length == pasted.length) return false
+    val start = minOf(selectionStart, selectionEnd).coerceIn(0, length())
+    val end = maxOf(selectionStart, selectionEnd).coerceIn(start, length())
+    setSelection(end)
+    editableText.replace(start, end, line)
+    return true
   }
 
   private fun copyContext(cut: Boolean): Boolean {

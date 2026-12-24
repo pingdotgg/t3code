@@ -671,9 +671,26 @@ class ComposerEditText(context: Context) : EditText(context) {
             return true
           }
         }
+        val item = clip.getItemAt(0)
+        if (id == android.R.id.pasteAsPlainText && clip.itemCount == 1 && item.uri == null &&
+          pasteWithoutFinalLineBreak(item.coerceToText(context)?.toString())
+        ) {
+          return true
+        }
       }
     }
     return super.onTextContextMenuItem(id)
+  }
+
+  /** Paste as Text leaves out the line break a browser copies after a triple-clicked line. */
+  private fun pasteWithoutFinalLineBreak(pasted: String?): Boolean {
+    val line = pasted?.trimEnd('\n', '\r')
+    if (line.isNullOrEmpty() || line.length == pasted.length) return false
+    val start = minOf(selectionStart, selectionEnd).coerceIn(0, length())
+    val end = maxOf(selectionStart, selectionEnd).coerceIn(start, length())
+    setSelection(end)
+    editableText.replace(start, end, line)
+    return true
   }
 
   private fun shouldInterceptLargeTextPaste(pasted: String): Boolean {
