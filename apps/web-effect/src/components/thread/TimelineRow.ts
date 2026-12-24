@@ -1,3 +1,4 @@
+import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { imageMimeType } from "@t3tools/shared/image";
 import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
@@ -695,6 +696,8 @@ function markdown(
     readonly userMessage?: boolean;
     readonly contextChips?: ReadonlyArray<MarkdownContextChip>;
     readonly insights?: boolean;
+    /** apps/web's `lineBreaks`: single newlines break. */
+    readonly lineBreaks?: boolean;
     /** apps/web passes a plan card no skills, and a workflow script no thread. */
     readonly mentionKinds?: "models" | "none";
     readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
@@ -719,6 +722,7 @@ function markdown(
       ...(actions ? { previewLookup: true } : {}),
       ...(options.userMessage === true ? { userMessage: true } : {}),
       ...(options.insights === true ? { insights: true } : {}),
+      ...(options.lineBreaks === true ? { lineBreaks: true } : {}),
       ...(options.contextChips && options.contextChips.length > 0
         ? { contextChips: options.contextChips }
         : {}),
@@ -2057,6 +2061,8 @@ function renderAssistantMessage(
           markdown(h, text, props, {
             findText: true,
             insights: true,
+            // A reply with an insight breaks at single newlines, as the server searches it.
+            lineBreaks: shouldPreserveAssistantLineBreaks(text),
             ...(row.mediaSizes ? { mediaSizes: row.mediaSizes } : {}),
             ...(row.streaming ? { streaming: true } : {}),
           }),
@@ -5005,7 +5011,16 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
           .attr("data-timeline-row-id", row.id)
           .class("min-w-0 px-1 py-0.5")
           // Sent messages have no message id; citations name their turn item instead.
-          .children(citationSource(h, row.id, markdown(h, row.text, props, { findText: true })))
+          .children(
+            citationSource(
+              h,
+              row.id,
+              markdown(h, row.text, props, {
+                findText: true,
+                lineBreaks: shouldPreserveAssistantLineBreaks(row.text),
+              }),
+            ),
+          )
       );
     case "HomeWidget":
       // apps/web HomeWidgetTimelineRow: only the phone app can place the widget.

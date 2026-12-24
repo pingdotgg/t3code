@@ -9,6 +9,16 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { expect as expectBrowser } from "vite-plus/test";
 
+import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
+import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import * as Router from "effect/ui/Router";
+
+import { AppNoDeps, appHostLayer } from "../App.ts";
+import { AppRoute } from "../../routes.ts";
+import { findRangesIn } from "../../lib/findRuns.ts";
+import { resolveFindMath } from "../../lib/markdown/findMath.ts";
+import { thread } from "../../../testkit/FakeServer.ts";
+import * as Turns from "../../../testkit/fixtures/Turns.ts";
 import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
@@ -365,5 +375,64 @@ it.live(
       // A formula holding a match that is not the current one takes the plain match tint.
       const tints = yield* mountFind({ query: "mc^2", activeRowId: null });
       yield* Effect.promise(() => expectBrowser.poll(tints).toEqual(["match", null]));
+    }),
+);
+
+const INSIGHT_REPLY =
+  "Done.\n\n★ Insight ─────────────────────────────────────\nWe sum \\(a*b\nc*d\\) here\n─────────────────────────────────────────────────";
+const { thread: _clampThread, ...clampTurn } = Turns.projection;
+const insightItems = clampTurn.visibleTurnItems.map((row) =>
+  row.sourceItemId === "answer-1"
+    ? { ...row, item: { ...row.item, text: INSIGHT_REPLY } as typeof row.item }
+    : row,
+);
+
+it.live(
+  "a reply with an insight breaks at single newlines, so find reads a formula across lines as the server does, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const layer = makeBrowserApp({
+        url: "/local/thread-1",
+        primary: {
+          shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Insight" })] },
+          threads: {
+            timelines: {
+              "thread-1": {
+                projection: {
+                  ...clampTurn,
+                  runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                  visibleTurnItems: insightItems,
+                  turnItems: insightItems.map((row) => row.item),
+                },
+              },
+            },
+          },
+        },
+      }).pipe(Layer.merge(appHostLayer));
+      yield* Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (element) => Effect.sync(() => element.remove()),
+        );
+        yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+        const formula = () => container.querySelector("[data-markdown-math]");
+        yield* Effect.promise(() =>
+          expectBrowser.poll(formula, { timeout: 20_000 }).not.toBe(null),
+        );
+        const scope = formula()!.closest("[data-thread-find-text]")!;
+        resolveFindMath(scope);
+        const server = searchableMessageSegments({
+          role: "assistant",
+          text: INSIGHT_REPLY,
+          streaming: false,
+        })!;
+        for (const query of ["ab cd", "ab", "cd", "sum (ab"]) {
+          const counted = server.reduce(
+            (sum, text) => sum + countThreadSearchOccurrences(text, query),
+            0,
+          );
+          expect([query, findRangesIn(scope, query, true).length]).toEqual([query, counted]);
+        }
+      }).pipe(Effect.provide(layer));
     }),
 );
