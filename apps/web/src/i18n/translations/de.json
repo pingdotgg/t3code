@@ -7402,6 +7402,7 @@
   "c9ad21889a59a7f5": "Ein Teil dieses Diffs wurde nicht angezeigt",
   "8a52f98a7c002b34": "Zeilenkommentare werden zur gesamten Änderung geschrieben",
   "e92e5e418cebaf3e": "Diff-Optionen",
+  "f331876888701ae1": "Dieser Diff konnte nicht aktualisiert werden.",
   "e6aa7d6cb8c10fb1": [["term", "select", { "cr": "Diff der Änderungsanfrage wird geladen...", "mr": "Diff des Merge Requests wird geladen...", "other": "Diff des Pull Requests wird geladen..." }]],
   "7c7b5c33688f7dbc": [["term", "select", { "cr": "Diese Änderungsanfrage hat keine Dateiänderungen.", "mr": "Dieser Merge Request hat keine Dateiänderungen.", "other": "Dieser Pull Request hat keine Dateiänderungen." }]],
   "3d254f51c3c13c52": "Dieser Commit hat keine Dateiänderungen.",

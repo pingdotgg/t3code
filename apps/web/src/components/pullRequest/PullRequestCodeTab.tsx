@@ -696,14 +696,16 @@ function PullRequestCodeTab({
     setAppliedPage({ data, cursor, scopeKey });
     setSliceState((previous) => {
       const slices = previous.key === scopeKey ? previous.slices : NO_SLICES;
-      const index = slices.findIndex((slice) => slice.cursor === cursor);
-      const existing = slices[index];
+      const existing = slices.find((slice) => slice.cursor === cursor);
       if (existing === undefined) {
         return { key: scopeKey, cursor, slices: [...slices, page], reread: null };
       }
       if (isSameSlice(existing, page)) return previous;
-      // Drop later slices when replacing a changed page; their cursors target the old diff.
-      return { key: scopeKey, cursor, slices: [...slices.slice(0, index), page], reread: null };
+      // Later slices belong to the old diff, as do earlier ones when another reader of these
+      // queries refreshed this page.
+      return cursor === null
+        ? { key: scopeKey, cursor, slices: [page], reread: null }
+        : { key: scopeKey, cursor: null, slices, reread: [] };
     });
   }
   const pendingComments = usePendingReviewComments(reference);
@@ -2038,9 +2040,28 @@ function PullRequestCodeTab({
     revealLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- retries the reveal as diff pages and viewer items arrive
   }, [revealUrl, pendingLinkPath, canLoadNextSlice, items]);
+  const refreshFailure =
+    reread === null || diffQuery.error === null || loadedSlices.length === 0 ? null : (
+      <div
+        role="alert"
+        className="flex shrink-0 items-center gap-2 bg-warning/8 px-3 py-2 text-xs text-warning-foreground"
+      >
+        <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
+        <span>{gt`Couldn't refresh this diff.`}</span>
+        <Button
+          size="micro"
+          variant="warning-outline"
+          disabled={diffQuery.isPending}
+          onClick={() => diffQuery.refresh()}
+        >
+          {gt`Retry`}
+        </Button>
+      </div>
+    );
   const withToolbar = (body: ReactNode) => (
     <div className="flex h-full min-h-0 flex-col">
       {toolbar}
+      {refreshFailure}
       {/* Keyed so the diff replaces this node: a reused one keeps focus without its tabIndex. */}
       <div
         key="status"
@@ -2128,6 +2149,7 @@ function PullRequestCodeTab({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {toolbar}
+      {refreshFailure}
       {orphanFiles.size > 0 ? (
         <div className="shrink-0 border-b border-border/60">
           <Collapsible open={orphansOpen} onOpenChange={setOrphansOpen}>
