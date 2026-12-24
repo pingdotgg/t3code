@@ -35,6 +35,7 @@
     "./mcp-server-form": "./src/mcpServerForm.ts",
     "./typed-text": "./src/typedText.ts",
     "./scheduled-task-runs": "./src/scheduledTaskRuns.ts",
+    "./scheduled-task-list": "./src/scheduledTaskList.ts",
     "./argument-rows": "./src/argumentRows.ts",
     "./tools-settings": "./src/toolsSettings.ts",
     "./tools-matrix": "./src/toolsMatrix.ts",
