@@ -7,6 +7,8 @@ const parser = unified().use(remarkParse).use(remarkGfm);
 // Five spaces after a list marker leave no extra indentation in the code text, so only 6+ spaces recover.
 const WIDE_LIST_ITEM =
   /(?:^|[\r\n])[\t >]*(?:(?:[-+*]|\d{1,9}[.)])[ \t][\t >]*)*(?:[-+*]|\d{1,9}[.)]) {6}/;
+// The parser takes seconds on a line of thousands of nested markers, then overflows the stack.
+const NESTS_TOO_DEEP = /^[ \t]*(?:(?:>|(?:[-+*]|\d{1,9}[.)])[ \t])[ \t]*){20}/m;
 // Text that would open a heading, quote, list, fence or rule once dedented.
 const STARTS_BLOCK =
   /^(?:[\t>]|(?:#{1,6}|[-+*]|\d{1,9}[.)])(?:\s|$)|`{3}|~{3}|([-*_])(?:[ \t]*\1){2,}[ \t]*(?:[\r\n]|$))/;
@@ -29,7 +31,7 @@ export function markdownWithWideListItems(markdown: string): string {
   // remark-parse omits one initial BOM from its source offsets.
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
-  if (!WIDE_LIST_ITEM.test(source)) return markdown;
+  if (!WIDE_LIST_ITEM.test(source) || NESTS_TOO_DEEP.test(source)) return markdown;
   const items: Array<{ readonly edits: ReadonlyArray<Edit>; readonly nextLine: number }> = [];
   /** Lines that start a list item, and whether it still does right after a paragraph. */
   const itemLines = new Map<number, boolean>();
