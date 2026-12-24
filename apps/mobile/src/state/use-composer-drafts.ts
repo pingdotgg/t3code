@@ -40,7 +40,6 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Option from "effect/Option";
-import * as Record from "effect/Record";
 import { lazyScopedThreadKeySet, parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentShellState,
@@ -51,11 +50,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
-import {
-  draftModelPickMatchesThread,
-  inheritedModelSelection,
-  withoutUltracode,
-} from "@t3tools/shared/model";
+import { draftModelPickMatchesThread, inheritedModelSelection } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
@@ -977,12 +972,9 @@ export function decodePersistedComposerState(value: unknown): {
         inheritedModelSelection(selection),
       ),
     ),
-    modelOptionMemory: Record.map(
-      Option.getOrElse(
-        decodeModelOptionMemory(parsed.modelOptionMemory),
-        (): ModelOptionMemoryState => ({}),
-      ),
-      Record.map((options) => withoutUltracode(options)),
+    modelOptionMemory: Option.getOrElse(
+      decodeModelOptionMemory(parsed.modelOptionMemory),
+      (): ModelOptionMemoryState => ({}),
     ),
     cloudDrafts: {
       accountId: parsed.cloudAccountId ?? null,

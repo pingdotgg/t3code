@@ -54,10 +54,12 @@ function rememberedModelOptions(
   instanceId: string,
   model: string,
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
-  return lookupModelOptionsInState(
-    appAtomRegistry.get(modelOptionMemoryAtom),
-    String(instanceId),
-    model,
+  return withoutUltracode(
+    lookupModelOptionsInState(
+      appAtomRegistry.get(modelOptionMemoryAtom),
+      String(instanceId),
+      model,
+    ),
   );
 }
 
@@ -70,7 +72,7 @@ export function withRememberedModelOptions<
 >(selection: T): T {
   const remembered = rememberedModelOptions(selection.instanceId, selection.model);
   if (
-    remembered === undefined ||
+    !remembered?.length ||
     // Only a saved default brings Ultracode here, and it wins over the memory.
     withoutUltracode(selection.options) !== selection.options ||
     JSON.stringify(remembered) === JSON.stringify(selection.options ?? [])
