@@ -104,6 +104,8 @@ interface HostAssignment {
   readonly queue: ClientConnection["queue"];
   readonly tabId?: PreviewTabId;
   readonly tabSequence?: number;
+  /** Last request where the agent opened or named the tab itself. */
+  readonly pickSequence?: number;
 }
 
 interface PreviewAutomationRequestErrorContext {
@@ -585,15 +587,16 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         assigned !== undefined &&
         assigned.connectionId === connection.connectionId &&
         assigned.queue === connection.queue;
-      assignments.set(assignmentKey, {
-        clientId: connection.clientId,
-        connectionId: connection.connectionId,
-        queue: connection.queue,
-        ...(canReuseAssignedTab && assigned.tabId !== undefined ? { tabId: assigned.tabId } : {}),
-        ...(canReuseAssignedTab && assigned.tabSequence !== undefined
-          ? { tabSequence: assigned.tabSequence }
-          : {}),
-      });
+      assignments.set(
+        assignmentKey,
+        canReuseAssignedTab
+          ? assigned
+          : {
+              clientId: connection.clientId,
+              connectionId: connection.connectionId,
+              queue: connection.queue,
+            },
+      );
 
       const requestSequence = current.requestSequence;
       const requestId = `preview-${requestSequence}`;
@@ -615,7 +618,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       const pending = new Map(current.pending);
       pending.set(requestId, { queue: connection.queue, deferred, context });
       return [
-        { connection, requestId, requestContext: context, requestSequence },
+        {
+          connection,
+          requestId,
+          requestContext: context,
+          requestSequence,
+          priorPick: canReuseAssignedTab ? assigned.pickSequence : undefined,
+        },
         { ...current, assignments, pending, requestSequence: current.requestSequence + 1 },
       ] as const;
     });
@@ -628,7 +637,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         providerInstanceId: input.scope.thread.providerInstanceId,
       });
     }
-    const { connection, requestId, requestContext, requestSequence } = route;
+    const { connection, requestId, requestContext, requestSequence, priorPick } = route;
     const { timeoutMs } = requestContext;
     input.onTargetTab?.(requestContext.tabId);
     const removePending = SynchronizedRef.update(state, (next) => {
@@ -689,6 +698,9 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       });
     });
     const assignmentKey = hostAssignmentKey(input.scope);
+    const picksTab =
+      input.operation === "open" ||
+      (input.tabId !== undefined && input.operation !== "status" && input.operation !== "close");
     const rememberCurrentTab = (tabId: PreviewTabId | null, replacing?: PreviewTabId) =>
       SynchronizedRef.update(state, (current) => {
         const assignment = current.assignments.get(assignmentKey);
@@ -696,7 +708,11 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
           !assignment ||
           assignment.connectionId !== connection.connectionId ||
           assignment.queue !== connection.queue ||
-          (assignment.tabSequence ?? -1) > requestSequence ||
+          // A slow open keeps its new tab unless the agent picked another one after asking for it.
+          (input.operation === "open"
+            ? (assignment.pickSequence ?? -1) > requestSequence
+            : (assignment.tabSequence ?? -1) > requestSequence ||
+              (!picksTab && replacing === undefined && assignment.pickSequence !== priorPick)) ||
           (replacing !== undefined && assignment.tabId !== replacing)
         ) {
           return current;
@@ -707,6 +723,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
           ...withoutTabId,
           ...(tabId === null ? {} : { tabId }),
           tabSequence: requestSequence,
+          ...(picksTab ? { pickSequence: requestSequence } : {}),
         });
         return { ...current, assignments };
       });

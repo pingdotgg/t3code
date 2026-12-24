@@ -723,3 +723,56 @@ it.effect("forgets a current tab that closed elsewhere instead of naming it", ()
     }),
   ),
 );
+
+it.effect.each([
+  { name: "the open ends last", order: ["status", "open"], expected: "tab-new" },
+  { name: "the status ends last", order: ["open", "status"], expected: "tab-new" },
+  {
+    name: "a tab was named meanwhile",
+    order: ["navigate", "open", "status"],
+    expected: "tab-named",
+  },
+])("acts on the tab the agent picked last when $name", ({ order, expected }) =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const received = yield* Queue.unbounded<RoutedRequest>();
+    const requests = requestsFrom(yield* broker.connect(makeHost()));
+    yield* Stream.runForEach(requests, (request) => Queue.offer(received, request)).pipe(
+      Effect.forkScoped,
+    );
+    yield* Effect.yieldNow;
+    const answer = (request: RoutedRequest, tabId: string) =>
+      broker.respond({
+        clientId: "client-1",
+        connectionId: request.connectionId,
+        requestId: request.requestId,
+        ok: true,
+        result: { tabId },
+      });
+    const ask = Effect.fnUntraced(function* (operation: "open" | "status" | "navigate") {
+      const fiber = yield* broker
+        .invoke({
+          scope,
+          operation,
+          input: {},
+          ...(operation === "navigate" ? { tabId: PreviewTabId.make("tab-named") } : {}),
+        })
+        .pipe(Effect.forkScoped);
+      return { fiber, request: yield* Queue.take(received) };
+    });
+    const asked = {
+      open: yield* ask("open"),
+      status: yield* ask("status"),
+      navigate: yield* ask("navigate"),
+    };
+    const answers = { open: "tab-new", status: "tab-person", navigate: "tab-named" };
+
+    for (const operation of order as Array<keyof typeof asked>) {
+      yield* answer(asked[operation].request, answers[operation]);
+      yield* Fiber.join(asked[operation].fiber);
+    }
+    const next = yield* ask("status");
+
+    expect(next.request.tabId).toBe(expected);
+  }),
+);
