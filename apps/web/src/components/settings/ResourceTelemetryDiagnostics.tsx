@@ -1,13 +1,24 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  booleanStateLabel,
+  formatProcessName,
+  formatRate,
+  hasHostPowerSignal,
+  ioSemanticsLabel,
+  isDesktopOnlySource,
+  processCategoryLabel,
+  RESOURCE_HISTORY_WINDOWS,
+  resourceHistoryBarHeight,
+  resourceHistoryCpuScaleMax,
+  shouldShowResourceMonitorRetry,
+} from "@t3tools/client-runtime/server-diagnostics";
 import { ProcessSignalActions } from "./ProcessSignalActions";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
-import type { BackgroundBooleanState } from "@t3tools/contracts/background";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ResourceAttributionEntry,
   ResourceTelemetryAggregate,
   ResourceTelemetryHistoryBucket,
-  ResourceTelemetryIoSemantics,
   ResourceTelemetryProcess,
   ResourceTelemetryProcessCategory,
   ResourceTelemetryProcessSummary,
@@ -36,8 +47,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import type { MessageResolver } from "../../i18n/messages";
+import { T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { getFormattingLocale } from "../../i18n/runtime";
 
 import {
   useResourceTelemetry,
@@ -62,91 +73,16 @@ import {
   formatHistoryWindowLabel,
   formatSamplingStatus,
   processIdentityKey,
-  resourceHistoryBarHeight,
-  resourceHistoryCpuScaleMax,
-  shouldShowResourceMonitorRetry,
   visibleResourceTelemetryProcesses,
 } from "./ResourceTelemetryDiagnostics.logic";
 import { SettingsSection } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-const HISTORY_WINDOWS = [
-  { windowMs: 5 * 60_000, bucketMs: 15_000 },
-  { windowMs: 15 * 60_000, bucketMs: 30_000 },
-  { windowMs: 30 * 60_000, bucketMs: 60_000 },
-  { windowMs: 60 * 60_000, bucketMs: 2 * 60_000 },
-] as const;
-
-function formatRate(value: number): string {
-  return `${formatBytes(value)}/s`;
-}
-
-function formatProcessName(process: Pick<ResourceTelemetryProcess, "command" | "name">): string {
-  if (process.name.trim()) return process.name;
-  const firstToken = process.command.trim().split(/\s+/)[0] ?? process.command;
-  const normalized = firstToken.replace(/^['"]|['"]$/g, "");
-  return normalized.split(/[\\/]/).findLast((segment) => segment.length > 0) ?? normalized;
-}
-
-function categoryLabel(
-  category: ResourceTelemetryProcessCategory,
-  resolve: MessageResolver = mSource,
-): string {
-  switch (category) {
-    case "server":
-      return resolve(msg("Server"));
-    case "server-child":
-      return resolve(msg("Backend child"));
-    case "provider-root":
-      return resolve(msg("Provider"));
-    case "terminal-root":
-      return resolve(msg("Terminal"));
-    case "electron-main":
-      return resolve(msg("Electron main"));
-    case "electron-renderer":
-      return resolve(msg("Renderer"));
-    case "electron-gpu":
-      return "GPU";
-    case "electron-utility":
-      return resolve(msg("Electron utility"));
-    case "resource-monitor":
-      return resolve(msg("Monitor"));
-    case "unknown-t3":
-      return resolve(msg("T3 process"));
-  }
-}
 
 function categoryDotClass(category: ResourceTelemetryProcessCategory): string {
   if (category === "resource-monitor") return "bg-warning";
   if (category.startsWith("electron-")) return "bg-info";
   if (category === "server") return "bg-violet-500";
   return "bg-success";
-}
-
-function ioSemanticsLabel(
-  semantics: ResourceTelemetryIoSemantics,
-  resolve: MessageResolver = mSource,
-): string {
-  switch (semantics) {
-    case "storage":
-      return resolve(msg("Storage bytes"));
-    case "logical":
-      return resolve(msg("Logical bytes"));
-    case "all-io":
-      return resolve(msg("All I/O bytes"));
-    case "unavailable":
-      return resolve(msg("Unavailable"));
-  }
-}
-
-function booleanStateLabel(
-  value: BackgroundBooleanState,
-  labels: { readonly true: string; readonly false: string },
-  resolve: MessageResolver = mSource,
-): string {
-  if (value === "true") return labels.true;
-  if (value === "false") return labels.false;
-  return resolve(msg("Unknown"));
 }
 
 function sourceStatusTone(status: ResourceTelemetrySourceStatus): "default" | "warning" | "danger" {
@@ -292,8 +228,14 @@ function AggregateCard({
       <div className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5">
         <MetricPair label={gt`CPU`} value={`${formatCpuPercent(aggregate.currentCpuPercent)}%`} />
         <MetricPair label={gt`Memory`} value={formatBytes(aggregate.currentRssBytes)} />
-        <MetricPair label={gt`Read`} value={formatRate(aggregate.ioReadBytesPerSecond)} />
-        <MetricPair label={gt`Write`} value={formatRate(aggregate.ioWriteBytesPerSecond)} />
+        <MetricPair
+          label={gt`Read`}
+          value={formatRate(aggregate.ioReadBytesPerSecond, getFormattingLocale())}
+        />
+        <MetricPair
+          label={gt`Write`}
+          value={formatRate(aggregate.ioWriteBytesPerSecond, getFormattingLocale())}
+        />
       </div>
     </div>
   );
@@ -314,9 +256,7 @@ function MetricPair({ label, value }: { label: string; value: string }) {
 
 function HealthSource({ label, health }: { label: string; health: ResourceTelemetrySourceHealth }) {
   const gt = useGT();
-  const expectedInBrowser =
-    health.status === "unavailable" &&
-    Option.exists(health.lastError, (error) => error.includes("'web' mode"));
+  const expectedInBrowser = isDesktopOnlySource(health);
   return (
     <div className="flex items-start justify-between gap-4 border-t border-border/50 py-3 first:border-t-0">
       <div className="min-w-0">
@@ -385,11 +325,13 @@ function HistoryWindowSelector({
       variant="segmented"
       value={[String(selectedWindowMs)]}
       onValueChange={(next) => {
-        const selected = HISTORY_WINDOWS.find((option) => String(option.windowMs) === next[0]);
+        const selected = RESOURCE_HISTORY_WINDOWS.find(
+          (option) => String(option.windowMs) === next[0],
+        );
         if (selected) onSelect(selected.windowMs);
       }}
     >
-      {HISTORY_WINDOWS.map((option) => (
+      {RESOURCE_HISTORY_WINDOWS.map((option) => (
         <Toggle key={option.windowMs} value={String(option.windowMs)}>
           {formatHistoryWindowLabel(option.windowMs, messages)}
         </Toggle>
@@ -657,7 +599,7 @@ function ProcessTable({
                   />
                 </td>
                 <td className="truncate px-3 py-2 text-2xs text-muted-foreground">
-                  {categoryLabel(process.category, messages)}
+                  {processCategoryLabel(process.category, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatCpuPercent(process.cpuPercent)}%
@@ -669,10 +611,10 @@ function ProcessTable({
                   {formatBytes(process.residentBytes)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-info-foreground">
-                  {formatRate(process.ioReadBytesPerSecond)}
+                  {formatRate(process.ioReadBytesPerSecond, getFormattingLocale())}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-warning-foreground">
-                  {formatRate(process.ioWriteBytesPerSecond)}
+                  {formatRate(process.ioWriteBytesPerSecond, getFormattingLocale())}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground">
                   {formatBytes(process.ioReadBytes)}
@@ -782,7 +724,7 @@ function HistoryProcessTable({
                   />
                 </td>
                 <td className="truncate px-3 py-2 text-2xs text-muted-foreground">
-                  {categoryLabel(process.category, messages)}
+                  {processCategoryLabel(process.category, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
@@ -905,7 +847,8 @@ function ResourceTelemetryDiagnosticsBody({
   const registry = useContext(RegistryContext);
   const [windowMs, setWindowMs] = useState(15 * 60_000);
   const selectedWindow =
-    HISTORY_WINDOWS.find((option) => option.windowMs === windowMs) ?? HISTORY_WINDOWS[1];
+    RESOURCE_HISTORY_WINDOWS.find((option) => option.windowMs === windowMs) ??
+    RESOURCE_HISTORY_WINDOWS[1];
   const canMaintainEnvironment = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
   const telemetry = useResourceTelemetry(environmentId);
   const retryTelemetry = telemetry.retry;
@@ -1021,7 +964,7 @@ function ResourceTelemetryDiagnosticsBody({
       .then(() => {
         // The user can pick another window while the retry runs; refreshing every window
         // re-reads the one on screen and only invalidates the rest.
-        for (const option of HISTORY_WINDOWS) {
+        for (const option of RESOURCE_HISTORY_WINDOWS) {
           registry.refresh(
             serverEnvironment.resourceTelemetryHistory({
               environmentId,
@@ -1050,13 +993,7 @@ function ResourceTelemetryDiagnosticsBody({
     nativeStatus: snapshot?.health.native.status ?? null,
     error: telemetry.error,
   });
-  const hasHostPowerSignal =
-    snapshot !== null &&
-    (snapshot.power.onBattery !== "unknown" ||
-      snapshot.power.lowPowerMode !== "unknown" ||
-      snapshot.power.idle !== "unknown" ||
-      snapshot.power.locked !== "unknown" ||
-      snapshot.power.thermalState !== "unknown");
+  const hostPowerKnown = snapshot !== null && hasHostPowerSignal(snapshot);
 
   return (
     <>
@@ -1163,13 +1100,13 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<HardDriveIcon className="size-3.5" />}
               label={gt`Read throughput`}
-              value={allT3 ? formatRate(allT3.ioReadBytesPerSecond) : "..."}
+              value={allT3 ? formatRate(allT3.ioReadBytesPerSecond, getFormattingLocale()) : "..."}
               detail={allT3 ? gt`${{ bytes: formatBytes(allT3.ioReadBytes) }} observed` : undefined}
             />
             <IconStat
               icon={<DatabaseIcon className="size-3.5" />}
               label={gt`Write throughput`}
-              value={allT3 ? formatRate(allT3.ioWriteBytesPerSecond) : "..."}
+              value={allT3 ? formatRate(allT3.ioWriteBytesPerSecond, getFormattingLocale()) : "..."}
               detail={
                 allT3 ? gt`${{ bytes: formatBytes(allT3.ioWriteBytes) }} observed` : undefined
               }
@@ -1247,7 +1184,7 @@ function ResourceTelemetryDiagnosticsBody({
               </span>
               <T>Host state</T>
             </div>
-            {hasHostPowerSignal && snapshot ? (
+            {hostPowerKnown && snapshot ? (
               <>
                 <DetailRow
                   label={gt`Power source`}

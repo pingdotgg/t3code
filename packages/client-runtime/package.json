@@ -337,7 +337,8 @@
     "./project-import": "./src/projectImport.ts",
     "./state/agent-sessions": "./src/state/agentSessions.ts",
     "./text-generators": "./src/textGenerators.ts",
-    "./hardware-shortcuts": "./src/hardwareShortcuts.ts"
+    "./hardware-shortcuts": "./src/hardwareShortcuts.ts",
+    "./server-diagnostics": "./src/server-diagnostics/index.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

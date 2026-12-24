@@ -151,6 +151,8 @@ export type SettingsLinkScreen =
         | "ScheduledTaskThread"
         | "ToolsServer"
         | "DeviceSource"
+        | "ServerProcess"
+        | "ServerResources"
         | "McpServer"
         | "McpServerVariable"
         | "ThemeEditor"
@@ -202,6 +204,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "scheduled-tasks": { name: "ScheduledTasks" },
   tools: { name: "Tools" },
   devices: { name: "Devices" },
+  "server-diagnostics": { name: "ServerDiagnostics" },
   "home-widgets": { name: "HomeWidgets" },
   project: { name: "Projects" },
   about: { name: "About" },

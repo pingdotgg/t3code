@@ -442,6 +442,17 @@ export type SettingsRoutes = {
     readonly environmentId?: EnvironmentId;
     readonly isNew?: boolean;
   };
+  ServerDiagnostics: undefined;
+  /** One process of an environment; its pid is used again once it exits, its start time isn't. */
+  ServerProcess: {
+    readonly environmentId: EnvironmentId;
+    readonly pid: number;
+    readonly startTimeMs: number;
+    readonly title: string;
+  };
+  ServerResources: { readonly environmentId: EnvironmentId; readonly title: string };
+  ServerTraces: undefined;
+  TelemetryExport: undefined;
   /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */
   ToolsServer: { readonly serverKey: string; readonly everywhere?: boolean };
   /** The MCP server form, on the draft `startMcpServerEditor` made. */

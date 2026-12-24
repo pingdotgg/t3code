@@ -153,6 +153,11 @@ import {
 } from "./features/settings/SettingsScheduledTasksRouteScreen";
 import { SettingsTextGeneratorRouteScreen } from "./features/settings/SettingsTextGeneratorRouteScreen";
 import { SettingsUsageSourceRouteScreen } from "./features/settings/SettingsUsageSourceRouteScreen";
+import { SettingsServerDiagnosticsRouteScreen } from "./features/settings/SettingsServerDiagnosticsRouteScreen";
+import { SettingsServerProcessRouteScreen } from "./features/settings/SettingsServerProcessRouteScreen";
+import { SettingsServerResourcesRouteScreen } from "./features/settings/SettingsServerResourcesRouteScreen";
+import { SettingsServerTracesRouteScreen } from "./features/settings/SettingsServerTracesRouteScreen";
+import { SettingsTelemetryExportRouteScreen } from "./features/settings/SettingsTelemetryExportRouteScreen";
 import { SettingsToolsServerRouteScreen } from "./features/settings/SettingsToolsServerRouteScreen";
 import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
 import {
@@ -274,6 +279,11 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsTools: msg("Tools"),
   SettingsDevices: msg("Devices"),
   SettingsDeviceSource: msg("Device source"),
+  SettingsServerDiagnostics: msg("Server diagnostics"),
+  SettingsServerProcess: msg("Process"),
+  SettingsServerResources: msg("Resources"),
+  SettingsServerTraces: msg("Traces"),
+  SettingsTelemetryExport: msg("OpenTelemetry export"),
   SettingsToolsServer: msg("MCP server"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
@@ -572,6 +582,27 @@ const SETTINGS_SCREENS = {
   }),
   SettingsDeviceSource: createNativeStackScreen({
     screen: SettingsDeviceSourceRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsServerDiagnostics: createNativeStackScreen({
+    screen: SettingsServerDiagnosticsRouteScreen,
+    linking: "settings/server-diagnostics",
+    options: settingsPage(),
+  }),
+  SettingsServerProcess: createNativeStackScreen({
+    screen: SettingsServerProcessRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsServerResources: createNativeStackScreen({
+    screen: SettingsServerResourcesRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsServerTraces: createNativeStackScreen({
+    screen: SettingsServerTracesRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsTelemetryExport: createNativeStackScreen({
+    screen: SettingsTelemetryExportRouteScreen,
     options: settingsPage(),
   }),
   SettingsTools: createNativeStackScreen({
