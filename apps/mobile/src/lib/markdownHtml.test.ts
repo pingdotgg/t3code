@@ -243,6 +243,12 @@ describe("file embeds in native thread and file Markdown", () => {
 });
 
 describe("Windows paths in native Markdown", () => {
+  it("closes a drive folder link that ends in a backslash", () => {
+    expect(
+      markdownForNativeParsing(String.raw`Saved to [out](C:\work\out\) and [d](C:\work\)d.ts)`),
+    ).toBe(String.raw`Saved to [out](C:/work/out/) and [d](<C:\\work\\)d.ts>)`);
+  });
+
   // regression: #23722 Markdown escapes ate the separator before `.t3` and `_build`
   it("keeps backslashes in Windows image and link destinations", async () => {
     const image = String.raw`C:\work\.t3\_build\shot.png`;

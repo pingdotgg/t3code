@@ -21,7 +21,11 @@ import {
 } from "@t3tools/shared/markdownGithubAlerts";
 import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  literalFileLinkLabel,
+  markdownWithDriveFolderLinks,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -157,7 +161,11 @@ function renderToHtml(markdown: string, options: RenderOptions, fallback = markd
     } catch {}
   }
   try {
-    return wordsRenderToHtml(markdown, options);
+    // Words reads the `\)` that ends a drive folder link as an escape, even with `windowsPaths`.
+    return wordsRenderToHtml(
+      options.windowsPaths ? markdownWithDriveFolderLinks(markdown) : markdown,
+      options,
+    );
   } catch {
     return encoder.encode(
       `<p>${fallback.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("\n", "<br>")}</p>`,

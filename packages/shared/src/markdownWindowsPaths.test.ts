@@ -19,6 +19,13 @@ it.each([[String.raw`C:\R&D folder\.t3\shot.png`, String.raw`C:\R&D folder\.t3\s
   },
 );
 
+it("links a drive folder that ends in a backslash", () => {
+  const parser = unified().use(remarkParse).use(remarkKeepWindowsPaths);
+  expect(parser.parse(String.raw`[out](C:\work\out\) and [d](C:\work\)d.ts)`)).toMatchObject({
+    children: [{ children: [{ url: "C:/work/out/" }, {}, { url: String.raw`C:\work\)d.ts` }] }],
+  });
+});
+
 it("decodes prose escapes after an escaped drive colon, as copied chat text writes them", () => {
   const parser = unified().use(remarkParse).use(remarkKeepWindowsPaths);
   expect(parser.parse(String.raw`C\:\proj\\\_\_init\_\_.py and C:\me\.t3\shot.png`)).toMatchObject({

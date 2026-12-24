@@ -3,6 +3,7 @@ import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  markdownWithDriveFolderLinks,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
@@ -197,6 +198,42 @@ describe("extractInlineCodeSpans", () => {
     ["![[`./a/shared.ts`](y) `./c.ts`](i.png) `./b/shared.ts`", ["./b/shared.ts"]],
   ])("skips code spans inside link and image labels in %j", (markdown, spans) => {
     expect(extractInlineCodeSpans(markdown)).toEqual(spans);
+  });
+});
+
+describe("markdownWithDriveFolderLinks", () => {
+  it.each([
+    [String.raw`Saved to [out](C:\work\out\).`, String.raw`Saved to [out](C:/work/out/).`],
+    [
+      String.raw`[a](<C:\my work\>) ![b](D:\b\) [c](<C:\my work\> "c")`,
+      String.raw`[a](<C:/my work/>) ![b](D:/b/) [c](<C:/my work/> "c")`,
+    ],
+  ])("closes the drive folder link in %s", (markdown, closed) => {
+    expect(markdownWithDriveFolderLinks(markdown)).toBe(closed);
+    expect(markdownWithDriveFolderLinks(closed)).toBe(closed);
+    expect(extractMarkdownLinkHrefs(markdown)).toEqual(extractMarkdownLinkHrefs(closed));
+  });
+
+  it.each([
+    // A link that parses keeps its destination, whatever the text around it.
+    "See `(` and [the closing marker](C:\\work\\))",
+    String.raw`([b](C:\work\)) and [d](C:\work\)d.ts) and [e](C:\work\ "e")`,
+    String.raw`See <img alt="[a](C:\work\)" src="pic.png"> and <a title='>' href="[a](C:\work\)">x</a>`,
+    String.raw`<pre>[a](C:\work\)` + "\n\n" + String.raw`[a](C:\work\)</pre>`,
+    "<div>\n" + String.raw`[a](C:\work\)` + "\n</div>",
+    "`[a](C:\\work\\)`\n\n```\n[a](C:\\work\\)\n```",
+    String.raw`[a](C:\work\(x\) and [b](\\host\share\) and [c](/tmp/c\) and \(x\)`,
+  ])("leaves %s as written", (markdown) => {
+    expect(markdownWithDriveFolderLinks(markdown)).toBe(markdown);
+  });
+
+  it("closes a link after raw HTML ends", () => {
+    const link = String.raw`[a](C:\work\)`;
+    expect(
+      markdownWithDriveFolderLinks(
+        `<pre>${link}</pre>\n\n<div>\n${link}\n</div>\n\na <b>${link}</b>`,
+      ),
+    ).toBe(`<pre>${link}</pre>\n\n<div>\n${link}\n</div>\n\na <b>[a](C:/work/)</b>`);
   });
 });
 

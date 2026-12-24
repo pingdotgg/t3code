@@ -3,6 +3,7 @@ import {
   extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
   isInlineCodeFileLink,
+  markdownWithDriveFolderLinks,
 } from "@t3tools/shared/markdownLinks";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -374,6 +375,12 @@ describe("a streaming reply", () => {
       'href="https://example.com/a">this</a> and https://example.com/b.',
     ].join("\n\n"),
     "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
+    "drive folder links": [
+      String.raw`Saved to [out](C:\work\out\).`,
+      String.raw`<pre>[a](C:\work\)`,
+      String.raw`[b](C:\work\)</pre>`,
+      String.raw`Then [c](<C:\my work\>).`,
+    ].join("\n\n"),
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
@@ -384,7 +391,7 @@ describe("a streaming reply", () => {
     ({ reply, nativeAutolinks }) => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
-        const images = markdownWithHtmlImages(text);
+        const images = markdownWithHtmlImages(markdownWithDriveFolderLinks(text));
         const whole = markdownWithMultilineFileLinks(
           nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
         );

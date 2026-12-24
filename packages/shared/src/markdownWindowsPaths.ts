@@ -1,6 +1,6 @@
 import type { Processor } from "unified";
 import { decodeString } from "micromark-util-decode-string";
-import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
+import { markdownWithDriveFolderLinks, UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { isWindowsAbsolutePath } from "./path.ts";
 
 interface DestinationCompileContext {
@@ -67,9 +67,12 @@ export function remarkKeepWindowsProsePaths(this: Processor) {
 /**
  * CommonMark reads the `\.` in `C:\me\.t3\shot.png` as an escape. Every backslash in a
  * Windows path is a separator, so link, image, and definition destinations that are
- * Windows paths keep the text as written, and so do escapes inside drive paths.
+ * Windows paths keep the text as written, and so do escapes inside drive paths. A drive folder
+ * link that ends in `\` is closed before parsing, so this must follow `remarkParse`.
  */
 export function remarkKeepWindowsPaths(this: Processor) {
+  const parse = this.parser;
+  if (parse) this.parser = (document, file) => parse(markdownWithDriveFolderLinks(document), file);
   (this.data().fromMarkdownExtensions ??= []).push({
     exit: {
       resourceDestinationString: keepWindowsPathDestination,

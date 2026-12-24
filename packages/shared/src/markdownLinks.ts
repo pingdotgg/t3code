@@ -1076,9 +1076,13 @@ function markdownLinkTailScanner(markdown: string) {
 // link's opening parenthesis while that parenthesis counts toward this depth.
 const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
-function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
+function bareMarkdownLinkDestinationEnd(
+  markdown: string,
+  start: number,
+  escapes = true,
+): number | null {
   // Destinations end at ASCII spaces and controls but not NUL, which micromark reads as U+FFFD.
-  const delimiter = /[\x01-\x20\x7f()\\]/g;
+  const delimiter = escapes ? /[\x01-\x20\x7f()\\]/g : /[\x01-\x20\x7f()]/g;
   delimiter.lastIndex = start;
   let depth = 0;
   while (true) {
@@ -1103,6 +1107,27 @@ export function markdownLinkDestinationScanner(markdown: string) {
   // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
   const angleTail = markdownLinkTailScanner(markdown);
   const bareTail = markdownLinkTailScanner(markdown);
+  let folderAngleEnd: ReturnType<typeof markdownRunEndFinder> | undefined;
+  let folderTail: ReturnType<typeof markdownLinkTailScanner> | undefined;
+  /**
+   * `[out](C:\out\)` never closes: CommonMark reads its `\)` as an escaped parenthesis. Every
+   * backslash in a drive path is a separator, so a link that failed to parse is read again that
+   * way when its folder ends in one. A link that did parse keeps its destination.
+   */
+  const driveFolder = (hrefStart: number) => {
+    const angled = markdown[hrefStart] === "<";
+    const pathStart = angled ? hrefStart + 1 : hrefStart;
+    if (!isWindowsDrivePath(markdown.slice(pathStart, pathStart + 3))) return null;
+    const hrefEnd = angled
+      ? (folderAngleEnd ??= markdownRunEndFinder(markdown, /[<>\r\n]/g))(pathStart)
+      : bareMarkdownLinkDestinationEnd(markdown, pathStart, false);
+    if (hrefEnd === null || markdown[hrefEnd - 1] !== "\\") return null;
+    if (markdown[hrefEnd] !== (angled ? ">" : ")")) return null;
+    const end = angled
+      ? (folderTail ??= markdownLinkTailScanner(markdown))(hrefEnd + 1)
+      : hrefEnd + 1;
+    return end === null ? null : { hrefStart: pathStart, hrefEnd, end, folder: true };
+  };
   return (start: number) => {
     if (markdown[start] !== "(") return null;
     const hrefStart = whitespaceEnd(start + 1);
@@ -1110,13 +1135,17 @@ export function markdownLinkDestinationScanner(markdown: string) {
       const hrefEnd = angleEnd(hrefStart + 1);
       if (hrefEnd > hrefStart + 1 && markdown[hrefEnd] === ">") {
         const end = angleTail(hrefEnd + 1);
-        if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end };
+        if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end, folder: false };
       }
+      // Before the bare reading, which would take the `<` and `>` for part of the path.
+      const folder = driveFolder(hrefStart);
+      if (folder) return folder;
     }
     const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
-    if (hrefEnd === null) return null;
-    const end = bareTail(hrefEnd);
-    return end === null ? null : { hrefStart, hrefEnd, end };
+    const end = hrefEnd === null ? null : bareTail(hrefEnd);
+    return hrefEnd === null || end === null
+      ? driveFolder(hrefStart)
+      : { hrefStart, hrefEnd, end, folder: false };
   };
 }
 
@@ -1144,7 +1173,14 @@ function linkScanSource(text: string) {
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (
+    href: string,
+    from: number,
+    to: number,
+    start: number,
+    image: boolean,
+    destination: NonNullable<ReturnType<ReturnType<typeof markdownLinkDestinationScanner>>>,
+  ) => void,
   visitCode?: (start: number, end: number) => void,
 ) {
   const { markdown, boundaries } = linkScanSource(text);
@@ -1195,8 +1231,9 @@ function visitLinkTails(
       // Deactivate older links without dropping enclosing image labels.
       if (!image) generation++;
       bracket.lastIndex = destination.end;
-      const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image);
+      const authored = markdown.slice(destination.hrefStart, destination.hrefEnd);
+      const href = destination.folder ? authored.replaceAll("\\", "/") : authored;
+      visit?.(href, match.index + 1, destination.end, opener.start, image, destination);
     }
   }
 }
@@ -1213,6 +1250,97 @@ export function maskMultilineCodeSpans(text: string): string {
     cursor = end;
   });
   return cursor === 0 ? text : masked + text.slice(cursor);
+}
+
+const HTML_LINE_START = String.raw`^[ \t>*+\-\d.)]*<`;
+const HTML_TAG = String.raw`<\/?[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\x60]+|'[^']*'|"[^"]*"))?)*\s*\/?>`;
+// A tag that starts a line may open an HTML block, which runs to the end of its paragraph.
+const PARAGRAPH_HTML = new RegExp(
+  String.raw`(${HTML_LINE_START}(?:\/?[A-Za-z][A-Za-z0-9-]*(?=[\s/>]|$)|[!?]))|${HTML_TAG}`,
+  "gm",
+);
+// These HTML blocks end at their own closing mark, not at a blank line.
+const RAW_HTML_BLOCK = new RegExp(
+  String.raw`${HTML_LINE_START}(?:(pre|script|style|textarea)(?=[\s>]|$)|(!--)|(\?)|(!\[CDATA\[)|![A-Za-z])`,
+  "gim",
+);
+const RAW_HTML_BLOCK_ENDS = [
+  /<\/(?:pre|script|style|textarea)>/gi,
+  /-->/g,
+  /\?>/g,
+  /\]\]>/g,
+] as const;
+
+/**
+ * Whether an offset may sit in raw HTML, asked in rising order. A parse would say exactly, but
+ * costs far more than this scan of a reply that is still streaming, so a paragraph that starts
+ * a line with a tag counts as HTML throughout.
+ */
+function rawHtmlFinder(markdown: string) {
+  const paragraphBreak = /\n[ \t\r]*\n/g;
+  let paragraphEnd = -1;
+  let html: Array<readonly [start: number, end: number]> = [];
+  let next = 0;
+  let rawBlock: { start: number; end: number } | undefined;
+  return (offset: number) => {
+    while (rawBlock === undefined || rawBlock.end <= offset) {
+      RAW_HTML_BLOCK.lastIndex = rawBlock?.end ?? 0;
+      const opener = RAW_HTML_BLOCK.exec(markdown);
+      if (!opener) {
+        rawBlock = { start: Infinity, end: Infinity };
+        break;
+      }
+      const closer = RAW_HTML_BLOCK_ENDS[opener.slice(1).findIndex(Boolean)] ?? />/g;
+      closer.lastIndex = RAW_HTML_BLOCK.lastIndex;
+      const close = closer.exec(markdown);
+      rawBlock = { start: opener.index, end: close ? closer.lastIndex : Infinity };
+    }
+    if (offset >= rawBlock.start) return true;
+    if (offset >= paragraphEnd) {
+      let paragraphStart = Math.max(paragraphEnd, 0);
+      paragraphBreak.lastIndex = paragraphStart;
+      for (;;) {
+        const next = paragraphBreak.exec(markdown);
+        paragraphEnd = next?.index ?? markdown.length;
+        if (!next || paragraphEnd > offset) break;
+        paragraphStart = paragraphBreak.lastIndex;
+      }
+      html = [];
+      next = 0;
+      const paragraph = markdown.slice(paragraphStart, paragraphEnd);
+      for (const tag of paragraph.matchAll(PARAGRAPH_HTML)) {
+        const start = paragraphStart + tag.index;
+        html.push([start, tag[1] === undefined ? start + tag[0].length : paragraphEnd]);
+        if (tag[1] !== undefined) break;
+      }
+    }
+    while (next < html.length && html[next]![1] <= offset) next++;
+    return next < html.length && html[next]![0] < offset;
+  };
+}
+
+// A drive destination whose own run of text reaches a `\)` or `\>`: the only links
+// `markdownWithDriveFolderLinks` can change. A run ends at the next link, which keeps this linear.
+const OPEN_DRIVE_FOLDER_LINK =
+  /\]\(\s*(?:[A-Za-z]:[\\/](?:[^\s\]]|\](?!\())*?\\\)|<[A-Za-z]:[\\/][^<>\r\n]*?\\>)/;
+
+/**
+ * Parsers read the `\)` that ends `[out](C:\out\)` as an escaped parenthesis and show the link
+ * as text. Writes those links as `[out](C:/out/)` for a parser this file cannot extend: the same
+ * folder at the same length, so source offsets hold. Raw HTML keeps its text as written.
+ */
+export function markdownWithDriveFolderLinks(text: string): string {
+  if (!text.includes("\\)") && !text.includes("\\>")) return text;
+  if (!OPEN_DRIVE_FOLDER_LINK.test(text)) return text;
+  let inRawHtml: ReturnType<typeof rawHtmlFinder> | undefined;
+  let rewritten = "";
+  let copied = 0;
+  visitLinkTails(text, (href, _from, _to, start, _image, destination) => {
+    if (!destination.folder || (inRawHtml ??= rawHtmlFinder(text))(start)) return;
+    rewritten += text.slice(copied, destination.hrefStart) + href;
+    copied = destination.hrefEnd;
+  });
+  return copied === 0 ? text : rewritten + text.slice(copied);
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
