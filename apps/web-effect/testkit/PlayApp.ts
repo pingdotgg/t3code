@@ -64,6 +64,7 @@ import {
   type PageStorage,
 } from "./FakeBrowser.ts";
 import * as FakeMicrophone from "./FakeMicrophone.ts";
+import * as FakeClientErrors from "./FakeClientErrors.ts";
 import {
   codex,
   type FakeServer,
@@ -295,6 +296,7 @@ const servers = (options: PlayAppOptions) =>
     );
     const browserPlatform = Layer.mergeAll(
       FakeMicrophone.layer,
+      FakeClientErrors.layer,
       layerUploadTransport(fetch),
       layerMediaReader(fetch),
       layerSystemSpeech(options.systemVoices),

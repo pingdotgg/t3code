@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 
-import { describeClientError } from "./clientErrorReporting";
+import { describeClientError } from "./clientErrorReport.ts";
 
 it("describes a real error by its class and app frames, and a missing one not at all", () => {
   expect(describeClientError(null)).toBeUndefined();
