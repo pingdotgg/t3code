@@ -1025,19 +1025,15 @@ function metadataUpdateContinuation(
     attachments: [],
     dispatchMode: { type: "queue_after_active" },
     createdBy: "agent",
-    ...("text" in continuation
-      ? { text: continuation.text, creationSource: "mcp" as const }
-      : {
-          text: "Handoff succeeded. You're in the new worktree. If work remains, continue here. Otherwise, confirm the move and stop.",
-          creationSource: "server" as const,
-          senderThreadId: command.threadId,
-          notification: {
-            source: { kind: "system" as const },
-            outcome: "updated" as const,
-            summary: "Resumed thread",
-            sourceRunId: continuation.resumeRunId,
-          },
-        }),
+    text: "Handoff succeeded. You're in the new worktree. If work remains, continue here. Otherwise, confirm the move and stop.",
+    creationSource: "server",
+    senderThreadId: command.threadId,
+    notification: {
+      source: { kind: "system" },
+      outcome: "updated",
+      summary: "Resumed thread",
+      sourceRunId: continuation.resumeRunId,
+    },
   };
 }
 
@@ -2959,7 +2955,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The linked task's follower withdraws its wake when the request closes there.
     if (childThreadId === null) return task.remoteChild === undefined;
     const child = yield* projectionStore
-      .getThreadRecords(childThreadId, ["runtimeRequests"])
+      .getThreadRecords(childThreadId, ["runtimeRequests"], { runtimeRequestStatuses: ["pending"] })
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
@@ -16467,14 +16463,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    const projection = yield* loadProjectionForCommand(command, [
-      "runs",
-      "subagents",
-      "providerThreads",
-      "providerTurns",
-    ]);
-    const run = projection.runs.find((candidate) => candidate.id === command.runId);
-    const subagent = projection.subagents.find((candidate) => candidate.id === command.subagentId);
+    const {
+      runs: [run],
+      subagents: [subagent],
+    } = yield* loadProjectionForCommand(command, ["runs", "subagents"], {
+      runIds: [command.runId],
+      subagentIds: [command.subagentId],
+    });
     // User Stop cancels app-owned tasks with no bound child run unless they are the child's
     // original task, regardless of other child work. Bound runs keep their settlement path
     // because results may still arrive; the client's next child stop interrupts the run.
@@ -16485,19 +16480,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       subagent.runId === command.runId
     ) {
       const childThreadId = subagent.childThreadId;
-      const child = yield* projectionStore.getThreadRecords(childThreadId, ["runs"]).pipe(
-        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
-        ),
-      );
+      const projectionError = (cause: unknown) =>
+        new OrchestratorProjectionError({ threadId: childThreadId, cause });
       const active = isOrchestrationV2WorkActive(subagent.status);
+      const child = active
+        ? yield* projectionStore
+            .getThreadRecords(childThreadId, [])
+            .pipe(
+              Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+              Effect.mapError(projectionError),
+            )
+        : null;
       if (
-        active &&
         child !== null &&
         ((child.thread.forkedFrom?.type === "node" &&
           child.thread.forkedFrom.nodeId === subagent.id) ||
-          child.runs.some((run) => run.delegatedTaskId === subagent.id))
+          (yield* projectionStore
+            .getThreadRecords(childThreadId, ["runs"])
+            .pipe(Effect.mapError(projectionError))).runs.some(
+            (childRun) => childRun.delegatedTaskId === subagent.id,
+          ))
       )
         return;
       const records = yield* loadProjectionForCommand(command, ["nodes", "turnItems"], {
@@ -16530,12 +16532,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (!["pending", "running", "waiting"].includes(subagent.status)) return;
-    const providerThread = projection.providerThreads.find(
-      (candidate) => candidate.id === run?.providerThreadId,
-    );
-    const providerTurn = projection.providerTurns.findLast(
-      (candidate) => candidate.providerThreadId === providerThread?.id,
-    );
+    const providerThreadIds = run?.providerThreadId == null ? [] : [run.providerThreadId];
+    const {
+      providerThreads: [providerThread],
+      providerTurns: [providerTurn],
+    } = yield* loadProjectionForCommand(command, ["providerThreads", "providerTurns"], {
+      providerThreadIds,
+      providerTurnThreadIds: providerThreadIds,
+      latestProviderTurnOnly: true,
+    });
     if (
       providerThread?.providerSessionId == null ||
       providerTurn === undefined ||
@@ -19355,7 +19360,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.metadata.update": {
         let continuation = metadataUpdateContinuation(command);
-        if (command.continuation?.resumeRunId !== undefined) {
+        if (command.continuation !== undefined) {
           const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
             runStatuses: ["preparing", "starting", "running", "waiting"],
           });
@@ -19373,10 +19378,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.threadId,
             command.continuation.resumeRunId,
           );
-          if ("text" in command.continuation) {
-            // An explicit prompt still runs when its caller ended without a Stop.
-            if (stopped) continuation = undefined;
-          } else if (stopped || run?.status !== "running" || run.providerThreadId === null) {
+          if (stopped || run?.status !== "running" || run.providerThreadId === null) {
             continuation = undefined;
           } else if (continuation !== undefined) {
             continuation = {
