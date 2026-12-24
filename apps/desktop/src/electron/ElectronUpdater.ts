@@ -52,6 +52,8 @@ interface DebUpdaterInternals {
   };
   hasCommand: (cmd: string) => boolean;
   detectPackageManager: (pms: Array<string>) => string;
+  isRunningAsRoot: () => boolean;
+  determineSudoCommand: () => string;
   runCommandWithSudoIfNeeded: (commandWithArgs: Array<string>) => string;
   spawnSyncLog: (cmd: string, args?: Array<string>, env?: object) => string;
   sanitizeEnvPath: (envPath: string) => string;
@@ -69,9 +71,20 @@ interface PendingDebInstall {
 
 let pendingDebInstall: PendingDebInstall | undefined;
 
+// electron-updater prefers the older gksudo and kdesudo, but those keep stdin for the password.
+const debSudoCommand = (updater: DebUpdaterInternals) =>
+  updater.hasCommand("pkexec")
+    ? "pkexec"
+    : DebUpdater.prototype["determineSudoCommand"].call(updater);
+
+/** Whether the elevated shell gets our stdin and stdout, so it can wait between approval and install. */
+const canAuthorizeDebInstallFirst = (updater: DebUpdaterInternals) =>
+  updater.isRunningAsRoot() || ["pkexec", "sudo"].includes(debSudoCommand(updater));
+
 // DebUpdater would run this command through spawnSync, freezing the main thread for the whole
 // polkit prompt and install. The elevated shell reports approval, then waits for a line on stdin
 // before it installs, so the backends can keep serving until then. Closing stdin cancels it.
+// Under a helper that keeps stdin it installs as soon as it is approved.
 const startDebInstall = (updater: DebUpdaterInternals): PendingDebInstall => {
   const installerPath = updater.installerPath;
   if (installerPath === null || updater.downloadedUpdateHelper?.downloadedFileInfo == null) {
@@ -92,7 +105,10 @@ const startDebInstall = (updater: DebUpdaterInternals): PendingDebInstall => {
   );
   // Fixing broken dependencies in the same shell avoids a second prompt after the backends stop.
   const fallback = install![0] === "dpkg" ? " || apt-get install -f -y" : "";
-  const script = `echo ${DEB_INSTALL_AUTHORIZED} && read -r _ && { ${install!.join(" ")}${fallback}; } </dev/null`;
+  const command = `${install!.join(" ")}${fallback}`;
+  const script = canAuthorizeDebInstallFirst(updater)
+    ? `echo ${DEB_INSTALL_AUTHORIZED} && read -r _ && { ${command}; } </dev/null`
+    : command;
 
   let resolved: { cmd: string; args: Array<string> } | undefined;
   updater.spawnSyncLog = function (cmd, args = [], env) {
@@ -100,10 +116,12 @@ const startDebInstall = (updater: DebUpdaterInternals): PendingDebInstall => {
     resolved = { cmd, args };
     return "";
   };
+  updater.determineSudoCommand = () => debSudoCommand(updater);
   try {
     updater.runCommandWithSudoIfNeeded([script]);
   } finally {
     delete (updater as Partial<DebUpdaterInternals>).spawnSyncLog;
+    delete (updater as Partial<DebUpdaterInternals>).determineSudoCommand;
   }
   const { cmd, args } = resolved!;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
@@ -148,8 +166,7 @@ const installDebInBackground = async (
   isForceRunAfter: boolean,
 ) => {
   if (updater.quitAndInstallCalled) return;
-  if (pendingDebInstall === undefined) throw new Error("The .deb install was not authorized.");
-  const { child, exited } = pendingDebInstall;
+  const { child, exited } = pendingDebInstall ?? startDebInstall(updater);
   updater.quitAndInstallCalled = true;
   try {
     child.stdin?.end("\n");
@@ -240,7 +257,8 @@ export class ElectronUpdater extends Context.Service<
     /**
      * Asks for any OS permission the install needs. The approval lasts until the scope closes, and
      * nothing is installed before `quitAndInstall`. Call it while the backends still run. Without
-     * a timeout it waits for as long as the prompt stays open.
+     * a timeout it waits for as long as the prompt stays open. Where the permission cannot be
+     * asked for separately, it does nothing and `quitAndInstall` asks.
      */
     readonly authorizeInstall: (options: {
       readonly timeout: Duration.Input | undefined;
@@ -328,6 +346,7 @@ const authorizeInstall = Effect.fn("ElectronUpdater.authorizeInstall")(function*
 }) {
   if (!(autoUpdater instanceof DebUpdater)) return;
   const updater = autoUpdater as unknown as DebUpdaterInternals;
+  if (!canAuthorizeDebInstallFirst(updater)) return;
   const failure = (cause: unknown) =>
     new ElectronUpdaterInstallAuthorizationError({ channel: autoUpdater.channel, cause });
   const pending = yield* Effect.acquireRelease(

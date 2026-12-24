@@ -73,6 +73,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           // read's bound only lets a blocked main thread (the bug) fail instead of hanging forever.
           dpkg: `mkfifo '${releasedPath}'\nexec 3<>'${releasedPath}'\ntouch '${startedPath}'\nread -t 10 _ <&3 || exit 1\necho "$@" > '${installedPath}'`,
           "apt-get": "exit 1",
+          kdesudo: "exit 1",
         };
         for (const [name, script] of Object.entries(tools)) {
           yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
@@ -125,6 +126,48 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           `-i ${path.join(dir, "t3-code_1.0.1_amd64.deb")}`,
         );
         assert.strictEqual(electronApp.relaunches, 1);
+      }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+    );
+
+    it.live("installs without a separate approval through a helper that keeps stdin", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-kdesudo-" });
+        const calls = path.join(dir, "calls");
+        const tools = {
+          // Called as: kdesudo --comment <text> -c <command>
+          kdesudo: `echo kdesudo >> '${calls}'\nexec /bin/sh -c "$4" </dev/null`,
+          dpkg: `echo dpkg >> '${calls}'\nexit 1`,
+          "apt-get": `echo apt-get >> '${calls}'`,
+        };
+        for (const [name, script] of Object.entries(tools)) {
+          yield* fileSystem.writeFileString(path.join(dir, name), `#!/bin/bash\n${script}\n`);
+          yield* fileSystem.chmod(path.join(dir, name), 0o755);
+        }
+        // Only these tools, so the host's own pkexec is not found.
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.stubEnv("PATH", dir)),
+          () => Effect.sync(() => vi.unstubAllEnvs()),
+        );
+        autoUpdater.logger = null;
+        Object.assign(autoUpdater, {
+          // The updater is a singleton, and an earlier install leaves this set.
+          quitAndInstallCalled: false,
+          downloadedUpdateHelper: {
+            file: path.join(dir, "t3-code_1.0.1_amd64.deb"),
+            downloadedFileInfo: { isAdminRightsRequired: false },
+          },
+        });
+        const quit = yield* Deferred.make<void>();
+        electronApp.onQuit = () => Deferred.doneUnsafe(quit, Effect.void);
+
+        const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+        yield* electronUpdater.authorizeInstall({ timeout: undefined });
+        assert.isFalse(yield* fileSystem.exists(calls));
+        yield* electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+        yield* Deferred.await(quit);
+        assert.strictEqual(yield* fileSystem.readFileString(calls), "kdesudo\ndpkg\napt-get\n");
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
     );
 
