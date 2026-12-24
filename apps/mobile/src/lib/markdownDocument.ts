@@ -20,6 +20,11 @@ import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
+// The text chat shows, where only `~~` strikes.
+const chatParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm, { singleTilde: false })
+  .use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
 
 // A message usually reaches native unchanged by the HTML pass, so the file link pass after it
@@ -789,7 +794,7 @@ export function markdownForNativeParsing(markdown: string): string {
 }
 
 export function parseMarkdownDocument(markdown: string): Root {
-  return parser.parse(normalizedMarkdown(markdown));
+  return chatParser.parse(normalizedMarkdown(markdown));
 }
 
 export function markdownForNativeRendering(

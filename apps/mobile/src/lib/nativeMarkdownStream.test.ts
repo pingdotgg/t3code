@@ -6,12 +6,19 @@ import {
   wholeNativeMarkdown,
   type NativeMarkdownOptions,
 } from "./nativeMarkdownStream";
+import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 const fileLink = inlineCodeFileLinkRegexFor(true);
 const fileEmbedLabel = (href: string, standalone: boolean) =>
   standalone && /\.(?:png|txt)$/.test(href) ? href.split("/").pop()! : null;
 
 const replies = {
+  "single and paired tildes in separate blocks": [
+    "Wait ~10ms.",
+    "Wait ~20ms.",
+    "Compare 10~20ms and 80~90%.",
+    "See ~https://example.com/~ and $a~b~c$. Drop ~~old~~.",
+  ].join("\n\n"),
   "file links, URLs and a heading": [
     "Here is a change in `apps/mobile/src/features/threads/ThreadFeed.tsx` that streams.",
     "See https://github.com/pingdotgg/t3code/pull/1 or `src/index.ts:42` for **details**.",
@@ -96,5 +103,65 @@ describe("nativeMarkdown", () => {
       nativeMarkdown(reply.slice(0, end), options);
     }
     expect(labelled).toBe(1);
+  });
+});
+
+describe("single tildes", () => {
+  const drawn = async (markdown: string, singleTilde = false) => {
+    const native = nativeMarkdown(markdown, { fileLink, math: true, singleTilde, fileEmbedLabel });
+    return parseEnrichedMarkdown(native.markdown, { preserveWindowsPaths: true, latexMath: true });
+  };
+  const text = (content: string) => ({ type: "Text", content });
+  const struck = (content: string) => ({ type: "Strikethrough", children: [text(content)] });
+
+  it("strikes only double tildes in chat", async () => {
+    const prose = "About 10~20ms (80~90% faster) in com~apple~CloudDocs, see ~/a/x or (~/b). ";
+    expect((await drawn(`${prose}Drop ~~old~~.`)).children?.[0]?.children).toEqual([
+      text(prose + "Drop "),
+      struck("old"),
+      text("."),
+    ]);
+  });
+
+  it("leaves code, formulas and link targets as written", async () => {
+    const markdown = "~1 `a~b~c` $a~b~c$ [x~y~z](https://example.com/~u/a~b) ~2";
+    expect((await drawn(markdown)).children?.[0]?.children).toEqual([
+      text("~1 "),
+      { type: "Code", children: [text("a~b~c")] },
+      text(" "),
+      { type: "LatexMathInline", children: [text("a~b~c")] },
+      text(" "),
+      {
+        type: "Link",
+        attributes: { url: "https://example.com/~u/a~b" },
+        children: [text("x~y~z")],
+      },
+      text(" ~2"),
+    ]);
+  });
+
+  it("strikes nothing while code and formulas stream in", async () => {
+    const reply =
+      "It`s 10~20ms (about 80~90% faster) when `useCache` is set in `a~b~c.ts`, for \\(x~y\\).\n\n" +
+      "- See ~/a/x or (~/b) in `config.ts`.\n- Then 1~2 or 3~4 with `x`.";
+    for (let end = 1; end <= reply.length; end += 1)
+      expect(JSON.stringify(await drawn(reply.slice(0, end)))).not.toMatch(/Strikethrough|&#126;/);
+  });
+
+  it("leaves a formula alone around another delimiter", async () => {
+    const tex = String.raw`\text{Let \(x\) be in A~or~B}`;
+    expect(JSON.stringify(await drawn(`$${tex}$`))).toContain(JSON.stringify(tex));
+  });
+
+  it("leaves code alone in rows only the native parser reads as a table", async () => {
+    const markdown = "A | B\n---|---|---\nstray ` | x\n`com~apple~CloudDocs` | y";
+    expect(JSON.stringify(await drawn(markdown))).toContain('"content":"com~apple~CloudDocs"');
+  });
+
+  it("strikes a pair in Markdown written for GitHub", async () => {
+    expect((await drawn("~old~ new", true)).children?.[0]?.children).toEqual([
+      struck("old"),
+      text(" new"),
+    ]);
   });
 });

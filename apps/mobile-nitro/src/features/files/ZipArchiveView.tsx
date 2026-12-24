@@ -624,7 +624,7 @@ function ZipEntryPreview(props: {
         ) : kind === "markdown" && rendered ? (
           <ScrollView layout={{ flex: 1 }}>
             <ScrollViewContent layout={{ padding: 16 }}>
-              <Markdown text={decoded.text} />
+              <Markdown text={decoded.text} singleTilde />
             </ScrollViewContent>
           </ScrollView>
         ) : (

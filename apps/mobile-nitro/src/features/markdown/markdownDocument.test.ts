@@ -357,6 +357,13 @@ describe("markdownLinksJson", () => {
   });
 });
 
+it("writes prose's single tildes as text for iOS, but not a video's source", () => {
+  const video = '<video src="/tmp/com~apple~CloudDocs/a.mp4"></video>';
+  expect(preparedMarkdown(`10~20ms, 80~90%\n\n${video}`, true, undefined, "outsideMath")).toBe(
+    `10&#126;20ms, 80&#126;90%\n\n${video}`,
+  );
+});
+
 describe("a streaming reply", () => {
   const replies = {
     "file links, a fence and a path split across lines": [
