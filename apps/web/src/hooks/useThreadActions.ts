@@ -36,6 +36,7 @@ import { environmentServerConfigsAtom } from "../state/server";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
+import { environmentShell } from "../state/shell";
 import { threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
@@ -559,7 +560,19 @@ export function useThreadActions() {
     const permissionFailure = threadOperationFailure(target, m);
     if (permissionFailure) return permissionFailure;
     const liveResolved = resolveThreadTarget(target);
-    const archivedThread = liveResolved === null ? readArchivedThreadShell(target) : null;
+    let archivedThread = liveResolved === null ? readArchivedThreadShell(target) : null;
+    // Another client may archive the thread while its delete question is open. Its worktree can
+    // only be offered against the whole archive, which may not be loaded.
+    if (
+      liveResolved === null &&
+      archivedThread === null &&
+      appAtomRegistry
+        .get(environmentShell.stateValueAtom(target.environmentId))
+        .removedAt.has(target.threadId)
+    ) {
+      await loadArchivedShellSnapshot({ environmentId: target.environmentId, input: {} });
+      archivedThread = readArchivedThreadShell(target);
+    }
     const resolved =
       liveResolved ?? (archivedThread ? { thread: archivedThread, threadRef: target } : null);
     if (!resolved) {

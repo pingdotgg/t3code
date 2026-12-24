@@ -242,10 +242,11 @@ it("holds an unloaded parent back only while the archived relatives load", async
     />
   );
 
-  const pending = await render(panel);
-  await expect.element(pending.getByText("Lineage", { exact: true })).toBeVisible();
-  expect(pending.container.textContent).not.toContain("source");
-  await pending[Symbol.asyncDispose]();
+  {
+    await using pending = await render(panel);
+    await expect.element(pending.getByText("Lineage", { exact: true })).toBeVisible();
+    expect(pending.container.textContent).not.toContain("source");
+  }
 
   state.archivePending = false;
   await using settled = await render(panel);

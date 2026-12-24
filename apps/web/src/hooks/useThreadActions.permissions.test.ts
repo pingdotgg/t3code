@@ -58,6 +58,7 @@ const state = vi.hoisted(() => ({
   onArchivedSnapshotRead: undefined as (() => void) | undefined,
   archivedSnapshotFails: false,
   sessionLookupFails: false,
+  removedAt: new Map<ThreadId, number>(),
 }));
 
 vi.mock("gt-react", async (importOriginal) => {
@@ -137,6 +138,17 @@ vi.mock("../state/server", async (importOriginal) => {
   return {
     ...actual,
     environmentServerConfigsAtom: Atom.make(new Map([["secondary", state.serverConfig]])),
+  };
+});
+vi.mock("../state/shell", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../state/shell")>();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    environmentShell: {
+      ...actual.environmentShell,
+      stateValueAtom: () => Atom.make(() => ({ removedAt: state.removedAt })),
+    },
   };
 });
 vi.mock("../state/threads", () => ({
@@ -366,6 +378,7 @@ beforeEach(() => {
   state.onArchivedSnapshotRead = undefined;
   state.archivedSnapshotFails = false;
   state.sessionLookupFails = false;
+  state.removedAt = new Map();
   useRightPanelStore.setState(useRightPanelStore.getInitialState(), true);
   useDiffPanelStore.setState(useDiffPanelStore.getInitialState(), true);
   usePreviewMiniPlayerStore.setState(usePreviewMiniPlayerStore.getInitialState(), true);
@@ -583,6 +596,33 @@ describe("thread action permissions", () => {
       "removeWorktree",
       "refreshStatus",
     ]);
+  });
+
+  it("checks the whole archive when another client archives the thread during the question", async () => {
+    state.threads = [];
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    state.removedAt = new Map([[target.threadId, 1]]);
+    const archivedTarget = archivedShell(target.threadId, "/worktrees/shared");
+    const loadsArchive = (threads: typeof state.archivedThreads) => {
+      state.archivedThreads = [];
+      state.onArchivedSnapshotRead = () => {
+        state.archivedThreads = threads;
+      };
+    };
+
+    loadsArchive([archivedTarget]);
+    await expectWorktreeDelete("removed", "archived");
+
+    loadsArchive([archivedTarget, archivedShell(ThreadId.make("other"), "/worktrees/shared")]);
+    await expectWorktreeDelete("kept", "archived");
+
+    state.archivedThreads = [];
+    state.onArchivedSnapshotRead = undefined;
+    state.archivedSnapshotFails = true;
+    await expectWorktreeDelete("kept", "archived");
   });
 
   it("keeps an archived thread's worktree when another thread or project uses it", async () => {
