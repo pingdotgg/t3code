@@ -76,6 +76,7 @@
     "./provider-page-text": "./src/providerPageText.ts",
     "./provider-update": "./src/providerUpdate.ts",
     "./provider-update-all": "./src/providerUpdateAll.ts",
+    "./text-generators": "./src/textGenerators.ts",
     "./usage-sources": "./src/usageSources.ts",
     "./chatgpt-accounts": "./src/chatGptAccounts.ts",
     "./provider-instance-draft": "./src/providerInstanceDraft.ts",
