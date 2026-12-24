@@ -4,9 +4,9 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   saveUsageAccess,
   type UsageAccessAgent,
+  usageAccessAgentKeys,
   usageAccessAgents,
   type UsageAccessPrompt,
-  usageAccessPromptKey,
   usageAccessReadsLabel,
 } from "@t3tools/client-runtime/state/usage-access";
 import { msg } from "gt-i18n";
@@ -30,19 +30,18 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
   const m = useMessages();
   const theme = useTheme();
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
-  // By instance, so an agent stays declined when it is renamed meanwhile.
   const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const agents = usageAccessAgents(prompts, providersByEnvironment);
   const isDeclined = (agent: UsageAccessAgent) =>
-    agent.prompts.some((prompt) => declined.has(usageAccessPromptKey(prompt)));
+    usageAccessAgentKeys(agent).some((key) => declined.has(key));
   const allowed = agents.filter((agent) => !isDeclined(agent));
 
   const setAllowed = (agent: UsageAccessAgent, allow: boolean) =>
     setDeclined((current) => {
       const next = new Set(current);
-      for (const key of agent.prompts.map(usageAccessPromptKey)) {
+      for (const key of usageAccessAgentKeys(agent)) {
         if (allow) next.delete(key);
         else next.add(key);
       }

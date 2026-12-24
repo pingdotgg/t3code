@@ -178,6 +178,15 @@ export function usageAccessAgents(
   return [...agents.values()];
 }
 
+/**
+ * What a declined agent is remembered by. Its instances keep it declined through a rename, and its
+ * row keeps it declined when an environment joins or leaves while the question is open.
+ */
+export const usageAccessAgentKeys = ({ key, prompts }: UsageAccessAgent): readonly string[] => [
+  key,
+  ...prompts.map(usageAccessPromptKey),
+];
+
 /** Saves the answer for every agent asked about. Null once all are saved. */
 export async function saveUsageAccess(
   prompts: readonly UsageAccessPrompt[],
