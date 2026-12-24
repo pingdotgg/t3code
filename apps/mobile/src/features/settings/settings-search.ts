@@ -41,6 +41,7 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,
     msg({ context: "settings search keyword" })`alerts`,
+    msg("In-app notifications"),
     msg({ context: "settings search keyword" })`live activity`,
     msg({ context: "settings search keyword" })`agent activity`,
   ],
@@ -174,6 +175,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`working section`,
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`last project`,
+    msg("Time format"),
+    msg("Project order"),
+    msg("Confirmations"),
   ],
   SettingsThreads: [
     msg({ context: "settings search keyword" })`new threads`,

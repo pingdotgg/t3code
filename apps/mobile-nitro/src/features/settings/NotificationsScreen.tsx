@@ -1,3 +1,4 @@
+import { applyForegroundSuppression } from "../../navigation/rootNavigation.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-i18n";
@@ -307,6 +308,15 @@ export function NotificationsScreen() {
           value={preferencesLoaded ? preferences.notificationsOnlyWhenNeeded : null}
           disabled={savingOnlyWhenNeeded}
           onChange={(value) => void onOnlyWhenNeededChange(value)}
+        />
+        <ToggleRow
+          title={m(msg("In-app notifications"))}
+          description={m(msg("Banners while the app is open"))}
+          value={preferencesLoaded ? preferences.inAppNotificationsEnabled : null}
+          onChange={(inAppNotificationsEnabled) => {
+            void savePreferences({ inAppNotificationsEnabled });
+            applyForegroundSuppression();
+          }}
         />
         <ToggleRow
           title={liveActivityTitle}

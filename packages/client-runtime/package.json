@@ -293,7 +293,9 @@
     "./acp-sessions": "./src/acpSessions.ts",
     "./settings-models": "./src/settingsModels.ts",
     "./settings-text": "./src/settingsText.ts",
-    "./worktree-cleanup-settings": "./src/worktreeCleanupSettings.ts"
+    "./worktree-cleanup-settings": "./src/worktreeCleanupSettings.ts",
+    "./clock-format": "./src/clockFormat.ts",
+    "./state/thread-confirmations": "./src/state/threadConfirmations.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

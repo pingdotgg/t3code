@@ -13790,5 +13790,12 @@
   "20a81e67862a0c7b": "Instrukcje tytułów",
   "9a3b1725b04145eb": "Wył.",
   "5558452323257b22": "Od razu",
-  "69753ecd20aba656": [["count", "plural", { "one": ["Po ", ["count"], " dniu"], "few": ["Po ", ["count"], " dniach"], "many": ["Po ", ["count"], " dniach"], "other": ["Po ", ["count"], " dnia"] }]]
+  "69753ecd20aba656": [["count", "plural", { "one": ["Po ", ["count"], " dniu"], "few": ["Po ", ["count"], " dniach"], "many": ["Po ", ["count"], " dniach"], "other": ["Po ", ["count"], " dnia"] }]],
+  "57f922e2d9888513": "Odpiąć wątek?",
+  "3560278265d72352": "Zarchiwizować wątek?",
+  "09f903630758b13d": [["count", "plural", { "one": ["Zarchiwizować ", ["count"], " wątek?"], "few": ["Zarchiwizować ", ["count"], " wątki?"], "many": ["Zarchiwizować ", ["count"], " wątków?"], "other": ["Zarchiwizować ", ["count"], " wątku?"] }]],
+  "8f9738d294fca573": ["„", ["title"], "” trafi do Ustawienia → Archiwum."],
+  "af806590f5752d2e": "Te wątki trafią do Ustawienia → Archiwum.",
+  "806b472e3a8c9649": "Zarchiwizuj",
+  "024836ca0705c167": ["„", ["title"], "” opuści sekcję przypiętych."]
 }

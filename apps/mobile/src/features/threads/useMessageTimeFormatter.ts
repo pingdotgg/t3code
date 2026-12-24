@@ -1,3 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { requireNativeModule } from "expo";
 import { useEffect, useMemo, useState } from "react";
 import { AppState, Platform } from "react-native";
@@ -9,8 +14,12 @@ function systemUses24HourClock() {
   return requireNativeModule<{ is24HourFormat(): boolean }>("T3NativeControls").is24HourFormat();
 }
 
+const clockFormatOf = (preferences: Atom.Type<typeof mobilePreferencesAtom>): TimestampFormat =>
+  (AsyncResult.isSuccess(preferences) ? preferences.value.timestampFormat : undefined) ?? "locale";
+
 export function useMessageTimeFormatter() {
   const locale = useFormattingLocale();
+  const clockFormat = useAtomValue(mobilePreferencesAtom, clockFormatOf);
   const [is24Hour, setIs24Hour] = useState(systemUses24HourClock);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the native clock preference when Android returns to the foreground.
   useEffect(() => {
@@ -20,5 +29,6 @@ export function useMessageTimeFormatter() {
     });
     return () => subscription.remove();
   }, []);
-  return useMemo(() => createMessageTimeFormatter(is24Hour, locale), [is24Hour, locale]);
+  const uses24Hour = clockFormat === "locale" ? is24Hour : clockFormat === "24-hour";
+  return useMemo(() => createMessageTimeFormatter(uses24Hour, locale), [uses24Hour, locale]);
 }

@@ -265,6 +265,7 @@ function settingsSections(input: {
           terms: [
             msg({ context: "settings search keyword" })`push`,
             msg({ context: "settings search keyword" })`alerts`,
+            msg("In-app notifications"),
             msg({ context: "settings search keyword" })`live activity`,
             msg({ context: "settings search keyword" })`agent activity`,
           ],
@@ -287,6 +288,9 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`organization`,
             msg({ context: "settings search keyword" })`working section`,
             msg({ context: "settings search keyword" })`use last project`,
+            msg("Time format"),
+            msg("Project order"),
+            msg("Confirmations"),
             msg({ context: "settings search keyword" })`new threads`,
           ],
           open: openPage("General"),

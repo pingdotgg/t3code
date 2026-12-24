@@ -13056,5 +13056,12 @@
   "20a81e67862a0c7b": "Instructions de titre",
   "9a3b1725b04145eb": "Désactivé",
   "5558452323257b22": "Immédiatement",
-  "69753ecd20aba656": [["count", "plural", { "one": ["Après ", ["count"], " jour"], "other": ["Après ", ["count"], " jours"] }]]
+  "69753ecd20aba656": [["count", "plural", { "one": ["Après ", ["count"], " jour"], "other": ["Après ", ["count"], " jours"] }]],
+  "57f922e2d9888513": "Désépingler le fil ?",
+  "3560278265d72352": "Archiver le fil ?",
+  "09f903630758b13d": [["count", "plural", { "one": ["Archiver ", ["count"], " fil ?"], "other": ["Archiver ", ["count"], " fils ?"] }]],
+  "8f9738d294fca573": ["« ", ["title"], " » ira dans Réglages → Archives."],
+  "af806590f5752d2e": "Ces fils iront dans Réglages → Archives.",
+  "806b472e3a8c9649": "Archiver",
+  "024836ca0705c167": ["« ", ["title"], " » sera retiré de votre section des épinglés."]
 }

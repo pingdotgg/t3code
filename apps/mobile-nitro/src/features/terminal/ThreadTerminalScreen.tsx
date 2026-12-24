@@ -31,7 +31,7 @@ import {
   normalizeTerminalFontSize,
   TERMINAL_FONT_SIZE_STEP,
 } from "../../state/preferences.logic.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
 import {
@@ -499,12 +499,14 @@ function ThreadTerminal(props: {
   };
 
   const closeTerminal = async () => {
-    const confirmed = await confirm({
-      title: m(msg`Close terminal "${{ label: terminalLabel }}"?`),
-      message: m(msg("This stops the running process and clears its history.")),
-      confirmText: m(msg("Confirm")),
-      destructive: true,
-    });
+    const confirmed =
+      !readPreferences().confirmTerminalClose ||
+      (await confirm({
+        title: m(msg`Close terminal "${{ label: terminalLabel }}"?`),
+        message: m(msg("This stops the running process and clears its history.")),
+        confirmText: m(msg("Confirm")),
+        destructive: true,
+      }));
     if (!confirmed || !readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
     const result = await runAtomCommand(appAtomRegistry, terminalEnvironment.close, {
       environmentId,

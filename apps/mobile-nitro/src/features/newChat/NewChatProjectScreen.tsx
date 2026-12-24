@@ -139,6 +139,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const projectSortOrder = useAtomValue(preferencesAtom, (p) => p.projectSortOrder);
   const [query, setQuery] = useState("");
   // A scratch folder still being created must not land after another choice or after leaving.
   const pendingScratchRef = useRef<AbortController | null>(null);
@@ -164,10 +165,10 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
           ),
           threads,
           pendingTasks: [],
-          projectSortOrder: "updated_at",
+          projectSortOrder,
         }),
       ),
-    [allProjects, projectGroupingMode, threads, m],
+    [allProjects, projectGroupingMode, projectSortOrder, threads, m],
   );
   // The scratch folder has its own row above the list.
   const listed = scopes.filter(

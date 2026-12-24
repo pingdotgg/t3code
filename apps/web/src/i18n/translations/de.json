@@ -13251,5 +13251,12 @@
   "20a81e67862a0c7b": "Titelanweisungen",
   "9a3b1725b04145eb": "Aus",
   "5558452323257b22": "Sofort",
-  "69753ecd20aba656": [["count", "plural", { "one": ["Nach ", ["count"], " Tag"], "other": ["Nach ", ["count"], " Tagen"] }]]
+  "69753ecd20aba656": [["count", "plural", { "one": ["Nach ", ["count"], " Tag"], "other": ["Nach ", ["count"], " Tagen"] }]],
+  "57f922e2d9888513": "Thread lösen?",
+  "3560278265d72352": "Thread archivieren?",
+  "09f903630758b13d": [["count", "plural", { "one": ["", ["count"], " Thread archivieren?"], "other": ["", ["count"], " Threads archivieren?"] }]],
+  "8f9738d294fca573": ["„", ["title"], "“ wird nach Einstellungen → Archiv verschoben."],
+  "af806590f5752d2e": "Diese Threads werden nach Einstellungen → Archiv verschoben.",
+  "806b472e3a8c9649": "Archivieren",
+  "024836ca0705c167": ["„", ["title"], "“ wird aus deinem Bereich „Angeheftet“ entfernt."]
 }

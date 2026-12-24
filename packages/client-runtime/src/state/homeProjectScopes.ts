@@ -1,12 +1,10 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type {
-  SidebarProjectGroupingMode,
-  SidebarProjectSortOrder,
-} from "@t3tools/contracts/settings";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import { mSource, type M } from "gt-i18n";
+import * as Schema from "effect/Schema";
+import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import {
@@ -17,9 +15,16 @@ import {
 } from "./projectGrouping.ts";
 import { getThreadSortTimestamp, toSortableTimestamp } from "./threadSort.ts";
 
-/** The project choices of a mobile thread list's filter: one per project group. */
-export type HomeProjectSortOrder = Exclude<SidebarProjectSortOrder, "manual">;
+/** Web's project orders, without the manual one: mobile has no way to drag projects. */
+export const HomeProjectSortOrder = Schema.Literals(["updated_at", "created_at"]);
+export type HomeProjectSortOrder = typeof HomeProjectSortOrder.Type;
 
+export const HOME_PROJECT_SORT_ORDER_LABELS: Readonly<Record<HomeProjectSortOrder, string>> = {
+  updated_at: msg("Last user message"),
+  created_at: msg("Created at"),
+};
+
+/** The project choices of a mobile thread list's filter: one per project group. */
 export interface HomeProjectScope {
   readonly key: string;
   readonly title: string;
@@ -198,6 +203,7 @@ export function homeProjectGroupOrder(
     readonly projects: ReadonlyArray<EnvironmentProject>;
     readonly threads: ReadonlyArray<EnvironmentThreadShell>;
     readonly projectGroupingMode: SidebarProjectGroupingMode;
+    readonly projectSortOrder: HomeProjectSortOrder;
   },
   resolve: M = mSource,
 ) {
@@ -212,7 +218,7 @@ export function homeProjectGroupOrder(
     ),
     threads: input.threads,
     pendingTasks: [],
-    projectSortOrder: "updated_at",
+    projectSortOrder: input.projectSortOrder,
   }).map((scope) => ({
     memberProjectRefs: scope.projectRefs,
     pinned: scope.pinned,
@@ -220,18 +226,19 @@ export function homeProjectGroupOrder(
   }));
 }
 
-/** Boring-mode folder scopes in activity order with archived projects last. */
+/** Boring-mode folder scopes in project order with archived projects last. */
 export function buildBoringProjectFolderScopes(input: {
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly filterScope: HomeProjectScope | null;
+  readonly projectSortOrder: HomeProjectSortOrder;
 }): ReadonlyArray<HomeProjectScope> {
   if (input.filterScope !== null) return [input.filterScope];
   const sorted = sortHomeProjectScopes({
     scopes: input.projectScopes,
     threads: input.threads,
     pendingTasks: [],
-    projectSortOrder: "updated_at",
+    projectSortOrder: input.projectSortOrder,
   });
   return [...pickableProjectGroups(sorted), ...sorted.filter((scope) => scope.archived)];
 }

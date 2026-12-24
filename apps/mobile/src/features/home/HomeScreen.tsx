@@ -1039,7 +1039,7 @@ export function HomeScreen(props: HomeScreenProps) {
               scopes: projectScopes,
               threads: props.threads,
               pendingTasks: [],
-              projectSortOrder: "updated_at",
+              projectSortOrder: props.projectSortOrder,
             }),
           ).map((scope) => ({
             key: scope.key,

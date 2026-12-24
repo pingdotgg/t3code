@@ -12463,5 +12463,12 @@
   "20a81e67862a0c7b": "Title instructions",
   "9a3b1725b04145eb": "Off",
   "5558452323257b22": "Right away",
-  "69753ecd20aba656": [["count", "plural", { "one": ["After ", ["count"], " day"], "other": ["After ", ["count"], " days"] }]]
+  "69753ecd20aba656": [["count", "plural", { "one": ["After ", ["count"], " day"], "other": ["After ", ["count"], " days"] }]],
+  "57f922e2d9888513": "Unpin thread?",
+  "3560278265d72352": "Archive thread?",
+  "09f903630758b13d": [["count", "plural", { "one": ["Archive ", ["count"], " thread?"], "other": ["Archive ", ["count"], " threads?"] }]],
+  "8f9738d294fca573": ["“", ["title"], "” will move to Settings → Archive."],
+  "af806590f5752d2e": "These threads will move to Settings → Archive.",
+  "806b472e3a8c9649": "Archive",
+  "024836ca0705c167": ["“", ["title"], "” will move out of your pinned section."]
 }

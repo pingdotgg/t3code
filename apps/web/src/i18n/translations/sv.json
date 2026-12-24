@@ -12737,5 +12737,12 @@
   "20a81e67862a0c7b": "Titelinstruktioner",
   "9a3b1725b04145eb": "Av",
   "5558452323257b22": "Direkt",
-  "69753ecd20aba656": [["count", "plural", { "one": ["Efter ", ["count"], " dag"], "other": ["Efter ", ["count"], " dagar"] }]]
+  "69753ecd20aba656": [["count", "plural", { "one": ["Efter ", ["count"], " dag"], "other": ["Efter ", ["count"], " dagar"] }]],
+  "57f922e2d9888513": "Lossa tråden?",
+  "3560278265d72352": "Arkivera tråden?",
+  "09f903630758b13d": [["count", "plural", { "one": ["Arkivera ", ["count"], " tråd?"], "other": ["Arkivera ", ["count"], " trådar?"] }]],
+  "8f9738d294fca573": ["”", ["title"], "” flyttas till Inställningar → Arkiv."],
+  "af806590f5752d2e": "De här trådarna flyttas till Inställningar → Arkiv.",
+  "806b472e3a8c9649": "Arkivera",
+  "024836ca0705c167": ["”", ["title"], "” flyttas från dina fästa trådar."]
 }

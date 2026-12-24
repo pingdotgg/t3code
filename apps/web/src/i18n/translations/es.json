@@ -12997,5 +12997,12 @@
   "20a81e67862a0c7b": "Instrucciones de títulos",
   "9a3b1725b04145eb": "Desactivado",
   "5558452323257b22": "De inmediato",
-  "69753ecd20aba656": [["count", "plural", { "one": ["Tras ", ["count"], " día"], "other": ["Tras ", ["count"], " días"] }]]
+  "69753ecd20aba656": [["count", "plural", { "one": ["Tras ", ["count"], " día"], "other": ["Tras ", ["count"], " días"] }]],
+  "57f922e2d9888513": "¿Desfijar el hilo?",
+  "3560278265d72352": "¿Archivar el hilo?",
+  "09f903630758b13d": [["count", "plural", { "one": ["¿Archivar ", ["count"], " hilo?"], "other": ["¿Archivar ", ["count"], " hilos?"] }]],
+  "8f9738d294fca573": ["“", ["title"], "” pasará a Ajustes → Archivados."],
+  "af806590f5752d2e": "Estos hilos pasarán a Ajustes → Archivados.",
+  "806b472e3a8c9649": "Archivar",
+  "024836ca0705c167": ["“", ["title"], "” saldrá de tu sección de fijados."]
 }
