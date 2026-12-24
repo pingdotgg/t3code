@@ -5,6 +5,7 @@ import * as Mime from "effect/http/Mime";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { DESKTOP_AGENT_WORK_PATH, DesktopAgentWork } from "@t3tools/contracts/desktopBootstrap";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
   injectMcpAppCookieBootstrap,
@@ -25,9 +26,11 @@ import {
   DESKTOP_READINESS_PROOF_PATH,
   desktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
+import { isValidDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -65,6 +68,7 @@ import {
   storeAttachmentUpload,
   validateAttachmentUploadToken,
 } from "./assets/AttachmentUpload.ts";
+import * as KeepAwake from "./background/KeepAwake.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { isDirectRouteRequest } from "./auth/utils.ts";
@@ -743,6 +747,35 @@ export const layerDesktopReadinessProofRoute = HttpRouter.add(
     }
     return HttpServerResponse.text(yield* desktopReadinessProof(secret, challenge));
   }),
+);
+
+export const layerDesktopAgentWorkRoute = HttpRouter.add(
+  "GET",
+  DESKTOP_AGENT_WORK_PATH,
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const secret = config.desktopBootstrapSecret;
+    const token = EnvironmentAuth.parseBearerToken(request);
+    if (
+      secret === undefined ||
+      token === null ||
+      !(yield* isValidDesktopBootstrapToken(secret, token, yield* Clock.currentTimeMillis))
+    ) {
+      return HttpServerResponse.empty({ status: 404 });
+    }
+    const working = yield* KeepAwake.workingThreads;
+    return yield* HttpServerResponse.schemaJson(DesktopAgentWork)({
+      working,
+      needsInput: working > 0 ? 0 : (yield* KeepAwake.restartBlockers).needsInput,
+    });
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not read agent work for the desktop app", { cause }).pipe(
+        Effect.as(HttpServerResponse.empty({ status: 500 })),
+      ),
+    ),
+  ),
 );
 
 class DecodeOtlpTraceRecordsError extends Schema.TaggedError<DecodeOtlpTraceRecordsError>()(

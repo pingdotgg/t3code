@@ -23,7 +23,7 @@ type PowerBus = MessageBus & {
   readonly _connection?: { readonly stream?: NodeNet.Socket };
 };
 
-function openBus(connect: () => MessageBus) {
+export function openBus(connect: () => MessageBus) {
   const bus: PowerBus = connect();
   // Transport failures are emitted on the bus and leave call() pending.
   const lost = new Promise<null>((resolve) => {
@@ -33,7 +33,7 @@ function openBus(connect: () => MessageBus) {
   return { bus, lost };
 }
 
-function closeBus({ bus }: ReturnType<typeof openBus>) {
+export function closeBus({ bus }: ReturnType<typeof openBus>) {
   bus.disconnect();
   bus._connection?.stream?.destroy();
 }

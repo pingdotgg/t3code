@@ -519,6 +519,10 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
+  const workingAgents = Ref.get(desktopState.agentWork).pipe(
+    Effect.flatten,
+    Effect.map(({ working }) => working),
+  );
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
@@ -942,6 +946,7 @@ export const make = Effect.gen(function* () {
       }
     });
 
+    let concealing = false;
     const quitShortcutHandler = makeQuitShortcutHandler({
       platform: environment.platform,
       getMode: () =>
@@ -962,12 +967,22 @@ export const make = Effect.gen(function* () {
       },
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
       concealWindow: () => {
-        concealPendingQuitWindow(window);
-        for (const popout of threadPopouts.values()) {
-          concealPendingQuitWindow(popout);
-        }
+        concealing = true;
+        void runPromise(
+          workingAgents.pipe(
+            Effect.map((agents) => {
+              // The quit dialog opens over this window. After the release it may already be open.
+              if (agents > 0 || !concealing) return;
+              concealPendingQuitWindow(window);
+              for (const popout of threadPopouts.values()) {
+                concealPendingQuitWindow(popout);
+              }
+            }),
+          ),
+        );
       },
       quit: () => {
+        concealing = false;
         void runPromise(electronApp.quit);
       },
     });
@@ -1108,8 +1123,34 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    window.on("close", () => {
+    let closeCheck: "none" | "pending" | "passed" = "none";
+    window.on("close", (event) => {
       runFork(flushBoundsPersist);
+      if (environment.platform === "darwin" || Ref.getUnsafe(desktopState.quitting)) return;
+      if (closeCheck === "passed") {
+        // The page can still keep the window open over unsaved changes, so the next close asks again.
+        closeCheck = "none";
+        return;
+      }
+      // Closing the last window quits here. Ask first, while Cancel can still keep the window.
+      event.preventDefault();
+      // A second quit request stops the agents, so a close must not add one to a quit that is
+      // already pending, or that began during the lookup.
+      const quitRequested = () =>
+        Ref.getUnsafe(desktopState.quitPending) || Ref.getUnsafe(desktopState.quitting);
+      if (closeCheck === "pending" || quitRequested()) return;
+      closeCheck = "pending";
+      void runPromise(
+        workingAgents.pipe(
+          Effect.flatMap((agents) => {
+            closeCheck = "none";
+            if (window.isDestroyed() || quitRequested()) return Effect.void;
+            if (agents > 0) return electronApp.quit;
+            closeCheck = "passed";
+            return Effect.sync(() => window.close());
+          }),
+        ),
+      );
     });
     // While a pop-out holds throttling off, this page reads as visible even when minimized or hidden.
     const sendHiddenState = () => {

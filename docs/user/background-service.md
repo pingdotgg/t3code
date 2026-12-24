@@ -20,6 +20,15 @@ Install the `t3` CLI first ([Command line](./install.md#command-line)), then run
 - Pairing codes are never written to logs; run `t3 pair` or `t3 up` on the host to connect a device.
 - `t3 update` asks before restarting (pass `--yes` in scripts). Pin a version with `t3 update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
 
+## Quit the desktop app while agents work
+
+The desktop app does not need this service to finish what is already running. When you quit it, or close its last window on Windows or Linux, while agents are working on this computer, it asks what to do:
+
+- **Finish in background** hides the app and shows an icon in the menu bar or system tray. When no agent is working anymore, you get a notification and the app quits. Work you start from your phone in the meantime is finished too. Choose **Open** in the icon's menu, or open T3 Code again, to bring the app back and keep it running.
+- **Stop and quit** stops the agents. Pressing the quit shortcut again does the same.
+
+Agents waiting for your approval or an answer do not keep the app running. Neither do dev servers, open terminals, watched pull requests, or agents on your other machines. On Linux, **Finish in background** needs a desktop with a system tray.
+
 ## Local network access
 
 With T3 Connect on, your signed-in desktop and mobile apps connect directly over your LAN or Tailscale when they can reach the host there, and through T3 Connect otherwise. There is nothing to turn on. A Linux virtual machine opens only Tailscale by itself, because its other network can belong to a hosting provider. If it is on your own LAN, run `t3 up --lan`. Direct connections use plain HTTP, so on a network you don't trust, add `T3CODE_HOST=127.0.0.1` to `service.env` to keep every connection inside T3 Connect. Hosted `app.t3.codes` always uses T3 Connect.

@@ -17,10 +17,12 @@ import { stopChildProcessesBeforeExit, stopZygotesBeforeExit } from "./DesktopEx
 import { makeComponentLogger } from "./DesktopObservability.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopState from "./DesktopState.ts";
+import * as DesktopQuitUi from "../window/DesktopQuitUi.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 export class DesktopLifecycleRelaunchError extends Schema.TaggedError<DesktopLifecycleRelaunchError>()(
@@ -45,10 +47,12 @@ export type DesktopLifecycleRuntimeServices =
 
 type DesktopLifecycleRegistrationServices =
   | DesktopLifecycleRuntimeServices
+  | DesktopQuitUi.DesktopQuitUi
+  | ElectronPowerMonitor.ElectronPowerMonitor
   | ElectronWindow.ElectronWindow;
 
 /**
- * @effect-expect-leaking DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
+ * @effect-expect-leaking DesktopEnvironment | DesktopQuitUi | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronPowerMonitor | ElectronTheme | ElectronWindow
  */
 export class DesktopLifecycle extends Context.Service<
   DesktopLifecycle,
@@ -108,9 +112,27 @@ const requestDesktopShutdownAndWait = Effect.fn("desktop.lifecycle.requestShutdo
 );
 
 interface QuitState {
-  phase: "running" | "waiting" | "allowed";
+  /**
+   * `counting`: a quit request looks for working agents, and another one changes nothing.
+   * `asking`: the dialog about them is open. `background`: the app is hidden behind its tray icon
+   * until they finish. A quit request in either of those stops the agents.
+   */
+  phase: "running" | "counting" | "asking" | "background" | "waiting" | "allowed";
   waitingSinceNanos: bigint;
+  /** Shown from the choice to finish in the background until the app opens again or exits. */
+  tray?: DesktopQuitUi.BackgroundTray;
 }
+
+const removeTray = (quit: QuitState) => {
+  quit.tray?.remove();
+  delete quit.tray;
+};
+
+const AGENT_WORK_INTERVAL = Duration.seconds(5);
+// A delegated agent's result starts its parent again a moment later, so one idle answer is not the end.
+const IDLE_ANSWERS_BEFORE_QUIT = 2;
+// A backend that restarts resumes its threads. One silent for five minutes is not coming back.
+const MISSED_ANSWERS_BEFORE_IDLE = 60;
 
 // Longer than a backend's stop budget (SIGTERM, 5s grace, SIGKILL, 1s wait),
 // so a double Cmd-Q at the start of a normal quit cannot cut the backend stop
@@ -143,13 +165,48 @@ const exitIfShutdownStalled = Effect.fn("desktop.lifecycle.exitIfShutdownStalled
   yield* electronApp.exit(0);
 });
 
+type RunEffect = <A, E>(
+  effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
+) => Promise<A>;
+
+const readAgentWork = Effect.gen(function* () {
+  const state = yield* DesktopState.DesktopState;
+  return yield* Effect.flatten(Ref.get(state.agentWork));
+});
+
+/**
+ * Waits until no agent works and returns how many threads wait on a person instead. Returns none
+ * once the tray icon is gone, because the app opened again or is exiting.
+ */
+const waitForAgents = Effect.fn("desktop.lifecycle.waitForAgents")(function* (
+  quit: QuitState,
+  tray: DesktopQuitUi.BackgroundTray,
+) {
+  const state = yield* DesktopState.DesktopState;
+  let idleAnswers = 0;
+  let missedAnswers = 0;
+  while (true) {
+    yield* Effect.sleep(AGENT_WORK_INTERVAL);
+    const { working, needsInput, complete } = yield* readAgentWork;
+    if (quit.tray !== tray) return Option.none<number>();
+    if (working > 0) tray.setAgents(working);
+    missedAnswers = complete ? 0 : missedAnswers + 1;
+    const idle =
+      working === 0 &&
+      (complete || missedAnswers >= MISSED_ANSWERS_BEFORE_IDLE) &&
+      // An update stops the backends and owns the exit.
+      !(yield* Ref.get(state.quitting));
+    idleAnswers = idle ? idleAnswers + 1 : 0;
+    if (idleAnswers === IDLE_ANSWERS_BEFORE_QUIT) return Option.some(needsInput);
+  }
+});
+
 function handleBeforeQuit(
   event: Electron.Event,
-  runEffect: <A, E>(
-    effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
-  ) => Promise<A>,
+  runEffect: RunEffect,
   quit: QuitState,
   isInstallActive: () => boolean,
+  askAboutAgents: () => void,
 ): void {
   if (quit.phase === "allowed") {
     void runEffect(
@@ -175,6 +232,12 @@ function handleBeforeQuit(
     );
     return;
   }
+  if (quit.phase === "running") askAboutAgents();
+  else if (quit.phase !== "counting") stopAndQuit(runEffect, quit);
+}
+
+function stopAndQuit(runEffect: RunEffect, quit: QuitState): void {
+  removeTray(quit);
   void runEffect(
     Effect.gen(function* () {
       const state = yield* DesktopState.DesktopState;
@@ -202,33 +265,6 @@ function handleBeforeQuit(
   });
 }
 
-function quitFromSignal(
-  signal: "SIGINT" | "SIGTERM",
-  runEffect: <A, E>(
-    effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
-  ) => Promise<A>,
-  quit: QuitState,
-): void {
-  if (quit.phase === "waiting") {
-    void runEffect(exitIfShutdownStalled(quit, signal));
-    return;
-  }
-  void runEffect(
-    Effect.gen(function* () {
-      yield* Effect.annotateCurrentSpan({ signal });
-      const electronApp = yield* ElectronApp.ElectronApp;
-      const state = yield* DesktopState.DesktopState;
-      const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
-      if (wasQuitting) return;
-      yield* startWaitingForShutdown(quit);
-      yield* logLifecycleInfo("process signal received", { signal });
-      yield* requestDesktopShutdownAndWait();
-      quit.phase = "allowed";
-      yield* electronApp.quit;
-    }).pipe(Effect.withSpan("desktop.lifecycle.processSignal")),
-  );
-}
-
 const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
   relaunch: Effect.fn("desktop.lifecycle.relaunch")(function* (reason, channelSwitch) {
     const electronApp = yield* ElectronApp.ElectronApp;
@@ -237,8 +273,11 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
     yield* logLifecycleInfo("desktop relaunch requested", { reason });
     yield* Effect.gen(function* () {
       yield* Effect.yieldNow;
-      if (!channelSwitch && quit.phase === "running") yield* startWaitingForShutdown(quit);
+      if (!channelSwitch && quit.phase !== "waiting" && quit.phase !== "allowed") {
+        yield* startWaitingForShutdown(quit);
+      }
       yield* Ref.set(state.quitting, true);
+      removeTray(quit);
       const shutdown = requestDesktopShutdownAndWait();
       yield* channelSwitch ? shutdown.pipe(Effect.timeout(SHUTDOWN_STALL_THRESHOLD)) : shutdown;
       if (environment.isDevelopment && !channelSwitch) {
@@ -276,8 +315,99 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
     const electronApp = yield* ElectronApp.ElectronApp;
     const electronTheme = yield* ElectronTheme.ElectronTheme;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+    const quitUi = yield* DesktopQuitUi.DesktopQuitUi;
+    const state = yield* DesktopState.DesktopState;
     const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
     const runEffect = Effect.runPromiseWith(context);
+
+    const returnToRunning = Effect.suspend(() => {
+      quit.phase = "running";
+      return Ref.set(state.quitPending, false);
+    });
+    const leaveBackground = Effect.suspend(() => {
+      const { tray } = quit;
+      if (tray === undefined) return Effect.void;
+      removeTray(quit);
+      tray.restoreWindows();
+      return returnToRunning;
+    });
+    const open = leaveBackground.pipe(
+      Effect.andThen(desktopWindow.activate),
+      Effect.withSpan("desktop.lifecycle.openFromTray"),
+    );
+
+    const finishInBackground = Effect.fn("desktop.lifecycle.finishInBackground")(function* (
+      agents: number,
+    ) {
+      const tray = yield* quitUi.showTray({
+        agents,
+        open: () => void runEffect(open),
+        stop: () => void runEffect(electronApp.quit),
+      });
+      quit.tray = tray;
+      yield* tray.hideWindows;
+      if (quit.tray !== tray) return;
+      quit.phase = "background";
+      yield* logLifecycleInfo("finishing in the background", { agents });
+      void runEffect(
+        Effect.gen(function* () {
+          const needsInput = yield* waitForAgents(quit, tray);
+          if (Option.isNone(needsInput)) return;
+          yield* quitUi.notifyFinished(needsInput.value);
+          if (quit.tray === tray) yield* electronApp.quit;
+        }),
+      );
+    });
+
+    const askAboutAgents = Effect.gen(function* () {
+      // A failed start or an update already decided to exit.
+      const exiting = yield* Ref.get(state.quitting);
+      const agents = exiting ? 0 : (yield* readAgentWork).working;
+      const onOpen = () => {
+        if (quit.phase !== "counting" || Ref.getUnsafe(state.quitting)) return false;
+        quit.phase = "asking";
+        return true;
+      };
+      const answer = agents === 0 ? "stop" : yield* quitUi.ask(agents, onOpen);
+      // Another quit request, a signal or an update took over meanwhile.
+      if (quit.phase !== "counting" && quit.phase !== "asking") return;
+      if (answer === "stop") {
+        if (exiting || !(yield* Ref.get(state.quitting))) return stopAndQuit(runEffect, quit);
+        // An update or a failed start began meanwhile. Decide again, because an install can own the exit.
+        yield* returnToRunning;
+        return yield* electronApp.quit;
+      }
+      if (answer === "background") {
+        const hidden = yield* finishInBackground(agents).pipe(
+          Effect.as(true),
+          Effect.catchTags({
+            DesktopTrayError: (error) =>
+              logLifecycleError("could not finish in the background", { error }).pipe(
+                Effect.as(false),
+              ),
+          }),
+        );
+        // Without a tray icon the app stays open, so the agents still finish.
+        if (hidden) return;
+      }
+      yield* returnToRunning;
+      // Elsewhere an app with no window has no way back.
+      if (environment.platform !== "darwin") yield* desktopWindow.activate;
+    }).pipe(
+      Effect.catchCause((cause) =>
+        logLifecycleError("could not ask about working agents", { cause }).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              if (quit.phase === "counting" || quit.phase === "asking") {
+                stopAndQuit(runEffect, quit);
+              }
+            }),
+          ),
+        ),
+      ),
+      Effect.withSpan("desktop.lifecycle.askAboutAgents"),
+    );
     yield* electronTheme.onUpdated(() => {
       void runEffect(
         desktopWindow.syncAppearance.pipe(Effect.withSpan("desktop.lifecycle.themeUpdated")),
@@ -288,6 +418,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       // Cancelling the following app "before-quit" event breaks that sequence,
       // most visibly on macOS where the native updater performs the relaunch.
       quit.phase = "allowed";
+      removeTray(quit);
       // This event is synchronous and the updater's quit proceeds as soon as
       // the listener returns, so a forked destroyAll would race the quit
       // and windows could still be open when the process exits (visible on
@@ -309,13 +440,35 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         runEffect,
         quit,
         () => environment.platform === "linux" && Effect.runSyncWith(context)(isInstallActive),
+        () => {
+          quit.phase = "counting";
+          void runEffect(Ref.set(state.quitPending, true).pipe(Effect.andThen(askAboutAgents)));
+        },
       );
     });
+    // However a window comes back (a link, a notification, a second launch), the app must not quit under it.
+    yield* electronApp.on(
+      "browser-window-created",
+      (_event: Electron.Event, window: Electron.BrowserWindow) => {
+        window.on("show", () => {
+          // A window that leaves full screen to be hidden reports being shown, too.
+          if (quit.phase === "background" && window.isVisible()) void runEffect(leaveBackground);
+        });
+      },
+    );
+    if (environment.platform === "darwin") {
+      // macOS cancels a logout or shutdown that an app holds up. Linux sends SIGTERM and Windows
+      // sends no quit request, so neither one asks.
+      yield* powerMonitor.onSimpleEvent("shutdown", () => {
+        if (quit.phase !== "waiting" && quit.phase !== "allowed") stopAndQuit(runEffect, quit);
+      });
+    }
+    yield* electronApp.on("second-instance", () => void runEffect(leaveBackground));
     yield* electronApp.on("activate", () => {
       void runEffect(
         Effect.gen(function* () {
-          const state = yield* DesktopState.DesktopState;
           if (yield* Ref.get(state.quitting)) return;
+          yield* leaveBackground;
           yield* desktopWindow.activate;
         }).pipe(Effect.withSpan("desktop.lifecycle.activate")),
       );
@@ -323,10 +476,13 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
     yield* electronApp.on("window-all-closed", () => {
       void runEffect(
         Effect.gen(function* () {
-          const app = yield* ElectronApp.ElectronApp;
-          const state = yield* DesktopState.DesktopState;
-          if (environment.platform !== "darwin" && !(yield* Ref.get(state.quitting))) {
-            yield* app.quit;
+          if (
+            environment.platform !== "darwin" &&
+            // The quit dialog can be the last window.
+            quit.phase === "running" &&
+            !(yield* Ref.get(state.quitting))
+          ) {
+            yield* electronApp.quit;
           }
         }).pipe(Effect.withSpan("desktop.lifecycle.windowAllClosed")),
       );
@@ -361,12 +517,32 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
     );
 
     if (environment.platform !== "win32") {
-      yield* addScopedListener(process, "SIGINT", () => {
-        quitFromSignal("SIGINT", runEffect, quit);
-      });
-      yield* addScopedListener(process, "SIGTERM", () => {
-        quitFromSignal("SIGTERM", runEffect, quit);
-      });
+      // While it starts, Electron puts its own signal handlers over Node's. Those request a normal
+      // quit, which asks about working agents. Node installs its handler again for a first listener.
+      yield* electronApp.whenReady.pipe(
+        Effect.andThen(
+          Effect.forEach(
+            ["SIGHUP", "SIGINT", "SIGTERM"] as const,
+            (signal) =>
+              Effect.sync(() => process.removeAllListeners(signal)).pipe(
+                Effect.andThen(
+                  addScopedListener(process, signal, () => {
+                    void runEffect(logLifecycleInfo("process signal received", { signal }));
+                    if (quit.phase === "waiting") {
+                      void runEffect(exitIfShutdownStalled(quit, signal));
+                      return;
+                    }
+                    // An update install owns the exit.
+                    if (!Ref.getUnsafe(state.quitting)) stopAndQuit(runEffect, quit);
+                  }),
+                ),
+              ),
+            { discard: true },
+          ),
+        ),
+        Effect.ignore,
+        Effect.forkScoped,
+      );
     }
 
     // Unscoped: the app scope closes before Electron exits, and every exit path must run this.
