@@ -6,6 +6,8 @@ import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import { memo, type MouseEvent } from "react";
 
+import { useOpenLink } from "~/browser/useOpenLink";
+import { getClientSettings } from "~/hooks/useSettings";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -53,6 +55,7 @@ function LinkedIssueRow({
     environmentPresentations.serverConfigsAtom,
     (configs) => configs.get(threadRef.environmentId)?.environment.capabilities.issues === true,
   );
+  const openLink = useOpenLink(threadRef);
   const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
   const trackerPresentation = issueTrackerPresentation(link.tracker);
   const state = detail === null ? null : issueStatePresentation(detail.state);
@@ -68,8 +71,11 @@ function LinkedIssueRow({
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (!offersIssues) return;
       event.preventDefault();
+      if (!offersIssues || !getClientSettings().pullRequestLinksOpenInApp) {
+        void openLink(link.url, { event }).catch((error: unknown) => console.error(error));
+        return;
+      }
       useRightPanelStore.getState().openIssue(threadRef, link);
       onOpen?.();
     },
