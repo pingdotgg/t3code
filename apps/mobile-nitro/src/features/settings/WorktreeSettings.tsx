@@ -1,3 +1,5 @@
+import { mixedSettingSwitch } from "@t3tools/client-runtime/scoped-switch";
+import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import {
   describeWorktreeCleanup,
   parseWorktreeCleanupAge,
@@ -140,7 +142,11 @@ export function WorktreeCleanupSection(props: {
     <ToggleRow
       title={label}
       value={isMixed(rule) ? null : rules[rule]}
-      mixed={isMixed(rule)}
+      mixed={mixedSettingSwitch(
+        props.targets,
+        (settings) => resolveWorktreeCleanup(settings, null)[rule],
+        m,
+      )}
       disabled={disabledFor(rule)}
       onChange={(value) => save({ [rule]: value })}
     />

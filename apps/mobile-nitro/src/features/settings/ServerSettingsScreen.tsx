@@ -14,6 +14,7 @@ import {
   textSettingValue,
 } from "@t3tools/client-runtime/settings-text";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { mixedSettingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
@@ -721,7 +722,7 @@ export function ServerSettingsScreen() {
         title={title}
         {...descriptionOf(lockedReason ?? envOnlyNote)}
         value={uniform(key)}
-        mixed={isMixed(key)}
+        mixed={mixedSettingSwitch(displayTargets, (settings) => settings[key] === true, m)}
         disabled={disabledFor(key)}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
       />
@@ -915,7 +916,11 @@ export function ServerSettingsScreen() {
                   <ToggleRow
                     title={m(msg("Keep threads with a PR"))}
                     value={uniform("sidebarAutoSettleKeepPullRequests")}
-                    mixed={uniform("sidebarAutoSettleKeepPullRequests") === null}
+                    mixed={mixedSettingSwitch(
+                      displayTargets,
+                      (settings) => settings.sidebarAutoSettleKeepPullRequests,
+                      m,
+                    )}
                     disabled={disabledFor("sidebarAutoSettleKeepPullRequests")}
                     onChange={(value) => write({ sidebarAutoSettleKeepPullRequests: value })}
                   />

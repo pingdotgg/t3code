@@ -50,7 +50,7 @@ const PAGE_SETTINGS: Record<MobileSourcesPage, ReadonlyArray<PageSetting>> = {
     { key: "sidebarAutoSettleAfterDays", title: msg("Auto-settle inactive threads") },
   ],
   "source-control": [
-    { key: "removeAgentCreditsOnMerge", title: msg("Remove agent credits when merging") },
+    { key: "removeAgentCreditsOnMerge", title: msg("Remove agent credits") },
     { key: "defaultAutoPull", title: msg("Automatically pull") },
     { key: "ghqCloneLayout", title: msg("Clone into host folders") },
   ],

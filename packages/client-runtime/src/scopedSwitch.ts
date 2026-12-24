@@ -2,8 +2,10 @@ import { type M, msg, type Msg } from "gt-i18n";
 
 import type { MatrixEnvironment } from "./environmentMatrix.ts";
 
+type SwitchEnvironment = Pick<MatrixEnvironment, "label">;
+
 /** A switch's value on one environment, and why this client can't change it there. */
-export interface SwitchTarget<Environment extends MatrixEnvironment> {
+export interface SwitchTarget<Environment extends SwitchEnvironment> {
   readonly environment: Environment;
   readonly on: boolean;
   /** Why it can't be turned on, or off; null when it can. */
@@ -14,7 +16,7 @@ export interface SwitchTarget<Environment extends MatrixEnvironment> {
 }
 
 /** One switch for several environments. */
-export interface ScopedSwitch<Environment extends MatrixEnvironment> {
+export interface ScopedSwitch<Environment extends SwitchEnvironment> {
   readonly value: boolean;
   readonly mixed: boolean;
   /** Which environments differ, or can't be changed, in one line. */
@@ -30,7 +32,7 @@ export interface ScopedSwitch<Environment extends MatrixEnvironment> {
  * Off while environments differ, so the first tap turns it on everywhere. One that can't be changed
  * from its current value isn't written to, and doesn't count as differing.
  */
-export function scopedSwitch<Environment extends MatrixEnvironment>(
+export function scopedSwitch<Environment extends SwitchEnvironment>(
   targets: ReadonlyArray<SwitchTarget<Environment>>,
   resolve: M,
 ): ScopedSwitch<Environment> {
@@ -73,6 +75,23 @@ export function scopedSwitch<Environment extends MatrixEnvironment>(
             })
             .join("\n"),
   };
+}
+
+/** The switch of a setting that differs between `targets`, or null while they agree. */
+export function mixedSettingSwitch<Environment extends SwitchEnvironment, Settings>(
+  targets: ReadonlyArray<{ readonly environment: Environment; readonly settings: Settings }>,
+  isOn: (settings: Settings) => boolean,
+  resolve: M,
+): ScopedSwitch<Environment> | null {
+  const state = scopedSwitch(
+    targets.map(({ environment, settings }) => ({
+      environment,
+      on: isOn(settings),
+      blocked: { on: null, off: null },
+    })),
+    resolve,
+  );
+  return state.mixed ? state : null;
 }
 
 /** What a mixed switch says: the one that differs, or how many have it on. Null when all agree. */

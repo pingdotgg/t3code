@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { mixedSettingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import {
   CUSTOM_WRITING_PLACEHOLDER,
   environmentWithoutModel,
@@ -118,7 +119,11 @@ export function SourceControlWritingSections(props: {
         <ToggleRow
           title={m(msg("Pull request templates"))}
           value={style.followChangeRequestTemplates}
-          mixed={style.followChangeRequestTemplates === null}
+          mixed={mixedSettingSwitch(
+            targets,
+            (settings) => settings.sourceControlWritingStyle.followChangeRequestTemplates,
+            m,
+          )}
           disabled={styleLocked}
           onChange={(followChangeRequestTemplates) =>
             onChange({ sourceControlWritingStyle: { followChangeRequestTemplates } })
@@ -145,7 +150,7 @@ export function SourceControlWritingSections(props: {
             <ToggleRow
               title={m(msg("Guide tab"))}
               value={guides}
-              mixed={guides === null}
+              mixed={mixedSettingSwitch(targets, (settings) => settings.reviewGuidesEnabled, m)}
               disabled={disabledFor("reviewGuidesEnabled")}
               onChange={(reviewGuidesEnabled) => onChange({ reviewGuidesEnabled })}
             />

@@ -30,9 +30,7 @@ interface MobileSetting {
   readonly only?: MobileClient;
 }
 
-const beta = (feature: string | Msg, m: M) => msg`Beta: ${{ feature: m(feature) }}`;
-
-const mobileSettings = (m: M): ReadonlyArray<MobileSetting> => [
+const MOBILE_SETTINGS: ReadonlyArray<MobileSetting> = [
   { page: "notifications", title: msg("Device Notifications"), terms: [msg("Notifications")] },
   { page: "notifications", title: msg("Only when a thread needs you") },
   {
@@ -185,7 +183,7 @@ const mobileSettings = (m: M): ReadonlyArray<MobileSetting> => [
   { page: "threads", title: msg("Auto-settle inactive threads") },
   {
     page: "source-control",
-    title: msg("Remove agent credits when merging"),
+    title: msg("Remove agent credits"),
     terms: [msg("Pull requests")],
   },
   { page: "source-control", title: msg("Automatically pull"), terms: [msg("Default branch")] },
@@ -206,14 +204,14 @@ const mobileSettings = (m: M): ReadonlyArray<MobileSetting> => [
     terms: [msg({ context: "settings search keyword" })`project folders`],
   },
   { page: "labs", title: msg("Group color background") },
-  { page: "labs", title: beta(msg("Thread groups"), m) },
+  { page: "labs", title: msg("Thread groups") },
   {
     page: "labs",
-    title: beta(msg("Fast worktree checkout"), m),
+    title: msg("Fast worktree checkout"),
     terms: [msg({ context: "settings search keyword" })`clone cache`],
   },
-  { page: "labs", title: beta(msg("Delete old tool calls"), m) },
-  { page: "labs", title: beta(msg("Background compaction"), m) },
+  { page: "labs", title: msg("Delete old tool calls") },
+  { page: "labs", title: msg("Background compaction") },
   {
     page: "about",
     title: msg("Client Storage"),
@@ -268,7 +266,7 @@ export function searchMobileSettings<Row, Section extends SettingsListSection<Ro
     [...described].flatMap(([row, { page }]) => (page === undefined ? [] : [[page, row] as const])),
   );
   const settings = rankSearchItems(
-    mobileSettings(resolve).flatMap((setting) => {
+    MOBILE_SETTINGS.flatMap((setting) => {
       const row = rowOf.get(setting.page);
       return row === undefined || (setting.only !== undefined && setting.only !== client)
         ? []

@@ -240,49 +240,36 @@ export function ToggleRow(props: {
   readonly title: string;
   readonly description?: string;
   readonly value: boolean | null;
-  /**
-   * The environments differ. As on apps/mobile, a tap sets the value on everywhere, and the next
-   * one flips the value last picked, so a pick that some environments dropped can be undone.
-   */
-  readonly mixed?: boolean;
+  /** The environments differ, so the row says where and the first tap turns all of them on. */
+  readonly mixed?: ScopedSwitch<Pick<MatrixEnvironment, "label">> | null;
   readonly disabled?: boolean;
   readonly onChange: (value: boolean) => void;
 }) {
-  const theme = useTheme();
-  const m = useMessages();
-  const [picked, setPicked] = useState(false);
-  const mixed = props.mixed === true;
-  const on = mixed ? picked : props.value === true;
-  const disabled = props.disabled === true || (props.value === null && !mixed);
+  const { mixed } = props;
+  if (mixed) {
+    return (
+      <ScopedToggleRow
+        {...(props.icon === undefined ? {} : { icon: props.icon })}
+        title={props.title}
+        {...(props.description === undefined ? {} : { description: props.description })}
+        state={props.disabled === true ? { ...mixed, disabled: true } : mixed}
+        pending={null}
+        onChange={props.onChange}
+      />
+    );
+  }
+  const on = props.value === true;
+  const disabled = props.disabled === true || props.value === null;
   const body = (
     <RowBody
       {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={disabled}
-      trailing={
-        mixed ? (
-          <Text fontSize={14} color={disabled ? theme.tertiary : theme.primaryText}>
-            {picked ? m(msg("Mixed · Set off")) : m(msg("Mixed · Set on"))}
-          </Text>
-        ) : (
-          <SwitchGlyph on={on} disabled={disabled} />
-        )
-      }
+      trailing={<SwitchGlyph on={on} disabled={disabled} />}
     />
   );
-  return disabled ? (
-    body
-  ) : (
-    <Pressable
-      onPress={() => {
-        setPicked(!on);
-        props.onChange(!on);
-      }}
-    >
-      {body}
-    </Pressable>
-  );
+  return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
 }
 
 /** One switch for every environment in scope. Off while they differ, with a line that says where. */
@@ -294,7 +281,7 @@ export function ScopedToggleRow(props: {
    * the section's footer.
    */
   readonly description?: string;
-  readonly state: ScopedSwitch<MatrixEnvironment>;
+  readonly state: ScopedSwitch<Pick<MatrixEnvironment, "label">>;
   /** The value being saved, or saved and not reported back yet. */
   readonly pending: { readonly on: boolean; readonly busy: boolean } | null;
   readonly onChange: (on: boolean) => void;
