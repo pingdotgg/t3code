@@ -1,5 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { probeSourceControlProvider } from "@t3tools/source-control-core/server/discovery";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { processOutput } from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -32,6 +34,31 @@ it("reads the signed-in Azure account and says when az is signed out", () => {
   );
   assert.strictEqual(parseAuth(processOutput("\n")).status, "unknown");
 });
+
+// An `az devops login` token, the only sign-in Azure DevOps Server takes, has no `az login` account.
+it.effect("asks the azure-devops extension for a sign-in when az has no account", () =>
+  Effect.gen(function* () {
+    const commands: Array<string> = [];
+    yield* probeSourceControlProvider({
+      spec: AzureDevOpsSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args }) => {
+          commands.push(args[0] ?? "");
+          return Effect.succeed(
+            args[0] === "account"
+              ? processOutput("", {
+                  stderr: "ERROR: Please run 'az login' to setup account.\n",
+                  exitCode: ChildProcessSpawner.ExitCode(1),
+                })
+              : processOutput("azure-cli: 2.92.0\n"),
+          );
+        },
+      },
+    });
+    assert.include(commands, "devops");
+  }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
+);
 
 it.effect("names the remote's repository when reading the default branch", () => {
   const run = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>(() =>
