@@ -37,6 +37,12 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 - **Change project folder** opens the folder picker on the thread's machine. Threads that use the project folder pick up the new path. For a thread in a missing worktree, **Choose folder** changes that thread's workspace.
 - **Continue without project** moves only this thread to an empty folder managed by T3 Code. Use **Move to project…** when you want to attach it to a project again.
 
+## Work in several threads at once
+
+When there’s room for two conversations, open **Split view** in the thread header and choose another thread. On web and desktop, you can also drag a thread from the sidebar onto the conversation. The highlight shows where the new pane will open. Drop it on the composer to attach the thread as context instead.
+
+You can read and reply in up to four panes. As the window narrows, extra panes hide and return when there’s room. Closing a pane or choosing **Exit split view** leaves the threads running.
+
 ## Sidebar layout and organization
 
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.

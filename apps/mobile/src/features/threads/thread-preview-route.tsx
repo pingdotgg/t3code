@@ -1,6 +1,6 @@
 import {
+  BaseNavigationContainer,
   createNavigatorFactory,
-  NavigationContainer,
   NavigationIndependentTree,
   StackRouter,
   useNavigation,
@@ -76,7 +76,7 @@ const Preview = createThreadPreviewNavigator<{ Thread: ThreadPreviewParams }>();
 /**
  * A `Thread` route of its own for a thread shown inside another screen. Thread state resolves the
  * thread from route params, so the preview needs its own params, and its `replace` must not swap
- * the host thread. Draws no native UI; actions it can't handle go to the host.
+ * the host thread. The base container leaves Android's system Back listener to the host.
  */
 export function ThreadPreviewRoute(
   props: ThreadPreviewParams & {
@@ -88,13 +88,13 @@ export function ThreadPreviewRoute(
   const { environmentId, threadId } = props;
   return (
     <NavigationIndependentTree>
-      <NavigationContainer theme={theme} onUnhandledAction={host.dispatch}>
+      <BaseNavigationContainer theme={theme} onUnhandledAction={host.dispatch}>
         <Preview.Navigator key={`${environmentId}:${threadId}`}>
           <Preview.Screen name="Thread" initialParams={{ environmentId, threadId }}>
             {(screen) => props.children(screen.route)}
           </Preview.Screen>
         </Preview.Navigator>
-      </NavigationContainer>
+      </BaseNavigationContainer>
     </NavigationIndependentTree>
   );
 }
