@@ -84,6 +84,9 @@ export const SENDER_THREAD_HEADER = "t3-sender-thread";
 /** A header because older peers reject unknown tool arguments. */
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
 
+/** The session label of every `t3 thread` CLI, installed ones included, so it must not change. */
+export const THREAD_CLI_CLIENT_LABEL = "t3 thread cli";
+
 /** `1` when a linked agent's own `t3_thread_wait` should end on a question or approval. */
 export const WAIT_ENDS_ON_REQUEST_HEADER = "t3-wait-ends-on-request";
 

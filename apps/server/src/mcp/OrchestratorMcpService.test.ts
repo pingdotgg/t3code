@@ -1922,7 +1922,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           );
           // They also read an early return as the end of the run.
           assert.isTrue(yield* Ref.get(waitedThroughRequests));
+          // So does every installed `t3 thread --wait`, whose label is spelled out as it was released.
+          for (const [label, through] of [
+            ["Some agent", false],
+            ["t3 thread cli", true],
+          ] as const) {
+            yield* service.waitForThread(
+              {
+                ...scope,
+                thread: undefined,
+                client: { sessionId: label, label, access: "full-access", linked: false },
+              },
+              { threadId: parentThreadId, timeoutMs: scenario.budgetMs },
+            );
+            assert.equal(yield* Ref.get(waitedThroughRequests), through);
+          }
           assert.deepEqual(yield* Ref.get(threadWaitBudgets), [
+            scenario.budgetMs,
+            scenario.budgetMs,
             scenario.budgetMs,
             scenario.budgetMs,
           ]);

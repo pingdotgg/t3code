@@ -1612,18 +1612,23 @@ const make = Effect.gen(function* () {
       };
     });
     const endsOnRequest = input.questionCursor === undefined && input.throughRequests !== true;
+    // Run updates arrive far more often than requests, so they read requests only when one can be live.
+    let mayHaveLiveRequest = true;
     const blockingRequests = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
       const active = runs.filter(
         (run) => !isTerminalRunStatus(run.status) && run.status !== "queued",
       );
       // A request on the run ahead blocks a queued run too, but is not its caller's to track.
       const behindQueue = endsOnRequest && runs.some((run) => run.status === "queued");
-      if (active.length === 0 && !behindQueue) return [];
+      if (!mayHaveLiveRequest || (active.length === 0 && !behindQueue)) return [];
+      // Cleared before the read, so a request that arrives during it is read next time.
+      mayHaveLiveRequest = false;
       const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"], {
         runtimeRequestStatuses: ["pending"],
       });
       const live = runtimeRequests.filter((request) => request.responseCapability.type === "live");
       if (live.length === 0) return [];
+      mayHaveLiveRequest = true;
       const { nodes } = yield* getProjectThreadRecords(input, ["nodes"], {
         nodeIds: live.map((request) => request.nodeId),
       });
@@ -1752,6 +1757,13 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(
         Stream.mapError(loadError),
+        Stream.filter(({ event }) => {
+          if (event.type !== "runtime-request.updated") return true;
+          const live =
+            event.payload.status === "pending" && event.payload.responseCapability.type === "live";
+          if (live) mayHaveLiveRequest = true;
+          return live || !endsOnRequest || untilDelegatedWorkSettled;
+        }),
         Stream.filter(
           (stored) =>
             untilDelegatedWorkSettled ||
@@ -1785,6 +1797,7 @@ const make = Effect.gen(function* () {
     // The run may have reached a terminal status while the timeout was
     // winning the race; the final projection read decides what actually
     // happened, so only a still-active run counts as timed out.
+    mayHaveLiveRequest = true;
     return settledResult(yield* readRuns.pipe(Effect.flatMap(evaluate)));
   });
 

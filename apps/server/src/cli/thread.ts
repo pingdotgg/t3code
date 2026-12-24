@@ -46,6 +46,7 @@ import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import { THREAD_CLI_CLIENT_LABEL } from "../mcp/McpInvocationContext.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -54,8 +55,8 @@ import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
 /**
- * Bounds how late `--wait` notices a request that does not end `t3_thread_wait`,
- * such as one that is answered by message.
+ * Short enough that a run which stops to ask the user something is noticed
+ * soon, since `t3_thread_wait` only returns on a terminal run.
  */
 const WAIT_SLICE_MS = 15_000;
 const WAKE_GRACE_MS = 10_000;
@@ -298,7 +299,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const issued = yield* Effect.acquireRelease(
       environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
+        label: flags.clientLabel ?? THREAD_CLI_CLIENT_LABEL,
         // The CLI runs as the machine's owner. New threads still start at
         // the project's default mode, never at this ceiling by default.
         access: "full-access",
@@ -767,18 +768,6 @@ type WaitOutcome =
     }
   | { readonly type: "needs_input" };
 
-/** A wait that a question or approval ended counts as timed out here: the run has not ended. */
-const waitForThread = (tools: ThreadTools, args: Parameters<ThreadTools["call"]>[1]) =>
-  tools
-    .call("t3_thread_wait", args, OrchestratorMcpThreadWaitResult)
-    .pipe(
-      Effect.map((waited) =>
-        waited.pendingQuestionRequestIds !== undefined || waited.pendingApproval !== undefined
-          ? { ...waited, timedOut: true }
-          : waited,
-      ),
-    );
-
 /**
  * Whether the thread has nothing left to do: no active run and no delegated
  * or background work. Only then is the work a later wait settles on this
@@ -788,11 +777,11 @@ const threadIsIdle = Effect.fn("cli.thread.threadIsIdle")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
 ) {
-  const waited = yield* waitForThread(tools, {
-    threadId,
-    timeoutMs: 1,
-    untilDelegatedWorkSettled: true,
-  });
+  const waited = yield* tools.call(
+    "t3_thread_wait",
+    { threadId, timeoutMs: 1, untilDelegatedWorkSettled: true },
+    OrchestratorMcpThreadWaitResult,
+  );
   return !waited.timedOut;
 });
 
@@ -835,12 +824,16 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
   followWakes = false,
 ) {
   const waitSlice = (timeoutMs: number, untilDelegatedWorkSettled?: true) =>
-    waitForThread(tools, {
-      threadId,
-      runId,
-      timeoutMs,
-      ...(untilDelegatedWorkSettled ? { untilDelegatedWorkSettled } : {}),
-    });
+    tools.call(
+      "t3_thread_wait",
+      {
+        threadId,
+        runId,
+        timeoutMs,
+        ...(untilDelegatedWorkSettled ? { untilDelegatedWorkSettled } : {}),
+      },
+      OrchestratorMcpThreadWaitResult,
+    );
   const ended = (waited: OrchestratorMcpThreadWaitResult) =>
     ({
       type: "ended",

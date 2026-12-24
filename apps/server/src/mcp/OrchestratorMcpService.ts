@@ -162,6 +162,7 @@ import {
   type McpThreadInvocationScope,
   requireThreadScope,
   threadLinkFor,
+  THREAD_CLI_CLIENT_LABEL,
 } from "./McpInvocationContext.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -4464,8 +4465,10 @@ const make = Effect.gen(function* () {
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           ...(scope.questionCursor !== undefined ? { questionCursor: scope.questionCursor } : {}),
           timeoutMs,
-          // Linked environments follow runs with this tool and read an early return as the run's end.
-          ...(scope.client?.linked === true && scope.waitEndsOnRequest !== true
+          // Linked environments and `t3 thread --wait` follow runs with this tool and read an early
+          // return as the run's end.
+          ...((scope.client?.linked === true && scope.waitEndsOnRequest !== true) ||
+          scope.client?.label === THREAD_CLI_CLIENT_LABEL
             ? { throughRequests: true }
             : {}),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
