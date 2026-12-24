@@ -18,7 +18,7 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   type OrchestratorMcpThreadDetail,
-  type OrchestratorMcpThreadListItem,
+  type OrchestratorMcpThreadListRow,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadStatus,
   type OrchestratorMcpThreadTimelineItem,
@@ -352,7 +352,7 @@ const ThreadPullRequestPage = Schema.Struct({
 
 /** Thread results preview at most 5 open pull requests; --json prints every linked one. */
 const withAllPullRequests = Effect.fn("cli.thread.withAllPullRequests")(function* <
-  T extends Pick<OrchestratorMcpThreadListItem, "threadId" | "pullRequests" | "pullRequestCount">,
+  T extends Pick<OrchestratorMcpThreadListRow, "threadId" | "pullRequests" | "pullRequestCount">,
 >(tools: ThreadTools, thread: T) {
   const preview = thread.pullRequests ?? [];
   if ((thread.pullRequestCount ?? 0) <= preview.length) return thread;
@@ -455,9 +455,13 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       Effect.orElseSucceed(() => value),
     );
   const resolvedTarget = yield* resolveExisting(requestedPath);
-  // An unknown id would otherwise resolve as a not-yet-created path under the cwd's project.
-  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(identifier)) {
-    return yield* new ThreadProjectNotFoundError({ identifier });
+  // A shell can leave a trailing CR on an id read from a CRLF file. Respect literal
+  // paths first, but never treat a padded id as a new file in the cwd's project.
+  const trimmedId = identifier.trim();
+  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(trimmedId)) {
+    const project = projects.find((project) => project.id === trimmedId);
+    if (project !== undefined) return project;
+    return yield* new ThreadProjectNotFoundError({ identifier: trimmedId });
   }
   const target = resolvedTarget ?? requestedPath;
   const roots = yield* Effect.forEach(projects, (project) =>
@@ -1107,7 +1111,7 @@ const threadListCommand = Command.make("list", {
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
         const project = yield* resolveProject(tools, flags.project);
-        const threads: Array<OrchestratorMcpThreadListItem> = [];
+        const threads: Array<OrchestratorMcpThreadListRow> = [];
         let cursor: number | null = 0;
         while (cursor !== null) {
           const page: OrchestratorMcpThreadListResult = yield* tools.call(
