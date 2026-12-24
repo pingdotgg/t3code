@@ -25,7 +25,7 @@ export interface HostAccountGroup {
   readonly environmentVariable: string | null;
 }
 
-export function groupHostAccounts(
+function groupHostAccounts(
   accounts: ReadonlyArray<DiscoveredAccount>,
 ): ReadonlyArray<HostAccountGroup> {
   const hosts = [...new Set(accounts.map((entry) => entry.host))];
@@ -112,7 +112,7 @@ export function nextAccountRules(
 }
 
 /** A project's `owner/name` on its forge host, for a project on that forge. */
-export function projectRepositoryOn(
+function projectRepositoryOn(
   kind: SourceControlProviderKind,
   identity: RepositoryIdentity | null | undefined,
 ): { readonly host: string; readonly repository: string } | null {
@@ -129,7 +129,7 @@ const sorted = (values: Iterable<string>) =>
   [...values].sort((left, right) => left.localeCompare(right));
 
 /** The owners and repositories of the projects on `host` that have no rule yet, sorted. */
-export function accountRuleCandidates(
+function accountRuleCandidates(
   kind: SourceControlProviderKind,
   host: string,
   identities: ReadonlyArray<RepositoryIdentity | null | undefined>,
@@ -150,7 +150,7 @@ export function accountRuleCandidates(
 }
 
 /** The saved rules on a host, owners first, each list sorted. */
-export function accountOverrides(
+function accountOverrides(
   choice: HostCredentialSettings["hosts"][string] | undefined,
 ): ReadonlyArray<{
   readonly kind: "owner" | "repository";
