@@ -13,7 +13,6 @@ $T3Home = $env:T3CODE_HOME
 if (-not $T3Home) { $T3Home = Join-Path $HOME ".t3" }
 $UserData = Join-Path $T3Home "userdata"
 $Db = Join-Path $UserData "statev2.sqlite"
-$HeadExpected = 130
 
 function Invoke-Step([string]$description, [scriptblock]$action) {
   if ($DryRun) { Write-Host "[dry-run] $description" }
@@ -37,6 +36,9 @@ if (-not (Test-Path (Join-Path $T4Source "apps\server\dist\bin.mjs"))) {
   throw "T4 is not built at $T4Source (run: vp i; vp run build:desktop)"
 }
 if (-not (Test-Path $Db)) { throw "no database at $Db" }
+# The newest migration in the checkout, so an upstream sync cannot leave this behind.
+$migrations = Join-Path $T4Source "apps\server\src\persistence\Migrations"
+$HeadExpected = [int](node -p 'Math.max(...fs.readdirSync(process.argv[1]).map((name) => Number.parseInt(name, 10) || 0))' $migrations)
 $head = Get-DbHead
 if (-not $head) { throw "cannot read migration history from $Db" }
 if ([int]$head -gt $HeadExpected) {
