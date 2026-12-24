@@ -230,7 +230,9 @@ const paragraphCases: ReadonlyArray<{
       { at: 1_000, final: ' \n::browser-complete{title="Checked {a} and {b}"}\n', hidden: true },
       { at: 1_100, final: '::browser-complete{title="Checked' },
       { at: 1_200, final: '```\n::browser-complete{title="Checked the page"}\n```' },
-      { at: 1_300, final: '::browser-complete{title="A"} is like ::browser-complete{title="B"}' },
+      { at: 1_300, text: '::browser-complete{title="A"} is', shows: null },
+      { idle: 2_100, shows: ['::browser-complete{title="A"} is'] },
+      { at: 2_200, final: '::browser-complete{title="A"} is like ::browser-complete{title="B"}' },
     ],
   },
   {
