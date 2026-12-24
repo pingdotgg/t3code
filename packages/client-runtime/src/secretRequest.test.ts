@@ -1,10 +1,14 @@
-import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { SecretRequestError } from "@t3tools/contracts/secretRequest";
 import { SecretProviderKind } from "@t3tools/contracts/settings";
-import { describe, expect, it } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  createSecretRequestDraftAtoms,
   detectPastedSecret,
   detectPastedSecrets,
   pastedSecretsInEdit,
@@ -16,6 +20,7 @@ import {
   secretRequestReasonParts,
   configuredSecretSources,
 } from "./secretRequest.ts";
+import type { EnvironmentThreadShell } from "./state/models.ts";
 
 describe("secretRequestDisplay", () => {
   it("never offers the form for a request inherited from another thread", () => {
@@ -26,6 +31,75 @@ describe("secretRequestDisplay", () => {
     expect(secretRequestDisplay({ secretStatus: "saved" }, "inherited")).toMatchObject({
       outcome: "saved",
     });
+  });
+});
+
+describe("createSecretRequestDraftAtoms", () => {
+  const ASKED = "2026-11-01T10:00:00.000Z";
+  const setup = () => {
+    const registry = AtomRegistry.make();
+    const shellAtom = Atom.make<EnvironmentThreadShell | null>(null).pipe(Atom.keepAlive);
+    const draftAtom = createSecretRequestDraftAtoms(() => shellAtom);
+    const waitOn = (askedAt: string | null, hasPendingApprovals = false) =>
+      registry.set(shellAtom, {
+        pendingUserInputAt: askedAt,
+        hasPendingApprovals,
+      } as EnvironmentThreadShell);
+    const draft = (environment: string, id: string) => {
+      const startedAt = DateTime.makeUnsafe(ASKED);
+      const atom = draftAtom(EnvironmentId.make(environment), {
+        threadId: ThreadId.make("thread"),
+        id: TurnItemId.make(id),
+        startedAt,
+        updatedAt: startedAt,
+      });
+      return {
+        type: (value: string) =>
+          registry.update(atom, (current) => ({ ...current, values: { password: value } })),
+        read: () => registry.get(atom).values.password,
+      };
+    };
+    return { registry, shellAtom, waitOn, draft };
+  };
+
+  it("keeps each request's values apart until the thread stops waiting on them", () => {
+    const { registry, shellAtom, waitOn, draft } = setup();
+    const card = draft("env", "item");
+    waitOn(ASKED);
+    card.type("hunter2");
+    expect(draft("env", "item").read()).toBe("hunter2");
+    expect(draft("env", "other-item").read()).toBeUndefined();
+    expect(draft("other-env", "item").read()).toBeUndefined();
+
+    // A newer question and an approval both hide this request from the shell.
+    waitOn("2026-11-01T10:05:00.000Z");
+    waitOn(null, true);
+    expect(card.read()).toBe("hunter2");
+
+    // An older question shows again once this request has ended.
+    waitOn("2026-11-01T09:00:00.000Z");
+    expect(card.read()).toBeUndefined();
+
+    // A deleted thread or a removed machine has no shell.
+    waitOn(ASKED);
+    card.type("hunter3");
+    registry.set(shellAtom, null);
+    expect(card.read()).toBeUndefined();
+  });
+
+  it("forgets the values an hour after the card left the screen", async () => {
+    vi.useFakeTimers();
+    try {
+      const { waitOn, draft } = setup();
+      waitOn(ASKED);
+      draft("env", "item").type("hunter2");
+      await vi.advanceTimersByTimeAsync(59 * 60_000);
+      expect(draft("env", "item").read()).toBe("hunter2");
+      await vi.advanceTimersByTimeAsync(61 * 60_000);
+      expect(draft("env", "item").read()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

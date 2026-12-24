@@ -1,4 +1,5 @@
 import {
+  EMPTY_SECRET_REQUEST_DRAFT,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -21,9 +22,8 @@ import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettings } from "@t3tools/contracts/settings";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
@@ -35,6 +35,7 @@ import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { secretRequestDraftAtom } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
@@ -125,23 +126,24 @@ function PendingSecretRequestForm(props: {
     multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
       : configuredSecretSources(secretProviders, m);
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
+  const [{ sourceId, values, reference, submitting }, setDraft] = useAtom(
+    secretRequestDraftAtom(props.environmentId, item),
+  );
+  const setValue = (key: string, value: string) =>
+    setDraft((current) => ({ ...current, values: { ...current.values, [key]: value } }));
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
-  const [values, setValues] = useState<Readonly<Record<string, string>>>({});
-  const [reference, setReference] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
   const fill = useEffectEvent((value: string) => {
-    if (inFlight.current || source !== null) return false;
+    if (inFlight.current || submitting || source !== null) return false;
     const input = inputs.find(
       (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
     );
     if (!input) return false;
     setError(null);
-    setValues((current) => ({ ...current, [input.key]: value }));
+    setValue(input.key, value);
     return true;
   });
   const requestKey = `${props.environmentId}\u0000${item.threadId}`;
@@ -160,22 +162,14 @@ function PendingSecretRequestForm(props: {
     const input = secretRequestAnswerInput(item, reply);
     if (input === null || inFlight.current) return;
     inFlight.current = true;
-    setSubmitting(true);
+    setDraft((current) => ({ ...current, submitting: true }));
     setError(null);
-    // iOS offers to save a masked field that leaves the screen with text in it as a login
-    // password, so the card is emptied before it closes; a failed answer puts the values back.
-    const typed = reply.type === "save" ? reply.values : values;
-    setValues({});
-    const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
-      inFlight.current = false;
-      setSubmitting(false);
-    });
-    if (result._tag === "Success") {
-      setReference("");
-      return;
-    }
-    setValues(typed);
-    if (!isAtomCommandInterrupted(result)) {
+    const result = await answer({ environmentId: props.environmentId, input });
+    inFlight.current = false;
+    setDraft((current) =>
+      result._tag === "Success" ? EMPTY_SECRET_REQUEST_DRAFT : { ...current, submitting: false },
+    );
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
     }
   };
@@ -230,7 +224,7 @@ function PendingSecretRequestForm(props: {
             selected={source === null}
             disabled={submitting}
             onPress={() => {
-              setSourceId(null);
+              setDraft((current) => ({ ...current, sourceId: null }));
               setError(null);
             }}
           />
@@ -242,7 +236,7 @@ function PendingSecretRequestForm(props: {
               selected={candidate.id === source?.id}
               disabled={submitting}
               onPress={() => {
-                setSourceId(candidate.id);
+                setDraft((current) => ({ ...current, sourceId: candidate.id }));
                 setError(null);
               }}
             />
@@ -263,8 +257,9 @@ function PendingSecretRequestForm(props: {
               }}
               placeholder={input.placeholder}
               value={secretRequestValue(values, input.key)}
-              onChangeText={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
+              onChangeText={(value) => setValue(input.key, value)}
               editable={!submitting}
+              saving={submitting}
               returnKeyType={last ? "done" : "next"}
               onSubmitEditing={(value) =>
                 last
@@ -289,7 +284,7 @@ function PendingSecretRequestForm(props: {
           placeholder={source.referencePlaceholder}
           value={reference}
           onChangeText={(next) => {
-            setReference(next);
+            setDraft((current) => ({ ...current, reference: next }));
             setError(null);
           }}
           editable={!submitting}

@@ -1,4 +1,6 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { SecretReference, type SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
@@ -14,10 +16,13 @@ import {
   markdownLinkExclusionRanges,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { EnvironmentThreadShell } from "./state/models.ts";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -218,6 +223,73 @@ export function secretRequestDisplay(
     case "cancelled":
       return { kind: "answered", outcome: "ended", label: resolve(msg("Request ended")) };
   }
+}
+
+/** What the user entered in a pending card. */
+export interface SecretRequestDraft {
+  /** Null types the values in directly. */
+  readonly sourceId: SecretProviderId | null;
+  readonly values: Readonly<Record<string, string>>;
+  readonly reference: string;
+  /** Held here because the card can leave the screen and return before its answer arrives. */
+  readonly submitting: boolean;
+}
+
+export const EMPTY_SECRET_REQUEST_DRAFT: SecretRequestDraft = {
+  sourceId: null,
+  values: {},
+  reference: "",
+  submitting: false,
+};
+
+// The longest an agent waits for an answer.
+const SECRET_REQUEST_DRAFT_IDLE_TTL_MS = 60 * 60_000;
+
+/**
+ * Drafts by request, so a card keeps them while another thread is open. They hold secrets: memory
+ * only, never persisted or logged. The card is usually off screen when its request ends, so the
+ * thread's shell clears the draft; the idle limit covers a machine that stopped reporting.
+ */
+export function createSecretRequestDraftAtoms(
+  threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>,
+) {
+  const family = Atom.family((key: string) => {
+    const [environmentId, threadId, , askedAt] = JSON.parse(key) as [
+      EnvironmentId,
+      ThreadId,
+      string,
+      string,
+    ];
+    // The shell names only an approval or else the newest question, so an older question there
+    // means this one ended.
+    const waitingAtom = Atom.map(
+      threadShellAtom({ environmentId, threadId }),
+      (shell) =>
+        shell !== null &&
+        (shell.hasPendingApprovals || (shell.pendingUserInputAt ?? "") >= askedAt),
+    );
+    return Atom.writable<SecretRequestDraft, SecretRequestDraft>(
+      (get) => {
+        get.subscribe(waitingAtom, (waiting) => {
+          if (!waiting) get.setSelf(EMPTY_SECRET_REQUEST_DRAFT);
+        });
+        return EMPTY_SECRET_REQUEST_DRAFT;
+      },
+      (ctx, draft) => ctx.setSelf(draft),
+    ).pipe(Atom.setIdleTTL(SECRET_REQUEST_DRAFT_IDLE_TTL_MS));
+  });
+  return (
+    environmentId: EnvironmentId,
+    item: Pick<SecretRequestItem, "threadId" | "id" | "startedAt" | "updatedAt">,
+  ) =>
+    family(
+      JSON.stringify([
+        environmentId,
+        item.threadId,
+        item.id,
+        DateTime.formatIso(item.startedAt ?? item.updatedAt),
+      ]),
+    );
 }
 
 /** A configured secret provider a pending card can read its answer from. */

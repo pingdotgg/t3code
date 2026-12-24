@@ -1,5 +1,6 @@
 import * as Function from "effect/Function";
 import {
+  EMPTY_SECRET_REQUEST_DRAFT,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -22,9 +23,8 @@ import {
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettings } from "@t3tools/contracts/settings";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -42,6 +42,7 @@ import { flushSync } from "react-dom";
 
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { secretRequestDraftAtom } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -54,6 +55,7 @@ export function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly readOnlyView: boolean;
 }) {
   const { item } = props;
   const messages = useMessages();
@@ -78,7 +80,13 @@ export function SecretRequestCard(props: {
       />
     );
   }
-  return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
+  return (
+    <PendingSecretRequestForm
+      environmentId={props.environmentId}
+      item={item}
+      readOnlyView={props.readOnlyView}
+    />
+  );
 }
 
 type FillSecret = (value: string) => boolean;
@@ -145,6 +153,7 @@ function useSecretRequestSources(environmentId: EnvironmentId) {
 function PendingSecretRequestForm(props: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
+  readonly readOnlyView: boolean;
 }) {
   const { item } = props;
   const messages = useMessages();
@@ -161,11 +170,15 @@ function PendingSecretRequestForm(props: {
   // A reference answers one value, so a card with fields is always typed.
   const configuredSources = useSecretRequestSources(props.environmentId);
   const sources = multiple ? NO_SOURCES : configuredSources;
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
+  const keptDraft = useAtom(secretRequestDraftAtom(props.environmentId, item));
+  // A guest page or linked thread has no thread state to clear a kept draft, so it ends with the card.
+  const cardDraft = useState(EMPTY_SECRET_REQUEST_DRAFT);
+  const [{ sourceId, values, reference, submitting }, setDraft] = props.readOnlyView
+    ? cardDraft
+    : keptDraft;
+  const setValue = (key: string, value: string) =>
+    setDraft((current) => ({ ...current, values: { ...current.values, [key]: value } }));
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
-  const [values, setValues] = useState<Readonly<Record<string, string>>>({});
-  const [reference, setReference] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
   const inFlight = useRef(false);
@@ -179,7 +192,7 @@ function PendingSecretRequestForm(props: {
 
   const formRef = useRef<HTMLFormElement>(null);
   const fill = useEffectEvent((value: string) => {
-    if (inFlight.current || source !== null) return false;
+    if (inFlight.current || submitting || source !== null) return false;
     const index = inputs.findIndex(
       (input) => input.secret && !secretRequestValue(values, input.key).trim(),
     );
@@ -187,7 +200,7 @@ function PendingSecretRequestForm(props: {
     if (!input) return false;
     flushSync(() => {
       setError(null);
-      setValues((current) => ({ ...current, [input.key]: value }));
+      setValue(input.key, value);
     });
     formRef.current?.ownerDocument.getElementById(inputId(index))?.focus();
     return true;
@@ -208,22 +221,14 @@ function PendingSecretRequestForm(props: {
     const input = secretRequestAnswerInput(item, reply);
     if (input === null || inFlight.current) return;
     inFlight.current = true;
-    setSubmitting(true);
+    setDraft((current) => ({ ...current, submitting: true }));
     setError(null);
-    // A password field that leaves the page with text in it can prompt to save a login,
-    // so the card is emptied before it closes; a failed answer puts the values back.
-    const typed = values;
-    setValues({});
-    const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
-      inFlight.current = false;
-      setSubmitting(false);
-    });
-    if (result._tag === "Success") {
-      setReference("");
-      return;
-    }
-    setValues(typed);
-    if (!isAtomCommandInterrupted(result)) {
+    const result = await answer({ environmentId: props.environmentId, input });
+    inFlight.current = false;
+    setDraft((current) =>
+      result._tag === "Success" ? EMPTY_SECRET_REQUEST_DRAFT : { ...current, submitting: false },
+    );
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       Function.pipe(
         squashAtomCommandFailure(result),
         (failure) => secretRequestFailureMessage(failure, messages),
@@ -254,11 +259,13 @@ function PendingSecretRequestForm(props: {
       // A single input is labelled by the card title.
       label={multiple ? input.label : undefined}
       prefix={prefix}
-      value={secretRequestValue(values, input.key)}
+      // A password field that leaves the page with text in it can prompt to save a login,
+      // so the card is blank while its answer is on the way.
+      value={submitting ? "" : secretRequestValue(values, input.key)}
       disabled={submitting}
       invalid={error !== null}
       describedBy={describedBy}
-      onChange={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
+      onChange={(value) => setValue(input.key, value)}
     />
   );
 
@@ -344,7 +351,7 @@ function PendingSecretRequestForm(props: {
               label={item.label}
               disabled={submitting}
               onValueChange={(next) => {
-                setSourceId(next);
+                setDraft((current) => ({ ...current, sourceId: next }));
                 setError(null);
               }}
             />
@@ -369,7 +376,8 @@ function PendingSecretRequestForm(props: {
                     aria-invalid={error !== null || undefined}
                     aria-describedby={describedBy}
                     onChange={(event) => {
-                      setReference(event.currentTarget.value);
+                      const next = event.currentTarget.value;
+                      setDraft((current) => ({ ...current, reference: next }));
                       setError(null);
                     }}
                   />
