@@ -93,6 +93,9 @@ export function UpdateAllServersSection(props: { readonly connected: boolean }) 
             confirmTitle: m(msg({ context: "verb, install an update" })`Update`),
           });
         },
+        runningVersion: (environmentId) =>
+          appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
+            .serverVersion,
         update: async ({ environmentId, targetVersion }) => {
           const updated = await runAtomCommand(
             appAtomRegistry,
@@ -126,11 +129,12 @@ export function UpdateAllServersSection(props: { readonly connected: boolean }) 
         busyTitle={updating ? m(msg("Updating servers…")) : m(msg("Checking for updates…"))}
         busy={checking || updating}
         spinner
-        disabled={!props.connected}
+        disabled={!props.connected && problem === null}
         problem={problem ?? undefined}
         onPress={() => {
           if (text === null || problem === null) void run();
-          else void showReason(problem, text.details, () => void run());
+          else
+            void showReason(problem, text.details, props.connected ? () => void run() : undefined);
         }}
       />
     </GroupedSection>

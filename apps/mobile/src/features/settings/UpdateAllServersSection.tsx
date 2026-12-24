@@ -92,6 +92,9 @@ export function UpdateAllServersSection(props: { readonly connected: boolean }) 
               onCancel: () => resolve(false),
             });
           }),
+        runningVersion: (environmentId) =>
+          appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
+            .serverVersion,
         update: async ({ environmentId, targetVersion }) => {
           const updated = await updateServer({ environmentId, input: { targetVersion } });
           return updated._tag === "Success"
@@ -123,12 +126,12 @@ export function UpdateAllServersSection(props: { readonly connected: boolean }) 
               : gt`Update all servers`
         }
         loading={checking || updating}
-        disabled={!props.connected}
+        disabled={!props.connected && problem === null}
         problem={problem ?? undefined}
         oneLine
         onPress={() => {
           if (text === null || problem === null) void run();
-          else showReason(problem, text.details, () => void run());
+          else showReason(problem, text.details, props.connected ? () => void run() : undefined);
         }}
       />
     </SettingsSection>

@@ -12667,5 +12667,7 @@
   "09353c1114a90be0": "Audio stays on this device",
   "a135458db20815f8": "Local model",
   "7fd64dbb5d3ef423": "Cloud provider",
-  "165f1cc0e76420b5": "Transcription unavailable"
+  "165f1cc0e76420b5": "Transcription unavailable",
+  "0252bf89fc49c890": "Off",
+  "5c67b776845f6d36": "Can't connect · retrying"
 }

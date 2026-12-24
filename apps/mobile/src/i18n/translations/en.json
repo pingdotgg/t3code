@@ -8555,5 +8555,6 @@
   "45390d8b6c97f357": "Some providers reject large ones.",
   "4f2158837cc49e6d": "Open at your last message",
   "f5530a18dbfc8c47": "Instead of the end of the thread.",
-  "45d4f0d764bf8e6b": "Only turn on environments you trust: they share PRs and source control access."
+  "45d4f0d764bf8e6b": "Only turn on environments you trust: they share PRs and source control access.",
+  "5c67b776845f6d36": "Can't connect · retrying"
 }

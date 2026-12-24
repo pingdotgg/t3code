@@ -45,6 +45,7 @@ describe("updateServers", () => {
         machine("manual", "2.0.0", { selfUpdate: null }),
         machine("viewer", "2.0.0", { canMaintain: false }),
         machine("fails", "2.0.0"),
+        machine("raced", "2.0.0"),
       ],
       {
         findUpdate: async (version) => newest[version] ?? null,
@@ -52,13 +53,16 @@ describe("updateServers", () => {
           asked.push(servers.map(({ label, targetVersion }) => `${label} ${targetVersion}`));
           return true;
         },
-        update: async ({ label }) => (label === "fails" ? "no disk space" : null),
+        // Another client updated this one while the question was open.
+        runningVersion: (environmentId) => (environmentId === "raced" ? "2.1.0" : "2.0.0"),
+        update: async ({ label }) =>
+          label === "fails" || label === "raced" ? "not a newer version" : null,
         errorText: String,
       },
     );
 
     expect(asked.map((servers) => servers.toSorted())).toEqual([
-      ["fails 2.1.0", "nightly 2.2.0-nightly.20261202.1", "stable 2.1.0"],
+      ["fails 2.1.0", "nightly 2.2.0-nightly.20261202.1", "raced 2.1.0", "stable 2.1.0"],
     ]);
     expect(result?.updated).toBe(2);
     expect(updateServersResultText(result!)).toMatchObject({
