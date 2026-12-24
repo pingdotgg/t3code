@@ -177,6 +177,8 @@ export const EnvironmentEntry = Schema.Struct({
   ssh: Schema.optional(Schema.Boolean),
   /** The host waits for this device to be approved (apps/web's awaitingApproval). */
   awaitingApproval: Schema.optional(Schema.Boolean),
+  /** This device's T3 Connect sign-in never loaded, so only a reload can reconnect. */
+  signInMissing: Schema.optional(Schema.Boolean),
   /** The host refuses this client version; `blocked` when no saved bearer route can still reach it. */
   unsupported: Schema.optional(Schema.Boolean),
   /** The host refuses this client until its server is updated (apps/web's serverUpdateRequired). */
@@ -565,6 +567,7 @@ export function presentEntry(
       connectionPhase: presentation.phase,
       traceId: presentation.traceId,
       awaitingApproval: presentation.awaitingApproval === true,
+      ...(presentation.signInMissing === true ? { signInMissing: true } : {}),
       unsupported: presentation.phase === "unsupported",
       blocked: presentation.phase === "unsupported" && !hasSavedBearerRoute(entry),
     }))(presentConnectionState(state)),

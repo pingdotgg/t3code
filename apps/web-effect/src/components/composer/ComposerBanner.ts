@@ -983,26 +983,36 @@ export const composerBannerItems = (
         icon: LucideIcon(h, WifiOff, { size: 12 }),
         title: connection.awaitingApproval
           ? m(msg`${{ environment }} is waiting to approve this device`)
-          : reconnecting
-            ? m(msg`${{ environment }} is reconnecting`)
-            : m(msg`${{ environment }} is offline`),
+          : connection.signInMissing
+            ? m(msg("T3 Connect sign-in did not load"))
+            : reconnecting
+              ? m(msg`${{ environment }} is reconnecting`)
+              : m(msg`${{ environment }} is offline`),
         description: connection.awaitingApproval
           ? connection.error
-          : connection.headline === null
-            ? null
-            : m(connection.headline),
+          : connection.signInMissing
+            ? m(msg`Reload to reconnect ${{ environment }}.`)
+            : connection.headline === null
+              ? null
+              : m(connection.headline),
         // Actions are right-aligned, so the retry button stays last and stays mounted: Disconnect
         // appearing later or an attempt starting must never slide Disconnect under the cursor.
         actions: [
           disconnectAction,
-          Button(h, {
-            size: "xs",
-            variant: "ghost",
-            disabled: connection.phase === "connecting",
-            onPress: ComposerMessage.PressedRetryConnection({
-              environmentId: connection.environmentId,
-            }),
-          }).children(reconnecting ? m(msg("Retry now")) : m(msg("Reconnect"))),
+          connection.signInMissing
+            ? Button(h, {
+                size: "xs",
+                variant: "ghost",
+                onPress: ComposerMessage.PressedReloadPage(),
+              }).children(m(msg("Reload")))
+            : Button(h, {
+                size: "xs",
+                variant: "ghost",
+                disabled: connection.phase === "connecting",
+                onPress: ComposerMessage.PressedRetryConnection({
+                  environmentId: connection.environmentId,
+                }),
+              }).children(reconnecting ? m(msg("Retry now")) : m(msg("Reconnect"))),
         ],
       });
     }

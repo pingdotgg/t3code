@@ -31,6 +31,7 @@ import * as HttpClient from "effect/http/HttpClient";
 
 import { currentLocale, messagesFor } from "../i18n/messages.ts";
 import { createReadAloudHighlight, type ReadAloudAway } from "../lib/readAloud/highlight.ts";
+import { primeSpeechAudio } from "../lib/readAloud/speechAudio.ts";
 import * as Environments from "./Environments.ts";
 import * as SystemSpeech from "./SystemSpeech.ts";
 import * as SettingsCoreApi from "./SettingsCoreApi.ts";
@@ -213,10 +214,12 @@ const make = Effect.gen(function* () {
       if (settings.environmentId !== null) await runPromise(connect(settings.environmentId));
       signal.throwIfAborted();
       const speech = await environmentReadAloud.start(text, settings, signal, from);
+      signal.throwIfAborted();
       return audioPlayback(speech, settings.speed);
     },
     async () => messagesFor(currentLocale()),
     prepareMath,
+    { primeAudio: primeSpeechAudio },
   );
   const highlight = createReadAloudHighlight(controller);
 

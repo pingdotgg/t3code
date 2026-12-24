@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -13,7 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
-import { project, thread } from "../testkit/FakeServer.ts";
+import { project, refusal, thread } from "../testkit/FakeServer.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
 const threeThreads = [
@@ -195,6 +196,59 @@ it.effect(
                   ...threeThreads,
                   thread({ id: "thread-4", projectId: "proj-2", title: "Write the docs" }),
                 ],
+              },
+            },
+          }),
+          ImageLightbox.layer,
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+const infra = { id: "group-infra", name: "Infra" };
+
+it.effect(
+  "a group change says both why a thread moved elsewhere and why another failed, as apps/web (#61029)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Group actions for Infra" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Ungroup threads" }));
+      yield* play.click(
+        Locator.inside(
+          HtmlLocator.role("dialog"),
+          HtmlLocator.role("button", { name: "Ungroup threads" }),
+        ),
+      );
+      yield* play
+        .expect(Locator.text("The thread group changed.", { exact: false }))
+        .toHaveText(/membership and try again\..*The machine is offline\./);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/threads/thread-1",
+            primary: {
+              serverConfig: { settings: { ...DEFAULT_SERVER_SETTINGS, threadGroupsEnabled: true } },
+              shell: {
+                threads: threeThreads.map((entry) =>
+                  entry.id === "thread-1" ? entry : { ...entry, group: infra },
+                ),
+              },
+              commands: {
+                decide: (command) =>
+                  command.type !== "thread.group.set"
+                    ? Effect.void
+                    : Effect.fail(
+                        refusal(
+                          command,
+                          command.threadId === "thread-2"
+                            ? "The thread group changed. Review its membership and try again."
+                            : "The machine is offline.",
+                          "rejected",
+                        ),
+                      ),
               },
             },
           }),

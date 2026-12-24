@@ -418,3 +418,59 @@ it.effect(
       yield* play.expect(toggle).toHaveAttribute("aria-checked", "false");
     }).pipe(Effect.provide(desktopApp("/settings/general", {}))),
 );
+
+/** This app holding 1.1.0 downloaded, with its release notes. */
+const downloaded: DesktopUpdateState = {
+  ...IDLE_UPDATE_STATE,
+  status: "downloaded",
+  availableVersion: "1.1.0",
+  downloadedVersion: "1.1.0",
+  releaseNotes: [{ version: "1.1.0", items: ["Faster thread switching"], totalItems: 1 }],
+};
+const releaseNotes = Locator.inside(
+  HtmlLocator.role("region", { name: "Update release notes" }),
+  Locator.text("Faster thread switching"),
+);
+
+it.effect(
+  "restarting into a downloaded update from the sidebar shows its changelog first, as apps/web (#64226)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: /1\.1\.0/ }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Install" })).toExist();
+      yield* play.expect(releaseNotes).toExist();
+    }).pipe(
+      Effect.provide(desktopApp("/threads/thread-1", { getUpdateState: async () => downloaded })),
+    ),
+);
+
+it.effect(
+  "Update everything shows this app's release notes when it installs this app's update, as apps/web (#58161)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: /^Update / }));
+      yield* play.expect(Locator.text("Remote box")).toExist();
+      yield* play.expect(releaseNotes).toExist();
+    }).pipe(
+      Effect.provide(
+        desktopApp(
+          "/threads/thread-1",
+          { getUpdateState: async () => downloaded },
+          {
+            saved: [
+              {
+                environmentId: REMOTE,
+                label: "Remote box",
+                transport: selfUpdating(60),
+                serverUpdates: {
+                  npmReleases: { latest: { version: "1.1.0", databaseMigration: 50 } },
+                },
+              },
+            ],
+          },
+        ),
+      ),
+    ),
+);

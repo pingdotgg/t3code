@@ -445,6 +445,8 @@ export interface FleetMapOptions<M, RS, RC = never> {
     readonly host: string | null;
   }) => M;
   readonly onReconnect: (environmentId: EnvironmentId) => M;
+  /** Loads the page again, the only recovery from a T3 Connect sign-in that never loaded. */
+  readonly onReload: M;
   /** The server version an environment reports, for its details header. */
   readonly versionOf: (environmentId: EnvironmentId) => string | null;
   /** The list's own row for a saved environment, or null. */
@@ -2052,8 +2054,11 @@ const NodeDetails = <M, RS, RC>(
             size: "xs",
             variant: "outline",
             disabled: node.phase === "connecting",
-            onPress: options.onReconnect(node.environmentId),
-          }).children(m(msg("Reconnect"))),
+            onPress:
+              entry.signInMissing === true
+                ? options.onReload
+                : options.onReconnect(node.environmentId),
+          }).children(entry.signInMissing === true ? m(msg("Reload")) : m(msg("Reconnect"))),
         )
       : null;
   return h.div.class("contents").children(

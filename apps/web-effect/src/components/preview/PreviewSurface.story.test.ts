@@ -121,7 +121,7 @@ it("a recording past the chat's limit attaches from the recorder's bytes with it
 it("Hard reload of a page the desktop draws reloads it there, which asks before leaving, as apps/web (#51570)", () => {
   const s = Story.start(PreviewSurfaceNoDeps, props)
     .keepPending("settings")
-    .send(PreviewSurfaceMessage.ReceivedDesktopHosted({ hosted: true }))
+    .send(PreviewSurfaceMessage.ReceivedDesktopHosted({ hosted: true, desktop: true }))
     .send(PreviewSurfaceMessage.PickedMoreItem({ value: "hard-reload" }));
   assert.deepStrictEqual(
     s.current.model.command?.action,

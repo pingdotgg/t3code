@@ -1441,6 +1441,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ChangedNotices: {},
   ElapsedReconnectGrace: { environmentId: EnvironmentId },
   PressedRetryConnection: { environmentId: EnvironmentId },
+  PressedReloadPage: {},
   DismissedServerUpdate: { key: Schema.String },
   ElapsedDisconnectDelay: { environmentId: EnvironmentId },
   PressedDisconnectServer: { environmentId: EnvironmentId },

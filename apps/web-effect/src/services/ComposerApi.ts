@@ -847,6 +847,7 @@ const connectionNotice = (
     phase: presented.phase,
     error: presented.error,
     awaitingApproval: presented.awaitingApproval === true,
+    signInMissing: presented.signInMissing === true,
     headline:
       presentConnectionDiagnosis(
         { hostLabel: entry.label, state, via: "direct", relayStatus: null },

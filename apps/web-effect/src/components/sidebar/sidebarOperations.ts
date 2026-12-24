@@ -26,7 +26,7 @@ type Services = {
   readonly composer: ComposerApi.ComposerApi["Service"];
 };
 
-type OperationError =
+export type OperationError =
   | SidebarApi.SidebarError
   | SidebarApi.ClipboardWriteError
   | T3Server.T3ServerError;

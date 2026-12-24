@@ -37,6 +37,9 @@ import {
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as Effect from "effect/Effect";
@@ -52,6 +55,7 @@ import type { M } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { resolveHandledCommand, shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import * as Environments from "../../services/Environments.ts";
 import * as PreviewApi from "../../services/PreviewApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
@@ -90,6 +94,7 @@ import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Icons } from "../Icons.ts";
 import * as DesktopPreviewHost from "../../services/desktop/DesktopPreviewHost.ts";
 import { hostsNatively } from "../../services/desktop/DesktopPreviewHost.ts";
+import { MachineIcon } from "../settings/AgentsMachineIcon.ts";
 import { HostedBrowserEvent, HostedBrowserPage } from "../desktop/preview/hostedBrowserPage.ts";
 import { makeAnnotationVoice } from "../desktop/speech/annotationVoice.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
@@ -171,6 +176,8 @@ export const PreviewSurfaceProps = Schema.Struct({
   environmentHostname: Schema.optional(Schema.NullOr(Schema.String)),
   /** The project scripts' `previewUrl`s, whose live servers a blank tab lists first. */
   configuredUrls: Schema.optional(Schema.Array(Schema.String)),
+  /** Another tab of this thread the panel shows is headless where this one is not, or the reverse. */
+  otherHeadlessTab: Schema.optional(Schema.Boolean),
 });
 export type PreviewSurfaceProps = typeof PreviewSurfaceProps.Type;
 
@@ -328,6 +335,10 @@ export const PreviewSurfaceModel = Schema.Struct({
   servers: Schema.Array(DiscoveredLocalServer),
   /** Whether the desktop app draws this environment's tabs in its own webviews; null until known. */
   desktopHosted: Schema.NullOr(Schema.Boolean),
+  /** The desktop app, whose own tabs keep cookies apart from a server's under one profile name. */
+  desktop: Schema.Boolean,
+  /** The environment's label when it is not this app's own, and its machine kind. */
+  place: Schema.Struct({ label: Schema.NullOr(Schema.String), machine: EnvironmentMachineKind }),
   tooltip: OpenTooltip,
   /** The page's file picker, which this viewer answers while it has control. */
   fileChooser: Schema.NullOr(FileChooser),
@@ -411,7 +422,8 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   HandledBrowserCommand: { seq: Schema.Number },
   FailedBrowserCommand: { seq: Schema.Number, message: Schema.String },
   ReceivedServers: { servers: Schema.Array(DiscoveredLocalServer) },
-  ReceivedDesktopHosted: { hosted: Schema.Boolean },
+  ReceivedDesktopHosted: { hosted: Schema.Boolean, desktop: Schema.Boolean },
+  ReceivedPlace: { label: Schema.NullOr(Schema.String), machine: EnvironmentMachineKind },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
   PressedServer: { url: Schema.String },
@@ -574,6 +586,8 @@ export const PreviewSurfaceNoDeps = Html.component({
       error: null,
       servers: [],
       desktopHosted: null,
+      desktop: false,
+      place: { label: null, machine: "server" },
       find: null,
       tooltip: null,
       fileChooser: null,
@@ -1068,7 +1082,8 @@ export const PreviewSurfaceNoDeps = Html.component({
     FailedBrowserCommand: ($, { seq, message }) =>
       $.evolve({ error: message, ...($.model.command?.seq === seq ? { command: null } : {}) }),
     ReceivedServers: ($, { servers }) => $.evolve({ servers }),
-    ReceivedDesktopHosted: ($, { hosted }) => $.evolve({ desktopHosted: hosted }),
+    ReceivedDesktopHosted: ($, { hosted, desktop }) => $.evolve({ desktopHosted: hosted, desktop }),
+    ReceivedPlace: ($, place) => $.evolve({ place }),
     PressedServer: ($, { url }) =>
       $.evolve({
         urlDraft: null,
@@ -1238,7 +1253,34 @@ export const PreviewSurfaceNoDeps = Html.component({
           const preview = yield* PreviewApi.PreviewApi;
           const host = yield* DesktopPreviewHost.DesktopPreviewHost;
           const hosted = yield* host.hostsEnvironment(yield* preview.environmentId);
-          return PreviewSurfaceMessage.ReceivedDesktopHosted({ hosted });
+          return PreviewSurfaceMessage.ReceivedDesktopHosted({ hosted, desktop: host.desktop });
+        }),
+      ),
+    ),
+    Subscription.make(
+      "preview-place",
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const environmentId = yield* (yield* PreviewApi.PreviewApi).environmentId;
+          const environments = yield* Effect.serviceOption(Environments.Environments);
+          const servers = yield* Effect.serviceOption(EnvironmentServers.EnvironmentServers);
+          const label = Option.isNone(environments)
+            ? Stream.succeed<string | null>(null)
+            : environments.value.entries.pipe(
+                Stream.map((entries) => {
+                  const entry = entries.find((item) => item.environmentId === environmentId);
+                  return entry === undefined || entry.primary ? null : entry.label;
+                }),
+              );
+          const machine = Option.isNone(servers)
+            ? Stream.succeed(resolveEnvironmentMachineKind(null))
+            : servers.value.config(environmentId).pipe(Stream.map(resolveEnvironmentMachineKind));
+          return Stream.zipLatest(label, machine).pipe(
+            Stream.changesWith((a, b) => a[0] === b[0] && a[1] === b[1]),
+            Stream.map(([label, machine]) =>
+              PreviewSurfaceMessage.ReceivedPlace({ label, machine }),
+            ),
+          );
         }),
       ),
     ),
@@ -1283,6 +1325,18 @@ export const PreviewSurfaceNoDeps = Html.component({
     const activeProfileId = snapshot.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
     const activeProfileName =
       profiles.find((profile) => profile.id === activeProfileId)?.name ?? m(msg("Removed profile"));
+    // Desktop and server browsers keep separate cookies under the same profile name; only the
+    // desktop app shows both. Its native tabs are the desktop's; the rest stream from a server.
+    const serverTab = !native;
+    const tabInOtherBrowser =
+      model.desktop && model.desktopHosted === true && props.otherHeadlessTab === true;
+    const profileLocation = !model.desktop
+      ? null
+      : serverTab
+        ? (model.place.label ?? m(msg("Server")))
+        : m(msg("Desktop app"));
+    const profileLabel =
+      profileLocation === null ? activeProfileName : `${activeProfileName} · ${profileLocation}`;
     const urlFocused = model.urlDraft !== null;
     // apps/web's browser chrome, inline in the right panel.
     const chrome = h.div.class("relative").children(
@@ -1330,10 +1384,10 @@ export const PreviewSurfaceNoDeps = Html.component({
                 ),
               }),
             ),
-          activeProfileId !== defaultProfileId(settings, profiles)
+          activeProfileId !== defaultProfileId(settings, profiles) || tabInOtherBrowser
             ? WithTooltip(h, tips, {
                 id: "profile",
-                label: activeProfileName,
+                label: profileLabel,
                 trigger: (tooltip) =>
                   tooltip
                     .trigger(
@@ -1351,6 +1405,10 @@ export const PreviewSurfaceNoDeps = Html.component({
                         .class("truncate")
                         .attr("dir", textDirection(activeProfileName))
                         .children(activeProfileName),
+                      model.desktop && serverTab ? MachineIcon(h, model.place.machine, 12) : null,
+                      profileLocation === null
+                        ? null
+                        : h.span.class("sr-only").children(`, ${profileLocation}`),
                     ),
               })
             : null,
@@ -1430,7 +1488,7 @@ export const PreviewSurfaceNoDeps = Html.component({
                   }
                 : null,
             appearanceOpen: model.appearanceMenuOpen,
-            profileName: activeProfileName,
+            profileName: profileLabel,
             m,
           }),
         ),
@@ -2307,7 +2365,7 @@ function MoreMenu(
               .class("max-w-64 px-2 py-1.5 text-xs font-medium text-muted-foreground")
               .children(
                 h.span
-                  .class("block truncate")
+                  .class("block wrap-anywhere")
                   .children(m(msg`Profile: ${{ profileName: options.profileName }}`)),
               ),
             Menu.Item(h, menu, { value: "clear-cookies" }).children(m(msg("Clear cookies"))),

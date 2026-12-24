@@ -43,6 +43,7 @@ import {
 } from "@t3tools/client-runtime/errors";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import * as Environments from "../../services/Environments.ts";
+import { ReloadPage } from "../app/reloadPage.ts";
 import { parsePairingUrlFields } from "./connections/pairingFields.ts";
 import { confirmQuestion } from "./connections/confirmQuestion.ts";
 import { LinkSeveralDialog } from "./connections/LinkSeveralDialog.ts";
@@ -581,6 +582,7 @@ const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
   CompletedPin: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   CompletedAction: { error: Schema.NullOr(Schema.String) },
   PressedRetry: { environmentId: EnvironmentId },
+  PressedReloadPage: {},
   PressedCopyDiagnostics: { text: Schema.String },
   CompletedCopy: {
     error: Schema.NullOr(Schema.String),
@@ -2496,6 +2498,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
             ),
       PressedRetry: ($, { environmentId }) => $.run(RetrySavedEnvironment.make({ environmentId })),
+      PressedReloadPage: ($) => $.run(ReloadPage.make({})),
       PressedCopyDiagnostics: ($, { text }) => {
         const m = messagesFor($.reads.i18n.locale);
         return $.run(
@@ -3111,6 +3114,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             onSetPinned: (pinned) =>
               ConnectionsSettingsMessage.ToggledPinned({ environmentId, pinned }),
             onRetry: ConnectionsSettingsMessage.PressedRetry({ environmentId }),
+            onReload: ConnectionsSettingsMessage.PressedReloadPage(),
             onCopyDiagnostics: (text) =>
               ConnectionsSettingsMessage.PressedCopyDiagnostics({ text }),
             onAddRoute: ConnectionsSettingsMessage.PressedAddRoute({
@@ -3293,6 +3297,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     ConnectionsSettingsMessage.PressedMapAddEnvironment(target),
                   onReconnect: (environmentId) =>
                     ConnectionsSettingsMessage.PressedRetry({ environmentId }),
+                  onReload: ConnectionsSettingsMessage.PressedReloadPage(),
                   versionOf: (environmentId) =>
                     model.environments.some(
                       (entry) => entry.environmentId === environmentId && entry.primary,
@@ -3493,6 +3498,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       ConnectRelayEnvironment.layer,
       RefreshRelayDiscovery.layer,
       RetrySavedEnvironment.layer,
+      ReloadPage.layer,
       CopyConnectionText.layer,
       SetEnvironmentEnabled.layer,
       SetEnvironmentPinned.layer,

@@ -2348,6 +2348,21 @@ export const DiffViewNoDeps = Html.component({
         surfaceAvailability(props, model).browser,
     };
     return [
+      // Closing the panel closes the DevTools its browser tabs opened.
+      threadId.length > 0 &&
+        Subscription.make("devtools-panel-open", props.open !== false, (open) =>
+          open
+            ? Stream.empty
+            : Stream.fromEffect(
+                Effect.flatMap(
+                  Effect.serviceOption(DesktopPreviewHost.DesktopPreviewHost),
+                  Option.match({
+                    onNone: () => Effect.void,
+                    onSome: (host) => host.closeThreadDevTools(threadId),
+                  }),
+                ),
+              ).pipe(Stream.drain),
+        ),
       // The devices the agent opened for this thread, now or before the panel mounted.
       threadId.length > 0 &&
         Subscription.make("agent-devices", panelKey(props), (key) =>
@@ -3252,6 +3267,12 @@ export const DiffViewNoDeps = Html.component({
                   keybindings,
                   ...previewContext,
                   findRequest: surface.id === model.activeId ? model.previewFind : null,
+                  otherHeadlessTab: Object.values(model.sessions).some(
+                    (other) =>
+                      other.reveal !== false &&
+                      !model.closingTabIds.includes(other.tabId) &&
+                      (other.headless === true) !== (session.headless === true),
+                  ),
                 },
                 onEmit: (event) =>
                   event._tag === "RequestedShowTab"

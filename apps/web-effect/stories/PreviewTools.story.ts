@@ -69,6 +69,7 @@ const desktopHost = (
   submission: "attach" | "send",
   voices: Array<DesktopPreviewHost.AnnotationVoice | undefined> = [],
 ): NonNullable<PlayAppOptions["desktopPreview"]> => ({
+  desktop: true,
   hostsEnvironment: () => Effect.succeed(true),
   hosting: () => Effect.succeed(true),
   pickElement: (_threadId, _tabId, _sendEnabled, voice) =>
@@ -176,6 +177,85 @@ it.effect(
         `image_${sent?.attachments[0]?.id}`,
       );
     }).pipe(Effect.provide(previewApp(desktopHost("send")))),
+);
+
+it.effect("closing the browser panel closes the DevTools its tabs opened", () => {
+  const closed: Array<string> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.expect(HtmlLocator.role("button", { name: "Refresh" })).toExist();
+    assert.deepStrictEqual(closed, []);
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.expect(HtmlLocator.role("button", { name: "Refresh" })).toBeAbsent();
+    assert.deepStrictEqual(closed, ["thread-1"]);
+  }).pipe(
+    Effect.provide(
+      previewApp({
+        ...desktopHost("attach"),
+        closeThreadDevTools: (threadId) => Effect.sync(() => void closed.push(threadId)),
+      }),
+    ),
+  );
+});
+
+it.effect(
+  "beside a headless tab, the desktop's own tab says its profile lives in the desktop app, and the headless one says the server's",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", { ...mod(), alt: true });
+      // Both run under Default, but the desktop and the server keep separate cookies.
+      yield* play.expect(HtmlLocator.role("button", { name: "Default, Desktop app" })).toExist();
+      yield* play.click(HtmlLocator.role("tab", { name: /Logs/ }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Default, Server" })).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            desktopPreview: desktopHost("attach"),
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              previews: {
+                sessions: [
+                  {
+                    threadId: "thread-1",
+                    tabId: "tab-1",
+                    navStatus: {
+                      _tag: "Success",
+                      url: "http://localhost:5173/",
+                      title: "Dashboard",
+                    },
+                    canGoBack: false,
+                    canGoForward: false,
+                    runtime: "server",
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                  },
+                  {
+                    threadId: "thread-1",
+                    tabId: "tab-2",
+                    navStatus: {
+                      _tag: "Success",
+                      url: "http://localhost:5173/logs",
+                      title: "Logs",
+                    },
+                    canGoBack: false,
+                    canGoForward: false,
+                    runtime: "server",
+                    headless: true,
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                  },
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );
 
 const favicon = {

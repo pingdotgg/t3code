@@ -131,6 +131,8 @@ export interface SavedRowActions<M> {
   readonly onSetEnabled: (enabled: boolean) => M;
   readonly onSetPinned: (pinned: boolean) => M;
   readonly onRetry: M;
+  /** Loads the page again, the only recovery from a T3 Connect sign-in that never loaded. */
+  readonly onReload: M;
   readonly onCopyDiagnostics: (text: string) => M;
   readonly onAddRoute: M;
   readonly onRemoveRoute: (routeId: string, question: string) => M;
@@ -410,7 +412,15 @@ export const SavedRow = <M>(
         }),
       ),
       diagnosis !== null && state.diagnosisOpen
-        ? DiagnosisPanel(h, env.label, diagnosis, env.relayOnly === true, actions, m)
+        ? DiagnosisPanel(
+            h,
+            env.label,
+            diagnosis,
+            env.relayOnly === true,
+            env.signInMissing === true,
+            actions,
+            m,
+          )
         : null,
       state.routesOpen ? RoutesPanel(h, env, actions, state.pairingRouteId ?? null, m) : null,
       state.permissionsOpen ? PermissionsPanel(h, env, state.grants, m) : null,
@@ -488,6 +498,7 @@ const DiagnosisPanel = <M>(
   label: string,
   diagnosis: ConnectionDiagnosisView,
   relayOnly: boolean,
+  reloadsToRetry: boolean,
   actions: SavedRowActions<M>,
   m: Messages,
 ) =>
@@ -544,9 +555,11 @@ const DiagnosisPanel = <M>(
         ),
       ),
     h.div.class("flex flex-wrap gap-2").children(
-      Button(h, { size: "xs", variant: "outline", onPress: actions.onRetry }).children(
-        m(msg("Retry now")),
-      ),
+      Button(h, {
+        size: "xs",
+        variant: "outline",
+        onPress: reloadsToRetry ? actions.onReload : actions.onRetry,
+      }).children(reloadsToRetry ? m(msg("Reload")) : m(msg("Retry now"))),
       Button(h, {
         size: "xs",
         variant: "outline",

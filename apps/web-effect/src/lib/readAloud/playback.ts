@@ -12,6 +12,8 @@ import {
   spokenWordAt,
 } from "@t3tools/shared/read-aloud";
 
+import { type CapturableAudio, canCapturePlayback, speechAudio } from "./speechAudio.ts";
+
 /** apps/web's system voices: the browser's speech synthesis, highlighted by its word boundaries. */
 export function systemPlayback(
   text: string,
@@ -88,7 +90,7 @@ const CLOCK_EVENTS = ["play", "playing", "pause", "seeked", "ratechange", "waiti
 
 /** apps/web's environment playback: the environment's live MP3 stream in an audio element. */
 export function audioPlayback(speech: EnvironmentSpeech, speed: number): SpeechPlayback {
-  const audio = new Audio();
+  const audio = speechAudio();
   // CORS mode, like the environment's API requests, so the waveform can read what plays.
   audio.crossOrigin = "anonymous";
   audio.src = speech.url;
@@ -98,7 +100,7 @@ export function audioPlayback(speech: EnvironmentSpeech, speed: number): SpeechP
   let done: () => void = () => {};
   const finished = new Promise<void>((resolve, reject) => {
     done = resolve;
-    audio.onended = () => resolve();
+    audio.onended = done;
     audio.onerror = () => reject(new Error("Could not play the generated speech."));
   });
   let timed: ReturnType<EnvironmentSpeech["timedWords"]> | null = null;
@@ -124,10 +126,14 @@ export function audioPlayback(speech: EnvironmentSpeech, speed: number): SpeechP
     stop: () => {
       if (timed) for (const type of CLOCK_EVENTS) audio.removeEventListener(type, timed.refresh);
       timed?.stop();
+      done();
+      // A later reading took the shared element over; it is not this one's to stop.
+      if (audio.onended !== done) return;
+      audio.onended = null;
+      audio.onerror = null;
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
-      done();
     },
     finished,
     words: (listener) => timedWords().subscribe(listener),
@@ -162,11 +168,6 @@ function seekable(audio: HTMLAudioElement, seconds: number) {
 }
 
 const SAMPLES = 1024;
-
-type CapturableAudio = HTMLAudioElement & { captureStream?: () => MediaStream };
-
-/** Whether `audio`'s output can be captured to measure; Safari's cannot. */
-const canCapturePlayback = (audio: CapturableAudio) => typeof audio.captureStream === "function";
 
 /**
  * How loud `audio` plays, read from a captured copy of its output so playback never depends on

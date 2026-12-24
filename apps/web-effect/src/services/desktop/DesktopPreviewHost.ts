@@ -12,6 +12,7 @@ import {
   type PreviewAnnotationSubmissionResult,
 } from "@t3tools/contracts/ipc";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import {
   FILL_PREVIEW_VIEWPORT,
   type PreviewSessionSnapshot,
@@ -45,6 +46,7 @@ import { desktopBridge } from "../../lib/desktop.ts";
 import * as PreviewApi from "../PreviewApi.ts";
 import * as T3Rpc from "../T3Rpc.ts";
 import type { BrowserAction } from "../../domain/preview.ts";
+import { connectBrowserSurfaceFocus, makeBrowserSurfaceGuard } from "./browserSurfaceFocus.ts";
 
 export class DesktopPreviewError extends Schema.TaggedError<DesktopPreviewError>()(
   "DesktopPreviewError",
@@ -180,6 +182,8 @@ interface HostedTab {
   readonly tabId: string;
   readonly profileId: string | undefined;
   readonly wrapper: HTMLDivElement;
+  /** The tab stops at the page's start and end, where Tab crosses between it and its slot. */
+  readonly guards: readonly [HTMLElement, HTMLElement];
   webview: ElectronWebview;
   /** Desktop calls for one tab run in order, after its creation. */
   queue: Promise<void>;
@@ -196,6 +200,8 @@ interface HostedTab {
   favicon: DesktopPreviewFavicon | null;
   lastSize: { readonly width: number; readonly height: number };
   crashes: ReadonlyArray<number>;
+  /** Replaces a guest the desktop lost at once, at `url` when given; false while it is alive. */
+  replaceLost: (url?: string) => boolean;
   readonly dispose: Array<() => void>;
 }
 
@@ -224,6 +230,8 @@ export const hostsNatively = (snapshot: PreviewSessionSnapshot) =>
 export class DesktopPreviewHost extends Context.Service<
   DesktopPreviewHost,
   {
+    /** Whether this is the desktop app, which keeps its own tabs' cookies apart from a server's. */
+    readonly desktop: boolean;
     /** Only the desktop app hosts webviews, and only for its primary environment's tabs. */
     readonly hostsEnvironment: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
     /** Whether this window hosts the tab's webview now. */
@@ -241,10 +249,13 @@ export class DesktopPreviewHost extends Context.Service<
       tabId: string,
       action: BrowserAction,
     ) => Effect.Effect<void, DesktopPreviewError>;
+    /** Opens the tab's DevTools until its thread or panel closes, or closes them when open. */
     readonly openDevTools: (
       threadId: string,
       tabId: string,
     ) => Effect.Effect<void, DesktopPreviewError>;
+    /** Closes the DevTools opened for the thread's tabs, as its panel closes. */
+    readonly closeThreadDevTools: (threadId: string) => Effect.Effect<void>;
     /**
      * apps/web's annotation mode: the page draws the picker, and the result is the annotation
      * with the user's attach or send choice, or null when cancelled. Interrupting cancels it.
@@ -372,6 +383,7 @@ const syncAnnotationTheme = (bridge: DesktopPreviewBridge) =>
   );
 
 const disabled = DesktopPreviewHost.of({
+  desktop: false,
   hostsEnvironment: Effect.fn("DesktopPreviewHost.hostsEnvironment")(function* () {
     return yield* Effect.succeed(false);
   }),
@@ -382,6 +394,7 @@ const disabled = DesktopPreviewHost.of({
   present: Effect.fn("DesktopPreviewHost.present")(function* () {}),
   run: Effect.fn("DesktopPreviewHost.run")(function* () {}),
   openDevTools: Effect.fn("DesktopPreviewHost.openDevTools")(function* () {}),
+  closeThreadDevTools: Effect.fn("DesktopPreviewHost.closeThreadDevTools")(function* () {}),
   pickElement: Effect.fn("DesktopPreviewHost.pickElement")(function* () {
     return yield* Effect.succeed(null);
   }),
@@ -415,6 +428,9 @@ const make = Effect.gen(function* () {
   const preview = yield* PreviewApi.PreviewApi;
   const rpc = yield* T3Rpc.T3Rpc;
   const tabs = new Map<string, HostedTab>();
+  const shells = yield* Effect.serviceOption(EnvironmentShells.EnvironmentShells);
+  /** Tabs whose DevTools were opened here, with what stops watching their thread; the user may have closed that window since. */
+  const devTools = new Map<string, () => void>();
   // Webview event handlers start their delayed work here, so it stops with the host.
   const runInLayer = yield* FiberSet.makeRuntime<never, void, never>();
 
@@ -472,6 +488,7 @@ const make = Effect.gen(function* () {
       webview.height = `${tab.viewport.height}px`;
       webview.transform = scale === 1 ? "" : `scale(${scale})`;
     }
+    for (const guard of tab.guards) guard.tabIndex = visible ? 0 : -1;
     setShown(tab, rendering);
   };
 
@@ -492,15 +509,21 @@ const make = Effect.gen(function* () {
     webview.className = "absolute top-0 flex overflow-hidden bg-white";
     webview.style.transformOrigin = "top left";
     let registered = false;
+    let guestId: number | null = null;
+    let lost = false;
     const register = () => {
       void enqueue(tab, async () => {
         if (tab.webview !== webview) return;
         const webContentsId = webview.getWebContentsId();
         if (!Number.isInteger(webContentsId) || webContentsId <= 0) return;
+        guestId = webContentsId;
         await bridge.registerWebview(tab.runtimeTabId, webContentsId);
-        registered = true;
         await bridge.setShown(tab.runtimeTabId, tab.shown);
       }).catch(() => undefined);
+    };
+    const remount = () => {
+      webview.remove();
+      attachWebview(tab, tab.url, config);
     };
     const recover = () =>
       runInLayer(
@@ -510,10 +533,7 @@ const make = Effect.gen(function* () {
           if (tab.webview !== webview || recent.length >= MAX_CRASH_RECOVERIES) return;
           tab.crashes = [...recent, now];
           yield* Effect.sleep(Duration.millis(250 * 2 ** recent.length));
-          if (tab.webview === webview && tabs.has(keyOf(tab.threadId, tab.tabId))) {
-            webview.remove();
-            attachWebview(tab, tab.url, config);
-          }
+          if (tab.webview === webview && tabs.has(keyOf(tab.threadId, tab.tabId))) remount();
         }),
       );
     // Guest clicks never reach this document, so replay one to dismiss the app's popups.
@@ -526,16 +546,36 @@ const make = Effect.gen(function* () {
     };
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
       if (changedTabId !== tab.runtimeTabId) return;
-      if (state.navStatus.kind !== "Idle") tab.url = state.navStatus.url;
-      // The desktop clears a destroyed guest's id; nothing reattaches this element.
-      if (registered && state.webContentsId === null) {
-        registered = false;
-        recover();
+      // The reply to registerWebview can arrive after the guest is gone; these events are in order.
+      if (state.webContentsId !== null && state.webContentsId === guestId) registered = true;
+      // The desktop clears a destroyed guest's id, as when a page closes itself; nothing
+      // reattaches this element.
+      if (state.webContentsId !== null || !registered) {
+        if (state.navStatus.kind !== "Idle") tab.url = state.navStatus.url;
+        return;
       }
+      registered = false;
+      lost = true;
+      tab.url = state.navStatus.kind === "Idle" ? "about:blank" : state.navStatus.url;
+      recover();
     });
+    // A guest that dies before the desktop registers it gets no state event.
+    const guestDestroyed = () => {
+      if (registered || lost) return;
+      lost = true;
+      recover();
+    };
+    tab.replaceLost = (url) => {
+      if (!lost || tab.webview !== webview) return false;
+      if (url !== undefined) tab.url = url;
+      tab.crashes = [];
+      remount();
+      return true;
+    };
     webview.addEventListener("did-attach", register);
     webview.addEventListener("dom-ready", register);
     webview.addEventListener("render-process-gone", recover);
+    webview.addEventListener("destroyed", guestDestroyed);
     webview.addEventListener("focus", dismissPopups);
     webview.addEventListener("ipc-message", guestMessage);
     tab.dispose.push(() => {
@@ -543,11 +583,12 @@ const make = Effect.gen(function* () {
       webview.removeEventListener("did-attach", register);
       webview.removeEventListener("dom-ready", register);
       webview.removeEventListener("render-process-gone", recover);
+      webview.removeEventListener("destroyed", guestDestroyed);
       webview.removeEventListener("focus", dismissPopups);
       webview.removeEventListener("ipc-message", guestMessage);
     });
     tab.webview = webview;
-    tab.wrapper.append(webview);
+    tab.wrapper.insertBefore(webview, tab.guards[1]);
     layout(tab);
   };
 
@@ -762,6 +803,7 @@ const make = Effect.gen(function* () {
     const tab = tabs.get(key);
     if (!tab) return;
     tabs.delete(key);
+    forgetDevTools(key);
     publishPictureInPicture();
     for (const dispose of tab.dispose) dispose();
     tab.wrapper.remove();
@@ -778,12 +820,19 @@ const make = Effect.gen(function* () {
     wrapper.className = "fixed overflow-hidden bg-muted/35";
     wrapper.style.overscrollBehavior = "contain";
     wrapper.dataset.previewViewport = runtimeTabId;
+    const slotOf = () => tabs.get(key)?.slot ?? null;
+    const guards = [
+      makeBrowserSurfaceGuard(-1, slotOf),
+      makeBrowserSurfaceGuard(1, slotOf),
+    ] as const;
+    wrapper.append(...guards);
     const tab: HostedTab = {
       runtimeTabId,
       threadId: snapshot.threadId,
       tabId: snapshot.tabId,
       profileId: snapshot.profileId,
       wrapper,
+      guards,
       webview: document.createElement("webview") as ElectronWebview,
       queue: Promise.resolve(),
       url: urlOf(snapshot),
@@ -797,6 +846,7 @@ const make = Effect.gen(function* () {
       favicon: null,
       lastSize: { width: window.innerWidth, height: window.innerHeight },
       crashes: [],
+      replaceLost: () => false,
       dispose: [],
     };
     tabs.set(key, tab);
@@ -866,8 +916,10 @@ const make = Effect.gen(function* () {
         observer.observe(document.body);
         window.addEventListener("resize", update);
         window.addEventListener("scroll", update, true);
+        const disconnectFocus = connectBrowserSurfaceFocus(slot, tab.wrapper);
         return () => {
           observer.disconnect();
+          disconnectFocus();
           window.removeEventListener("resize", update);
           window.removeEventListener("scroll", update, true);
           if (tab.slot !== slot) return;
@@ -912,18 +964,58 @@ const make = Effect.gen(function* () {
           );
     });
 
+  const forgetDevTools = (key: string) => {
+    devTools.get(key)?.();
+    devTools.delete(key);
+  };
+  const closeDevTools = (key: string) => {
+    forgetDevTools(key);
+    const tab = tabs.get(key);
+    if (tab) void enqueue(tab, () => bridge.closeDevTools(tab.runtimeTabId)).catch(() => undefined);
+  };
+  // A missing row alone proves nothing: idle subagents are listed only while something reads them.
+  const threadClosed = (state: EnvironmentShells.EnvironmentShellState, threadId: string) => {
+    const shell = Option.getOrUndefined(state.snapshot)?.threads.find(
+      (thread) => thread.id === threadId,
+    );
+    return shell === undefined
+      ? state.removedAt.has(ThreadId.make(threadId))
+      : shell.archivedAt !== null || shell.settledOverride === "settled";
+  };
+  const watchDevTools = Effect.fn("DesktopPreviewHost.watchDevTools")(function* (
+    threadId: string,
+    tabId: string,
+  ) {
+    const key = keyOf(threadId, tabId);
+    if (devTools.has(key) || Option.isNone(shells)) return;
+    const environmentId = yield* rpc.environmentId;
+    const fiber = runInLayer(
+      shells.value.changes(environmentId).pipe(
+        Stream.filter((state) => threadClosed(state, threadId)),
+        Stream.take(1),
+        Stream.runForEach(() => Effect.sync(() => closeDevTools(key))),
+      ),
+    );
+    devTools.set(key, () => fiber.interruptUnsafe());
+  });
+
   const run = (threadId: string, tabId: string, action: BrowserAction) => {
     switch (action._tag) {
+      // Only loading an address or reloading replaces a guest the desktop lost.
       case "Navigate":
-        return call("navigate", threadId, tabId, (id) => bridge.navigate(id, action.url));
+        return call("navigate", threadId, tabId, async (id) => {
+          await bridge.navigate(id, action.url);
+          tabs.get(keyOf(threadId, tabId))?.replaceLost(action.url);
+        });
       case "History":
         return call("history", threadId, tabId, (id) =>
           action.delta < 0 ? bridge.goBack(id) : bridge.goForward(id),
         );
       case "Reload":
-        return call("reload", threadId, tabId, (id) =>
-          action.ignoreCache ? bridge.hardReload(id) : bridge.refresh(id),
-        );
+        return call("reload", threadId, tabId, async (id) => {
+          if (tabs.get(keyOf(threadId, tabId))?.replaceLost() === true) return;
+          await (action.ignoreCache ? bridge.hardReload(id) : bridge.refresh(id));
+        });
       case "StopLoading":
         return call("stopLoading", threadId, tabId, (id) => bridge.stopLoading(id));
       default:
@@ -982,6 +1074,7 @@ const make = Effect.gen(function* () {
   );
 
   return DesktopPreviewHost.of({
+    desktop: true,
     hostsEnvironment: Effect.fn("DesktopPreviewHost.hostsEnvironment")(function* (environmentId) {
       return (yield* rpc.environmentId) === environmentId;
     }),
@@ -992,7 +1085,15 @@ const make = Effect.gen(function* () {
     present,
     run,
     openDevTools: Effect.fn("DesktopPreviewHost.openDevTools")(function* (threadId, tabId) {
+      yield* watchDevTools(threadId, tabId);
       yield* call("openDevTools", threadId, tabId, (id) => bridge.openDevTools(id));
+    }),
+    closeThreadDevTools: Effect.fn("DesktopPreviewHost.closeThreadDevTools")(function* (threadId) {
+      yield* Effect.sync(() => {
+        for (const key of devTools.keys()) {
+          if (tabs.get(key)?.threadId === threadId) closeDevTools(key);
+        }
+      });
     }),
     pickElement: Effect.fn("DesktopPreviewHost.pickElement")(
       function* (threadId, tabId, sendEnabled, voice) {
