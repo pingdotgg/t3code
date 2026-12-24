@@ -25,6 +25,7 @@ import {
   mergePullRequestDiffStats,
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
+  scorePullRequestMatch,
   rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
   sortPullRequestGroups,
@@ -176,6 +177,87 @@ describe("ranking what a search found", () => {
     expect(matchesPullRequestQuery(pr, "bitbucket comm")).toBe(true);
     expect(matchesPullRequestQuery(pr, "commit   octo")).toBe(true);
     expect(matchesPullRequestQuery(pr, "bitbucket missing")).toBe(false);
+  });
+
+  it("ranks terms spread across visible fields above description-only matches", () => {
+    const visible = row({
+      number: 42,
+      title: "Unrelated work",
+      repository: "acme/app",
+      headBranch: "fix/session",
+      author: { login: "octocat", name: null, avatarUrl: null },
+    });
+    const descriptionOnly = row({
+      number: 43,
+      title: "Unrelated work",
+      author: { login: "someone-else", name: null, avatarUrl: null },
+    });
+
+    expect(scorePullRequestMatch(visible, "fix octocat")).toBe(35);
+    expect(scorePullRequestMatch(visible, "acme session")).toBe(35);
+    expect(scorePullRequestMatch(visible, "#42 fix")).toBe(35);
+    expect(scorePullRequestMatch(visible, "fix   octocat")).toBe(
+      scorePullRequestMatch(visible, "fix octocat"),
+    );
+    expect(scorePullRequestMatch(descriptionOnly, "fix octocat")).toBe(10);
+    expect(rankPullRequestMatches([descriptionOnly, visible], "fix octocat")).toEqual([
+      visible,
+      descriptionOnly,
+    ]);
+  });
+
+  it("keeps the complete search score order and does not treat partial numbers as exact", () => {
+    const wholeNumber = row({ number: 42 });
+    const exactTitle = row({ number: 43, title: "exact title" });
+    const title = row({ number: 44, title: "title with more words" });
+    const allTitleTerms = row({ number: 45, title: "fix title work" });
+    const branch = row({ number: 46, headBranch: "feature/branch" });
+    const author = row({
+      number: 47,
+      author: { login: "branch-author", name: null, avatarUrl: null },
+    });
+    const repository = row({ number: 48, repository: "acme/repository" });
+    const spread = row({
+      number: 49,
+      repository: "acme/app",
+      headBranch: "fix/session",
+      author: { login: "octocat", name: null, avatarUrl: null },
+    });
+    const partialTitle = row({ number: 50, title: "fix unrelated work" });
+    const descriptionOnly = row({ number: 51, title: "unrelated work" });
+
+    expect(scorePullRequestMatch(wholeNumber, "42")).toBe(100);
+    expect(scorePullRequestMatch(exactTitle, "exact title")).toBe(90);
+    expect(scorePullRequestMatch(title, "title")).toBe(80);
+    expect(scorePullRequestMatch(allTitleTerms, "fix work")).toBe(70);
+    expect(scorePullRequestMatch(branch, "branch")).toBe(60);
+    expect(scorePullRequestMatch(author, "branch-author")).toBe(50);
+    expect(scorePullRequestMatch(repository, "acme/repository")).toBe(40);
+    expect(scorePullRequestMatch(spread, "fix octocat")).toBe(35);
+    expect(scorePullRequestMatch(partialTitle, "fix missing")).toBe(30);
+    expect(scorePullRequestMatch(descriptionOnly, "missing")).toBe(10);
+
+    const partialNumber = row({ number: 812, title: "unrelated work", headBranch: "fix/docs" });
+    const numberInTitle = row({ number: 813, title: "Support 81 columns" });
+    expect(scorePullRequestMatch(partialNumber, "81")).toBe(30);
+    expect(scorePullRequestMatch(numberInTitle, "81")).toBe(80);
+    expect(scorePullRequestMatch(partialNumber, "fix 1")).toBe(35);
+    expect(scorePullRequestMatch(row({ number: 814, title: "Fix 1 broken test" }), "fix 1")).toBe(
+      80,
+    );
+
+    expect([
+      scorePullRequestMatch(wholeNumber, "42"),
+      scorePullRequestMatch(exactTitle, "exact title"),
+      scorePullRequestMatch(title, "title"),
+      scorePullRequestMatch(allTitleTerms, "fix work"),
+      scorePullRequestMatch(branch, "branch"),
+      scorePullRequestMatch(author, "branch-author"),
+      scorePullRequestMatch(repository, "acme/repository"),
+      scorePullRequestMatch(spread, "fix octocat"),
+      scorePullRequestMatch(partialTitle, "fix missing"),
+      scorePullRequestMatch(descriptionOnly, "missing"),
+    ]).toEqual([100, 90, 80, 70, 60, 50, 40, 35, 30, 10]);
   });
 });
 

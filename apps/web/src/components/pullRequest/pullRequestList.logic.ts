@@ -701,20 +701,31 @@ export function resolveSelectedEnvironmentId<Id extends string>(
 
 /** Host search also matches bodies and commits absent from visible row fields. */
 export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
-  const needle = foldPullRequestCompletionSearch(query.trim());
+  const terms = foldPullRequestCompletionSearch(query.trim())
+    .split(/\s+/u)
+    .filter((term) => term.length > 0);
+  const needle = terms.join(" ");
   if (needle.length === 0) return 0;
   const number = needle.replace(/^#/u, "");
-  if (String(entry.number) === number) return 100;
+  if (/^#?\d+$/u.test(needle) && String(entry.number) === number) return 100;
 
   const title = foldPullRequestCompletionSearch(entry.title);
-  const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
   if (title === needle) return 90;
   if (title.includes(needle)) return 80;
   if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
-  if (foldPullRequestCompletionSearch(entry.headBranch).includes(needle)) return 60;
-  if (foldPullRequestCompletionSearch(entry.author?.login ?? "").includes(needle)) return 50;
-  if (foldPullRequestCompletionSearch(entry.repository).includes(needle)) return 40;
-  if (terms.some((term) => title.includes(term))) return 30;
+
+  const branch = foldPullRequestCompletionSearch(entry.headBranch);
+  if (branch.includes(needle)) return 60;
+  const author = foldPullRequestCompletionSearch(entry.author?.login ?? "");
+  if (author.includes(needle)) return 50;
+  const repository = foldPullRequestCompletionSearch(entry.repository);
+  if (repository.includes(needle)) return 40;
+
+  const visible = foldPullRequestCompletionSearch(
+    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
+  );
+  if (terms.length > 1 && terms.every((term) => visible.includes(term))) return 35;
+  if (terms.some((term) => visible.includes(term))) return 30;
   return 10;
 }
 
