@@ -150,14 +150,19 @@ describe("environment voice input", () => {
     await next.controller.stop();
   });
 
-  it("retries failed batch audio without recording again, then deletes it", async () => {
+  it.each([
+    ["batch audio", {}],
+    ["audio a live start left to the file", { start: async () => null }],
+  ])("retries failed %s without recording again, then deletes it", async (_, live) => {
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()
       .mockRejectedValueOnce(new Error("inference failed"))
       .mockResolvedValueOnce("recovered text");
     const harness = createHarness({
       retryFailedRecording: true,
-      getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
+      getTranscriber: () => ({
+        prepare: async () => ({ ...preparedTranscription(transcribe), ...live }),
+      }),
     });
     await harness.controller.start();
     await harness.controller.stop();
