@@ -263,7 +263,6 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     settings: options.settings ?? DEFAULT_CLAUDE_SETTINGS,
     environment: options.environment ?? {},
     attachmentsDir,
-    stateDir: attachmentsDir,
     fileSystem,
     path,
     random,
