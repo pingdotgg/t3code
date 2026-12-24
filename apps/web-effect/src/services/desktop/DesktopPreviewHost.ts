@@ -45,6 +45,7 @@ import { desktopBridge } from "../../lib/desktop.ts";
 import * as PreviewApi from "../PreviewApi.ts";
 import * as T3Rpc from "../T3Rpc.ts";
 import type { BrowserAction } from "../../domain/preview.ts";
+import { connectBrowserSurfaceFocus, makeBrowserSurfaceGuard } from "./browserSurfaceFocus.ts";
 
 export class DesktopPreviewError extends Schema.TaggedError<DesktopPreviewError>()(
   "DesktopPreviewError",
@@ -180,6 +181,8 @@ interface HostedTab {
   readonly tabId: string;
   readonly profileId: string | undefined;
   readonly wrapper: HTMLDivElement;
+  /** The tab stops at the page's start and end, where Tab crosses between it and its slot. */
+  readonly guards: readonly [HTMLElement, HTMLElement];
   webview: ElectronWebview;
   /** Desktop calls for one tab run in order, after its creation. */
   queue: Promise<void>;
@@ -477,6 +480,7 @@ const make = Effect.gen(function* () {
       webview.height = `${tab.viewport.height}px`;
       webview.transform = scale === 1 ? "" : `scale(${scale})`;
     }
+    for (const guard of tab.guards) guard.tabIndex = visible ? 0 : -1;
     setShown(tab, rendering);
   };
 
@@ -576,7 +580,7 @@ const make = Effect.gen(function* () {
       webview.removeEventListener("ipc-message", guestMessage);
     });
     tab.webview = webview;
-    tab.wrapper.append(webview);
+    tab.wrapper.insertBefore(webview, tab.guards[1]);
     layout(tab);
   };
 
@@ -807,12 +811,19 @@ const make = Effect.gen(function* () {
     wrapper.className = "fixed overflow-hidden bg-muted/35";
     wrapper.style.overscrollBehavior = "contain";
     wrapper.dataset.previewViewport = runtimeTabId;
+    const slotOf = () => tabs.get(key)?.slot ?? null;
+    const guards = [
+      makeBrowserSurfaceGuard(-1, slotOf),
+      makeBrowserSurfaceGuard(1, slotOf),
+    ] as const;
+    wrapper.append(...guards);
     const tab: HostedTab = {
       runtimeTabId,
       threadId: snapshot.threadId,
       tabId: snapshot.tabId,
       profileId: snapshot.profileId,
       wrapper,
+      guards,
       webview: document.createElement("webview") as ElectronWebview,
       queue: Promise.resolve(),
       url: urlOf(snapshot),
@@ -896,8 +907,10 @@ const make = Effect.gen(function* () {
         observer.observe(document.body);
         window.addEventListener("resize", update);
         window.addEventListener("scroll", update, true);
+        const disconnectFocus = connectBrowserSurfaceFocus(slot, tab.wrapper);
         return () => {
           observer.disconnect();
+          disconnectFocus();
           window.removeEventListener("resize", update);
           window.removeEventListener("scroll", update, true);
           if (tab.slot !== slot) return;
