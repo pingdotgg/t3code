@@ -6,7 +6,7 @@ import {
   matchingPairingScopePreset,
   pairingLinkUnavailableMessage,
   pairingScopePreset,
-  pairingScopeWarning,
+  pairingScopeHint,
   selectedPairingScopes,
   selectPairingShareOption,
   togglePairingScopeSelection,
@@ -234,10 +234,7 @@ function PairingLinkForm({ form }: { readonly form: ReturnType<typeof usePairing
   const preset = matchingPairingScopePreset(selected, delegatable);
   return (
     <>
-      <SettingsSection
-        problem={form.error ?? undefined}
-        footer={gt`Generate a one-time link that another device can use to pair with this backend as an authorized client.`}
-      >
+      <SettingsSection problem={form.error ?? undefined} footer={gt`Works once, for one device.`}>
         <ListInputRow
           label={gt`Label`}
           accessibilityLabel={gt`Client label (optional)`}
@@ -271,14 +268,13 @@ function PairingLinkForm({ form }: { readonly form: ReturnType<typeof usePairing
         problem={selected.length === 0 ? gt`Select at least one permission.` : undefined}
       >
         {AUTH_SCOPE_OPTIONS.filter(({ scope }) => delegatable.includes(scope)).map(
-          ({ scope, title, description }) => {
+          ({ scope, title }) => {
             const on = selected.includes(scope);
-            const warning = on ? pairingScopeWarning(scope, messages) : null;
             return (
               <ListToggleRow
                 key={scope}
                 label={messages(title)}
-                description={[messages(description), warning].filter(Boolean).join("\n")}
+                description={pairingScopeHint(scope, messages)}
                 disabled={creating}
                 value={on}
                 onValueChange={(checked) =>
@@ -320,11 +316,7 @@ function SharePairingLink({
     <>
       {option === null ? (
         <Text className="px-2 text-base text-foreground">
-          <T>
-            No address that another device could use is known for this environment, so there is no
-            link to share. Copy the code and enter it on the other device with an address where it
-            reaches this machine.
-          </T>
+          <T>This environment has no address to share. Enter the code on the other device.</T>
         </Text>
       ) : (
         <>
@@ -348,19 +340,13 @@ function SharePairingLink({
       )}
       {canRead && error === null ? null : (
         <Text className="px-2 text-sm text-foreground-muted">
-          {option === null
-            ? gt`This connection cannot see when the code is used or revoked, so it may already have stopped working.`
-            : gt`This connection cannot see when the link is used or revoked, so it may already have stopped working.`}
+          {gt`It may have been used already. This connection can't tell.`}
         </Text>
       )}
       <SettingsSection
         separated
         title={formatExpiresInLabel(created.expiresAt, nowMs, messages)}
-        footer={
-          option === null
-            ? gt`Anyone with this code can connect. It works once and is not shown again after you leave this page.`
-            : gt`Anyone with this link can connect. It works once and is not shown again after you leave this page.`
-        }
+        footer={gt`Anyone with it can connect, once. Shown only here.`}
       >
         {option === null ? null : (
           <ListActionRow
