@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 
+import { ThreadToolOverrides } from "./agentTools.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
   ContextTransferId,
@@ -28,13 +29,16 @@ import {
   ScheduledTaskSchedule,
   ScheduledTaskUpsertSchedule,
 } from "./scheduledTask.ts";
+import { ThreadIssueLink } from "./issue.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import { PullRequestState } from "./pullRequest.ts";
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
+  ThreadPullRequestLink,
   ThreadPullRequestLinkSource,
 } from "./threadPullRequest.ts";
+import { StoredThreadTags } from "./threadTags.ts";
 import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
@@ -848,6 +852,15 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
       pinnedAt: Schema.DateTimeUtcFromString,
       orderKey: Schema.NullOr(TrimmedNonEmptyString),
     }),
+  ),
+  state: Schema.optional(
+    Schema.Struct({
+      tags: Schema.optional(StoredThreadTags),
+      autoSettleDisabledAt: Schema.optional(Schema.DateTimeUtcFromString),
+      toolOverrides: Schema.optional(ThreadToolOverrides),
+      pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
+      issues: Schema.optional(Schema.Array(ThreadIssueLink)),
+    }).pipe(Schema.catchDecoding(() => Effect.succeedSome({}))),
   ),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({
