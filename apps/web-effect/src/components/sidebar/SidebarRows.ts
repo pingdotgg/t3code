@@ -1059,7 +1059,8 @@ function OutlineLines(h: H, view: RowView, thread: SidebarThread) {
       bottom: underTitleLine,
     },
     titleLine: "middle",
-    keepLines: ["bottom"],
+    // Kept whenever a card line is kept, or an end item draws so the provider icon stays put.
+    keepLines: layout.keepLines.length > 0 || endLead !== undefined ? ["bottom"] : [],
     hasContent: (token) => present(node(token)),
   });
   const draw = (tokens: ReadonlyArray<SidebarRowToken> | null) =>
