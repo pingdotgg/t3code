@@ -4,6 +4,7 @@ import {
   sessionGrantsScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   defaultInstanceIdForDriver,
   type ProviderInstanceId,
@@ -527,7 +528,7 @@ export function providerEnvironmentState(
 /** What an account needs on one environment, or how it is doing there. One line; its page says more. */
 export function providerCellNote(cell: ProviderCell, resolve: M): ProviderNote | null {
   const { environment, instance, projectIds, state } = cell;
-  const { enablementNote, summary } = describeProviderInstance(
+  const { enablementNote } = describeProviderInstance(
     { config: environment.config, providers: environment.providers, row: instance, projectIds },
     resolve,
   );
@@ -539,7 +540,7 @@ export function providerCellNote(cell: ProviderCell, resolve: M): ProviderNote |
     case "on":
       return {
         tone: "muted",
-        text: [saysStatus(cell) ? summary.headline : null, enablementNote]
+        text: [saysStatus(cell) ? resolve(matrixStateLabel(state)) : null, enablementNote]
           .filter(Boolean)
           .join(" · "),
       };
@@ -596,6 +597,15 @@ export function providerRowNote(
           )}`,
     ),
   };
+}
+
+/** Why a session can't change a setting of an environment's providers, in one short line, or null. */
+export function providerSettingLock({ canManage, config }: ProvidersEnvironment, path: string) {
+  if (!canManage) return msg("View only");
+  const policy = config?.managedPolicy;
+  return policy !== undefined && isManagedSettingPath(policy, path)
+    ? msg`Managed by ${{ organization: policy.organization }}.`
+    : null;
 }
 
 /** Says which environments this session can only look at. */
