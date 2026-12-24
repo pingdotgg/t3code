@@ -4356,6 +4356,8 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       ] as const) {
         yield* h.startTurn(prompt);
         yield* h.finishTurn();
+        // Claude keeps the hooks it loaded, whatever happens to the file afterwards.
+        if (held) yield* fs.remove(path.join(homePath, "skills"), { recursive: true, force: true });
         assert.equal(yield* h.runtime.holdsSkillHooks!, held, prompt);
       }
       // Hooks are not work: they must not keep the thread from settling or detaching.

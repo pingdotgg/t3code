@@ -2084,11 +2084,7 @@ export const layerWithOptions = (
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const holdsSkillHooks =
-            probedRuntime.holdsSkillHooks === undefined
-              ? false
-              : yield* probedRuntime.holdsSkillHooks.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
-                );
+            probedRuntime.holdsSkillHooks !== undefined && (yield* probedRuntime.holdsSkillHooks);
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||

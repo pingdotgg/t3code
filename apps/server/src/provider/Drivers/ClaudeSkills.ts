@@ -38,7 +38,7 @@ type SkillFrontmatter =
       readonly description?: string;
       readonly userInvocationOnly?: boolean;
       readonly userInvocable?: boolean;
-      readonly addsSessionHooks?: boolean;
+      readonly addsSessionHooks?: true;
     };
 
 /** Claude accepts YAML 1.1 booleans that this YAML 1.2 parser leaves as strings or numbers. */
@@ -1068,12 +1068,17 @@ export function claudeLaunchArgPluginDirectories(launchArgs?: string): ReadonlyA
   return directories;
 }
 
+interface ClaudeSkill extends ServerProviderSkill {
+  /** Claude keeps the hooks this skill brings until its process ends. */
+  readonly addsSessionHooks?: true;
+}
+
 /** First name wins: managed skills, then user skills, then project skills. */
 export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* (
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
   environment?: NodeJS.ProcessEnv,
-): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<ReadonlyArray<ClaudeSkill>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const env = environment ?? process.env;
@@ -1135,7 +1140,7 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
     )),
   ];
 
-  const skillsByName = new Map<string, ServerProviderSkill>();
+  const skillsByName = new Map<string, ClaudeSkill>();
   for (const root of roots) {
     const singleSkill =
       root.prefix !== undefined &&
@@ -1218,29 +1223,12 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
         ...(frontmatter.kind === "parsed" && frontmatter.userInvocable === false
           ? { userInvocable: false }
           : {}),
+        ...(frontmatter.kind === "parsed" && frontmatter.addsSessionHooks
+          ? { addsSessionHooks: true }
+          : {}),
       });
     }
   }
 
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
-});
-
-/** Whether one of these skills adds hooks that Claude keeps until its process ends. */
-export const claudeSkillsAddSessionHooks = Effect.fn("claudeSkillsAddSessionHooks")(function* (
-  names: ReadonlySet<string>,
-  ...discovery: Parameters<typeof discoverClaudeSkills>
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  for (const skill of yield* discoverClaudeSkills(...discovery)) {
-    if (!names.has(skill.name)) continue;
-    const contents = yield* fileSystem
-      .readFileString(skill.path)
-      .pipe(Effect.orElseSucceed(() => ""));
-    const source = FRONTMATTER_PATTERN.exec(contents)?.[1];
-    if (source === undefined) continue;
-    const { parse } = yield* Effect.promise(() => import("yaml"));
-    const frontmatter = parseSkillFrontmatter(source, parse);
-    if (frontmatter.kind === "parsed" && frontmatter.addsSessionHooks === true) return true;
-  }
-  return false;
 });
