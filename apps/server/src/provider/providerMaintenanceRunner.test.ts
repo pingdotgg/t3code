@@ -514,10 +514,12 @@ describe("providerMaintenanceRunner", () => {
       const firstSweepAfterStart = Effect.fnUntraced(function* (
         currentVersion: string,
         latestVersion: string,
+        checkedAt = baseProvider.checkedAt,
       ) {
         yield* Ref.update(providersRef, (providers) =>
           providers.map((provider) => ({
             ...provider,
+            checkedAt,
             version: currentVersion,
             versionAdvisory: createProviderVersionAdvisory({
               driver: CODEX_DRIVER,
@@ -537,6 +539,9 @@ describe("providerMaintenanceRunner", () => {
       yield* firstSweepAfterStart("0.0.0", "1.1.0");
       assert.deepStrictEqual(installed, []);
       yield* TestClock.adjust("12 hours");
+      // A failed check returns an old snapshot, which could hide a newer version installed by hand.
+      yield* firstSweepAfterStart("0.0.0", "1.2.0", "1970-01-01T00:00:00.000Z");
+      assert.deepStrictEqual(installed, []);
       yield* firstSweepAfterStart("0.0.0", "1.2.0");
       assert.deepStrictEqual(installed, ["npm install -g @openai/codex@1.0.0"]);
 

@@ -1,6 +1,7 @@
 import { makeTargetedProviderUpdateAction } from "@t3tools/provider-core/server/maintenanceResolver";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -83,14 +84,19 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     if (now < release.installAt || release.attempts >= 2) continue;
     if (!(yield* isEligible)) return;
     const { version: waited } = release;
-    // A newer version can be installed by hand or by another server while the update waits its turn.
-    const isStillOlder = registry.refreshInstance(instanceId).pipe(
-      Effect.map((providers) => {
-        const current = providers.find((p) => p.instanceId === instanceId);
-        const version = current?.installedVersion ?? current?.version;
-        return version != null && compareSemverVersions(version, waited) < 0;
-      }),
-    );
+    const canInstall = Effect.gen(function* () {
+      if (!(yield* isEligible)) return false;
+      if (waited === latest) return true;
+      // A newer version can be installed by hand or by another server while the update waits its
+      // turn. A failed refresh returns the last snapshot, which cannot rule that out.
+      const startedAt = DateTime.formatIso(yield* DateTime.now);
+      const providers = yield* registry.refreshInstance(instanceId);
+      const current = providers.find((p) => p.instanceId === instanceId);
+      if (!current || current.checkedAt < startedAt) return false;
+      const version =
+        current.installedVersion !== undefined ? current.installedVersion : current.version;
+      return version !== null && compareSemverVersions(version, waited) < 0;
+    });
     const finishedAt = next.updateState?.finishedAt;
     yield* runner
       .updateProvider({
@@ -102,11 +108,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
         // installing is trusted with the one checked here.
         canStart: (version) =>
           version === null || version.replace(/^v/, "") === waited.replace(/^v/, "")
-            ? Effect.filterOrElse(
-                isEligible,
-                (eligible) => !eligible || waited === latest,
-                () => isStillOlder,
-              )
+            ? canInstall
             : Effect.succeed(false),
       })
       .pipe(Effect.ignore);
