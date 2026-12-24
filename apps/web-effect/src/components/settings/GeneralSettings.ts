@@ -29,6 +29,7 @@ import { isElectron } from "../../lib/desktop.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
 import { lastEnabledGroupingMode } from "./projectGroupingMemory.ts";
 import { SettingsSelect } from "./DataSelect.ts";
+import { TelemetrySettings } from "./TelemetrySettings.ts";
 import { Button, LucideIcon, Menu, Settings, Switch } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 
@@ -506,6 +507,11 @@ function GeneralSettingsView(h: CoreFormH, { m, client, device, model, desktop }
           }),
         }),
       ],
+    }),
+    Settings.Section(h, {
+      id: "privacy",
+      title: m(msg("Privacy & telemetry")),
+      children: [TelemetrySettings(h, { key: "telemetry" })],
     }),
   ];
 }

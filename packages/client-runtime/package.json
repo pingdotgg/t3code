@@ -73,6 +73,7 @@
     "./secret-request": "./src/secretRequest.ts",
     "./feedback-request": "./src/feedbackRequest.ts",
     "./client-error-report": "./src/clientErrorReport.ts",
+    "./telemetry-fleet": "./src/telemetryFleet.ts",
     "./handoff-request": "./src/handoffRequest.ts",
     "./environment-access": "./src/environmentAccess.ts",
     "./qr-code-path": "./src/qrCodePath.ts",

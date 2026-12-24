@@ -933,7 +933,7 @@ export const savedLanguage: Effect.Effect<string> = loadClientSettings.pipe(
  * Saved settings this build can't read, as a newer apps/web may write. apps/web never replaces
  * them with defaults, so neither does this app: changes then last for the session only.
  */
-const unreadableStoredClientSettings = (): boolean => {
+export const unreadableStoredClientSettings = (): boolean => {
   try {
     return (
       window.localStorage.getItem(CLIENT_SETTINGS_STORAGE_KEY) !== null &&

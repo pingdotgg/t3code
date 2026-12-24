@@ -37,6 +37,7 @@ import * as AttachmentUploads from "./AttachmentUploads.ts";
 import * as BrowserProfileReporter from "./BrowserProfileReporter.ts";
 import * as ClientErrorReporter from "./ClientErrorReporter.ts";
 import * as ClientErrors from "./ClientErrors.ts";
+import * as TelemetryFleet from "./TelemetryFleet.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
 import * as DesktopHost from "./DesktopHost.ts";
 import * as DesktopShell from "./desktop/DesktopShell.ts";
@@ -53,6 +54,7 @@ import { AccountPageRoots } from "../components/clerk/accountPages.ts";
  * server; `EnvironmentServices` builds the thread services for any other environment.
  */
 const settingsCore = SettingsCoreApi.layer.pipe(Layer.provideMerge(ServerSettingsApi.layer));
+const telemetryFleet = TelemetryFleet.layer.pipe(Layer.provide(settingsCore));
 
 /**
  * The browser pieces the services use: the microphone, the XHR that uploads attachments, and the
@@ -90,7 +92,8 @@ export const layerOnPlatform = <A, E, R, P, PE, PR>(
     OnboardingApi.layer.pipe(Layer.provide(settingsCore)),
     ReadAloud.layer.pipe(Layer.provide(settingsCore)),
     BrowserProfileReporter.layer.pipe(Layer.provide(settingsCore)),
-    ClientErrorReporter.layer.pipe(Layer.provide(settingsCore)),
+    telemetryFleet,
+    ClientErrorReporter.layer.pipe(Layer.provide(telemetryFleet)),
     DeviceApi.layer,
     LinkedThreadsApi.layer,
     LinkedThreadViews.layer,

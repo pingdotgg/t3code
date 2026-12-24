@@ -15,7 +15,7 @@ import * as Stream from "effect/Stream";
 import { DesktopBridgeRef } from "../lib/desktop.ts";
 import { ClientErrors } from "./ClientErrors.ts";
 import * as Environments from "./Environments.ts";
-import { SettingsCoreApi } from "./SettingsCoreApi.ts";
+import { TelemetryFleet } from "./TelemetryFleet.ts";
 
 /**
  * apps/web's client error reporting: each uncaught error goes to the primary host as its class
@@ -26,15 +26,15 @@ export const layer = Layer.effectDiscard(
     const errors = yield* ClientErrors;
     const environments = yield* Environments.Environments;
     const servers = yield* EnvironmentServers.EnvironmentServers;
-    const settings = yield* SettingsCoreApi;
+    const fleet = yield* TelemetryFleet;
     const runtime = (yield* DesktopBridgeRef) === undefined ? "web" : "desktop";
 
     // Read as each error arrives; nothing is sent until both have loaded.
     let deviceTier: TelemetryTier | null = null;
     let primary: EnvironmentId | null = null;
     let hostStatus: ServerTelemetryStatus | undefined;
-    yield* settings.clientSettings.pipe(
-      Stream.runForEach((client) => Effect.sync(() => void (deviceTier = client.telemetryTier))),
+    yield* fleet.deviceTier.pipe(
+      Stream.runForEach((tier) => Effect.sync(() => void (deviceTier = tier))),
       Effect.forkScoped,
     );
     yield* environments.primaryId.pipe(

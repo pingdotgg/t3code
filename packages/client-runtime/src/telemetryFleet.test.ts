@@ -15,7 +15,7 @@ import {
   telemetryChangeStep,
   type TelemetryHost,
   type TelemetryHostState,
-} from "./telemetryFleet.logic.ts";
+} from "./telemetryFleet.ts";
 
 const MARCH = "2026-03-01T00:00:00.000Z";
 const APRIL = "2026-04-01T00:00:00.000Z";
