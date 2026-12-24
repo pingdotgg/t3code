@@ -86,7 +86,10 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts/server";
-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings as ServerSettingsValues,
+} from "@t3tools/contracts/settings";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   getProviderOptionCurrentValue,
@@ -174,6 +177,7 @@ import {
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
+  withoutAgentModePicks,
 } from "./delegatedTaskModes.ts";
 import {
   assertSendableThread,
@@ -599,6 +603,30 @@ function knownOptions(
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
   if (options === undefined || descriptors === undefined) return options;
   return options.filter((option) => descriptors.some((descriptor) => descriptor.id === option.id));
+}
+
+const selectsModel = (selection: ModelSelection, provider: ServerProvider, model: string) =>
+  selection.instanceId === provider.instanceId &&
+  (advertisedModel(provider, selection.model)?.slug ?? selection.model) ===
+    (advertisedModel(provider, model)?.slug ?? model);
+
+/**
+ * The options the user saved with their default or fallback model, when a delegated task runs that
+ * model. An agent's own mode is left out: a saved one must not widen what the task may do.
+ */
+export function savedModelOptions(
+  settings: Pick<ServerSettingsValues, "defaultModelSelection" | "fallbackModelSelection">,
+  provider: ServerProvider,
+  model: string,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  const saved = [settings.defaultModelSelection, settings.fallbackModelSelection].find(
+    (selection) => selection !== null && selectsModel(selection, provider, model),
+  );
+  const descriptors = advertisedModel(provider, model)?.capabilities?.optionDescriptors;
+  return withoutAgentModePicks(
+    knownOptions(withLegacyUltracodeEffort(descriptors, saved?.options), descriptors),
+    descriptors ?? [],
+  );
 }
 
 /** Skip checks without descriptors; reject duplicate IDs because consumers disagree on precedence. */
@@ -2192,16 +2220,22 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const inheritsOptions =
-      instanceId === inheritedSelection.instanceId &&
-      (advertised?.slug ?? model) ===
-        (advertisedModel(provider, inheritedSelection.model)?.slug ?? inheritedSelection.model);
-    let options = inheritsOptions
-      ? knownOptions(
-          withLegacyUltracodeEffort(descriptors, inheritedSelection.options),
-          descriptors,
-        )
-      : undefined;
+    let options: ReadonlyArray<ProviderOptionSelection> | undefined;
+    if (selectsModel(inheritedSelection, provider, model)) {
+      options = knownOptions(
+        withLegacyUltracodeEffort(descriptors, inheritedSelection.options),
+        descriptors,
+      );
+    } else if (input.skipProjectEnablementFilter !== true) {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      options = savedModelOptions(
+        resolveProjectSettings(settings, input.parent.thread.projectId).settings,
+        provider,
+        model,
+      );
+    }
     if (requestedOptions !== undefined || antigravityTarget !== undefined) {
       const selections = new Map(
         (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [
