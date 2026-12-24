@@ -54,6 +54,7 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   CloudVoice: sheet(0.75),
   // A long form, so it opens at full height.
   McpServer: { presentation: "formSheet", sheetDetents: [1] },
+  CustomModel: { presentation: "formSheet", sheetDetents: [1] },
   ProviderSecret: sheet(0.75),
   ProviderVariable: sheet(0.75),
   AddProvider: { presentation: "formSheet", sheetDetents: [1] },

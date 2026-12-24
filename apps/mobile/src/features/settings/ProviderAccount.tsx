@@ -391,6 +391,27 @@ export function ProviderAccount({
       onPress={() => startSignIn()}
     />
   ) : null;
+  // The sign-in menu lists them itself, and so does the signed-in one.
+  const removeMenu =
+    pending ||
+    active ||
+    signedIn ||
+    removeActions.length === 0 ||
+    (canSignIn && methodActions.length > 1) ? null : (
+      <Menu
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={gt`${{ provider: name }} account options`}
+        title={name}
+        actions={removeActions}
+        onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
+      >
+        <ControlPill
+          icon="ellipsis"
+          accessibilityLabel={gt`${{ provider: name }} account options`}
+        />
+      </Menu>
+    );
   return (
     <SettingsSection
       title={title ?? gt`Account`}
@@ -427,7 +448,14 @@ export function ProviderAccount({
             email={email}
           />
         </View>
-        {trailing}
+        {removeMenu === null ? (
+          trailing
+        ) : (
+          <View className="flex-row items-center gap-2">
+            {trailing}
+            {removeMenu}
+          </View>
+        )}
       </View>
       {failure === null ? null : (
         <ProblemRow
