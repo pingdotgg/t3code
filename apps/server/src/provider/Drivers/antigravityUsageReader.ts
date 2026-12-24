@@ -628,7 +628,8 @@ function pairKeylessCandidates(
       }
     }
 
-    // Refine matches right-to-left when unmatched steps exist so closer following steps win tie-breaks.
+    // Refine Pass 1b matches (steps preceding gen within 5s) right-to-left when unmatched steps exist,
+    // so closer preceding steps win without re-scanning the 10-minute following window.
     if (matchedCount > 0 && matchedCount < sortedSteps.length) {
       const lowerBoundStep = (targetTime: number) => {
         let low = 0;
@@ -646,34 +647,15 @@ function pairKeylessCandidates(
         const gen = records[sortedGens[gPos]!]!;
         const genTime = gen.record.timestampMs;
         const currentTime = records[sortedSteps[currentStepPos]!]!.record.timestampMs;
-        if (currentTime === genTime) continue;
-        const currentFollows = currentTime >= genTime;
-        const currentDistance = Math.abs(currentTime - genTime);
+        if (currentTime >= genTime) continue;
         const split = lowerBoundStep(genTime);
-        let bestStepPos = -1;
-
-        for (let sPos = split; sPos < sortedSteps.length; sPos += 1) {
-          const dist = records[sortedSteps[sPos]!]!.record.timestampMs - genTime;
-          if (dist > KEYLESS_PAIR_MAX_LAG_MS) break;
-          if (currentFollows && dist >= currentDistance) break;
+        for (let sPos = split - 1; sPos >= 0; sPos -= 1) {
+          if (records[sortedSteps[sPos]!]!.record.timestampMs <= currentTime) break;
           if (!canPair(gen, sPos)) continue;
-          bestStepPos = sPos;
-          break;
-        }
-
-        if (bestStepPos < 0 && !currentFollows) {
-          for (let sPos = split - 1; sPos >= 0; sPos -= 1) {
-            if (records[sortedSteps[sPos]!]!.record.timestampMs <= currentTime) break;
-            if (!canPair(gen, sPos)) continue;
-            bestStepPos = sPos;
-            break;
-          }
-        }
-
-        if (bestStepPos >= 0) {
           stepMatched[currentStepPos] = 0;
-          stepMatched[bestStepPos] = 1;
-          matchedStepPosForGen[gPos] = bestStepPos;
+          stepMatched[sPos] = 1;
+          matchedStepPosForGen[gPos] = sPos;
+          break;
         }
       }
     }
@@ -862,6 +844,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
 const ANTIGRAVITY_CACHE_VERSION = 4 as const;
 const ANTIGRAVITY_LEGACY_CACHE_VERSION = 3 as const;
+const LEGACY_V3_FINGERPRINT_PREFIX = "v3:";
 
 type SerializedCandidate = readonly [
   timestampMs: number,
@@ -1053,7 +1036,7 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
     if (!valid) continue;
     if (isLegacyV3 && candidates.length === 0) continue;
     databases.set(canonical, {
-      fingerprint: isLegacyV3 ? "" : entry.f,
+      fingerprint: isLegacyV3 ? `${LEGACY_V3_FINGERPRINT_PREFIX}${entry.f}` : entry.f,
       data: { candidates, models },
     });
   }
@@ -1492,6 +1475,21 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         }),
       );
       if (!read.ok) {
+        // Preserve migrated v3 keyed history if an unchanged database fails transiently (e.g. SQLite lock);
+        // modified/corrupted files have a new fingerprint and are still evicted.
+        if (
+          cached !== undefined &&
+          cached.data !== null &&
+          cached.fingerprint === `${LEGACY_V3_FINGERPRINT_PREFIX}${item.fingerprint}`
+        ) {
+          pending.push({
+            root: item.root,
+            path: item.path,
+            canonical: item.canonical,
+            data: cached.data,
+          });
+          continue;
+        }
         if (cache?.databases.delete(item.canonical)) cache.dirty = true;
         continue;
       }

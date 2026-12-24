@@ -1071,8 +1071,11 @@ describe("readAntigravityUsage", () => {
         for (const [canonical, entry] of decodeAntigravityUsageCache(v3Doc)) {
           migratedCache.databases.set(canonical, entry);
         }
-        // Keyed candidate survived with cleared fingerprint; keyless-only live DB was dropped to rebuild from disk.
-        assert.strictEqual(migratedCache.databases.get(deletedDbPath)?.fingerprint, "");
+        // Keyed candidate survived with v3: prefix; keyless-only live DB was dropped to rebuild from disk.
+        assert.strictEqual(
+          migratedCache.databases.get(deletedDbPath)?.fingerprint,
+          "v3:100:100:100/-",
+        );
         assert.strictEqual(migratedCache.databases.get(deletedDbPath)?.data?.candidates.length, 1);
         assert.isFalse(migratedCache.databases.has(liveDbPath));
         const upgraded = records(yield* readAntigravityUsage(upgradeDir, 0, migratedCache));
@@ -1081,6 +1084,59 @@ describe("readAntigravityUsage", () => {
           [50, 777],
         );
         assert.isTrue(migratedCache.dirty);
+
+        // If an unchanged migrated v3 live DB fails to rebuild transiently (SQLite lock), preserve its
+        // migrated keyed usage and cache entry while still reporting the read error.
+        const lockedDbPath = path.join(upgradeDir, "locked-v3.db");
+        yield* seedDatabase(lockedDbPath, createTables);
+        const fingerprintProbe = makeAntigravityUsageCache();
+        yield* readAntigravityUsage(upgradeDir, 0, fingerprintProbe);
+        const lockedFingerprint = fingerprintProbe.databases.get(lockedDbPath)!.fingerprint;
+        const lockedCache = makeAntigravityUsageCache();
+        for (const [canonical, entry] of decodeAntigravityUsageCache({
+          version: 3,
+          strings: ["claude-opus-4-6", "locked-v3"],
+          databases: {
+            [lockedDbPath]: {
+              f: lockedFingerprint,
+              m: [],
+              c: [
+                [
+                  1780400000000,
+                  0,
+                  1,
+                  88,
+                  0,
+                  0,
+                  12,
+                  0,
+                  "antigravity:11:locked-keyed",
+                  1026,
+                  4,
+                  2,
+                  ["antigravity:11:locked-keyed"],
+                ],
+              ],
+            },
+          },
+        })) {
+          lockedCache.databases.set(canonical, entry);
+        }
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const db = yield* openDatabase(lockedDbPath);
+            yield* db.exec("BEGIN EXCLUSIVE");
+            yield* Effect.addFinalizer(() => db.exec("ROLLBACK").pipe(Effect.ignore));
+            const lockedResult = yield* readAntigravityUsage(upgradeDir, 0, lockedCache);
+            assert.include(lockedResult.errors, lockedDbPath);
+            assert.isTrue(lockedCache.databases.has(lockedDbPath));
+            assert.isDefined(
+              records(lockedResult).find(
+                (record) => record.dedupeKey === "antigravity:11:locked-keyed",
+              ),
+            );
+          }),
+        );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
