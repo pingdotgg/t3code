@@ -22,6 +22,7 @@ import {
 
 const hooks = vi.hoisted(() => ({
   importsAttempted: [] as string[],
+  authImported: false,
   historyImportStarted: Promise.withResolvers<void>(),
   releaseHistoryImport: Promise.withResolvers<void>(),
   runClaudeHistoryWorker: vi.fn(async () => {}),
@@ -30,6 +31,10 @@ const hooks = vi.hoisted(() => ({
 vi.mock("../server.ts", () => {
   hooks.importsAttempted.push("server");
   throw new Error("server import failed");
+});
+vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
+  hooks.authImported = true;
+  return importOriginal();
 });
 vi.mock("../orchestration-v2/runtimeLayer.ts", () => {
   hooks.importsAttempted.push("runtimeLayer");
@@ -62,9 +67,20 @@ const runCli = (args: ReadonlyArray<string>) =>
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imports", (it) => {
   it.effect("runs commands that do not need them without loading them", () =>
     Effect.gen(function* () {
-      for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"]]) {
+      for (const args of [
+        ["--version"],
+        ["--help"],
+        ["thread", "--help"],
+        ["thread", "start", "--help"],
+        ["workflow", "--help"],
+      ]) {
         yield* runCli(args);
       }
+      assert.isFalse(hooks.authImported);
+
+      // Project commands load auth up front.
+      yield* runCli(["project", "--help"]);
+      assert.isTrue(hooks.authImported);
       assert.deepEqual(hooks.importsAttempted, []);
     }),
   );
