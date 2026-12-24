@@ -2,10 +2,12 @@ import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
 import { ChevronDown, ChevronUp, Minus, Plus, X } from "lucide";
 
@@ -37,6 +39,8 @@ export const PdfPreviewProps = Schema.Struct({
   positionKey: Schema.optional(Schema.String),
   /** The keymap that names the preview's find shortcut; the defaults without it. */
   keybindings: Schema.optional(ResolvedKeybindingsConfig),
+  /** Raised when the connection came back: a document that had not loaded by then loads again. */
+  reconnects: Schema.optional(Schema.Number),
   /** apps/web's pdfActions: a workspace file's Save file, which sits in the PDF's toolbar. */
   save: Schema.optional(
     Schema.Struct({
@@ -49,6 +53,8 @@ export const PdfPreviewProps = Schema.Struct({
 
 const PdfPreviewModel = Schema.Struct({
   revision: Schema.Number,
+  /** The reconnects already seen, so only a new one can load the document again. */
+  reconnects: Schema.Number,
   allowLargeFile: Schema.Boolean,
   pages: Schema.NullOr(Schema.Number),
   error: Schema.NullOr(Schema.String),
@@ -74,6 +80,7 @@ export const PdfPreviewMessage = UiSchema.TaggedEnum({
   SubmittedPassword: { password: Schema.String },
   PressedRetry: {},
   PressedLoadAnyway: {},
+  ChangedReconnects: { reconnects: Schema.Number },
   ViewedPage: { page: Schema.Number, scale: Schema.Number },
   PinchedZoom: { zoom: Schema.Number },
   PressedPreviousPage: {},
@@ -134,8 +141,9 @@ export const PdfPreview = Html.component({
   reads: { i18n: I18n },
   restore: false,
 }).make({
-  init: () => ({
+  init: ($) => ({
     revision: 0,
+    reconnects: $.props.reconnects ?? 0,
     allowLargeFile: false,
     pages: null,
     error: null,
@@ -184,6 +192,15 @@ export const PdfPreview = Html.component({
         error: null,
         tooLarge: null,
       }),
+    ChangedReconnects: ($, { reconnects }) => {
+      if (reconnects === $.model.reconnects) return $.model;
+      // apps/web's PdfViewer: one that loaded, is too large, or asks a password stays as it is.
+      const unloaded =
+        $.model.pages === null && $.model.tooLarge === null && $.model.incorrectPassword === null;
+      return unloaded
+        ? $.evolve({ reconnects, revision: $.model.revision + 1, error: null })
+        : $.evolve({ reconnects });
+    },
     ViewedPage: ($, { page, scale }) => $.evolve({ current: page, scale }),
     PinchedZoom: ($, { zoom }) => $.evolve({ zoom, scale: zoom }),
     PressedPreviousPage: ($) => {
@@ -233,6 +250,12 @@ export const PdfPreview = Html.component({
     FailedSearch: ($, { query, message }) =>
       query !== $.model.query ? $ : $.evolve({ finding: false, findError: message }),
   },
+  subscriptions: ({ props }) => [
+    props.reconnects !== undefined &&
+      Subscription.make("reconnects", props.reconnects, (reconnects) =>
+        Stream.make(PdfPreviewMessage.ChangedReconnects({ reconnects })),
+      ),
+  ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const { pages } = model;

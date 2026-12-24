@@ -960,11 +960,17 @@ const appAskingBesideAnother = threadApp({
   },
 });
 
-/** Types an answer to thread-1's question, leaves for thread-2 until thread-1's view is gone, then the question expires. */
+/** Answers thread-1's question, leaves for thread-2 until thread-1's view is gone, then the question expires. */
 const answerThenLeaveUntilExpired = Effect.gen(function* () {
   const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
   yield* play.expect(Locator.text("Which database?")).toExist();
   yield* play.mounted(MountPromptEditor, edited("Use MySQL"));
+  return yield* leaveUntilExpired(play);
+});
+
+const leaveUntilExpired = Effect.fnUntraced(function* (
+  play: Pick<HtmlPlay.HtmlPlay<unknown, unknown, unknown>, "expect">,
+) {
   const router = yield* Router.Router;
   yield* router.push(
     threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") }),
@@ -1011,6 +1017,73 @@ it.effect(
         const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
         yield* play.expect(Locator.text("Asking thread")).toExist();
         assert.strictEqual(yield* editorValue, "Use MySQL");
+      }).pipe(
+        Effect.provide(
+          threadApp({
+            url: "/local/thread-1",
+            storage: { local: saved.local ?? {} },
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" })],
+              },
+              threads: {
+                timelines: {
+                  "thread-1": {
+                    projection: {
+                      runtimeRequests: [
+                        { ...OPEN_QUESTION, status: "expired", resolvedAt: Timeline.at(30) },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "a file given to an open question is still on its answer when the thread comes back",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
+      yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
+      const router = yield* Router.Router;
+      yield* router.push(
+        threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") }),
+      );
+      yield* TestClock.adjust(THREAD_SNAPSHOT_IDLE_TTL_MS + 1_000);
+      yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+      yield* router.push(
+        threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+      );
+      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
+    }).pipe(Effect.provide(appAskingBesideAnother)),
+);
+
+it.effect(
+  "a file given to a question that closes while its thread is away is in the composer after a reload",
+  () =>
+    Effect.gen(function* () {
+      const saved = yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+        yield* play.expect(Locator.text("Which database?")).toExist();
+        yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
+        yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
+        assert.strictEqual((yield* PlayServers).primary.attachments.uploads.length, 1);
+        yield* leaveUntilExpired(play);
+        return yield* storedLocally;
+      }).pipe(Effect.provide(appAskingBesideAnother));
+
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+        yield* play.expect(Locator.text("Asking thread")).toExist();
+        yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
       }).pipe(
         Effect.provide(
           threadApp({

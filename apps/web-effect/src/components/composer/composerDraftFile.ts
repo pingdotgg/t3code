@@ -770,6 +770,10 @@ export const tryReadDraft = (composerKey: string): Option.Option<StoredDraft | n
   return Option.some(readDraft(composerKey));
 };
 
+/** Every key a composer draft is saved under, as apps/web keys them. */
+export const savedDraftKeys = (): ReadonlyArray<string> =>
+  Object.keys(recordOf(readDraftsState().draftsByThreadKey));
+
 /** Saves a composer's text, attachments and files; null clears them. */
 export const writeDraft = (composerKey: string, draft: StoredDraft | null) =>
   updateDraftEntry(composerKey, (entry) => entryWithDraft(entry, draft));

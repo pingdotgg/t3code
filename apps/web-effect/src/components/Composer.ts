@@ -7,8 +7,11 @@ import { StickyModelOptions, withStickyOptions } from "./composer/stickyModelOpt
 import { persistDraftContext, readDraftContext } from "./composer/draftContext.ts";
 import {
   PendingQuestionDrafts,
+  readQuestionFiles,
   ReturnedQuestionAnswers,
   type ReturnedQuestion,
+  saveQuestionFiles,
+  type SavedQuestionFile,
   withQuestionDraft,
 } from "./composer/questionDrafts.ts";
 import { appendUnsentAnswers } from "@t3tools/client-runtime/state/thread-requests";
@@ -4413,7 +4416,9 @@ function QuestionAttachmentRow(
         h.span.class("min-w-0 truncate").children(name),
         h.span
           .class("shrink-0 text-muted-foreground tabular-nums")
-          .children(formatAttachmentSize(entry.file.size, m, localeOf(m))),
+          .children(
+            formatAttachmentSize(entry.uploaded?.sizeBytes ?? entry.file.size, m, localeOf(m)),
+          ),
         status,
         remove,
       );
@@ -6166,6 +6171,40 @@ const attachToQuestion = (
         ]),
   );
 };
+
+/** The open question's uploaded files, as they are saved for it. */
+const savedQuestionFiles = (
+  model: Pick<ComposerModel, "questionAttachments">,
+  requestId: string,
+): ReadonlyArray<SavedQuestionFile> =>
+  model.questionAttachments.flatMap((entry) =>
+    entry.requestId !== requestId || entry.status !== "ready" || entry.uploaded === null
+      ? []
+      : [
+          {
+            questionId: entry.questionId,
+            uploaded: entry.uploaded,
+            ...(entry.dataUrl === undefined ? {} : { dataUrl: entry.dataUrl }),
+          },
+        ],
+  );
+
+/** A saved file of the question's, uploaded, back on its answer; its bytes stay on the server. */
+const restoredQuestionFile = (
+  requestId: RuntimeRequestId,
+  { questionId, uploaded, dataUrl }: SavedQuestionFile,
+): QuestionAttachment => ({
+  id: `question-saved-${uploaded.id}`,
+  requestId,
+  questionId,
+  file: new File([], uploaded.name, { type: uploaded.mimeType }),
+  type: uploaded.type,
+  status: "ready",
+  error: null,
+  uploaded,
+  previewUrl: dataUrl ?? null,
+  ...(dataUrl === undefined ? {} : { dataUrl }),
+});
 
 const questionAttachment = ($: ComposerStep, id: string | undefined) =>
   id === undefined ? undefined : $.model.questionAttachments.find((entry) => entry.id === id);
@@ -10596,9 +10635,15 @@ export const ComposerNoDeps = ComposerDef.make({
         : $.evolve({ softwareKeyboard, coarsePointer: coarse });
     },
     PressedRestingPrompt: ($) => $.evolve({ composerFocused: true }).run(focusPrompt()),
-    ArrivedQuestion: ($, { requestId, stored }) => {
+    ArrivedQuestion: ($, { requestId, stored, files }) => {
       // apps/web's onThreadRequestsResolved: answered questions' files go with them.
       const resolved = $.model.questionAttachments.filter((entry) => entry.requestId !== requestId);
+      const held = new Set(
+        $.model.questionAttachments.flatMap((entry) =>
+          entry.uploaded === null ? [] : [entry.uploaded.id],
+        ),
+      );
+      const restored = (files ?? []).filter((file) => !held.has(file.uploaded.id));
       const seeded =
         stored !== undefined && $.model.questionDraft?.requestId !== requestId
           ? $.evolve({ questionDraft: stored })
@@ -10614,12 +10659,14 @@ export const ComposerNoDeps = ComposerDef.make({
           })
         : seeded;
       const step =
-        resolved.length === 0
+        resolved.length === 0 && restored.length === 0
           ? ended
           : ended
               .evolve({
-                questionAttachments: (list) =>
-                  list.filter((entry) => entry.requestId === requestId),
+                questionAttachments: (list) => [
+                  ...list.filter((entry) => entry.requestId === requestId),
+                  ...restored.map((file) => restoredQuestionFile(requestId, file)),
+                ],
               })
               .run(...revokeQuestionPreviews(resolved));
       return $.model.typingEdits > 0
@@ -11669,6 +11716,11 @@ export const ComposerNoDeps = ComposerDef.make({
         props.pendingQuestion.requestId !== model.heldQuestion &&
         Subscription.make("question-arrival", props.pendingQuestion.requestId, (requestId) => {
           const key = storageKeyOf(props);
+          const pending = props.pendingQuestion;
+          const files =
+            props.threadId === undefined || pending == null
+              ? []
+              : readQuestionFiles(props.environmentId, props.threadId, pending);
           return Stream.fromEffect(
             Effect.map(AtomRegistry.AtomRegistry, (registry) => {
               const stored =
@@ -11676,10 +11728,41 @@ export const ComposerNoDeps = ComposerDef.make({
               return ComposerMessage.ArrivedQuestion({
                 requestId,
                 ...(stored?.draft == null ? {} : { stored: stored.draft }),
+                ...(files.length === 0 ? {} : { files }),
               });
             }),
           );
         }),
+      // Saved once the question is shown, which restores the files saved before.
+      props.pendingQuestion != null &&
+        props.threadId !== undefined &&
+        (props.pendingQuestion.requestId === model.shownQuestion ||
+          props.pendingQuestion.requestId === model.heldQuestion) &&
+        Subscription.make(
+          "question-files",
+          JSON.stringify([
+            props.environmentId,
+            props.threadId,
+            props.pendingQuestion,
+            savedQuestionFiles(model, props.pendingQuestion.requestId),
+          ]),
+          () => {
+            const pending = props.pendingQuestion;
+            const threadId = props.threadId;
+            return pending == null || threadId === undefined
+              ? Stream.empty
+              : Stream.fromEffect(
+                  Effect.sync(() =>
+                    saveQuestionFiles(
+                      props.environmentId,
+                      threadId,
+                      pending,
+                      savedQuestionFiles(model, pending.requestId),
+                    ),
+                  ),
+                ).pipe(Stream.drain);
+          },
+        ),
       props.pendingQuestion != null &&
         storageKeyOf(props) !== null &&
         Subscription.make(

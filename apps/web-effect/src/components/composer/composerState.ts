@@ -34,7 +34,7 @@ import {
   UploadedAttachment,
 } from "../../model.ts";
 import { HeldSendFailure } from "./heldSends.ts";
-import { ReturnedQuestion } from "./questionDrafts.ts";
+import { ReturnedQuestion, SavedQuestionFile } from "./questionDrafts.ts";
 import { AddedSecret } from "./AddSecretDialog.ts";
 import { PendingKey } from "./pendingKeys.ts";
 import { QuestionDraft } from "../../domain/composer/pendingQuestion.ts";
@@ -1504,6 +1504,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     requestId: RuntimeRequestId,
     /** Its answers given before this composer was here (apps/web's pending user-input drafts). */
     stored: Schema.optionalKey(QuestionDraft),
+    /** Files given to its answers before this composer was here (apps/web's question drafts). */
+    files: Schema.optionalKey(Schema.Array(SavedQuestionFile)),
   },
   /** Prompt typing paused for apps/web's COMPOSER_TYPING_IDLE_MS. */
   ElapsedTypingIdle: {},
