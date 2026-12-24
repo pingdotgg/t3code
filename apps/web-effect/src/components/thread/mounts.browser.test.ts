@@ -436,3 +436,48 @@ it.live(
       }).pipe(Effect.provide(layer));
     }),
 );
+
+const WIDE_ITEM_REPLY = "Steps:\n\n-       Area is $a *b* c$ here\n-       then **done**";
+const wideItems = clampTurn.visibleTurnItems.map((row) =>
+  row.sourceItemId === "answer-1"
+    ? { ...row, item: { ...row.item, text: WIDE_ITEM_REPLY } as typeof row.item }
+    : row,
+);
+
+it.live("a wide-indented list item renders as a list, not code, as apps/web", () =>
+  Effect.gen(function* () {
+    const layer = makeBrowserApp({
+      url: "/local/thread-1",
+      primary: {
+        shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Wide" })] },
+        threads: {
+          timelines: {
+            "thread-1": {
+              projection: {
+                ...clampTurn,
+                runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                visibleTurnItems: wideItems,
+                turnItems: wideItems.map((row) => row.item),
+              },
+            },
+          },
+        },
+      },
+    }).pipe(Layer.merge(appHostLayer));
+    yield* Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+      const formula = () => container.querySelector("li [data-markdown-math]");
+      yield* Effect.promise(() => expectBrowser.poll(formula, { timeout: 20_000 }).not.toBe(null));
+      const scope = formula()!.closest("[data-thread-find-text]")!;
+      expect(scope.querySelector("pre")).toBe(null);
+      expect([...scope.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+        expect.stringContaining("Area is"),
+        "then done",
+      ]);
+    }).pipe(Effect.provide(layer));
+  }),
+);

@@ -28,7 +28,11 @@ import {
 } from "@t3tools/shared/markdownClipboard";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
-import { init as initWords, renderToHtml as wordsRenderToHtml } from "@pierre/words/core";
+import {
+  init as initWords,
+  renderToHtml as wordsRenderToHtml,
+  type RenderOptions,
+} from "@pierre/words/core";
 import DOMPurify from "dompurify";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -188,6 +192,11 @@ import { nativeFileDragSupported } from "../components/desktop/drag/nativeFileDr
 import { loopbackWebPort, OpenLoopbackLink, unreachableLoopbackMessage } from "./loopbackLinks.ts";
 import { writeClipboardText } from "./clipboardText.ts";
 import { cancelDetachedImages } from "./cancelDetachedImages.ts";
+import {
+  mayHaveIndentedListItem,
+  recoverIndentedListItems,
+  type RenderPositioned,
+} from "./markdown/listIndentation.ts";
 
 export * from "./markdown/fileLinks.ts";
 
@@ -223,15 +232,43 @@ function ensureWordsInitialized(): boolean {
   }
 }
 
+type WordsOptions = RenderOptions & { readonly frontmatter?: false };
+
+/**
+ * Words' HTML for `markdown`, with the wide-indented list items apps/web's wordsHast reads as
+ * Markdown again instead of code.
+ */
+function wordsHtml(markdown: string, options: WordsOptions): string {
+  const html = decoder.decode(wordsRenderToHtml(markdown, options));
+  if (!mayHaveIndentedListItem(html)) return html;
+  const render: RenderPositioned = (source, indent, recover) => {
+    const positioned = decoder.decode(
+      wordsRenderToHtml(source, {
+        ...options,
+        sourcePositions: true,
+        ...(options.leadingWhitespace === true ? { leadingWhitespace: { indent } } : {}),
+      }),
+    );
+    return recover ? recoverIndentedListItems(positioned, source, render) : positioned;
+  };
+  if (options.sourcePositions === true) return recoverIndentedListItems(html, markdown, render);
+  // Recovery finds items by their positions, which the caller did not ask for.
+  const positioned = decoder.decode(
+    wordsRenderToHtml(markdown, { ...options, sourcePositions: true }),
+  );
+  return recoverIndentedListItems(positioned, markdown, render).replace(
+    / data-sourcepos="\d+-\d+"/g,
+    "",
+  );
+}
+
 /** apps/web's markdownMathRanges: the formulas Words reads in `text`, as source offsets. */
 const MATH_CANDIDATE = /[$\\]|(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/;
 
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
   if (!MATH_CANDIDATE.test(text) || !ensureWordsInitialized()) return [];
   const render = (source: string) =>
-    decoder.decode(
-      wordsRenderToHtml(source, { math: true, texDelimiters: true, sourcePositions: true }),
-    );
+    wordsHtml(source, { math: true, texDelimiters: true, sourcePositions: true });
   try {
     const offsetOf = utf16Offsets(text);
     return wordsMathRanges(literalFileLinks(render(text), text, offsetOf), offsetOf);
@@ -505,7 +542,7 @@ function renderUncachedWordsHtml(
           }
         : {}),
     };
-    const render = (source: string) => decoder.decode(wordsRenderToHtml(source, options));
+    const render = (source: string) => wordsHtml(source, options);
     // An agent's reply: a Codex question block that ends it renders without its `:::` lines.
     const source = insights && !userMessage ? blankCodexQuestionFences(markdown) : markdown;
     const insight = openInsights ? insightSource(source, render) : null;
@@ -534,8 +571,7 @@ function renderUncachedWordsHtml(
     }
     if (directives) rawHtml = codexDirectivesHtml(rawHtml, markdown, offsetOf);
     if (!userMessage) {
-      const renderEscaped = (text: string) =>
-        decoder.decode(wordsRenderToHtml(text, { ...options, escapeHtml: true }));
+      const renderEscaped = (text: string) => wordsHtml(text, { ...options, escapeHtml: true });
       const generated = /data-sourcepos/i.test(markdown)
         ? openInsights
           ? (insightSource(source, renderEscaped)?.html ?? renderEscaped(source))
