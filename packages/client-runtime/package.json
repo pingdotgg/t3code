@@ -166,6 +166,7 @@
     "./state/usage-access": "./src/state/usageAccess.ts",
     "./state/client-state": "./src/state/clientState.ts",
     "./state/scoped-server-settings": "./src/state/scopedServerSettings.ts",
+    "./state/scoped-settings-writer": "./src/state/scopedSettingsWriter.ts",
     "./state/shared-settings": "./src/state/sharedSettings.ts",
     "./state/shell": "./src/state/shell.ts",
     "./state/unstarted-thread-model": "./src/state/unstartedThreadModel.ts",

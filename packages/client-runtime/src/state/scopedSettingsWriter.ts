@@ -1,0 +1,399 @@
+import { type AuthEnvironmentScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  globalIdleCompaction,
+  idleCompactionPatch,
+  requiredScopesForServerSettingsPatch,
+  ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { type M, mSource, msg } from "gt-i18n";
+
+import { errorDisplayMessage } from "../errors/translatable.ts";
+import {
+  type AtomCommand,
+  type AtomCommandResult,
+  createAtomCommandScheduler,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+} from "./runtime.ts";
+import type {
+  ScopedServerWrite,
+  ScopedSettingsEnvironment,
+  ScopedSettingsPlan,
+} from "./scopedServerSettings.ts";
+
+const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+type ScopedSettingsPlanner = (
+  environments: readonly ScopedSettingsEnvironment[],
+) => ScopedSettingsPlan;
+
+/**
+ * A server save shown before its environment pushes the new settings back. It applies while in
+ * flight, and after success only until that environment's settings change from `settledOver`.
+ */
+interface PendingScopedWrite {
+  readonly save: object;
+  readonly environmentId: EnvironmentId;
+  readonly patch: ServerSettingsPatch;
+  /** Until the save is sent, its patch is planned again over the saves queued before it. */
+  readonly plan?: ScopedSettingsPlanner | undefined;
+  readonly settledOver?: ServerSettings;
+}
+
+export const pendingScopedWritesAtom = Atom.make<readonly PendingScopedWrite[]>([]).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("settings:pending-scoped-writes"),
+);
+
+const pendingWriteApplies = (write: PendingScopedWrite, settings: ServerSettings | undefined) =>
+  settings !== undefined && (write.settledOver === undefined || write.settledOver === settings);
+
+/** Settles one environment's write: a failure or an already-pushed result drops it. */
+function settlePendingScopedWrites(
+  writes: readonly PendingScopedWrite[],
+  target: Pick<PendingScopedWrite, "save" | "environmentId">,
+  readSettings: (environmentId: EnvironmentId) => ServerSettings | undefined,
+  saved?: ServerSettings,
+): readonly PendingScopedWrite[] {
+  return writes.flatMap((write) => {
+    const current = readSettings(write.environmentId);
+    if (write.save !== target.save || write.environmentId !== target.environmentId) {
+      return pendingWriteApplies(write, current) ? [write] : [];
+    }
+    if (saved === undefined || current === undefined || Equal.equals(current, saved)) return [];
+    return [{ ...write, settledOver: current }];
+  });
+}
+
+/** `environments` with the saves still on their way, for what a page shows. */
+export function applyPendingScopedWrites<T extends ScopedSettingsEnvironment>(
+  environments: readonly T[],
+  writes: readonly PendingScopedWrite[],
+): readonly T[] {
+  if (writes.length === 0) return environments;
+  return environments.map((environment) => {
+    const config = environment.serverConfig;
+    if (config === null) return environment;
+    const settings = writes.reduce(
+      (current, write) =>
+        write.environmentId === environment.environmentId &&
+        pendingWriteApplies(write, config.settings)
+          ? applyServerSettingsPatch(
+              current,
+              write
+                .plan?.([{ ...environment, serverConfig: { ...config, settings: current } }])
+                .serverWrites.find((next) => next.environmentId === write.environmentId)?.patch ??
+                write.patch,
+            )
+          : current,
+      config.settings,
+    );
+    if (settings === config.settings) return environment;
+    // Legacy servers read `compactIdleThreads`, so project the mode back onto it.
+    const { idleCompaction: _mode, ...legacy } = settings;
+    const projected =
+      config.settings.idleCompaction === undefined
+        ? { ...legacy, ...idleCompactionPatch(config.settings, globalIdleCompaction(settings)) }
+        : settings;
+    return { ...environment, serverConfig: { ...config, settings: projected } };
+  });
+}
+
+function writeWasDropped(value: unknown, before: unknown, saved: unknown): boolean {
+  if (value === null) return before != null && Equal.equals(saved, before);
+  if (isPlainObject(value) && !Array.isArray(before) && !Array.isArray(saved)) {
+    const field = (source: unknown, key: string) =>
+      isPlainObject(source) ? source[key] : undefined;
+    return Object.entries(value).some(([key, next]) =>
+      writeWasDropped(next, field(before, key), field(saved, key)),
+    );
+  }
+  const unchanged =
+    typeof value === "string" && typeof before === "string"
+      ? value.trim() === before
+      : Equal.equals(value, before);
+  return !unchanged && Equal.equals(saved, before);
+}
+
+/** Older servers silently drop unknown keys; report them so rows cannot stay mixed forever. */
+function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | undefined) {
+  if (saved === undefined) return [];
+  return Object.entries(write.patch).flatMap(([key, value]) => {
+    // Some patch keys are requests, such as a revoke, that no saved setting mirrors.
+    if (!SERVER_KEYS.has(key)) return [];
+    if (key === "backgroundActivity" && write.patch.backgroundActivity !== undefined) {
+      // Servers normalize this object, so compare effective values rather than the raw patch.
+      const before = resolveServerBackgroundActivitySettings(write.previous);
+      const expected = resolveServerBackgroundActivitySettings(
+        applyServerSettingsPatch(write.previous, {
+          backgroundActivity: write.patch.backgroundActivity,
+        }),
+      );
+      const after = resolveServerBackgroundActivitySettings(saved);
+      const fields = Object.keys(before) as Array<keyof typeof before>;
+      return fields.some(
+        (field) =>
+          !Equal.equals(expected[field], before[field]) &&
+          Equal.equals(after[field], before[field]),
+      )
+        ? [key]
+        : [];
+    }
+    return writeWasDropped(
+      value,
+      write.previous[key as keyof ServerSettings],
+      saved[key as keyof ServerSettings],
+    )
+      ? [key]
+      : [];
+  });
+}
+
+const OWN_ECHO_LIMIT = 8;
+
+interface SentWrite {
+  readonly write: ScopedServerWrite;
+  readonly result: AtomCommandResult<ServerSettings, unknown>;
+}
+
+/**
+ * Create one per app: it holds the queue, so a save stays in order after its page closes. Project
+ * overrides are whole entries built from this client's copy, which trails its own saves. So saves
+ * to one environment run one at a time, each planned as it starts from the newest settings held.
+ */
+export function createScopedSettingsWriter(options: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly updateSettings: AtomCommand<
+    {
+      readonly environmentId: EnvironmentId;
+      readonly input: { readonly patch: ServerSettingsPatch };
+    },
+    ServerSettings,
+    unknown
+  >;
+  /** The settings pages show, by identity: a pending value ends when this object changes. */
+  readonly readSettings: (environmentId: EnvironmentId) => ServerSettings | null;
+  readonly hasScope: (environmentId: EnvironmentId, scope: AuthEnvironmentScope) => boolean;
+  /** Whether a host is as new as this app. Omit it where the app's versions don't match the host's. */
+  readonly isServerCurrent?: (serverVersion: string) => boolean;
+}) {
+  const { registry, readSettings } = options;
+  const scheduler = createAtomCommandScheduler();
+  const responses = new Map<
+    EnvironmentId,
+    {
+      readonly settings: ServerSettings;
+      readonly copy: ServerSettings;
+      readonly saved: readonly ServerSettings[];
+    }
+  >();
+
+  const updatePending = (
+    update: (writes: readonly PendingScopedWrite[]) => readonly PendingScopedWrite[],
+  ) => registry.update(pendingScopedWritesAtom, update);
+
+  const persist = (
+    save: object,
+    { environmentId, patch }: ScopedServerWrite,
+    m: M,
+  ): Promise<SentWrite["result"]> => {
+    updatePending((writes) =>
+      writes.map((write) =>
+        write.save === save && write.environmentId === environmentId
+          ? { ...write, patch, plan: undefined }
+          : write,
+      ),
+    );
+    const missing = requiredScopesForServerSettingsPatch(patch).find(
+      (scope) => !options.hasScope(environmentId, scope),
+    );
+    return missing === undefined
+      ? runAtomCommand(
+          registry,
+          options.updateSettings,
+          { environmentId, input: { patch } },
+          { reportFailure: false },
+        )
+      : Promise.resolve(
+          AsyncResult.failure(
+            Cause.fail(
+              new EnvironmentAuthorizationError({
+                requiredScope: missing,
+                message: m(msg("This connection lacks permission to change these settings.")),
+              }),
+            ),
+          ),
+        );
+  };
+
+  const send = async (
+    save: object,
+    planned: ScopedServerWrite,
+    environments: readonly ScopedSettingsEnvironment[],
+    plan: ScopedSettingsPlanner,
+    m: M,
+  ): Promise<SentWrite> => {
+    const { environmentId } = planned;
+    const copy = readSettings(environmentId);
+    const response = responses.get(environmentId);
+    // A copy equal to one of our earlier responses is a delayed echo, older than the latest.
+    // Echoes arrive in order, so a seen echo and the responses before it cannot arrive again.
+    const sinceEcho = (saved: readonly ServerSettings[], settings: ServerSettings) => {
+      const index = saved.findIndex((entry) => Equal.equals(entry, settings));
+      return index === -1 ? null : saved.slice(index + 1);
+    };
+    const echoed =
+      copy === null || !response || response.copy === copy ? null : sinceEcho(response.saved, copy);
+    const continues =
+      copy !== null && response !== undefined && (response.copy === copy || echoed !== null);
+    const settings = continues ? response.settings : copy;
+    const replanned =
+      settings === null ? null : plan(withSettings(environments, environmentId, settings));
+    const write =
+      replanned?.serverWrites.find((next) => next.environmentId === environmentId) ?? planned;
+    const result = await persist(save, write, m);
+    const savedCopy = readSettings(environmentId);
+    if (result._tag === "Success" && savedCopy !== null) {
+      // A changed copy may be a newer remote push or the delayed echo of our previous save.
+      const history = [...(continues ? (echoed ?? response.saved) : []), result.value];
+      const savedEcho = savedCopy === copy ? history : sinceEcho(history, savedCopy);
+      if (savedEcho !== null || Equal.equals(savedCopy, settings)) {
+        responses.set(environmentId, {
+          settings: result.value,
+          copy: savedCopy,
+          saved: (savedEcho ?? history).slice(-OWN_ECHO_LIMIT),
+        });
+      } else {
+        responses.delete(environmentId);
+      }
+    }
+    updatePending((writes) =>
+      settlePendingScopedWrites(
+        writes,
+        { save, environmentId },
+        (id) => readSettings(id) ?? undefined,
+        result._tag === "Success" ? result.value : undefined,
+      ),
+    );
+    return { write, result };
+  };
+
+  const failureMessage = ({ write, result }: SentWrite, m: M): string | null => {
+    if (result._tag === "Success") {
+      if (droppedSettingKeys(write, result.value).length === 0) return null;
+      // A newer server drops keys it retired, so only an older one is fixed by updating it.
+      return write.serverVersion !== undefined && options.isServerCurrent?.(write.serverVersion)
+        ? m(msg("This setting no longer exists in the T3 Code version this environment runs."))
+        : m(msg("This environment does not support this setting. Update T3 Code on it."));
+    }
+    const error = isAtomCommandInterrupted(result) ? undefined : Cause.squash(result.cause);
+    return error instanceof Error
+      ? (errorDisplayMessage(error, m) ?? error.message)
+      : m(msg("The save failed. Try reconnecting and saving again."));
+  };
+
+  /** `plan` runs again for each environment as its save starts, on the settings it holds then. */
+  return async (
+    environments: readonly ScopedSettingsEnvironment[],
+    plan: ScopedSettingsPlanner,
+    m: M = mSource,
+  ) => {
+    const planned = plan(environments);
+    const save = {};
+    updatePending((writes) => [
+      ...writes,
+      ...planned.serverWrites.map((write) => ({ ...write, save, plan })),
+    ]);
+    const sent = await Promise.all(
+      planned.serverWrites.map((write) =>
+        Effect.runPromise(
+          scheduler.schedule(
+            registry,
+            { mode: "serial", key: () => write.environmentId },
+            write,
+            Effect.promise(() => send(save, write, environments, plan, m)),
+          ),
+        ),
+      ),
+    );
+    const outcomes = sent.map((entry) => ({ ...entry.write, message: failureMessage(entry, m) }));
+    return {
+      unavailableReason: planned.unavailableReason,
+      leftOut: planned.leftOut,
+      savedEnvironments: outcomes.filter(({ message }) => message === null),
+      failedEnvironments: outcomes.flatMap(({ message, ...write }) =>
+        message === null ? [] : [{ ...write, message }],
+      ),
+    };
+  };
+}
+
+export type ScopedSettingsWriter = ReturnType<typeof createScopedSettingsWriter>;
+
+/** What to tell the user about a save, or null once every environment has it. */
+export function scopedSettingsSaveFailure(
+  {
+    unavailableReason,
+    savedEnvironments,
+    failedEnvironments,
+  }: Awaited<ReturnType<ScopedSettingsWriter>>,
+  m: M = mSource,
+): {
+  readonly type: "warning" | "error";
+  readonly title: string;
+  readonly description: string;
+} | null {
+  if (unavailableReason !== null) {
+    return {
+      type: "warning",
+      title: m(msg("Setting not saved")),
+      description: unavailableReason,
+    };
+  }
+  if (failedEnvironments.length === 0) return null;
+  return {
+    type: "error",
+    title:
+      savedEnvironments.length > 0
+        ? m(msg("Setting saved on some environments"))
+        : m(msg("Setting not saved")),
+    description: [
+      ...failedEnvironments.map(({ label, message }) =>
+        m(msg`Could not save on ${{ label }}: ${{ message }}`),
+      ),
+      ...(savedEnvironments.length > 0
+        ? [
+            m(
+              msg`Saved on ${{ environments: savedEnvironments.map(({ label }) => label).join(", ") }}.`,
+            ),
+          ]
+        : []),
+    ].join("\n"),
+  };
+}
+
+function withSettings(
+  environments: readonly ScopedSettingsEnvironment[],
+  environmentId: EnvironmentId,
+  settings: ServerSettings,
+) {
+  return environments.map((environment) =>
+    environment.environmentId === environmentId && environment.serverConfig
+      ? { ...environment, serverConfig: { ...environment.serverConfig, settings } }
+      : environment,
+  );
+}

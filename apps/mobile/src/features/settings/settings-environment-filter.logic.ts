@@ -1,7 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
-export { toggleSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
-
 export function settingsTargetsForProject<T extends { readonly environmentId: EnvironmentId }>(
   targets: readonly T[],
   group:

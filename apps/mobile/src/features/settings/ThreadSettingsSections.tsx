@@ -4,7 +4,11 @@ import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { type ServerSettingsPatch, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  type ServerSettings,
+  type ServerSettingsPatch,
+  DEFAULT_SERVER_SETTINGS,
+} from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -14,7 +18,14 @@ import type { ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  planAutoSettleSettingsSync,
+  resolveScopedSettingsTargets,
+  settingAvailability,
+  settingsFilterScope,
+  uniformMobileSetting,
+  type AutoSettleSettings,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -23,13 +34,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import {
-  managedSettingReason,
-  resolveMobileSettingsTargets,
-  uniformMobileSetting,
-} from "./settings-scoped-server";
+import { useWithPendingSettings } from "./useSettingsWriter";
 
 export function SettingsLabsRouteScreen() {
   const m = useMessages();
@@ -122,13 +128,9 @@ export function SettingsLabsRouteScreen() {
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
-/**
- * Usage-limit and auto-settle rows. The Threads page owns their writes, so they share its queue
- * with the page's other project overrides, and their project override reset.
- */
+/** Usage-limit and auto-settle rows of the Threads page, which also resets their overrides. */
 export function AutoSettleSettingsRows(props: {
   readonly write: (patch: ServerSettingsPatch) => void;
-  readonly pending: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -140,22 +142,22 @@ export function AutoSettleSettingsRows(props: {
   const projectMembers = projectSelected
     ? (selectedProject?.members.map((member) => member.project) ?? [])
     : null;
-  const displayTargets = resolveMobileSettingsTargets(
-    selectedTargets.filter(supportsSharedSettingsSync),
-    projectMembers,
+  const displayTargets = resolveScopedSettingsTargets(
+    settingsFilterScope(selectedTargets, projectMembers),
+    useWithPendingSettings(selectedTargets),
   );
-  // The page saves to all its targets, so any read-only one blocks the save.
-  const canWriteSettings =
-    displayTargets.length > 0 &&
-    resolveMobileSettingsTargets(selectedTargets, projectMembers).every((target) =>
-      writableEnvironments.has(target.environment.environmentId),
-    );
-  const reference = displayTargets[0] ?? null;
-  const referenceSettings = reference?.settings ?? null;
-
-  if (reference === null || referenceSettings === null) {
-    return null;
-  }
+  const availability = (keys: readonly (keyof ServerSettings)[]) =>
+    settingAvailability(displayTargets, keys, (id) => writableEnvironments.has(id), m);
+  const autoSettleKeys = ["sidebarAutoSettleOnMerge", "sidebarAutoSettleAfterDays"] as const;
+  const syncTargets = availability(autoSettleKeys).targets;
+  const reference = syncTargets[0];
+  if (reference === undefined) return null;
+  const uniform = <K extends keyof ServerSettings>(key: K) =>
+    uniformMobileSetting(availability([key]).targets, key);
+  const lockNote = (key: keyof ServerSettings) => {
+    const note = availability([key]).note;
+    return note === undefined ? "" : ` ${note}`;
+  };
 
   const writeToAll = (
     patch: Partial<AutoSettleSettings> & {
@@ -168,9 +170,9 @@ export function AutoSettleSettingsRows(props: {
     {
       environmentId: reference.environment.environmentId,
       projectId: reference.projectId,
-      settings: referenceSettings,
+      settings: reference.settings,
     },
-    displayTargets.map((target) => ({
+    syncTargets.map((target) => ({
       environmentId: target.environment.environmentId,
       projectId: target.projectId,
       label: target.environment.label,
@@ -178,10 +180,9 @@ export function AutoSettleSettingsRows(props: {
     })),
   );
 
-  const disabled = !canWriteSettings || props.pending;
-  const disabledFor = (...keys: string[]) =>
-    disabled || managedSettingReason(displayTargets, keys, m) !== undefined;
-  const afterDays = referenceSettings.sidebarAutoSettleAfterDays;
+  const disabledFor = (...keys: (keyof ServerSettings)[]) => availability(keys).disabled;
+  const [first = reference] = availability(["sidebarAutoSettleAfterDays"]).targets;
+  const afterDays = first.settings.sidebarAutoSettleAfterDays;
 
   return (
     <View className="gap-6">
@@ -190,26 +191,29 @@ export function AutoSettleSettingsRows(props: {
           <SettingsSwitchRow
             icon="clock"
             label={gt`Resume after usage limits`}
-            subtitle={gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}
-            value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
+            subtitle={`${gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}${lockNote("autoResumeLimitedThreads")}`}
+            value={uniform("autoResumeLimitedThreads")}
             disabled={disabledFor("autoResumeLimitedThreads")}
             onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
           />
           <SettingsSwitchRow
             icon="clock"
             label={gt`Snooze until limits reset`}
-            subtitle={gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`}
-            value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
+            subtitle={`${gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`}${lockNote("snoozeLimitedThreads")}`}
+            value={uniform("snoozeLimitedThreads")}
             disabled={disabledFor("snoozeLimitedThreads")}
             onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
           />
         </SettingsSection>
       ) : null}
-      <SettingsSection title={gt`Auto-settle`}>
+      <SettingsSection title={gt`Auto-settle`} footer={availability(autoSettleKeys).note}>
         <SettingsSwitchRow
           icon="arrow.triangle.branch"
           label={gt`Auto-settle merged threads`}
-          value={referenceSettings.sidebarAutoSettleOnMerge}
+          value={
+            (availability(["sidebarAutoSettleOnMerge"]).targets[0] ?? reference).settings
+              .sidebarAutoSettleOnMerge
+          }
           disabled={disabledFor("sidebarAutoSettleOnMerge")}
           onValueChange={(value) => writeToAll({ sidebarAutoSettleOnMerge: value })}
         />
@@ -236,7 +240,7 @@ export function AutoSettleSettingsRows(props: {
           </View>
         ) : null}
       </SettingsSection>
-      {!props.pending && mismatches.length > 0 ? (
+      {mismatches.length > 0 ? (
         <SettingsSection title={gt`Across environments`}>
           <View className="gap-3 p-4">
             <Text className="text-base text-foreground">

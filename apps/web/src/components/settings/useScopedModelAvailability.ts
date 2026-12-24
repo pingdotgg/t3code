@@ -29,7 +29,7 @@ import {
   readEnvironmentProviders,
   useEnvironmentProvidersIgnoringCheckedAt,
 } from "../../state/environments";
-import type { ScopedSettingsTarget } from "./scopedSettings";
+import type { ScopedSettingsTarget } from "@t3tools/client-runtime/state/scoped-server-settings";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 type ModelSettingKey = Extract<keyof ServerSettings, `${string}ModelSelection`>;

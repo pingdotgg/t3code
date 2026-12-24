@@ -28,6 +28,7 @@ export function BranchNamingSettings(props: {
   instructions: string | null;
   /** Per setting, since a policy can lock one and leave the others to the user. */
   disabled: Readonly<Record<"mode" | "prefix" | "instructions", boolean>>;
+  footer?: string | undefined;
   onChange: (patch: ServerSettingsPatch) => void;
 }) {
   const gt = useGT();
@@ -45,7 +46,6 @@ export function BranchNamingSettings(props: {
     const draft = drafts.current[field];
     delete drafts.current[field];
     const saved = savedValue(field);
-    // Save even while disabled; the route queues behind pending writes and checks access.
     if (draft === undefined || draft.over !== saved) return {};
     const value = draft.text.trim();
     return saved === null || value !== saved ? { [field]: value } : {};
@@ -53,7 +53,6 @@ export function BranchNamingSettings(props: {
   const send = (patch: ServerSettingsPatch) => {
     if (Object.keys(patch).length > 0) props.onChange(patch);
   };
-  // One patch, because the screen drops writes while another is in flight.
   const saveDrafts = useEffectEvent(() =>
     send({ ...take("branchNamePrefix"), ...take("branchNameInstructions") }),
   );
@@ -62,6 +61,7 @@ export function BranchNamingSettings(props: {
   return (
     <SettingsSection
       title={gt`Worktree branch naming`}
+      footer={props.footer}
       trailing={
         props.mode === null ? (
           <Text className="text-xs text-foreground-muted">
