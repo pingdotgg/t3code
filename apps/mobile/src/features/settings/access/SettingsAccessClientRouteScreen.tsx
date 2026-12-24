@@ -363,6 +363,7 @@ function PlaceRow(props: {
         : {
             note: { tone: "muted" as const, text: [value, details].filter(Boolean).join(" · ") },
             action: props.revoking ? gt`Revoking…` : gt`Revoke`,
+            actionTone: "danger" as const,
             disabled: props.disabled === true,
             onPress: onRevoke,
           })}

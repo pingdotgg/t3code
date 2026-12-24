@@ -35,6 +35,7 @@ import { SettingsScreen } from "../components/SettingsScreen";
 import { SettingsSection } from "../components/SettingsSection";
 import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 import { pushSettingsPage } from "../settings-navigation";
+import { AccessSettingRows } from "./AccessSettings";
 import {
   CLIENT_ICONS,
   confirmRevokeOthers,
@@ -54,7 +55,8 @@ export function SettingsAccessRouteScreen({
   const messages = useMessages();
   const navigation = useNavigation();
   const menu = useSettingsEnvironmentMenu();
-  const { availableTargets, selectAll, selectOnly } = useSettingsEnvironmentFilter();
+  const { availableTargets, selectedTargets, selectAll, selectOnly } =
+    useSettingsEnvironmentFilter();
   const access = useAccessClients();
   const { environments } = access;
   const scope = route.params?.scope;
@@ -75,7 +77,9 @@ export function SettingsAccessRouteScreen({
     <AccessPage
       title={gt`Sharing & access`}
       subtitle={
-        environments.length === 1 && availableTargets.length > 1 ? environments[0]!.label : null
+        selectedTargets.length === 1 && availableTargets.length > 1
+          ? selectedTargets[0]!.label
+          : null
       }
       menus={[menu]}
     >
@@ -92,6 +96,7 @@ export function SettingsAccessRouteScreen({
           <UnreadAccess environments={environments} />
           <Clients {...access} />
           <SettingsSection title={gt`Settings`}>
+            <AccessSettingRows environments={online} />
             <ListRow
               icon="person.crop.circle"
               label={gt`Your permissions`}

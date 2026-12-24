@@ -18,16 +18,17 @@ import { msg } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
+import { AccessSettingRows } from "./AccessSettings.tsx";
 import {
   CLIENT_ICONS,
   confirmRevokeOthers,
@@ -37,14 +38,14 @@ import {
 } from "./accessClients.ts";
 import { ActionRow, Note, SettingsPage } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
-import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 
 /** Settings → Sharing & access: who can reach the environments the Settings filter shows. */
 export function AccessScreen() {
   const m = useMessages();
+  const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { filters } = useSettingsEnvironmentMenu();
   const { availableTargets } = useSettingsScopeFilter();
   const access = useAccessClients();
   const { environments } = access;
@@ -52,13 +53,7 @@ export function AccessScreen() {
   const summary = permissionsSummary(online);
   const offline = offlineAccessNote(environments);
   return (
-    <AccessPage
-      title={m(msg("Sharing & access"))}
-      {...(environments.length === 1 && availableTargets.length > 1
-        ? { subtitle: environments[0]!.label }
-        : {})}
-      {...(filters === null ? {} : { filters })}
-    >
+    <AccessPage title={m(msg("Sharing & access"))} filtered>
       {online.length === 0 ? (
         <Note>
           {environments.length === 1 && offline !== null
@@ -72,10 +67,11 @@ export function AccessScreen() {
           <UnreadAccess environments={environments} />
           <Clients {...access} />
           <GroupedSection title={m(msg("Settings"))}>
-            <GroupedRow
-              icon="person.crop.circle"
+            <AccessSettingRows environments={online} />
+            <MatrixListRow
+              leading={<Icon name="person.crop.circle" size={22} color={theme.icon} />}
               title={m(msg("Your permissions"))}
-              {...(summary === null ? {} : { detail: m(summary) })}
+              {...(summary === null ? {} : { value: m(summary) })}
               chevron
               onPress={() => navigation.push("AccessPermissions")}
             />
@@ -90,11 +86,10 @@ export function AccessScreen() {
 /** What this phone's own session may do on each environment in view. */
 export function AccessPermissionsScreen() {
   const m = useMessages();
-  const { filters } = useSettingsEnvironmentMenu();
   const { availableTargets } = useSettingsScopeFilter();
   const online = useAccessClients().environments.filter((environment) => environment.online);
   return (
-    <AccessPage title={m(msg("Your permissions"))} {...(filters === null ? {} : { filters })}>
+    <AccessPage title={m(msg("Your permissions"))} filtered>
       {online.length === 0 ? (
         <Note>
           {availableTargets.length === 0
@@ -123,23 +118,19 @@ export function DisclosureIcon(props: { readonly open: boolean }) {
   return <Icon name={props.open ? "chevron.up" : "chevron.down"} size={14} color={theme.chevron} />;
 }
 
-export function AccessPage(
-  props: {
-    readonly title: string;
-    readonly subtitle?: string;
-    readonly children: ReactNode;
-  } & Pick<ComponentProps<typeof NavigationBar>, "filters">,
-) {
+export function AccessPage(props: {
+  readonly title: string;
+  /** Shows the settings filter, for a page that it narrows. */
+  readonly filtered?: boolean;
+  readonly children: ReactNode;
+}) {
   return (
     <View layout={{ flex: 1 }}>
-      <NavigationBar
-        itemStyle="standard"
-        title={{
-          text: props.title,
-          ...(props.subtitle === undefined ? {} : { subtitle: props.subtitle }),
-        }}
-        {...(props.filters === undefined ? {} : { filters: props.filters })}
-      />
+      {props.filtered === true ? (
+        <SettingsFilterBar title={props.title} />
+      ) : (
+        <NavigationBar itemStyle="standard" title={{ text: props.title }} />
+      )}
       <SettingsPage>{props.children}</SettingsPage>
     </View>
   );

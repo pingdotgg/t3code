@@ -10,15 +10,15 @@ import {
 } from "@t3tools/client-runtime/state/shared-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
-import { msg } from "gt-i18n";
-import { useMemo } from "react";
+import { msg, part, plural } from "gt-i18n";
+import { type ComponentProps, useMemo } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
-import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
+import { NavigationBar, type NavigationFilter } from "../../ui/NavigationBar.tsx";
 import { toggleSettingsEnvironment } from "./scopedServerSettings.ts";
 
 export interface SettingsTarget {
@@ -167,6 +167,8 @@ export function useSettingsEnvironmentMenu(): {
     readonly items: ReadonlyArray<NavigationFilter>;
     readonly onSelect: (id: string) => void;
   } | null;
+  /** What the filter is narrowed to, for the header's second line; null for everything. */
+  readonly scope: string | null;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
 } {
@@ -175,6 +177,7 @@ export function useSettingsEnvironmentMenu(): {
     availableTargets,
     selectedIds,
     selectedTargets,
+    projectGroups,
     selectableProjectGroups,
     selectedProjectKey,
     selectAll,
@@ -224,7 +227,30 @@ export function useSettingsEnvironmentMenu(): {
     }
   }
 
+  const project = projectGroups.find((group) => group.key === selectedProjectKey);
+  // With every connected environment picked, one that is offline still isn't "all".
+  const narrowed = selectedIds !== null && selectedTargets.length < availableTargets.length;
+  const scope = [
+    ...(!narrowed
+      ? []
+      : selectedTargets.length === 1
+        ? [selectedTargets[0]!.label]
+        : [
+            m(
+              msg`${plural(
+                { count: selectedTargets.length },
+                {
+                  one: part`${{ count: selectedTargets.length }} environment`,
+                  other: part`${{ count: selectedTargets.length }} environments`,
+                },
+              )}`,
+            ),
+          ]),
+    ...(project === undefined ? [] : [project.label]),
+  ].join(" · ");
+
   return {
+    scope: scope === "" ? null : scope,
     noServerTargets: selectedTargets.length === 0,
     hasAgentFeedback:
       selectedProjectKey === null &&
@@ -255,4 +281,20 @@ export function useSettingsEnvironmentMenu(): {
             },
           },
   };
+}
+
+/** The header of a settings page the filter narrows: its button, and what it is narrowed to. */
+export function SettingsFilterBar(props: {
+  readonly title: string;
+  readonly confirm?: ComponentProps<typeof NavigationBar>["confirm"];
+}) {
+  const { filters, scope } = useSettingsEnvironmentMenu();
+  return (
+    <NavigationBar
+      itemStyle="standard"
+      title={{ text: props.title, ...(scope === null ? {} : { subtitle: scope }) }}
+      {...(filters === null ? {} : { filters })}
+      {...(props.confirm === undefined ? {} : { confirm: props.confirm })}
+    />
+  );
 }

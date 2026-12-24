@@ -298,7 +298,11 @@
     "./state/thread-confirmations": "./src/state/threadConfirmations.ts",
     "./background-activity": "./src/backgroundActivity.ts",
     "./storage-cleanup": "./src/storageCleanup.ts",
-    "./scheduled-task-runs": "./src/scheduledTaskRuns.ts"
+    "./scheduled-task-runs": "./src/scheduledTaskRuns.ts",
+    "./access-settings": "./src/accessSettings.ts",
+    "./scoped-switch": "./src/scopedSwitch.ts",
+    "./cloud-link": "./src/cloudLink.ts",
+    "./t3-connect-state": "./src/t3ConnectState.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

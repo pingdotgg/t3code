@@ -10,7 +10,6 @@ import {
   accessFailureMessage,
   buildAccessClientRows,
   clientPageNote,
-  createAccessEnvironmentsAtom,
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
@@ -60,8 +59,7 @@ import { cn } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { authEnvironment } from "../../state/auth";
 import { useEnvironments } from "../../state/environments";
-import { environmentPresentations } from "../../state/presentation";
-import { environmentSession, readEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope } from "../../state/session";
 import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
@@ -90,6 +88,7 @@ import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AccessScopeSummary, PairingLinkListRow } from "./AuthorizedClientsSettings";
 import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
+import { accessEnvironmentsAtom } from "./accessEnvironments";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
@@ -103,12 +102,6 @@ const CLIENT_ICONS: Record<AccessClientRow["deviceType"], LucideIcon> = {
   bot: BotIcon,
   unknown: GlobeIcon,
 };
-
-const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
-  presentationsAtom: environmentPresentations.presentationsAtom,
-  sessionStateAtom: environmentSession.sessionStateAtom,
-  accessChanges: authEnvironment.accessChanges,
-});
 
 function useAccessClients(environmentId: EnvironmentId | null) {
   const m = useMessages();
@@ -170,19 +163,12 @@ export function AccessClientsSettings(props: {
   const emptyNote = rows.length > 0 ? null : emptyAccessNote(environments);
   const empty = emptyNote === null ? null : m(emptyNote);
   const notes = [
-    ...[
-      offlineAccessNote(environments),
-      hiddenAccessNote(environments),
-      pairingLinksDeniedNote(environments),
-    ]
-      .flatMap((note) => (note === null ? [] : [m(note)]))
-      .filter((note) => note !== empty),
-    ...(props.environmentId === null
-      ? [
-          gt`Pick one environment above to change its own settings, such as network access and T3 Connect.`,
-        ]
-      : []),
-  ];
+    offlineAccessNote(environments),
+    hiddenAccessNote(environments),
+    pairingLinksDeniedNote(environments),
+  ]
+    .flatMap((note) => (note === null ? [] : [m(note)]))
+    .filter((note) => note !== empty);
   const open = (row: AccessClientRow) => {
     const waiting = row.kind === "request" ? row.places[0] : undefined;
     if (waiting === undefined) setOpenKey(row.key);

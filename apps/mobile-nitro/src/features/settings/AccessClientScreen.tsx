@@ -37,7 +37,7 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { alert, confirmAlert } from "../../ui/uikit.ts";
 import { runDeviceRevoke, useAccessClients } from "./accessClients.ts";
 import { AccessPage, DisclosureIcon, MachineIcon } from "./AccessScreen.tsx";
@@ -178,6 +178,7 @@ function Client({
                       busy === environment.environmentId || busy === sessions[0]?.sessionId
                         ? m(msg("Revoking…"))
                         : m(msg("Revoke")),
+                    actionTone: "danger" as const,
                     disabled: busy !== null,
                     onPress: () => void revoke(),
                   })}
@@ -299,10 +300,11 @@ function PermissionsRow(props: {
   const [open, setOpen] = useState(false);
   return (
     <View>
-      <GroupedRow
+      <MatrixListRow
+        oneLine
         title={props.environment ?? m(msg("Permissions"))}
-        detail={m(grantedPermissionsLabel(props.scopes))}
-        accessory={<DisclosureIcon open={open} />}
+        value={m(grantedPermissionsLabel(props.scopes))}
+        trailing={<DisclosureIcon open={open} />}
         onPress={() => setOpen((value) => !value)}
       />
       {open ? (
