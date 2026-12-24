@@ -7387,6 +7387,7 @@
   "12caa5f714eef2d1": "Añade un proyecto y aquí aparecerán las pull requests de su repositorio.",
   "89156df0382ac23d": ["No se pudo completar la búsqueda de «", { "i": 1, "v": "v" }, "»"],
   "f93c662f9f98d7b3": ["Nada coincide con «", { "i": 1, "v": "v" }, "»"],
+  "9eed6b8050b41f7a": "Ninguna pull request cargada hasta ahora coincide. Carga más pull requests para buscar en las más antiguas o prueba con menos palabras.",
   "335f16c766b675f9": "Se buscó en los hosts. Prueba con menos palabras o busca por número, autor o rama.",
   "3e2e4940c7332c07": "Borrar búsqueda",
   "904ba7dd648e09c0": "Todas",

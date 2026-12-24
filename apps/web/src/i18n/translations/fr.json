@@ -7428,6 +7428,7 @@
   "12caa5f714eef2d1": "Ajoutez un projet, et les pull requests de son dépôt apparaîtront ici.",
   "89156df0382ac23d": ["Impossible de terminer la recherche de « ", { "i": 1, "v": "v" }, " »"],
   "f93c662f9f98d7b3": ["Rien ne correspond à « ", { "i": 1, "v": "v" }, " »"],
+  "9eed6b8050b41f7a": "Aucune pull request chargée jusqu’ici ne correspond. Chargez plus de pull requests pour chercher dans les plus anciennes, ou essayez moins de mots.",
   "335f16c766b675f9": "La recherche a porté sur les hôtes. Essayez moins de mots, ou cherchez par numéro, auteur ou branche.",
   "3e2e4940c7332c07": "Effacer la recherche",
   "904ba7dd648e09c0": "Toutes",
