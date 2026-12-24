@@ -5971,6 +5971,35 @@ function isClaudeConversationNotFoundResult(message: SDKMessage): boolean {
   );
 }
 
+/** What Claude is doing by its own frames, before T3 holds any back or replays them. */
+interface ClaudeReplyProgress {
+  inTurn: boolean;
+  /** A task's notice that no request has carried yet, or that the open turn started with. */
+  notice: "waiting" | "inTurn" | undefined;
+}
+
+function trackClaudeReplyProgress(progress: ClaudeReplyProgress, message: SDKMessage) {
+  if (isClaudeTurnStartMessage(message)) {
+    progress.inTurn = true;
+    if (progress.notice === "waiting") progress.notice = "inTurn";
+  } else if (message.type === "system" && message.subtype === "task_notification") {
+    if (Reflect.get(message, "owned_by_subagent") !== true) progress.notice = "waiting";
+  } else if (message.type === "result") {
+    progress.inTurn = false;
+    // Tasks that report together get an empty result first, then one wake for all of them.
+    if (progress.notice === "inTurn") {
+      progress.notice = isClaudeEmptyTaskNotificationSuccess(message) ? "waiting" : undefined;
+    }
+  } else if (
+    message.type === "user" &&
+    message.parent_tool_use_id == null &&
+    claudeToolResultBlocksFromUserMessage(message).length > 0
+  ) {
+    // The next request carries every notice so far.
+    progress.notice = undefined;
+  }
+}
+
 // A session-task lifecycle result: it can precede a wake's real turn and ends no turn.
 function isClaudeEmptyTaskNotificationSuccess(message: SDKMessage): boolean {
   return (
@@ -6356,8 +6385,6 @@ interface ActiveClaudeTurnContext {
   unansweredRequestWatch?: Fiber.Fiber<unknown> | undefined;
   // A background subagent reported and no request has carried that yet. Claude wakes up for it.
   owesSubagentWake?: boolean;
-  // Ended on an empty notice. When two tasks report together, the wake that answers both comes next.
-  endedOnEmptyNotice?: boolean;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   input: ProviderAdapter.ProviderAdapterTurnInput;
   // Loaded at turn start; a catalog refresh applies from the next turn.
@@ -6580,6 +6607,7 @@ interface ClaudeLiveQueryContext {
   endedTurn: boolean;
   // Such an init, until a frame shows that Claude started a turn.
   unprovenInit: SDKMessage | undefined;
+  readonly replyProgress: ClaudeReplyProgress;
   readonly canRetryMcp: boolean;
   // Init listed a server still connecting or needing a sign-in; a result checks which it was.
   checkMcpStartup: boolean;
@@ -12043,8 +12071,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? { ...requested, status: "failed" as const, failure: retryBudgetFailure }
               : requested;
           input.context.steersClosed = true;
-          input.context.endedOnEmptyNotice =
-            input.result !== undefined && isClaudeEmptyTaskNotificationSuccess(input.result);
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
             yield* reportStartupPhase(undefined);
           }
@@ -17202,6 +17228,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             receivedInit: false,
             endedTurn: false,
             unprovenInit: undefined,
+            replyProgress: { inTurn: false, notice: undefined },
             canRetryMcp,
             checkMcpStartup: false,
             capabilities: new Set(),
@@ -17386,6 +17413,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     }
                   } else if (message.type === "system" && message.subtype === "task_notification") {
                     foregroundLaunchedSubagentTaskIds.delete(message.task_id);
+                  }
+                  if (
+                    message.type !== "system" ||
+                    message.subtype !== "task_notification" ||
+                    !(yield* isNestedSubagentTask(message.task_id))
+                  ) {
+                    trackClaudeReplyProgress(context.replyProgress, message);
                   }
                   yield* handleSdkMessage({ query: querySession, message });
                   if (message.type === "result" && !isClaudeEmptyTaskNotificationSuccess(message)) {
@@ -18869,11 +18903,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const live = yield* Ref.get(queryContext);
           return (
             (yield* Ref.get(activeTurn)) !== null ||
-            // Claude still owes a wake, or may have just started a turn.
             (live?.nativeThreadId === source &&
-              (live.lastTurn?.owesSubagentWake === true ||
-                live.lastTurn?.endedOnEmptyNotice === true ||
-                live.unprovenInit !== undefined)) ||
+              (live.replyProgress.inTurn || live.replyProgress.notice !== undefined)) ||
             scheduledWakeupsByNativeThread.has(source) ||
             sessionCronsByNativeThread.has(source) ||
             // An idle rate limit report starts no wake, so it would stay buffered and block for good.

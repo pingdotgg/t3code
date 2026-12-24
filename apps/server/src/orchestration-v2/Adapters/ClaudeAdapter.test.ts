@@ -9938,6 +9938,22 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           }),
         );
 
+        // Claude does not mark a workflow as background work, but wakes up for it all the same
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            const workflow = { taskId: "workflow-last-request", toolUseId: "toolu_workflow" };
+            yield* h.startTurn("Run the workflow.");
+            yield* h.claude.emitAll([
+              F.taskStarted({ ...workflow, description: "Check", taskType: "local_workflow" }),
+              F.taskNotification({ ...workflow, summary: WAKE_SUMMARY }),
+              turnOneResult,
+            ]);
+            yield* h.awaitTerminal(1);
+            assert.isTrue(yield* h.runtime.preparedCompactionBlocked!(h.lastProviderThread()));
+          }),
+        );
+
         // Finishes before next tool round -> folded into next model request, no wake owed
         yield* Effect.scoped(
           Effect.gen(function* () {
@@ -9998,10 +10014,46 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             assert.isFalse(yield* blocked);
 
             // Without that wake, the next message ends the wait for it.
+            yield* h.claude.emitAndWait(wakeNotification);
             yield* endOnEmptyNotice(4);
             assert.isTrue(yield* blocked);
             yield* h.startTurn("Go on.", { providerTurnOrdinal: 5 });
+            yield* h.claude.emitAndWait(F.init());
             yield* h.finishTurn();
+            assert.isFalse(yield* blocked);
+          }),
+        );
+
+        // Finishes while Claude reports another one, all before that wake's run starts
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            const second = { taskId: "second-buffered", toolUseId: "toolu_second_buffered" };
+            const blocked = Effect.suspend(() =>
+              h.runtime.preparedCompactionBlocked!(h.lastProviderThread()),
+            );
+            yield* h.startTurn("Run both in background.");
+            yield* h.claude.emitAll([
+              firstStarted,
+              taskStarted(second.taskId, second.toolUseId),
+              turnOneResult,
+            ]);
+            yield* h.awaitTerminal(1);
+            yield* h.claude.emitAll([
+              wakeNotification,
+              wakeTurnInit,
+              F.taskNotification({ ...second, summary: WAKE_SUMMARY }),
+              wakeAssistant,
+              wakeResult,
+            ]);
+            yield* h.awaitContinuation(1);
+            yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+            yield* h.awaitTerminal(2);
+            assert.isTrue(yield* blocked);
+            yield* h.claude.emitAll([F.init(), F.assistantText("Second done."), wakeResult]);
+            yield* h.awaitContinuation(2);
+            yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
+            yield* h.awaitTerminal(3);
             assert.isFalse(yield* blocked);
           }),
         );
