@@ -1498,12 +1498,32 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* TestClock.adjust("2 minutes");
         yield* reactor.sweep;
       }
-      const [first, second, ...rest] = yield* wakes;
+      // The final text was already read, so a quiet host is not read again for it.
+      assert.equal(activityReads, 3);
+      // An edit held when the watch stops reaches the agent once it watches again.
+      comment = { ...posted, body: "Reopened", editedAt: remarkAt(900) };
+      yield* reactor.sweep;
+      for (const watching of [false, true]) {
+        yield* TestClock.adjust("1 minute");
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-watching-${watching}`),
+          threadId,
+          ...key,
+          watching,
+        });
+      }
+      for (let sweep = 0; sweep < 5; sweep += 1) {
+        yield* reactor.sweep;
+        yield* TestClock.adjust("2 minutes");
+      }
+      const [first, second, third, ...rest] = yield* wakes;
       assert.include(first, "1 new comment:");
       assert.include(second, "1 edited comment:");
       assert.include(second, "Finished");
+      assert.include(third, "1 edited comment:");
+      assert.include(third, "Reopened");
       assert.deepEqual(rest, []);
-      assert.equal(activityReads, 4);
     }),
   );
 

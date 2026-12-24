@@ -966,10 +966,20 @@ describe("evaluatePullRequestWatch", () => {
       ...codexSummary("completed", false, "✅ Completed"),
       editedAt: "2026-10-02T12:06:00Z",
     };
-    const holding = evaluatePullRequestWatch(first.next, detail(), [completed]);
-    assert.deepEqual(holding.changes, []);
-    const result = evaluate(holding.next, detail(), [completed], SETTLED);
+    const result = evaluatePullRequestWatch(first.next, detail(), [completed]);
     assert.deepEqual(result.changes, [{ kind: "edited-remarks", remarks: [completed] }]);
+    // Silenced progress was never told, so its first finding cannot wait for the edits to settle.
+    const found = { ...finding, editedAt: "2026-10-02T12:06:00Z" };
+    const before = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all", remarksThrough: "2026-10-02T12:05:30Z" }),
+      detail(),
+      [codexSummary("running", null, "🔄 Running")],
+    );
+    for (const { next } of [first, before]) {
+      assert.deepEqual(evaluatePullRequestWatch(next, detail(), [found]).changes, [
+        { kind: "edited-remarks", remarks: [found] },
+      ]);
+    }
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
   });
 

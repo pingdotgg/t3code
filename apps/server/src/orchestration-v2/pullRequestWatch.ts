@@ -358,40 +358,58 @@ export function evaluatePullRequestWatch(
     );
   });
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
-  const actionable = fresh.filter(
-    (remark) => !isReviewAcknowledgement(remark, watch.reportedPreMergeFailures),
-  );
-  // Bots rewrite one comment many times, so an edit of a remark from before the watermark waits
-  // until it stops changing. A remark the watch has not seen is news at once, edited or not.
+  const acknowledges = (remark: PullRequestComment) =>
+    isReviewAcknowledgement(remark, watch.reportedPreMergeFailures);
+  const actionable = fresh.filter((remark) => !acknowledges(remark));
   const seenBefore = (remark: PullRequestComment) => {
     const at = Date.parse(remark.createdAt);
     return at < through || (at === through && watch.remarkIds.includes(remark.id));
   };
-  const posted = actionable.filter((remark) => !seenBefore(remark));
-  const heldEdits = new Map(watch.pendingEdits?.map((edit) => [edit.id, edit]));
-  const settled: PullRequestComment[] = [];
-  const pendingEdits: PendingEdit[] = remarks === null ? [...heldEdits.values()] : [];
-  for (const remark of remarks ?? []) {
-    const edit = heldEdits.get(remark.id);
-    const isNewEdit = actionable.includes(remark) && seenBefore(remark);
-    if (!isNewEdit && (edit === undefined || fresh.includes(remark))) continue;
-    if (edit?.editedAt !== activeAt(remark)) {
-      pendingEdits.push({
-        id: remark.id,
-        editedAt: activeAt(remark),
-        heldAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
-      });
-    } else if (pullRequestEditSettled(edit, now)) settled.push(remark);
-    else pendingEdits.push(edit);
+  // The first read has told the agent of no remark yet, including progress from before the watch.
+  const firstRead = watch.awaitingBaseline === "all";
+  const silenced = new Set(watch.silencedRemarks);
+  const posted: PullRequestComment[] = [];
+  const edited: PullRequestComment[] = [];
+  const pendingEdits = new Map(watch.pendingEdits?.map((edit) => [edit.id, edit]));
+  const holdEdit = (remark: PullRequestComment) =>
+    pendingEdits.set(remark.id, {
+      id: remark.id,
+      editedAt: activeAt(remark),
+      heldAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+    });
+  if (remarks !== null && pendingEdits.size > 0) {
+    const remarksById = new Map(remarks.map((remark) => [remark.id, remark]));
+    for (const edit of pendingEdits.values()) {
+      const remark = remarksById.get(edit.id);
+      if (remark === undefined) pendingEdits.delete(edit.id);
+      else if (activeAt(remark) !== edit.editedAt) {
+        if (acknowledges(remark)) pendingEdits.delete(edit.id);
+        else holdEdit(remark);
+      } else if (pullRequestEditSettled(edit, now)) {
+        pendingEdits.delete(edit.id);
+        edited.push(remark);
+      }
+    }
   }
-  for (const remark of [...posted, ...settled]) {
+  // Bots rewrite one comment many times, so an edit of a remark the agent may know waits until it
+  // stops changing. One that ends silenced progress is the result the agent was never told.
+  for (const remark of actionable) {
+    if (!seenBefore(remark)) posted.push(remark);
+    else if (firstRead || silenced.has(remark.id)) edited.push(remark);
+    else holdEdit(remark);
+  }
+  for (const remark of (firstRead ? remarks : fresh) ?? []) {
+    if (acknowledges(remark)) silenced.add(remark.id);
+    else silenced.delete(remark.id);
+  }
+  for (const remark of [...posted, ...edited]) {
     if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;
     const digest = preMergeFailuresDigest(remark.body);
     if (digest !== null) reportedPreMergeFailures = { remarkId: remark.id, digest };
     else if (reportedPreMergeFailures?.remarkId === remark.id) reportedPreMergeFailures = undefined;
   }
   if (posted.length > 0) changes.push({ kind: "remarks", remarks: posted });
-  if (settled.length > 0) changes.push({ kind: "edited-remarks", remarks: settled });
+  if (edited.length > 0) changes.push({ kind: "edited-remarks", remarks: edited });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
   const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
@@ -446,7 +464,8 @@ export function evaluatePullRequestWatch(
       awaitingApproval,
       remarksThrough,
       remarkIds,
-      ...(pendingEdits.length > 0 && { pendingEdits }),
+      ...(pendingEdits.size > 0 && { pendingEdits: [...pendingEdits.values()] }),
+      ...(silenced.size > 0 && { silencedRemarks: [...silenced] }),
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
       conflicting,
       rebaseRequired,
