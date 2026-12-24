@@ -1,4 +1,5 @@
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -1706,6 +1707,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         toolCallVisibility,
         revealedMessageId: null,
         windowsHost,
+        cutOffRun: cutOffRun(items, projection?.runs ?? []),
         hasSubagents,
         environmentId,
         childThreadInputs,

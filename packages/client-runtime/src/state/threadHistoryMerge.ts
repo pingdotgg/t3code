@@ -1,6 +1,7 @@
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
@@ -46,6 +47,20 @@ export function oldestHistorySeam(
 ): ThreadHistoryGapSeam | undefined {
   const first = items.find((row) => row.item.type !== "run_interrupt_request");
   return first && { seamItemId: first.sourceItemId, ordinal: first.item.ordinal };
+}
+
+export type CutOffRun = Pick<OrchestrationV2Run, "id" | "startedAt" | "completedAt">;
+
+/** The finished run the loaded history starts inside. Its loaded rows cannot tell when it began. */
+export function cutOffRun(
+  items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  runs: ReadonlyArray<CutOffRun>,
+): CutOffRun | undefined {
+  const first = items[0]?.item;
+  // A folded run's anchor is its first work, so that run's rows already have its start.
+  return first === undefined || first.type === "notification" || first.deferredWork !== undefined
+    ? undefined
+    : runs.find((run) => run.id === first.runId && run.completedAt !== null);
 }
 
 /** Whether `cursor` still loads rows the timeline lacks: its top, or one of its gaps. */
