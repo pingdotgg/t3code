@@ -666,6 +666,10 @@ describe("mobile composer drafts", () => {
     const draft = getComposerDraftSnapshot(key);
     expect(draft.attachments).toHaveLength(1);
     expect(draft.text).toMatch(/^before \[[^\]]+\]\(t3-context:\/\/v1\/file\/[^)]+\) after$/);
+    // A relaunch keeps it there.
+    expect(migrateLegacyNewTaskDraft(key, draft, "2026-12-24T00:00:00.000Z")[1].text).toBe(
+      draft.text,
+    );
   });
 
   describe("image chips without prompt text", () => {

@@ -25,6 +25,7 @@ import {
   themeAccentWithContrast,
 } from "@t3tools/shared/mobileTheme";
 import { fileDisplayName } from "@t3tools/shared/path";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 
@@ -245,7 +246,9 @@ export function composerChips(input: ComposerChipInputs): {
                 context: "composer chip whose attached context is missing",
               })`${{ label: reference.label }} · unavailable`,
             )
-          : reference.label,
+          : known?.kind === "file" && voiceMessageDuration(known) !== null
+            ? resolve(msg("Voice"))
+            : reference.label,
         presentation(reference.kind, known),
         sizeDetail(known, resolve, locale),
         known !== undefined && "path" in known && typeof known.path === "string"

@@ -11,6 +11,7 @@ import {
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
@@ -359,7 +360,12 @@ function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"
     message: {
       id: pending.messageId,
       role: "user",
-      text: recordings.length > 0 || pending.text.trim() ? pending.text : files.join(", "),
+      text:
+        recordings.length > 0
+          ? withoutVoiceReferences(pending.text, pending.context, pending.attachments)
+          : pending.text.trim()
+            ? pending.text
+            : files.join(", "),
       attachments: recordings.filter((file) => "type" in file),
       runId: null,
       streaming: false,

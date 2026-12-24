@@ -9,6 +9,7 @@ import {
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
+  attachmentContextRecord,
   clampFileAttachmentUploadBytes,
   createAttachmentEnvironmentAtoms,
   deletePendingAttachmentUpload,
@@ -16,6 +17,10 @@ import {
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
+import {
+  appendInlineContextReference,
+  removeInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
@@ -38,6 +43,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
@@ -54,7 +60,12 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import {
+  addComposerDraftRecord,
+  readComposerDraft,
+  setComposerDraftText,
+  setNewChatTarget,
+} from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -385,7 +396,19 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
+/** Removes the attachment and its inline reference, so the text never names a file that is gone. */
 export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
+  const { text, records } = readComposerDraft(key);
+  setComposerDraftText(
+    key,
+    records.reduce(
+      (prompt, record) =>
+        "attachmentId" in record && record.attachmentId === id
+          ? removeInlineContextReference(prompt, record.contextId).prompt
+          : prompt,
+      text,
+    ),
+  );
   const attachments = readDraftAttachments(key);
   setDraft(
     key,
@@ -589,6 +612,8 @@ export async function addVoiceRecording(input: {
   readonly signal: AbortSignal;
   readonly maxBytes: number;
   readonly existingCount: number;
+  /** Puts the recording's chip at the open editor's caret; without one it ends the saved text. */
+  readonly insertReference?: (record: ComposerContextRecord) => void;
 }): Promise<void> {
   if (input.signal.aborted) return;
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
@@ -616,6 +641,16 @@ export async function addVoiceRecording(input: {
     });
   }
   setDraft(input.key, input.environmentId, [...existing, attachment]);
+  const record = attachmentContextRecord({ ...attachment, type: "file" });
+  // A draft already at the record limit still sends the recording, only without its position.
+  if (!addComposerDraftRecord(input.key, record)) return;
+  if (input.insertReference) input.insertReference(record);
+  else {
+    setComposerDraftText(
+      input.key,
+      appendInlineContextReference(readComposerDraft(input.key).text, record),
+    );
+  }
 }
 
 async function copyM4aRecording(

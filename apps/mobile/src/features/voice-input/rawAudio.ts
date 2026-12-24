@@ -61,6 +61,7 @@ export async function attachVoiceRecording(input: {
       return "cancelled" as const;
     }
     const rejected = appendComposerDraftAttachments(input.draftKey, [attachment], {
+      appendReference: true,
       maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - existingCount,
     });
     if (rejected) {

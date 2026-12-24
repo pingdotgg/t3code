@@ -1,5 +1,5 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
+import { attachmentContextRecord } from "@t3tools/client-runtime/state/attachments";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
 
@@ -58,7 +58,6 @@ import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-  sanitizeComposerContextLabel,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -745,33 +744,13 @@ function isImageDraftAttachment(attachment: DraftComposerAttachment): boolean {
   return attachment.type === "image" || imageMimeType(attachment) !== null;
 }
 
-function attachmentContextRecord(
-  attachment: DraftComposerAttachment,
-  contextId = ComposerContextId.make(attachment.id),
-) {
-  const common = {
-    version: 1 as const,
-    contextId,
-    label: sanitizeComposerContextLabel(attachment.name, attachment.type),
-    attachmentId: attachment.id,
-    name: attachment.name,
-    mimeType: attachment.mimeType,
-    sizeBytes: attachment.sizeBytes,
-  };
-  // Document pickers label images as files; promote the record so every client can open them as images.
-  return isImageDraftAttachment(attachment)
-    ? { ...common, kind: "image" as const }
-    : { ...common, kind: "file" as const };
-}
-
 function restoreMissingComposerFileReferences(
   draft: ComposerDraft,
   attachments = draft.attachments,
 ): ComposerDraft {
-  let text = withoutVoiceReferences(draft.text, draft.context, draft.attachments);
-  let changed = text !== draft.text;
-  const context = changed ? referencedComposerContext(text, draft.context) : draft.context;
-  const records = [...(context?.records ?? [])];
+  let text = draft.text;
+  let changed = false;
+  const records = [...(draft.context?.records ?? [])];
   const usedIds = new Set<string>(records.map((record) => record.contextId));
   const referenced = new Set(
     collectComposerContextReferences(text).map(
@@ -1692,7 +1671,6 @@ export function appendComposerDraftAttachments(
       replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
     const needsReference = (attachment: DraftComposerAttachment) =>
       options?.appendReference === true &&
-      voiceMessageDuration(attachment) === null &&
       !(skipImageReferences && isImageDraftAttachment(attachment));
     const plan = (retained: ComposerDraft, allowReferences: boolean) => {
       const seen = [...retained.attachments];

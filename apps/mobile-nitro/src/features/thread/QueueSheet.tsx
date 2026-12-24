@@ -149,11 +149,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
-        withoutVoiceReferences(
-          stripAttachmentOnlyBootstrapPrompt(entry.text),
-          entry.context,
-          entry.attachments,
-        ),
+        stripAttachmentOnlyBootstrapPrompt(entry.text),
         (text) => [
           ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
           ...collectComposerModelMentions(text).filter((mention) =>

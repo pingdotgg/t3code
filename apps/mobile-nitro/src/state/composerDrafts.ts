@@ -22,6 +22,7 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
@@ -137,6 +138,22 @@ function mergeNewChatPicks(
   };
 }
 
+/** Only a new chat's files are saved, so other drafts drop the chips of files the app closed with. */
+function withoutLostAttachments(draft: typeof SavedDraft.Type) {
+  const saved = new Set(draft.newChatPicks?.attachments.map((attachment) => attachment.id));
+  const records = draft.context?.records ?? [];
+  const lost = records.filter(
+    (record) => "attachmentId" in record && !saved.has(record.attachmentId),
+  );
+  return {
+    text: lost.reduce(
+      (text, record) => removeInlineContextReference(text, record.contextId).prompt,
+      draft.text,
+    ),
+    records: lost.length > 0 ? records.filter((record) => !lost.includes(record)) : records,
+  };
+}
+
 function load() {
   loading ??= t3Platform()
     .readCacheFile(DRAFTS_FILE)
@@ -148,12 +165,12 @@ function load() {
         const read = readSavedDrafts(document.value, decodeDraft);
         unreadableDrafts = read.unreadableDrafts;
         for (const [key, draft] of read.drafts) {
-          const records = draft.context?.records ?? [];
+          const { text, records } = withoutLostAttachments(draft);
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
           saved[key] = {
-            ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
+            ...(existing ? putAhead(existing, text, records) : { text, records }),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
             ...(newChatPicks ? { newChatPicks } : {}),
           };

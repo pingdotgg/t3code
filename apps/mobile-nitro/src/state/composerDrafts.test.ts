@@ -43,7 +43,11 @@ vi.mock("../platform/native.ts", () => ({
             context: { version: 1, records: [threadContextRecord(ref, "Build")] },
           },
           "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
-          "env:typing": { text: "Unsent draft" },
+          // The app closed with this draft's recording, whose file is not saved.
+          "env:typing": {
+            text: "Unsent [Voice](t3-context://v1/file/clip) draft",
+            context: { version: 1, records: [lostRecording] },
+          },
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
@@ -54,6 +58,16 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
+const lostRecording = {
+  version: 1,
+  kind: "file",
+  contextId: "clip",
+  attachmentId: "clip",
+  label: "Voice",
+  name: "recording-1734300000000.wav",
+  mimeType: "audio/wav",
+  sizeBytes: 32_044,
+};
 const savedNewChat = (text: string, id: string) => ({
   text,
   newChatPicks: {

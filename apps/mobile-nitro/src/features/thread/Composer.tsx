@@ -8,7 +8,9 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
+import { inlineContextReferenceReplacement } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -45,6 +47,7 @@ import {
 import {
   collectComposerContextReferences,
   isInsideMarkdownCode,
+  remapComposerContextAttachments,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -560,6 +563,25 @@ function writeDraft(composerKey: string, draftKey: string, text: string) {
   else setComposerDraftText(draftKey, text);
 }
 
+/** Puts a recording's chip at the caret of the composer showing the draft, else after its saved text. */
+function insertDraftReference(
+  composerKey: string,
+  draftKey: string,
+  record: ComposerContextRecord,
+) {
+  const loader = draftLoaders.get(composerKey);
+  const shown = loader?.draftKey === draftKey ? loader : undefined;
+  const live = shown?.editor.current?.readDocument();
+  const text = live?.text ?? readComposerDraft(draftKey).text;
+  const selection = live
+    ? { start: live.selectionStart, end: live.selectionEnd }
+    : (shown?.selection.current ?? { start: text.length, end: text.length });
+  const edit = inlineContextReferenceReplacement(text, selection, [record]);
+  const next = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
+  if (shown) shown.replace(next, edit.start + edit.text.length);
+  else setComposerDraftText(draftKey, next);
+}
+
 function hasQueuedDictationSend(key: string) {
   return globalVoiceSession.getSnapshot().pendingSend?.ownerKey === key;
 }
@@ -737,7 +759,8 @@ export const Composer = memo(function Composer(props: {
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,
-      records: readComposerDraft(draftKey).records,
+      // A queued message's own attachments keep their records on the edit, not in its draft.
+      records: [...readComposerDraft(draftKey).records, ...(queuedEdit?.context?.records ?? [])],
       skillLabels,
       modelLabels,
       theme,
@@ -986,9 +1009,10 @@ export const Composer = memo(function Composer(props: {
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? (path, { signal, durationMillis }) =>
-            addVoiceRecording({
-              key: composerDraftKey(props.threadRef),
+        ? (path, { signal, durationMillis }) => {
+            const key = composerDraftKey(props.threadRef);
+            return addVoiceRecording({
+              key,
               environmentId,
               path,
               driver: audioModel?.driver,
@@ -999,7 +1023,9 @@ export const Composer = memo(function Composer(props: {
               signal,
               maxBytes: maxAudioBytes,
               existingCount: keptAttachments.length,
-            })
+              insertReference: (record) => insertDraftReference(composerKey, key, record),
+            });
+          }
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     readDraft: () => {
@@ -1333,6 +1359,11 @@ export const Composer = memo(function Composer(props: {
       setError(failure);
       restoreDraft(text, records, sending, restoreReviewComments);
     };
+    // The draft keeps its own ids for a failed send to restore; only what is sent names the uploads.
+    const uploadedContext = (sent: ReadonlyArray<ComposerContextRecord>) =>
+      sent.length > 0
+        ? remapComposerContextAttachments({ version: 1, records: sent }, sending, references)
+        : undefined;
     const context: OrchestrationMessageContext | undefined =
       records.length > 0 ? { version: 1, records } : undefined;
     if (props.onSend) {
@@ -1372,7 +1403,7 @@ export const Composer = memo(function Composer(props: {
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
         attachments: references,
         draftAttachments: sending,
-        context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
+        context: uploadedContext(sideRecords),
         modelSelection: picks.selection,
         runtimeMode: picks.runtimeMode,
       });
@@ -1390,7 +1421,12 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     if (approvals.length > 0) {
-      const declined = await declineForSend(props.threadRef, approvals, text);
+      // Feedback is plain text and leaves the recordings behind, so their references stay out of it.
+      const declined = await declineForSend(
+        props.threadRef,
+        approvals,
+        withoutVoiceReferences(text, context, sending),
+      );
       // Feedback answered the request with the text alone, so the attachments stay for later.
       if (declined === "responded") {
         release();
@@ -1429,11 +1465,12 @@ export const Composer = memo(function Composer(props: {
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
+    const sentContext = uploadedContext(mergedRecords);
     const result = await sendMessage({
       ...props.threadRef,
       text: reviewComments.text,
       attachments: references,
-      ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+      ...(sentContext ? { context: sentContext } : {}),
       ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
@@ -1747,6 +1784,13 @@ export const Composer = memo(function Composer(props: {
     }
   };
 
+  const removeAttachment = (id: string) => {
+    removeDraftAttachment(draftKey, environmentId, id);
+    // The native editor holds its own text, so it takes the draft without that chip.
+    const text = readComposerDraft(draftKey).text;
+    if (text !== draftRef.current) replaceDraft(text);
+  };
+
   const attachButton = (
     <AttachButton
       size={BUTTON}
@@ -2014,7 +2058,7 @@ export const Composer = memo(function Composer(props: {
               attachments={attachments}
               queued={keptAttachments}
               enabled={editable}
-              onRemove={(id) => removeDraftAttachment(draftKey, environmentId, id)}
+              onRemove={removeAttachment}
               onRemoveQueued={(id) => {
                 removeQueuedRunEditAttachment(props.threadRef, id);
                 // The native editor holds its own text, so it takes the draft without that chip.
@@ -2147,7 +2191,7 @@ export const Composer = memo(function Composer(props: {
                     limit={splitExpanded ? 3 : 1}
                     {...(editable
                       ? {
-                          onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),
+                          onRemove: removeAttachment,
                         }
                       : {})}
                     onPreview={(id) => {

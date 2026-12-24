@@ -8,11 +8,14 @@ import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
+import { GENERIC_MIME_TYPES, imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -334,4 +337,34 @@ export function previewFileMimeType(input: {
       ? imageMimeTypeFromBytes(input.head)
       : null;
   return sniffed ?? reported;
+}
+
+/** The record behind a draft attachment's inline chip, bound to its draft id until it uploads. */
+export function attachmentContextRecord(
+  attachment: {
+    readonly id: string;
+    readonly type: "image" | "file";
+    readonly name: string;
+    readonly mimeType: string;
+    readonly sizeBytes: number;
+  },
+  contextId = ComposerContextId.make(attachment.id),
+) {
+  const voice = attachment.type === "file" && voiceMessageDuration(attachment) !== null;
+  const common = {
+    version: 1 as const,
+    contextId,
+    // The label is message text, so it stays English like web's; chips translate it.
+    label: voice
+      ? mSource(msg("Voice"))
+      : sanitizeComposerContextLabel(attachment.name, attachment.type),
+    attachmentId: attachment.id,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+  };
+  // Document pickers label images as files; promote the record so every client can open them as images.
+  return attachment.type === "image" || imageMimeType(attachment) !== null
+    ? { ...common, kind: "image" as const }
+    : { ...common, kind: "file" as const };
 }

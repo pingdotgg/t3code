@@ -21,7 +21,10 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import {
+  remapComposerContextAttachments,
+  restoreAttachmentOnlyBootstrapPrompt,
+} from "@t3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -266,7 +269,7 @@ const inFlight = new Set<MessageId>();
  */
 type DeliveredChat = Pick<
   QueuedNewChat,
-  "environmentId" | "threadId" | "messageId" | "text" | "createdAt" | "failure"
+  "environmentId" | "threadId" | "messageId" | "text" | "context" | "createdAt" | "failure"
 > & {
   readonly attachments: QueuedNewChat["attachments"] | ReadonlyArray<ChatAttachment>;
 };
@@ -311,12 +314,16 @@ function pruneDelivered() {
   }
 }
 
-function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
+function finish(
+  chat: QueuedNewChat,
+  attachments: DeliveredChat["attachments"] = chat.attachments,
+  context = chat.context,
+) {
   releaseSavedModelPick(chat, chat.modelSelection);
   const { environmentId, threadId, messageId, text, createdAt } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
     ...appAtomRegistry.get(deliveredChatsAtom),
-    { environmentId, threadId, messageId, text, createdAt, attachments },
+    { environmentId, threadId, messageId, text, context, createdAt, attachments },
   ]);
   stopPruningDelivered ??= appAtomRegistry.subscribe(
     environmentThreadShells.threadShellsAtom,
@@ -361,6 +368,11 @@ async function deliver(chat: QueuedNewChat) {
       else await fail(chat, uploaded.message);
       return;
     }
+    const context = remapComposerContextAttachments(
+      chat.context,
+      chat.attachments,
+      uploaded.references,
+    );
     const workspace = await pullRequestWorkspace(chat, signal);
     if (workspace === null || signal.aborted) return;
     const isWorktree = workspace.workspaceMode === "worktree";
@@ -378,7 +390,7 @@ async function deliver(chat: QueuedNewChat) {
             role: "user",
             text: restoreAttachmentOnlyBootstrapPrompt(chat.text, uploaded.references.length > 0),
             attachments: uploaded.references,
-            ...(chat.context ? { context: chat.context } : {}),
+            ...(context ? { context } : {}),
           },
           modelSelection: chat.modelSelection,
           titleSeed: chat.title,
@@ -416,7 +428,7 @@ async function deliver(chat: QueuedNewChat) {
     );
     if (signal.aborted) return;
     if (result._tag === "Success") {
-      await finish(chat, uploaded.references);
+      await finish(chat, uploaded.references, context);
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
