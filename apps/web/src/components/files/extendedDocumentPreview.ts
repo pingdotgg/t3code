@@ -933,7 +933,7 @@ const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page)$/;
 // would change the text around the field. No two alternatives match the same text, so it is linear.
 const RTF_FORMAT = String.raw`\\(?:a?[bfi]|a?fs|f?cs|c[bfs]|uc|ul[a-z]*|strike|up|dn|super|sub|nosupersub|plain|lang[a-z]*|kerning|expnd(?:tw)?|charscalex|highlight|noproof|rtlch|ltrch|loch|hich|dbch|[a-z]*rsid)-?\d*(?![\w-])`;
 const RTF_EMPTY_EQ_FIELD = new RegExp(
-  String.raw`^(?:${RTF_FORMAT}|[\s{}])*EQ (?:${RTF_FORMAT}|\\(?:[\\{}~_-]|'(?!0)|u(?!823[23]|6554|-573|-655)-?[1-9]\d{2,4}(?!\d))|[^\\])*\{\\fldrslt(?:${RTF_FORMAT}|\s|\{(?:${RTF_FORMAT}|\s)*\})*\}\s*\}`,
+  String.raw`^(?:${RTF_FORMAT}|[\s{}])*EQ (?:${RTF_FORMAT}|\\(?:[\\{}~_-]|'(?!0)|u(?!(?:0*(?:9|1[03]|823[23]|6554[569])|-0*(?:5730[34]|6552[367]))\D)-?0*[1-9]\d{0,4}(?!\d))|[^\\])*\{\\fldrslt(?:${RTF_FORMAT}|\s|\{(?:${RTF_FORMAT}|\s)*\})*\}\s*\}`,
 );
 const RTF_RUBY =
   /^ *EQ (?=.*\) *$)(?:[^\\]|\\(?!o))*\\o(?:\\a[lcrd])?\(\\s\\up ?\d+\((.+?)\),(.+)\) *$/;
