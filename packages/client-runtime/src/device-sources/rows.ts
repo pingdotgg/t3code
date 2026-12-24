@@ -1,3 +1,4 @@
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   DeviceHostConfig,
@@ -18,6 +19,8 @@ import { groupDeviceHosts } from "./sshHosts.ts";
 export interface DeviceSourceMember {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  /** What its icon shows, where the client draws one next to the name. */
+  readonly machine?: EnvironmentMachineKind;
   readonly settings:
     | Pick<
         ServerSettings,

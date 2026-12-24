@@ -36,13 +36,7 @@ const SOURCE_ICONS = {
   simlock: "server.rack",
 } as const satisfies Record<"local" | DeviceSourceKind, string>;
 
-type Pending =
-  | { readonly hub: boolean }
-  | { readonly agent: boolean }
-  | "check"
-  | "update-hub"
-  | "update-agent"
-  | null;
+type Pending = "check" | "update-hub" | "update-agent" | null;
 
 export function DevicesScreen() {
   const m = useMessages();
@@ -52,30 +46,64 @@ export function DevicesScreen() {
   const devices = useDeviceSources();
   const { targets, members, rows, projectSelected, onEach } = devices;
   const [pending, setPending] = useState<Pending>(null);
-  const picked = typeof pending === "object" ? pending : null;
-  const hub =
-    picked !== null && "hub" in picked
-      ? picked.hub
-      : deviceSwitchValue(members.map(({ settings }) => settings?.enableDeviceSupport === true));
-  const agent =
-    picked !== null && "agent" in picked
-      ? picked.agent
-      : deviceSwitchValue(targets.map(({ settings }) => settings.enableAgentDeviceAccess));
+  const saved = {
+    hub: deviceSwitchValue(members.map(({ settings }) => settings?.enableDeviceSupport === true)),
+    agent: deviceSwitchValue(targets.map(({ settings }) => settings.enableAgentDeviceAccess)),
+  };
+  // What was just picked shows until every environment reports it, or one refuses. It is about
+  // these environments only, so another choice in the filter starts without it.
+  const scope = JSON.stringify([
+    devices.projectLabel,
+    ...members.map(({ environmentId }) => environmentId),
+  ]);
+  const [picked, setPicked] = useState<{
+    readonly scope: string;
+    readonly hub?: boolean | undefined;
+    readonly agent?: boolean | undefined;
+  }>({ scope });
+  const [saves, setSaves] = useState(0);
+  const hub = picked.hub ?? saved.hub;
+  const agent = picked.agent ?? saved.agent;
+  if (picked.scope !== scope) {
+    setPicked({ scope });
+  } else if (
+    saves === 0 &&
+    (picked.hub !== undefined || picked.agent !== undefined) &&
+    hub === saved.hub &&
+    agent === saved.agent
+  ) {
+    setPicked({ scope });
+  }
   const starting = members.some(({ state }) => state && deviceHubReadiness(state).busy);
   const hubLock = devices.lockedReason("enableDeviceSupport");
   const agentLock = devices.lockedReason("enableAgentDeviceAccess");
   const busy = pending !== null;
   const mixed = m(msg("Mixed"));
 
-  const configure = (during: Pending, input: DeviceConfigureInput) => {
-    setPending(during);
-    void onEach(
+  const configure = async (
+    values: { readonly hub?: boolean; readonly agent?: boolean },
+    input: DeviceConfigureInput,
+  ) => {
+    setPicked((current) => ({ ...current, ...values }));
+    setSaves((count) => count + 1);
+    const done = await onEach(
       m(msg("Could not save device settings")),
       members.map(({ environmentId }) => ({
         environmentId,
         ask: () => answerOf(deviceEnvironment.configure, { environmentId, input }),
       })),
-    ).finally(() => setPending(null));
+    );
+    setSaves((count) => count - 1);
+    if (done) return;
+    setPicked((current) =>
+      current.scope !== scope
+        ? current
+        : {
+            scope,
+            hub: values.hub === undefined ? current.hub : undefined,
+            agent: values.agent === undefined ? current.agent : undefined,
+          },
+    );
   };
   const askTools = (
     during: Pending,
@@ -126,16 +154,12 @@ export function DevicesScreen() {
             >
               <ToggleRow
                 title={m(msg("Use devices"))}
-                {...(starting
-                  ? { description: m(msg("Starting…")) }
-                  : hub === null
-                    ? { description: mixed }
-                    : {})}
+                {...(hub === null ? { description: mixed } : {})}
                 value={hub === true}
-                disabled={hubLock !== undefined || busy}
+                disabled={hubLock !== undefined}
                 onChange={(enabled) =>
-                  configure(
-                    { hub: enabled },
+                  void configure(
+                    enabled ? { hub: true } : { hub: false, agent: false },
                     enabled
                       ? { enabled, onboardingCompleted: true }
                       : { enabled, agentAccessEnabled: false },
@@ -146,11 +170,11 @@ export function DevicesScreen() {
                 title={m(msg("Agent access"))}
                 {...(agent === null ? { description: mixed } : {})}
                 value={agent === true}
-                disabled={agentLock !== undefined || busy || (!projectSelected && hub === false)}
+                disabled={agentLock !== undefined || (!projectSelected && hub === false)}
                 onChange={(enabled) => {
                   if (projectSelected)
                     void devices.write(() => ({ enableAgentDeviceAccess: enabled }));
-                  else configure({ agent: enabled }, { agentAccessEnabled: enabled });
+                  else void configure({ agent: enabled }, { agentAccessEnabled: enabled });
                 }}
               />
             </GroupedSection>
