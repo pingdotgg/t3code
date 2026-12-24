@@ -40,6 +40,10 @@ final class HybridSecureTextFieldView: HybridSecureTextFieldViewSpec {
     view.field.text = ""
   }
 
+  func setText(text: String) throws {
+    view.field.text = text
+  }
+
   func focusField() throws {
     view.field.becomeFirstResponder()
   }
@@ -114,6 +118,13 @@ final class SecureTextFieldHostView: UIView, UITextFieldDelegate {
     field.isSecureTextEntry = !revealed
     field.text = nil
     field.text = text
+  }
+
+  func textFieldDidBeginEditing(_ textField: UITextField) {
+    // The first keystroke in a masked field replaces what it holds, unless that was inserted.
+    guard textField.isSecureTextEntry, let text = textField.text, !text.isEmpty else { return }
+    textField.text = nil
+    textField.insertText(text)
   }
 
   @objc private func textChanged() {

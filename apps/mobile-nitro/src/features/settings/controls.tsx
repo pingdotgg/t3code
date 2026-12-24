@@ -392,13 +392,13 @@ export function FieldRow(props: {
     props.stored === true ? m(msg("Saved. Type to replace it.")) : (props.placeholder ?? "");
   const input =
     props.secret === true ? (
-      <SecretInput
-        value={props.defaultValue}
+      <SecureTextField
+        defaultValue={props.defaultValue}
         placeholder={placeholder}
-        disabled={disabled}
-        onChange={props.onChange}
-        onMount={(next) => {
-          focus.current = next;
+        editable={!disabled}
+        onChangeText={props.onChange}
+        onMount={(view) => {
+          focus.current = view === null ? null : () => view.focusField();
         }}
       />
     ) : (
@@ -468,48 +468,6 @@ export function FieldRow(props: {
         </Text>
       </Pressable>
       <View layout={{ flex: 1 }}>{input}</View>
-    </View>
-  );
-}
-
-const HIDDEN_VALUE = "••••••••";
-
-/**
- * The native masked field starts empty, so a value typed before it was mounted (marked secret
- * afterwards, or its row was hidden) shows as dots in the placeholder. It stays until it's replaced,
- * or cleared with the button only such a value has.
- */
-function SecretInput(props: {
-  readonly value: string;
-  readonly placeholder: string;
-  readonly disabled: boolean;
-  readonly onChange: (text: string) => void;
-  readonly onMount: (focus: (() => void) | null) => void;
-}) {
-  const theme = useTheme();
-  const [typed, setTyped] = useState(false);
-  return (
-    <View layout={{ flexDirection: "row", alignItems: "center" }}>
-      <View layout={{ flex: 1 }}>
-        <SecureTextField
-          placeholder={props.value === "" ? props.placeholder : HIDDEN_VALUE}
-          editable={!props.disabled}
-          onMount={(view) => props.onMount(view === null ? null : () => view.focusField())}
-          onChangeText={(text) => {
-            setTyped(true);
-            props.onChange(text);
-          }}
-        />
-      </View>
-      {props.value === "" || typed ? null : (
-        <Pressable
-          disabled={props.disabled}
-          onPress={() => props.onChange("")}
-          layout={{ width: 32, height: 44, justifyContent: "center", alignItems: "center" }}
-        >
-          <Icon name="xmark" size={15} color={theme.muted} />
-        </Pressable>
-      )}
     </View>
   );
 }

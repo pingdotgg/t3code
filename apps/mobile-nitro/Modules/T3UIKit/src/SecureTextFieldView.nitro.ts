@@ -21,6 +21,8 @@ export declare class SecureTextFieldView extends View {
 
   /** Empties the field, such as before a sheet closes with a saved value. */
   clear(): void;
+  /** Fills in text that was typed before this view existed. Set the listeners after it. */
+  setText(text: string): void;
   focusField(): void;
 
   setOnChange(listener: ((text: string) => void) | undefined): void;
