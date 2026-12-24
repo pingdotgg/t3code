@@ -369,8 +369,8 @@ export type EnvironmentSettingsChange =
 
 /**
  * One environment's save as a command result, in line with every other save, for a row or form that
- * words its own errors; `previous` is what it planned from. It passes on the server's reply as is:
- * a replaced secret comes back as the same marker, which would read as a setting the server dropped.
+ * words its own errors; `previous` is what it planned from. A setting the server ignored is a
+ * failure here too, although the command itself succeeded.
  */
 export async function saveEnvironmentSettingsWith(
   save: ScopedSettingsWriter,
@@ -393,13 +393,17 @@ export async function saveEnvironmentSettingsWith(
       ),
     m,
   );
-  const [outcome] = [...savedEnvironments, ...failedEnvironments];
-  return outcome === undefined
-    ? AsyncResult.failure(Cause.fail(new Error(unavailableReason ?? "")))
-    : mapAtomCommandResult(outcome.result, (settings) => ({
-        settings,
-        previous: outcome.previous,
-      }));
+  const [saved] = savedEnvironments;
+  const [failed] = failedEnvironments;
+  if (saved !== undefined) {
+    return mapAtomCommandResult(saved.result, (settings) => ({
+      settings,
+      previous: saved.previous,
+    }));
+  }
+  return failed?.result._tag === "Failure"
+    ? AsyncResult.failure(failed.result.cause)
+    : AsyncResult.failure(Cause.fail(new Error(failed?.message ?? unavailableReason ?? "")));
 }
 
 /** What to tell the user about a save, or null once every environment has it. */
