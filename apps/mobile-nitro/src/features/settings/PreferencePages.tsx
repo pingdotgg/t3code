@@ -359,14 +359,31 @@ export function ChatScreen() {
           ),
         )}
       >
-        {SCREEN_READER_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.level}
-            title={m(option.title)}
-            selected={preferences.screenReaderAnnouncements === option.level}
-            onPress={() => void savePreferences({ screenReaderAnnouncements: option.level })}
-          />
-        ))}
+        <ValueRow
+          label={m(msg("Announce"))}
+          value={m(
+            SCREEN_READER_OPTIONS.find(
+              ({ level }) => level === preferences.screenReaderAnnouncements,
+            )?.title ?? "",
+          )}
+          chevron="down"
+          disabled={!preferencesLoaded}
+          menu={
+            <MenuOverlay
+              accessibilityTitle={m(msg("Announce"))}
+              items={SCREEN_READER_OPTIONS.map(({ level, title }) => ({
+                id: level,
+                title: m(title),
+                group: "",
+                on: level === preferences.screenReaderAnnouncements,
+              }))}
+              onSelect={(id) => {
+                const option = SCREEN_READER_OPTIONS.find(({ level }) => level === id);
+                if (option) void savePreferences({ screenReaderAnnouncements: option.level });
+              }}
+            />
+          }
+        />
       </GroupedSection>
       <GroupedSection title={m(msg({ context: "settings section for haptic feedback" })`Feedback`)}>
         <ToggleRow

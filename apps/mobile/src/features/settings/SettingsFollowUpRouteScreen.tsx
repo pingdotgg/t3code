@@ -15,7 +15,6 @@ import {
   screenReaderAnnouncementsAtom,
 } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -140,18 +139,26 @@ export function SettingsFollowUpRouteScreen() {
         title={gt`Screen reader`}
         footer={gt`Status says when a turn starts, needs you, or ends. Everything also reads each step.`}
       >
-        {SCREEN_READER_OPTIONS.map((option, index) => (
-          <SettingsChoiceRow
-            key={option.level}
-            label={m(option.label)}
-            selected={screenReaderAnnouncements === option.level}
-            separated={index > 0}
-            disabled={!preferencesReady}
-            onPress={() => {
-              void savePreferences({ screenReaderAnnouncements: option.level });
-            }}
-          />
-        ))}
+        <SettingsSelectRow
+          label={gt`Announce`}
+          value={m(
+            SCREEN_READER_OPTIONS.find(({ level }) => level === screenReaderAnnouncements)?.label ??
+              "",
+          )}
+          actions={
+            preferencesReady
+              ? SCREEN_READER_OPTIONS.map(({ level, label }) => ({
+                  id: level,
+                  title: m(label),
+                  state: level === screenReaderAnnouncements ? "on" : "off",
+                }))
+              : []
+          }
+          onSelect={(id) => {
+            const option = SCREEN_READER_OPTIONS.find(({ level }) => level === id);
+            if (option) void savePreferences({ screenReaderAnnouncements: option.level });
+          }}
+        />
       </SettingsSection>
       <SettingsSection title={gt({ context: "settings section for haptic feedback" })`Feedback`}>
         <SettingsSwitchRow
