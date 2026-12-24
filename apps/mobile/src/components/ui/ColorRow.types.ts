@@ -9,6 +9,6 @@ export interface ColorRowProps {
   /** Each pick is saved right away, rather than kept in a form with a Save button. */
   readonly saves?: boolean;
   readonly disabled?: boolean;
-  /** Called with the color that was settled on. False when it was not saved. */
-  readonly onPick: (color: string | undefined) => void | Promise<boolean>;
+  /** Called with the color that was settled on. The row shows `value` again once this is done. */
+  readonly onPick: (color: string | undefined) => void | Promise<unknown>;
 }
