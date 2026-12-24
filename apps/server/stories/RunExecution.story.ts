@@ -180,6 +180,34 @@ describe("Spec: Run Execution", () => {
     );
   });
 
+  it.effect("[#38930] starts a turn without work that ended while its thread loaded", () => {
+    const t1 = Thread.ref("roster-clear-during-load");
+    const instanceId = ProviderInstanceId.make("codex");
+    return Story.make({
+      name: "roster-clear-during-load",
+      providers: { codex: { driver: "codex", scriptResumeThread: true } },
+    })(
+      Story.runningTurn(t1, "start a build in the background"),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "running-build", kind: "command" }])),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      // Another model makes the follow-up load the thread again, after it read the roster.
+      Story.when(
+        Thread.send(t1, "also check the migration", {
+          modelSelection: { instanceId, model: "another-model" },
+        }),
+      ),
+      Story.call(Provider.resumeThread, { threadId: t1 }),
+      Story.emit(Provider.backgroundTasks(t1, [])),
+      Story.succeed(Provider.resumeThread),
+      Story.call(Provider.startTurn, { threadId: t1, pendingBackgroundTaskIds: [] }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
+    );
+  });
+
   it.effect("[#38930] completes a delegated task whose work ends before a follow-up starts", () => {
     const parent = Thread.ref("roster-clear-parent");
     const child = Thread.ref("roster-clear-child");
