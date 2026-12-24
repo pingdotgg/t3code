@@ -2869,6 +2869,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       // Two calls of one step differ only by the id in agy's session record.
       yield* profile.writeWorkflowStep(2, "call_workflow");
       yield* profile.writeWorkflowStep(3, "call_other");
+      yield* profile.writeFile(SESSION_ID, "tasks", "task-3.log", "");
       const writeLog = (...lines: ReadonlyArray<string>) =>
         profile.writeFile(SESSION_ID, "tasks", "task-2.log", `${lines.join("\n")}\n`);
       for (const id of [scout, reviewer]) {
@@ -2930,6 +2931,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       );
       yield* agy.send(u.tcu("call_other", "completed"));
       yield* agy.send(u.tcu("call_workflow", "completed"));
+      yield* awaitAgent(reviewer, "failed");
       yield* agy.send(u.msg("The workflow ended."));
       yield* agy.send(AGY_USAGE);
       yield* TestClock.adjust("10 seconds");

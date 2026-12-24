@@ -69,6 +69,7 @@ import {
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
+  type AntigravityWorkflowAgent,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import {
   antigravityPromptFailure,
@@ -259,73 +260,56 @@ export function makeAntigravityAcpAdapterFlavor(
       let cancels = 0;
       type SessionUpdateHandler = Parameters<typeof runtime.handleSessionUpdate>[0];
       let projectUpdate: SessionUpdateHandler | undefined;
-      const openWorkflows = new Map<string, ReturnType<typeof makeAntigravityWorkflowReader>>();
+      const openWorkflows = new Map<string, Deferred.Deferred<"completed" | "failed">>();
       const followWorkflowAgents = Effect.fn("AntigravityAdapter.followWorkflowAgents")(function* (
-        sessionId: string,
-        toolCallId: string,
-        handler: SessionUpdateHandler,
+        read: ReturnType<typeof makeAntigravityWorkflowReader>,
+        ended: Deferred.Deferred<"completed" | "failed">,
+        project: (agent: AntigravityWorkflowAgent, workflowEnded: boolean) => Effect.Effect<void>,
       ) {
-        const read = openWorkflows.get(toolCallId);
-        while (read !== undefined) {
-          yield* Effect.sleep(ANTIGRAVITY_WORKFLOW_POLL);
-          const agents = yield* read();
-          if (!openWorkflows.has(toolCallId)) return;
-          yield* Effect.forEach(
-            agents,
-            (agent) =>
-              updates.withPermit(
-                Effect.suspend(() =>
-                  openWorkflows.has(toolCallId)
-                    ? handler(antigravityWorkflowAgentUpdate(sessionId, agent, false))
-                    : Effect.void,
-                ),
-              ),
-            { discard: true },
+        while (true) {
+          const status = yield* Deferred.await(ended).pipe(
+            Effect.timeoutOrElse({
+              duration: ANTIGRAVITY_WORKFLOW_POLL,
+              orElse: () => Effect.undefined,
+            }),
           );
+          for (const agent of yield* read(status)) yield* project(agent, status !== undefined);
+          if (status !== undefined) return;
         }
       });
-      /** Starts following a new workflow's agents, and settles them just before the workflow ends. */
+      /** Follows a workflow's agents in the background; unsettled ones keep the turn open. */
       // Runs for every session update, so it gets no span.
       const projectWorkflow = Effect.fnUntraced(function* (
         notification: EffectAcpSchema.SessionNotification,
         handler: SessionUpdateHandler,
       ) {
+        yield* updates.withPermit(handler(notification));
         const { sessionId, update } = notification;
-        const project = updates.withPermit(handler(notification));
         if (
           profileDirectory === undefined ||
           (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update")
         ) {
-          return yield* project;
-        }
-        const { toolCallId, status } = update;
-        const read = openWorkflows.get(toolCallId);
-        if (read !== undefined && (status === "completed" || status === "failed")) {
-          openWorkflows.delete(toolCallId);
-          for (const agent of yield* read(status)) {
-            yield* updates.withPermit(
-              handler(antigravityWorkflowAgentUpdate(sessionId, agent, true)),
-            );
-          }
-          return yield* project;
-        }
-        yield* project;
-        if (
-          read !== undefined ||
-          status === "completed" ||
-          status === "failed" ||
-          !isAntigravityWorkflowTitle(update.title)
-        ) {
           return;
         }
-        openWorkflows.set(
-          toolCallId,
+        const { toolCallId, status } = update;
+        const open = openWorkflows.get(toolCallId);
+        if (status === "completed" || status === "failed") {
+          if (open === undefined) return;
+          openWorkflows.delete(toolCallId);
+          yield* Deferred.succeed(open, status);
+          return;
+        }
+        if (open !== undefined || !isAntigravityWorkflowTitle(update.title)) return;
+        const ended = yield* Deferred.make<"completed" | "failed">();
+        openWorkflows.set(toolCallId, ended);
+        yield* followWorkflowAgents(
           makeAntigravityWorkflowReader({ profileDirectory, rootSessionId: sessionId, toolCallId }),
-        );
-        yield* followWorkflowAgents(sessionId, toolCallId, handler).pipe(
-          Effect.ignoreCause,
-          Effect.forkIn(scope),
-        );
+          ended,
+          (agent, workflowEnded) =>
+            updates
+              .withPermit(handler(antigravityWorkflowAgentUpdate(sessionId, agent, workflowEnded)))
+              .pipe(Effect.ignore),
+        ).pipe(Effect.ignoreCause, Effect.forkIn(scope));
       });
       return {
         ...runtime,

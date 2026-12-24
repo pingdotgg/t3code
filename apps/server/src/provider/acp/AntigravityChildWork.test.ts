@@ -906,6 +906,8 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
   );
 
   it("maps Antigravity child transcript steps into standard thinking, tool, user, assistant, and error entries", () => {
+    // Past the bound of a launch prompt, within that of a transcript message.
+    const longFollowUp = `Important first instruction. ${"x".repeat(9_600)}`;
     const transcript = [
       // Step 0 launch envelope is skipped (already projected as the child thread prompt).
       {
@@ -1034,6 +1036,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         status: "ERROR",
         error: "Transient warning",
       },
+      { step_index: 13, type: "USER_INPUT", status: "DONE", content: longFollowUp },
     ]
       .map((line) => JSON.stringify(line))
       .join("\n");
@@ -1053,7 +1056,9 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       "user_message",
       "assistant_message",
       "error",
+      "user_message",
     ]);
+    expect(live[10]?.kind === "user_message" && live[10].text).toBe(longFollowUp);
 
     const reasoning = live[0];
     expect(reasoning?.kind === "reasoning" && reasoning.text).toBe(
