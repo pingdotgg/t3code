@@ -509,8 +509,7 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
           ? Array.from(part, escapeRegExp).join("")
           : foldCaseForLiteralSearch(part),
       )
-      .join("\\x5c")
-      .replaceAll("\\n", "\\\\n");
+      .join("\\x5c");
     return { searchQuery: `\\x00{0}${text}`, regexMode: true };
   }
   if (input.caseSensitive) return { searchQuery: input.query, regexMode: false };
