@@ -380,6 +380,25 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     );
   });
 
+  it.effect("finishes a slow route that has answered although another one answers too", () => {
+    const [first, second] = ["http://100.64.1.20:3773", "http://100.64.1.21:3773"];
+    const box = Story.Host.define("env-two-slow-routes", {
+      label: "Two Slow Routes Box",
+      httpBaseUrl: first,
+      aliasOrigins: [second],
+    });
+    return Story.make({ name: "two-slow-direct-routes", hosts: [box] })(
+      Connection.setEndpoint(box, { origin: first, httpDelay: "4 seconds" }),
+      Connection.setEndpoint(box, { origin: second, httpDelay: "5 seconds" }),
+      Story.Client.registerBearer(box, { httpBaseUrl: second, connectionId: "bearer:second" }),
+      Story.Client.registerBearer(box, { httpBaseUrl: first, connectionId: "bearer:first" }),
+      Story.Client.restart(),
+      ...Array.from({ length: 15 }, () => Story.advance("1 second")),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.expectState(box, { prepared: { httpBaseUrl: first } }),
+    );
+  });
+
   it.effect(
     "honors routeOrder: saved across restarts instead of racing to relay after 500ms",
     () => {

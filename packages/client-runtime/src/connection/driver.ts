@@ -214,13 +214,26 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       );
     // T3 Connect can hang on a weak link, and so can a dead route. A direct route that answers
     // meanwhile is used at once, and this one gets its turn again only if that route fails. Nothing
-    // interrupts the route that took over: on a weak link the host's other routes answer soon too.
-    const attemptUntilAnswer = Effect.fnUntraced(function* (route: ConnectionRoute) {
+    // interrupts a route that has answered: on a weak link the host's other routes answer soon too.
+    const attemptUntilAnswer = Effect.fnUntraced(function* (
+      route: ConnectionRoute,
+      ownCheck?: Fiber.Fiber<RouteCheck>,
+    ) {
+      const ownAnswer =
+        ownCheck === undefined
+          ? Effect.never
+          : Fiber.join(ownCheck).pipe(
+              Effect.filterOrElse(
+                (check) => check === "answered",
+                () => Effect.never,
+              ),
+              Effect.andThen(Effect.fail("answered" as const)),
+            );
+      const takeover = Effect.raceFirst(ownAnswer, lateRoute).pipe(
+        Effect.catch(() => Effect.never),
+      );
       for (;;) {
-        const first = yield* Effect.raceFirst(
-          attemptInTier(route),
-          lateRoute.pipe(Effect.catch(() => Effect.never)),
-        );
+        const first = yield* Effect.raceFirst(attemptInTier(route), takeover);
         if (!("route" in first)) return first;
         const result = yield* attemptInTier(first.route);
         if (result._tag === "Success" || result.failure.reason === "unsupported") return result;
@@ -377,7 +390,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       const hadTransientBefore = transient !== undefined;
       // Its own late answer must not restart an attempt that may be nearly done.
       listening.delete(candidate);
-      const result = yield* attemptUntilAnswer(candidate.route);
+      const result = yield* attemptUntilAnswer(candidate.route, candidate.check);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       // A route that never answered cannot explain why a host that answered refused,
