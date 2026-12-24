@@ -21,7 +21,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
 import { useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Keyboard, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -51,6 +51,11 @@ import {
   uniformMobileSetting,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
+import {
+  useWorktreeLocation,
+  WorktreeCleanupSection,
+  WorktreeLocationSection,
+} from "./WorktreeSettings";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
@@ -84,6 +89,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
   ],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
+    "worktreeCleanup",
     "newWorktreesStartFromOrigin",
     "worktreeSubmodules",
     "branchNamingMode",
@@ -247,7 +253,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
     });
   };
-  const clearProjectOverrides = () => {
+  const clearProjectOverrides = (keys = PAGE_PROJECT_KEYS[props.page]) => {
     if (
       writeInFlight.current ||
       !targets.every((target) =>
@@ -255,7 +261,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[props.page]);
+    const writes = planMobileScopedSettingsClear(targets, keys);
     if (writes.length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);
@@ -288,10 +294,41 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
       ));
 
+  // Older environments always use the T3 home folder.
+  const offersLocation =
+    props.page === "worktrees" &&
+    !projectSelected &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.worktreesDirectory === true,
+    );
+  const location = useWorktreeLocation({
+    targetsKey,
+    saved: uniform("worktreesDirectory"),
+    write,
+  });
+
   return (
-    <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
+    <SettingsScreen
+      title={m(PAGE_TITLES[props.page])}
+      menus={[environmentMenu]}
+      {...(offersLocation && location.changed
+        ? {
+            confirm: {
+              label: gt`Save`,
+              loading: pendingWrites > 0,
+              onPress: () => {
+                Keyboard.dismiss();
+                location.save();
+              },
+            },
+          }
+        : {})}
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerClassName="gap-6 px-5 pt-4"
@@ -316,7 +353,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 )}
                 pending={pendingWrites > 0}
                 disabled={!canWriteSettings}
-                onClear={clearProjectOverrides}
+                onClear={() => clearProjectOverrides()}
               />
             ) : null}
             {props.page === "threads" ? (
@@ -637,6 +674,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onValueChange={(value) => write({ newWorktreesStartFromOrigin: value })}
                   />
                 </SettingsSection>
+                {offersLocation ? (
+                  <WorktreeLocationSection
+                    location={location}
+                    managed={managed("worktreesDirectory")}
+                    disabled={disabledFor("worktreesDirectory")}
+                  />
+                ) : null}
+                <WorktreeCleanupSection
+                  targets={displayTargets}
+                  projectSelected={projectSelected}
+                  disabled={disabled}
+                  managed={managed}
+                  write={write}
+                  onInherit={() => clearProjectOverrides(["worktreeCleanup"])}
+                />
                 <SettingsSection
                   title={gt`Worktree submodules`}
                   footer={managed("worktreeSubmodules")}

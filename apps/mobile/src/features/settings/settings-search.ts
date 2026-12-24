@@ -249,6 +249,9 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsWorktrees: [
     msg({ context: "settings search keyword" })`worktree`,
+    msg({ context: "settings search keyword" })`worktree cleanup`,
+    msg({ context: "settings search keyword" })`delete worktrees`,
+    msg("Worktree location"),
     msg({ context: "settings search keyword" })`branch naming`,
     msg({ context: "settings search keyword" })`branch prefix`,
     msg({ context: "settings search keyword" })`submodules`,

@@ -50,7 +50,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, prompt } from "../../ui/uikit.ts";
+import { alert, dismissKeyboard, prompt } from "../../ui/uikit.ts";
 import {
   ChoiceRow,
   Note,
@@ -79,6 +79,11 @@ import {
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { saveSettingsWrites } from "./settingsWrites.ts";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
+import {
+  useWorktreeLocation,
+  WorktreeCleanupSection,
+  WorktreeLocationSection,
+} from "./WorktreeSettings.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -102,6 +107,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
   ],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
+    "worktreeCleanup",
     "newWorktreesStartFromOrigin",
     "worktreeSubmodules",
     "branchNamingMode",
@@ -545,17 +551,44 @@ export function ServerSettingsScreen() {
     });
   };
 
-  const clearProjectOverrides = () => {
+  const clearProjectOverrides = (keys = PAGE_PROJECT_KEYS[page]) => {
     if (writeInFlight.current || !canWrite) return;
-    const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[page]);
+    const writes = planMobileScopedSettingsClear(targets, keys);
     executeWrites(writes, () => {
       queuedPatch.current = null;
     });
   };
 
+  // Older environments always use the T3 home folder.
+  const offersLocation =
+    page === "worktrees" &&
+    !projectSelected &&
+    targets.length > 0 &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.worktreesDirectory === true,
+    );
+  const location = useWorktreeLocation({
+    targetsKey,
+    saved: uniformMobileSetting(displayTargets, "worktreesDirectory"),
+    write,
+  });
+
   const navBar = (
     <NavigationBar
       itemStyle="standard"
+      {...(offersLocation && location.changed
+        ? {
+            confirm: {
+              label: m(msg("Save")),
+              busyLabel: pending ? m(msg("Saving…")) : undefined,
+              onPress: () => {
+                dismissKeyboard();
+                location.save();
+              },
+            },
+          }
+        : {})}
       title={{ text: m(SERVER_SETTINGS_TITLES[page]) }}
       {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
     />
@@ -582,8 +615,7 @@ export function ServerSettingsScreen() {
     uniformMobileSetting(displayTargets, key);
   const isMixed = (key: keyof ServerSettings) =>
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
-  const managed = (...keys: ReadonlyArray<keyof ServerSettings>) =>
-    managedSettingReason(displayTargets, keys, m);
+  const managed = (...keys: ReadonlyArray<string>) => managedSettingReason(displayTargets, keys, m);
   const disabledFor = (key: keyof ServerSettings) =>
     !canWrite ||
     pending ||
@@ -746,7 +778,7 @@ export function ServerSettingsScreen() {
                   label={m(msg("Use defaults"))}
                   tone="text"
                   disabled={!canWrite}
-                  onPress={clearProjectOverrides}
+                  onPress={() => clearProjectOverrides()}
                 />
               ) : null}
             </View>
@@ -1011,6 +1043,21 @@ export function ServerSettingsScreen() {
                 ),
               )}
             </GroupedSection>
+            {offersLocation ? (
+              <WorktreeLocationSection
+                location={location}
+                managed={managed("worktreesDirectory")}
+                disabled={disabledFor("worktreesDirectory")}
+              />
+            ) : null}
+            <WorktreeCleanupSection
+              targets={displayTargets}
+              projectSelected={projectSelected}
+              disabled={!canWrite || pending}
+              managed={managed}
+              write={write}
+              onInherit={() => clearProjectOverrides(["worktreeCleanup"])}
+            />
             {choices("worktreeSubmodules", m(msg("Worktree submodules")), SUBMODULE_CHOICES, true)}
             <SettingsJumpTarget title={m(msg("Worktree branch naming"))}>
               <BranchNamingSettings

@@ -10356,9 +10356,6 @@
   "3c0300c97b7abfeb": [{ "i": 1, "v": "v" }, ": Nothing needed cleanup."],
   "9e2be427e443b069": "Inherit",
   "d292627e33bc2cc2": "Custom",
-  "a899361f5deb3476": "Any local files",
-  "8c92f29a2b29adb5": "Uncommitted changes",
-  "deb572d6e83f3818": "Edited tracked files",
   "d359c0e820b71a1f": "Traces endpoint",
   "e3c9ceb7fbf1f7e7": "Metrics endpoint",
   "92331a279d905231": "Logs endpoint",
@@ -12463,5 +12460,8 @@
   "eff7084a512aa140": ["Add project starts in this folder. Leave empty to use ", ["path"], "."],
   "f40146e8bbf3761e": "None",
   "3eb70b43b74b6b09": "Custom",
-  "20a81e67862a0c7b": "Title instructions"
+  "20a81e67862a0c7b": "Title instructions",
+  "9a3b1725b04145eb": "Off",
+  "5558452323257b22": "Right away",
+  "69753ecd20aba656": [["count", "plural", { "one": ["After ", ["count"], " day"], "other": ["After ", ["count"], " days"] }]]
 }

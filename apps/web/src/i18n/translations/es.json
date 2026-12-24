@@ -10886,9 +10886,6 @@
   "3c0300c97b7abfeb": [{ "i": 1, "v": "v" }, ": no había nada que limpiar."],
   "9e2be427e443b069": "Heredar",
   "d292627e33bc2cc2": "Personalizado",
-  "a899361f5deb3476": "Cualquier archivo local",
-  "8c92f29a2b29adb5": "Cambios sin commit",
-  "deb572d6e83f3818": "Archivos con seguimiento editados",
   "d359c0e820b71a1f": "Endpoint de trazas",
   "e3c9ceb7fbf1f7e7": "Endpoint de métricas",
   "92331a279d905231": "Endpoint de registros",
@@ -12997,5 +12994,8 @@
   "eff7084a512aa140": ["Añadir proyecto empieza en esta carpeta. Déjalo vacío para usar ", ["path"], "."],
   "f40146e8bbf3761e": "Ninguna",
   "3eb70b43b74b6b09": "Personalizadas",
-  "20a81e67862a0c7b": "Instrucciones de títulos"
+  "20a81e67862a0c7b": "Instrucciones de títulos",
+  "9a3b1725b04145eb": "Desactivado",
+  "5558452323257b22": "De inmediato",
+  "69753ecd20aba656": [["count", "plural", { "one": ["Tras ", ["count"], " día"], "other": ["Tras ", ["count"], " días"] }]]
 }

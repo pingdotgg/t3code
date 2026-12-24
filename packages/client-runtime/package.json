@@ -292,7 +292,8 @@
     "./usage-sources": "./src/usageSources.ts",
     "./acp-sessions": "./src/acpSessions.ts",
     "./settings-models": "./src/settingsModels.ts",
-    "./settings-text": "./src/settingsText.ts"
+    "./settings-text": "./src/settingsText.ts",
+    "./worktree-cleanup-settings": "./src/worktreeCleanupSettings.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",
