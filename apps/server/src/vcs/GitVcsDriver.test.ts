@@ -1883,7 +1883,7 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
+it.effect.each(["ignored", "ordinary", "ignored beside a large import", "turn-staged ignored"])(
   "restores a staged %s addition present before the turn",
   (kind) =>
     Effect.gen(function* () {
@@ -1916,13 +1916,38 @@ it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
         );
       }
       yield* fs.writeFileString(file, "[]\n");
-      yield* git(["-C", cwd, "add", "-f", "fixture.json"]);
-      assert.equal((yield* git(["-C", cwd, "show", ":fixture.json"])).stdout, "[]\n");
+      const nested = path.join(cwd, "nested");
+      if (kind === "turn-staged ignored") {
+        yield* fs.makeDirectory(nested);
+        yield* fs.writeFileString(path.join(nested, "fixture.json"), "untouched\n");
+      } else yield* git(["-C", cwd, "add", "-f", "fixture.json"]);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      if (kind === "turn-staged ignored") {
+        // The turn's own rules must not reach the ignored file it left alone.
+        yield* fs.writeFileString(path.join(nested, ".gitignore"), "!fixture.json\n");
+        yield* git(["-C", cwd, "add", "-f", "fixture.json", "nested/.gitignore"]);
+      }
+      assert.equal((yield* git(["-C", cwd, "show", ":fixture.json"])).stdout, "[]\n");
       yield* fs.writeFileString(path.join(cwd, "file.txt"), "turn edit\n");
       assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
       assert.isTrue(yield* fs.exists(file));
       assert.equal(yield* fs.readFileString(file), "[]\n");
+      if (kind === "turn-staged ignored") {
+        assert.deepStrictEqual(yield* fs.readDirectory(nested), ["fixture.json"]);
+        // Again through the restore of only the changed paths.
+        yield* git(["-C", cwd, "add", "-f", "fixture.json"]);
+        const currentCheckpointRef = CheckpointRef.make(`${checkpointRef}-now`);
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });
+        const prepared = yield* driver.checkpoints.prepareRestore!({ cwd, checkpointRef });
+        assert.isDefined(prepared);
+        yield* driver.checkpoints.restoreCheckpoint({
+          cwd,
+          checkpointRef,
+          currentCheckpointRef,
+          prepared,
+        });
+        assert.equal(yield* fs.readFileString(file), "[]\n");
+      }
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

@@ -3465,7 +3465,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ignoreCase: prepared.ignoreCase,
               cleanDirs,
             });
-        if (plan !== undefined) {
+        // The full restore below keeps ignored files.
+        const deletions = plan?.toDelete.map((entry) => entry.slice(prepared.prefix.length)) ?? [];
+        const deletesIgnored =
+          (yield* filterIgnoredPaths(input.cwd, deletions).pipe(Effect.orElseSucceed(() => [])))
+            .length < deletions.length;
+        if (plan !== undefined && !deletesIgnored) {
           mutationStarted = true;
           if (yield* removeTargeted(input.cwd, prepared.topLevel, plan.toDelete, cleanDirs)) {
             const written =
@@ -3496,6 +3501,42 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             }
           }
         }
+      }
+
+      // restore deletes indexed files the checkpoint lacks, even an ignored one from before the turn
+      // that the turn staged. Untracked, it stays like any ignored file. A new .gitignore must still
+      // go, or clean would apply its rules.
+      const added = splitNullSeparatedGitStdoutPaths(
+        yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            "diff-index",
+            "--cached",
+            "--relative",
+            "--name-only",
+            "--diff-filter=A",
+            "-z",
+            commitOid,
+            "--",
+            ...scope,
+          ],
+          maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+          outputMode: "truncate",
+        }),
+      ).filter((entry) => !entry.includes("\uFFFD") && !/(?:^|\/)\.git[^/]*$/i.test(entry));
+      const notIgnored = new Set(
+        yield* filterIgnoredPaths(input.cwd, added).pipe(Effect.orElseSucceed(() => added)),
+      );
+      const ignored = added.filter((entry) => !notIgnored.has(entry));
+      if (ignored.length > 0) {
+        yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [...longPaths, "update-index", "--force-remove", "-z", "--stdin"],
+          stdin: ignored.map((entry) => `${entry}\0`).join(""),
+          onSpawn,
+        });
       }
 
       const { tracked, config } = yield* Effect.all(
