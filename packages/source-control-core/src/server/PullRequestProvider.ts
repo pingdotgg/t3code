@@ -461,6 +461,8 @@ export interface PullRequestProviderApi {
       readonly cursor?: ProviderListCursor | undefined;
       /** The caller applies any filters the host ignores. */
       readonly filters?: PullRequestListFilters | undefined;
+      /** The caller shows no mergeability, labels or review requests, so the host may omit them. */
+      readonly brief?: boolean | undefined;
     },
   ) => Effect.Effect<ProviderChangeRequestPage, PullRequestProviderError>;
 
@@ -479,6 +481,7 @@ export interface PullRequestProviderApi {
     readonly query?: string | undefined;
     readonly cursor?: ProviderAcrossListCursor | undefined;
     readonly filters?: PullRequestListFilters | undefined;
+    readonly brief?: boolean | undefined;
   }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
 
   /**
