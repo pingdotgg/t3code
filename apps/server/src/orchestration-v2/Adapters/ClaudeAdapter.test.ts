@@ -4815,6 +4815,36 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #64452 changed MCP servers or skills must not fail as a model/setting change
+  it.effect.each(["renamed MCP server", "skill turned off"] as const)(
+    "keeps background shell work when the thread's tools change (%s)",
+    (change) =>
+      Effect.gen(function* () {
+        const transport = { type: "stdio", command: "files", args: [], env: [] } as const;
+        const h = yield* makeClaudeHarness();
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const session = makeMcpSession(h.threadId);
+        yield* sessions.set({ ...session, tools: agentTools([{ name: "files", transport }], []) });
+        yield* h.startTurn("Request 1");
+        const originalOpts = h.claude.latestOptions();
+        yield* h.claude.emitAndWait(wakeTaskStarted);
+        yield* h.finishTurn();
+
+        yield* sessions.set({
+          ...session,
+          tools:
+            change === "renamed MCP server"
+              ? agentTools([{ name: "files-2", transport }], [])
+              : agentTools([{ name: "files", transport }], ["review"]),
+        });
+        yield* h.startTurn("Request 2");
+        yield* h.finishTurn("Understood.");
+        assert.strictEqual(h.claude.latestOptions(), originalOpts);
+        assert.lengthOf(h.claude.offers(), 2);
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #63514 a renewed GH_TOKEN must not fail as a model/setting change
   it.effect("keeps background shell work when the repository's GitHub token is renewed", () =>
     Effect.gen(function* () {
