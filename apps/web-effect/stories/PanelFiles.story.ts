@@ -112,11 +112,11 @@ const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false
 const readmeRead = Deferred.makeUnsafe<void>();
 
 it.effect(
-  "a file download shows its progress toast only once it takes longer than 300 ms (#61876)",
+  "a file on this computer shows its download toast only once it takes longer than 300 ms (#61876)",
   () =>
     Effect.gen(function* () {
       const play = yield* openPanel;
-      const preparing = Locator.text("Preparing file download…");
+      const preparing = Locator.text("Downloading file…");
       yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
       yield* play.click(HtmlLocator.role("treeitem", { name: "src" }));
       // A quick download finishes without the toast.
@@ -149,6 +149,7 @@ it.effect(
           makePlayApp({
             url: "/local/thread-1",
             primary: {
+              origin: "http://127.0.0.1:3773",
               shell: {
                 threads: [
                   thread({
@@ -165,6 +166,46 @@ it.effect(
                   "src/math.ts": FILES["src/math.ts"],
                   "README.md": Effect.as(Deferred.await(readmeRead), FILES["README.md"]),
                 },
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+          TestFiles.layer,
+        ),
+      ),
+    ),
+);
+
+const remoteRead = Deferred.makeUnsafe<void>();
+
+it.effect(
+  "a file on another machine shows its download toast as soon as it is clicked (#63722)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      const downloading = Locator.text("Downloading file…");
+      yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+      yield* play.fire(HtmlLocator.role("treeitem", { name: "README.md" }), "contextmenu", pointer);
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Download" }));
+      yield* play.expect(downloading).toExist();
+      yield* Deferred.succeed(remoteRead, undefined);
+      yield* play.expect(Locator.inside(Locator.attr("data-ending-style"), downloading)).toExist();
+      assert.deepStrictEqual(
+        (yield* TestFiles.downloads).map((file) => file.name),
+        ["README.md"],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              workspace: { files: FILES },
+              attachments: {
+                held: { "README.md": Effect.as(Deferred.await(remoteRead), FILES["README.md"]) },
               },
             },
           }),
