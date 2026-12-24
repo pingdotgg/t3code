@@ -4078,6 +4078,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { name: "chip", text: "chip", settled: false },
     { name: "settled", text: "blank", settled: true },
     { name: "screenshot", text: "blank", settled: true, screenshot: true },
+    { name: "screenshot-chip", text: "chip", settled: true, screenshot: true },
   ])(
     "titles a voice thread again once its first turn completes ($name)",
     ({ name, text, settled, screenshot }) =>
@@ -4097,6 +4098,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           kind: "file" as const,
           contextId: ComposerContextId.make(`file_${recording.id}`),
           label: "Voice",
+        };
+        const image = {
+          type: "image" as const,
+          id: createAttachmentId(threadId)!,
+          name: "screenshot.png",
+          mimeType: "image/png",
+          sizeBytes: 4_018,
+        };
+        const imageChip = {
+          kind: "image" as const,
+          contextId: ComposerContextId.make(`image_${image.id}`),
+          label: image.name,
         };
 
         yield* orchestrator.dispatch({
@@ -4124,10 +4137,24 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ...(text === "blank"
             ? { text: "" }
             : {
-                text: formatComposerContextReference(chip),
+                text: (screenshot ? [chip, imageChip] : [chip])
+                  .map(formatComposerContextReference)
+                  .join(" "),
                 context: {
                   version: 1,
                   records: [
+                    ...(screenshot
+                      ? [
+                          {
+                            ...imageChip,
+                            version: 1 as const,
+                            attachmentId: image.id,
+                            name: image.name,
+                            mimeType: image.mimeType,
+                            sizeBytes: image.sizeBytes,
+                          },
+                        ]
+                      : []),
                     {
                       ...chip,
                       version: 1,
@@ -4139,18 +4166,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   ],
                 },
               }),
-          attachments: screenshot
-            ? [
-                recording,
-                {
-                  type: "image",
-                  id: createAttachmentId(threadId)!,
-                  name: "screenshot.png",
-                  mimeType: "image/png",
-                  sizeBytes: 4_018,
-                },
-              ]
-            : [recording],
+          attachments: screenshot ? [recording, image] : [recording],
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });
