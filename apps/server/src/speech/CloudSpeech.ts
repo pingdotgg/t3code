@@ -40,7 +40,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
-import { isEncodableFormat, MAX_SYNTHESIS_BYTES, streamingMp3Encoder } from "./synthesisAudio.ts";
+import {
+  isEncodableFormat,
+  MAX_SYNTHESIS_BYTES,
+  speechSentenceSpans,
+  streamingMp3Encoder,
+} from "./synthesisAudio.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
@@ -218,8 +223,33 @@ export type SpeechSynthesisPart =
 // gpt-4o-mini-tts accepts 2,000 tokens, which Chinese or Japanese reaches near 2,000 characters,
 // and OpenRouter's Seed Audio accepts 3,000 characters. Pieces stream back to back, so small is cheap.
 const CLOUD_SYNTHESIS_TEXT_LIMIT = 1000;
+const FIRST_ALIGNED_PIECE_LIMIT = 100;
 const XAI_SPEECH_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
+
+/**
+ * Pieces for audio whose words are timed from its PCM, which happens only once a piece is whole.
+ * The first is short so its words are timed soon after it starts playing. Each later one may be
+ * twice as long, since it arrives while the ones before it play.
+ */
+function alignedPieces(text: string) {
+  const pieces: Array<{ readonly start: number; readonly text: string }> = [];
+  let limit = FIRST_ALIGNED_PIECE_LIMIT;
+  for (const sentence of speechSentenceSpans(text)) {
+    const last = pieces.at(-1);
+    if (last && sentence.end - last.start <= limit) {
+      pieces[pieces.length - 1] = {
+        start: last.start,
+        text: text.slice(last.start, sentence.end),
+      };
+      continue;
+    }
+    if (last) limit = Math.min(limit * 2, CLOUD_SYNTHESIS_TEXT_LIMIT);
+    for (const part of splitReadAloudSpans(sentence.text, CLOUD_SYNTHESIS_TEXT_LIMIT))
+      pieces.push({ start: sentence.start + part.start, text: part.text });
+  }
+  return pieces;
+}
 
 function elevenLabsAudioBody(audio: File, language: string, options: SpeechTranscriptionOptions) {
   const form = new FormData();
@@ -732,8 +762,11 @@ export const layer = Layer.effect(
     const stream = (provider: CloudSpeechSynthesisProvider, request: SpeechSynthesisRequest) =>
       Stream.suspend(() => {
         let elapsed = 0;
+        const backend: SynthesisBackend = synthesisBackends[provider];
         return Stream.fromIterable(
-          splitReadAloudSpans(request.text, CLOUD_SYNTHESIS_TEXT_LIMIT),
+          backend.pcmFormat
+            ? alignedPieces(request.text)
+            : splitReadAloudSpans(request.text, CLOUD_SYNTHESIS_TEXT_LIMIT),
         ).pipe(
           // Some providers return audio only once a whole piece is spoken, so the next piece is
           // requested while this one plays.
