@@ -23,6 +23,8 @@ export interface VcsCaptureCheckpointInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** A slow first add can prepare blobs for a future snapshot without publishing a checkpoint. */
   readonly onStagingTimeout?: (prepare: Effect.Effect<void, VcsError>) => void;
+  /** Saves the folder whatever it adds, for a snapshot that must not be lost. */
+  readonly anySize?: true;
 }
 
 /**

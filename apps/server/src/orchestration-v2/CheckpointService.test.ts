@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2CheckpointScope } from "@t3tools/contracts/orchestrationV2";
 import {
+  VcsCheckpointSizeLimitError,
   VcsProcessExitError,
   VcsProcessTimeoutError,
   VcsUnsupportedOperationError,
@@ -120,6 +121,77 @@ it.effect(
           }
         }).pipe(Effect.provide(layerTest));
       }
+    }),
+);
+
+it.effect(
+  "after a turn over the size limit, turns start without a snapshot and files still rewind",
+  () =>
+    Effect.gen(function* () {
+      const scope = scopeFor("oversized", "/repo/oversized");
+      const oversized = yield* Ref.make(true);
+      const captures = yield* Ref.make<ReadonlyArray<string>>([]);
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            layerNoTrackedFolders,
+            checkpointStoreTestLayer({
+              isGitRepository: () => Effect.succeed(true),
+              hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(checkpointRef.endsWith("/0")),
+              saveIndex: () => Effect.succeed(Effect.void),
+              restoreCheckpoint: () => Effect.succeed(true),
+              deleteCheckpointRefs: () => Effect.void,
+              captureCheckpoint: ({ cwd, checkpointRef, anySize }) =>
+                Effect.gen(function* () {
+                  const name = checkpointRef.slice(checkpointRef.lastIndexOf("/") + 1);
+                  yield* Ref.update(captures, (seen) => [...seen, name]);
+                  if ((yield* Ref.get(oversized)) && !anySize) {
+                    return yield* new VcsCheckpointSizeLimitError({
+                      operation: "test.capture",
+                      cwd,
+                      limit: 1,
+                      observed: 2,
+                    });
+                  }
+                  return null;
+                }),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const endTurn = (ordinal: number) =>
+          checkpoints.capture({
+            scope,
+            ordinalWithinScope: ordinal,
+            runId: scope.runId!,
+            nodeId: scope.nodeId!,
+            appRunOrdinal: ordinal,
+            capturedAt: scope.createdAt,
+          });
+
+        assert.strictEqual((yield* endTurn(1)).status, "error");
+        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 1 });
+        assert.deepEqual(yield* Ref.get(captures), ["1"]);
+
+        const start = yield* checkpoints.materializeBaselineCheckpoint({
+          scope,
+          ordinalWithinScope: 0,
+          nodeId: scope.nodeId,
+          capturedAt: scope.createdAt,
+        });
+        yield* checkpoints.restore({ targets: [{ scope, checkpoint: start }], scopes: [scope] });
+        assert.deepEqual(yield* Ref.get(captures), ["1", "pre-rewind"]);
+
+        // Snapshots at turn start return once a turn fits again.
+        yield* Ref.set(oversized, false);
+        assert.strictEqual((yield* endTurn(2)).status, "ready");
+        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 3 });
+        assert.deepEqual(yield* Ref.get(captures), ["1", "pre-rewind", "2", "3"]);
+      }).pipe(Effect.provide(layerTest));
     }),
 );
 

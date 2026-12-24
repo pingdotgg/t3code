@@ -2535,15 +2535,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }),
         );
 
-        // Files can change while preparing. Only a new capture at a turn boundary may
-        // write a tree, a kept index or a ref. LFS runs its own filter again on that capture.
-        if (preparing) {
-          // Counted here too: a later capture finds these already stored and measures nothing.
+        // Also before preparing publishes: a later capture finds those stored and measures nothing.
+        if (!input.anySize) {
           yield* checkNewObjectsBudget({
             cwd: input.cwd,
             privateObjects,
             checkpointRef: input.checkpointRef,
           });
+        }
+
+        // Files can change while preparing. Only a new capture at a turn boundary may
+        // write a tree, a kept index or a ref. LFS runs its own filter again on that capture.
+        if (preparing) {
           yield* publishObjects;
           return null;
         }
@@ -2774,11 +2777,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
         }
 
-        yield* checkNewObjectsBudget({
-          cwd: input.cwd,
-          privateObjects,
-          checkpointRef: input.checkpointRef,
-        });
         yield* publishLfsObjects;
         yield* publishObjects;
 
@@ -2830,7 +2828,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             submodules,
             (cwd) =>
               checkpoints
-                .captureCheckpoint({ cwd, checkpointRef: input.checkpointRef })
+                .captureCheckpoint({
+                  cwd,
+                  checkpointRef: input.checkpointRef,
+                  ...(input.anySize ? { anySize: true } : {}),
+                })
                 .pipe(
                   Effect.catch((cause) =>
                     Effect.logWarning("submodule checkpoint capture failed", { cwd, cause }).pipe(

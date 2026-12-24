@@ -2641,5 +2641,14 @@ it.effect.each(["committed", "unborn"] as const)(
         );
       }
       assert.strictEqual(yield* countGitObjects(cwd), objectsBefore);
+
+      // A rewind's own snapshot shares the scope and is kept at any size.
+      const preRewind = CheckpointRef.make("refs/t3/checkpoints/budget/pre-rewind");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: preRewind,
+        anySize: true,
+      });
+      assert.isTrue(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: preRewind }));
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

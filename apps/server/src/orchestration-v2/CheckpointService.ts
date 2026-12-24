@@ -511,6 +511,10 @@ export const layer: Layer.Layer<
         ),
       );
 
+    // Scopes whose last capture was over the size limit. Their turns start without a snapshot: the
+    // folder would be staged in full only to be refused again, with the provider waiting on it.
+    const oversizedScopes = new Set<CheckpointScopeId>();
+
     // What this process knows of each repository scope's folder as of a run ordinal. With
     // `cleanHead` the folder matched that commit exactly, and no snapshot ref need exist until a
     // turn changes it; null means the ordinal's ref holds its state. Unknown after a restart.
@@ -535,6 +539,7 @@ export const layer: Layer.Layer<
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
     }) {
+      if (oversizedScopes.has(input.scope.id)) return true;
       if (yield* FiberMap.has(preparations, input.scope.cwd)) return true;
       const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
       if (Option.isNone(timeouts) || timeouts.value < 2) return false;
@@ -645,7 +650,7 @@ export const layer: Layer.Layer<
               scopeId: id,
               ordinalWithinScope: input.ordinalWithinScope,
             });
-            if (yield* FiberMap.has(preparations, cwd)) return;
+            if (oversizedScopes.has(id) || (yield* FiberMap.has(preparations, cwd))) return;
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
               yield* checkpointStore.captureCheckpoint({
                 cwd,
@@ -800,6 +805,10 @@ export const layer: Layer.Layer<
                 { scopeId: input.scope.id, checkpointRef },
               ).pipe(Effect.as({ status: "error" as const }))
             : yield* snapshot.pipe(
+                Effect.tap(() => Effect.sync(() => oversizedScopes.delete(input.scope.id))),
+                Effect.tapErrorTag("VcsCheckpointSizeLimitError", () =>
+                  Effect.sync(() => oversizedScopes.add(input.scope.id)),
+                ),
                 Effect.catchTags({
                   VcsUnsupportedOperationError: () =>
                     Effect.succeed({ status: "missing" as const }),
@@ -1008,6 +1017,7 @@ export const layer: Layer.Layer<
                   yield* checkpointStore.captureCheckpoint({
                     ...folder,
                     checkpointRef: preRewindRef,
+                    anySize: true,
                   });
                   yield* Cache.invalidate(preparationAttempts, folder.cwd);
                 }
