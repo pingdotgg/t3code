@@ -111,7 +111,7 @@ export function PlacementRulesSettings() {
               .join(" · ")}
             control={
               <div className="flex w-full items-start justify-between gap-4">
-                <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-3">
+                <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-3 @min-[32rem]/settings-row:max-w-[min(24rem,60cqw)]">
                   <AccountRule
                     account={account}
                     onChange={(change) => updateSettings(placementRulePatch(account, change))}
@@ -214,7 +214,7 @@ function AccountRule({
       {account.bankedResets === null ? null : (
         <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
           {gt`Schedule banked reset`}
-          <span className="flex h-7 items-center gap-2 tabular-nums">
+          <span className="flex min-h-7 items-center gap-2 tabular-nums">
             <Switch
               aria-label={gt`Schedule banked reset for ${{ account: account.name }}`}
               checked={account.rule?.useBankedResets === true}
@@ -227,7 +227,7 @@ function AccountRule({
       {account.hasSession ? (
         <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
           {gt`Auto-start 5-hour window`}
-          <span className="flex h-7 items-center gap-2">
+          <span className="flex min-h-7 items-center gap-2">
             <Switch
               aria-label={gt`Auto-start 5-hour window for ${{ account: account.name }}`}
               checked={account.rule?.autoStartSession === true}
