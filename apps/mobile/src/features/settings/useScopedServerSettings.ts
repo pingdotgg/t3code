@@ -6,6 +6,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react-native";
+import * as Dialog from "../../components/ui/Dialog";
 import { useRef, useState } from "react";
 
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -73,14 +74,17 @@ export function useScopedServerSettings() {
       }
       return next;
     });
-    const done = await save(
+    const outcome = await save(
       targets,
       changes.flatMap(({ target, patch }) =>
         planServerSettingsWrites([target], projectSelected, patch),
       ),
     );
     setUnsaved((current) => new Map([...current].filter(([, pending]) => pending.write !== id)));
-    return done;
+    if (outcome === "interrupted") {
+      Dialog.alert(gt`Could not save settings`, gt`The connection dropped before this finished.`);
+    }
+    return outcome === "saved";
   };
 
   return {
