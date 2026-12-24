@@ -358,7 +358,7 @@ export function VoiceModelsScreen() {
             <FieldRow
               key={path.revision}
               placeholder={m(msg("Path to a file or folder"))}
-              defaultValue=""
+              defaultValue={path.text}
               verbatim
               disabled={busy}
               onChange={(text) => setPath((current) => ({ ...current, text }))}

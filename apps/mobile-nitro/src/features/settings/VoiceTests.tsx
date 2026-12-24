@@ -126,7 +126,10 @@ function VoiceTestRow(props: {
 }
 
 /** Says back what the environment's model hears, without cleanup. */
-export function TestModelRow(props: { readonly environmentId: EnvironmentId }) {
+export function TestModelRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly disabled: boolean;
+}) {
   const m = useMessages();
   const status = AsyncResult.getOrElse(
     useAtomValue(voiceStatusAtom(props.environmentId)),
@@ -146,6 +149,7 @@ export function TestModelRow(props: { readonly environmentId: EnvironmentId }) {
         hint={m(msg("Say a sentence to see what it hears."))}
         recording={m(msg("Listening…"))}
         finishing={m(msg("Transcribing…"))}
+        disabled={props.disabled}
         onStart={() => setTranscript(null)}
       />
       {transcript === null ? null : <TextBlock lines={[transcript]} />}

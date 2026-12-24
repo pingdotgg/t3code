@@ -605,6 +605,8 @@ function EnvironmentMethodSections(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly cloudCapable: boolean;
+  /** Whether microphones are being detected, which would cut a test short. */
+  readonly detecting: boolean;
   readonly activeKind: "environment" | "cloud" | null;
   readonly activeCloud: {
     readonly provider: CloudSpeechProvider;
@@ -629,7 +631,7 @@ function EnvironmentMethodSections(props: {
           onOpenModels={props.onOpenModels}
         />
         {props.activeKind === "environment" ? (
-          <TestModelRow environmentId={props.environmentId} />
+          <TestModelRow environmentId={props.environmentId} disabled={props.detecting} />
         ) : null}
       </GroupedSection>
       <SpeechEngineSection environmentId={props.environmentId} />
@@ -848,6 +850,7 @@ export function VoiceAdvancedScreen() {
             environmentId={grantEnvironmentId}
             label={grantEnvironment.entry.target.label}
             cloudCapable={grantCloudCapable}
+            detecting={detectingMics}
             activeKind={grant?.destination.kind ?? null}
             activeCloud={
               activeCloudDestination?.environmentId === grantEnvironmentId

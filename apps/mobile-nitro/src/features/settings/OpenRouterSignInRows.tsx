@@ -125,7 +125,7 @@ export function OpenRouterSignInRows(props: {
             defaultValue=""
             verbatim
             autoFocus
-            disabled={phase.kind === "finishing"}
+            disabled={props.disabled || phase.kind === "finishing"}
             onChange={setCode}
           />
           <ActionRow
@@ -133,7 +133,7 @@ export function OpenRouterSignInRows(props: {
             title={m(msg("Finish"))}
             busy={phase.kind === "finishing"}
             spinner
-            disabled={!code.trim()}
+            disabled={props.disabled || !code.trim()}
             onPress={() => void finish(phase.state)}
           />
         </>
