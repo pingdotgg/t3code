@@ -24,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -256,7 +257,10 @@ export class DesktopTailscaleServePersistenceError extends Schema.TaggedError<De
   {
     enabled: Schema.Boolean,
     port: Schema.NullOr(Schema.Number),
-    cause: Schema.instanceOf(DesktopAppSettings.DesktopSettingsWriteError),
+    cause: Schema.Union([
+      Schema.instanceOf(DesktopAppSettings.DesktopSettingsWriteError),
+      Schema.instanceOf(PlatformError.PlatformError),
+    ]),
   },
 ) {
   override get message(): string {
@@ -581,23 +585,22 @@ export const make = Effect.gen(function* () {
         enabled: input.enabled,
         ...(input.port === undefined ? {} : { port: input.port }),
       });
-      const result = yield* desktopSettings
-        .setTailscaleServe({
-          enabled: input.enabled,
-          port: Option.fromNullishOr(input.port),
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new DesktopTailscaleServePersistenceError({
-                enabled: input.enabled,
-                port: input.port ?? null,
-                cause,
-              }),
-          ),
-        );
-
-      if (input.enabled) yield* tailnetStore.forget.pipe(Effect.ignore({ log: true }));
+      const result = yield* (input.enabled ? tailnetStore.forget : Effect.void).pipe(
+        Effect.andThen(
+          desktopSettings.setTailscaleServe({
+            enabled: input.enabled,
+            port: Option.fromNullishOr(input.port),
+          }),
+        ),
+        Effect.mapError(
+          (cause) =>
+            new DesktopTailscaleServePersistenceError({
+              enabled: input.enabled,
+              port: input.port ?? null,
+              cause,
+            }),
+        ),
+      );
 
       const nextState = yield* Ref.updateAndGet(stateRef, (current) => ({
         ...current,

@@ -1228,9 +1228,10 @@ export const layerApplication = Layer.unwrap(
                 return false;
               }
               const tailnetStore = yield* makeTailscaleServeTailnetStore(config.stateDir);
-              if (config.tailscaleServeRequested) yield* tailnetStore.forget.pipe(Effect.ignore);
               return yield* manageTailscaleServe({
-                tailnetStore,
+                tailnetStore: config.tailscaleServeRequested
+                  ? { ...tailnetStore, read: Effect.succeed(null) }
+                  : tailnetStore,
                 localPort: address.port,
                 servePort: config.tailscaleServePort,
                 localHost: loopbackUrlHostForAddress(address),
