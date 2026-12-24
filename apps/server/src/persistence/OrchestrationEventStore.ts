@@ -232,15 +232,6 @@ const encodeV2EventJson = Schema.encodeEffect(OrchestrationV2DomainEventJson);
 const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
   OrchestrationV2StoredEvent.mapFields(({ event: _event, ...fields }) => fields),
 );
-// Hands an appended event's text to the projection that follows it, which would encode it again.
-// Taking it removes it: slow subscribers hold events, and must not hold a second copy of each.
-const encodedEventPayloads = new WeakMap<OrchestrationV2DomainEvent, string>();
-export const takeEncodedEventPayloadJson = (event: OrchestrationV2DomainEvent) => {
-  const payloadJson = encodedEventPayloads.get(event);
-  encodedEventPayloads.delete(event);
-  return payloadJson;
-};
-
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -753,10 +744,7 @@ const makeEventStore = Effect.gen(function* () {
             group.length === 1
               ? [yield* group[0]!.statement]
               : yield* sql.batch(group.map(({ statement }) => statement));
-          // With more groups to insert, keeping this one's text would raise the save's peak memory.
-          const coversSave = group.length === input.events.length;
-          for (const [i, { event, promptKey, hint, payloadJson }] of group.entries()) {
-            if (coversSave) encodedEventPayloads.set(event, payloadJson);
+          for (const [i, { event, promptKey, hint }] of group.entries()) {
             const row = results[i]?.[0];
             if (promptKey !== undefined && row !== undefined) {
               promptHints.delete(promptKey);

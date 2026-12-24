@@ -17,7 +17,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -538,18 +537,13 @@ describe("ThreadTitleRegenerationService", () => {
 
   it.effect("retries an initial title after a transient failure", () =>
     Effect.gen(function* () {
-      const attempts = yield* Queue.unbounded<void>();
       const harness = makeHarness({
         generateTitle: () =>
-          Queue.offer(attempts, undefined).pipe(
-            Effect.andThen(
-              Effect.fail(
-                new TextGenerationError({
-                  operation: "generateThreadTitle",
-                  detail: "Codex CLI request timed out.",
-                }),
-              ),
-            ),
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateThreadTitle",
+              detail: "Codex CLI request timed out.",
+            }),
           ),
       });
       yield* Effect.gen(function* () {
@@ -569,12 +563,7 @@ describe("ThreadTitleRegenerationService", () => {
         const fiber = yield* Effect.forkChild(
           service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
         );
-        // Each attempt reads the thread first, so jumping the clock early trips the overall timeout.
-        yield* Queue.take(attempts);
-        yield* TestClock.adjust("2 seconds");
-        yield* Queue.take(attempts);
-        yield* TestClock.adjust("4 seconds");
-        yield* Queue.take(attempts);
+        yield* TestClock.adjust("1 minute");
         yield* Fiber.join(fiber);
 
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
@@ -585,11 +574,9 @@ describe("ThreadTitleRegenerationService", () => {
   it.effect("clears the initial title marker within a minute when the provider hangs", () =>
     Effect.gen(function* () {
       // Text generation runners give up on their own only after 180 seconds.
-      const attempts = yield* Queue.unbounded<void>();
       const harness = makeHarness({
         generateTitle: () =>
-          Queue.offer(attempts, undefined).pipe(
-            Effect.andThen(Effect.sleep("180 seconds")),
+          Effect.sleep("180 seconds").pipe(
             Effect.andThen(
               Effect.fail(
                 new TextGenerationError({
@@ -618,7 +605,6 @@ describe("ThreadTitleRegenerationService", () => {
         const fiber = yield* Effect.forkChild(
           service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
         );
-        yield* Queue.take(attempts);
         yield* TestClock.adjust("1 minute");
         const projection = yield* threads.getThreadProjection(threadId);
         yield* Fiber.interrupt(fiber);
