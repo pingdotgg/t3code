@@ -3883,6 +3883,12 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     message: "Selected model is at capacity. Please try a different model.",
     codexErrorInfo: "serverOverloaded",
   };
+  const safetyStopError = {
+    message: "This request was blocked by our safety systems. Reason: Synthetic reason.",
+    codexErrorInfo: "misalignmentPolicyViolation",
+    additionalDetails: null,
+    misalignment: { detailedExplanation: "Synthetic review explanation for this thread." },
+  };
   const lateInterruptError = {
     message:
       '{"type":"error","status":400,"error":{"message":"no active upstream websocket for response.interrupt","type":"invalid_request_error"}}',
@@ -4610,6 +4616,20 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       expectedClass: "provider_error" as const,
       expectedCode: "invalid_encrypted_content",
       expectedMessage: "encrypted conversation history",
+    },
+    // regression: #30179 a safety stop hid Codex's explanation
+    {
+      name: "safety-stop-notification",
+      notification: safetyStopError,
+      error: safetyStopError,
+      expectedClass: "provider_error" as const,
+      expectedMessage: safetyStopError.misalignment.detailedExplanation,
+    },
+    {
+      name: "safety-stop-completion-only",
+      error: safetyStopError,
+      expectedClass: "provider_error" as const,
+      expectedMessage: safetyStopError.misalignment.detailedExplanation,
     },
   ])("classifies terminal Codex failure ($name)", (testCase) =>
     Effect.gen(function* () {

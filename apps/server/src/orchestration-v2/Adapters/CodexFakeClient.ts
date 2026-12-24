@@ -107,6 +107,7 @@ export interface FakeCodexClientController {
     readonly willRetry: boolean;
     readonly codexErrorInfo?: unknown;
     readonly additionalDetails?: string | null;
+    readonly misalignment?: { readonly detailedExplanation: string } | null;
   }) => Effect.Effect<void, CodexError.CodexAppServerError>;
   readonly emitGoalUpdated: (input: {
     readonly threadId: string;
@@ -135,6 +136,7 @@ export interface FakeCodexClientController {
       readonly message: string;
       readonly codexErrorInfo?: unknown;
       readonly additionalDetails?: string | null;
+      readonly misalignment?: { readonly detailedExplanation: string } | null;
     } | null;
     readonly items?: ReadonlyArray<Record<string, unknown>>;
   }) => Effect.Effect<void, CodexError.CodexAppServerError>;
@@ -323,6 +325,7 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
           message: input.message,
           codexErrorInfo: input.codexErrorInfo ?? null,
           additionalDetails: input.additionalDetails ?? null,
+          ...(input.misalignment === undefined ? {} : { misalignment: input.misalignment }),
         },
       });
     }),
