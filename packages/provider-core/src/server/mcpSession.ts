@@ -30,7 +30,7 @@ export interface McpProviderSessionConfig {
   readonly browserToolsAvailable: boolean;
   readonly capabilities?: ReadonlySet<string>;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
-  /** True while a delegated task this thread started will wake it with its result. */
+  /** True while a delegated task, or a pull request watch the current goal asked for, will wake this thread. */
   readonly hasPendingWake?: Effect.Effect<boolean>;
 }
 

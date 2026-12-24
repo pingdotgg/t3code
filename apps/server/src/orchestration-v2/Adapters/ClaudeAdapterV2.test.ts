@@ -31204,6 +31204,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             attachments: [],
           }),
         );
+        const startedAt = DateTime.formatIso(yield* DateTime.now);
         for (const frame of [
           syntheticFrame("goal-set", `Goal set: ${condition}`),
           makeAssistantTextFrame({ uuid: "goal-work-1", text: "Fixing the first test." }),
@@ -31217,10 +31218,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.equal(terminal.status, "completed");
         assert.deepEqual(stopHookEffects(harness.events), []);
         assert.deepEqual(goalStatuses(harness.events), [
-          { objective: condition, status: "active", checks: 0 },
+          { objective: condition, status: "active", startedAt, checks: 0 },
           {
             objective: condition,
             status: "active",
+            startedAt,
             checks: 1,
             lastCheck: "One test still fails.",
           },
@@ -31331,6 +31333,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               attachments: [],
             }),
           );
+          const startedAt = DateTime.formatIso(yield* DateTime.now);
           for (const frame of [
             syntheticFrame("goal-background-set", `Goal set: ${condition}`),
             claudeSdkFrame({
@@ -31350,6 +31353,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           assert.deepEqual(goalStatuses(harness.events).at(-1), {
             objective: condition,
             status: "active",
+            startedAt,
             checks: 0,
           });
 

@@ -12,6 +12,7 @@ import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptS
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
   evaluatePullRequestWatch as evaluate,
+  PULL_REQUEST_ENDED_CLOSING,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
@@ -1614,6 +1615,14 @@ Review triggered.
     assert.isTrue(anHourLater(watch(), silent).every((kinds) => kinds.length === 0));
   });
 
+  it("tells of a new head without checks on any host when checks ran on the previous one", () => {
+    const host = { capabilities: capabilities(false) };
+    const running = evaluatePullRequestWatch(watch(), detail(host), noRemarks).next;
+    const withoutChecks = detail({ ...host, headSha: "bbbbbbbbbb", checks: [] });
+    assert.deepEqual(anHourLater(running, withoutChecks).flat(), ["no-checks"]);
+    assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
+  });
+
   it("counts checks as pending until every one, a review bot's included, has finished", () => {
     const pending = (checks: ReadonlyArray<PullRequestCheck>, from = watch()) =>
       evaluatePullRequestWatch(from, detail({ checks }), noRemarks).next.checksPending;
@@ -1689,7 +1698,7 @@ describe("pullRequestWatchEndMessage", () => {
     });
     assert.equal(
       merged.text,
-      `Pull request #7 (${url}) was merged into main by juliusmarminge as 3b2f958, so AgentVela stopped watching it.`,
+      `Pull request #7 (${url}) was merged into main by juliusmarminge as 3b2f958, so AgentVela stopped watching it.\n\n${PULL_REQUEST_ENDED_CLOSING}`,
     );
     assert.deepEqual(merged.notification, {
       source: { kind: "monitor" },
@@ -1699,13 +1708,13 @@ describe("pullRequestWatchEndMessage", () => {
     // GitCafe reports a merge made on GitHub without who made it.
     assert.equal(
       end({ mergeCommitSha }).text,
-      `Pull request #7 (${url}) was merged into main as 3b2f958, so AgentVela stopped watching it.`,
+      `Pull request #7 (${url}) was merged into main as 3b2f958, so AgentVela stopped watching it.\n\n${PULL_REQUEST_ENDED_CLOSING}`,
     );
 
     const closed = end({ state: "closed" });
     assert.equal(
       closed.text,
-      `Pull request #7 (${url}) was closed without merging, so AgentVela stopped watching it. If it is reopened, call watch_pull_request to watch it again.`,
+      `Pull request #7 (${url}) was closed without merging, so AgentVela stopped watching it. If it is reopened, call watch_pull_request to watch it again.\n\n${PULL_REQUEST_ENDED_CLOSING}`,
     );
     assert.equal(closed.notification.summary, "#7: closed, stopped watching");
   });

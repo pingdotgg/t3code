@@ -97,6 +97,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
+import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import { PULL_REQUEST_WATCH_WAKE_LIMIT } from "./pullRequestWatch.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -371,6 +372,7 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
 
 const layerTest = Layer.mergeAll(
   RuntimeLayer.layer,
+  AgentPullRequestEnds.layer,
   layerProjectionReplayTest,
   RuntimeLayer.layerEventSink,
   ProjectStore.layer,
@@ -4979,6 +4981,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       assert.deepEqual(yield* watchOf, started);
 
+      yield* TestClock.adjust("1 second");
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-again"),
+        threadId,
+        ...key,
+        watching: true,
+      });
+      const requestedAt = DateTime.formatIso(yield* DateTime.now);
+      assert.deepEqual(yield* watchOf, { ...started, requestedAt });
+
+      // A read from before the repeated request does not drop it.
       const recorded = { ...started, headSha: "abc123", failedChecks: ["lint"], wakes: 1 };
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.sync",
@@ -4988,9 +5002,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         startedAt: started.startedAt,
         watch: recorded,
       });
-      assert.deepEqual(yield* watchOf, recorded);
+      assert.deepEqual(yield* watchOf, { ...recorded, requestedAt });
       assert.isTrue((yield* maintenance.rebuild).valid);
-      assert.deepEqual(yield* watchOf, recorded);
+      assert.deepEqual(yield* watchOf, { ...recorded, requestedAt });
 
       yield* orchestrator.dispatch({
         type: "thread.pull-request.watch",
@@ -5987,6 +6001,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         // The command's end reads the thread's watches in full, after that sweep.
         yield* PubSub.publish(agentEvents, yield* command(ended));
         yield* Deferred.await(agentRead);
+        if (key === "completed") {
+          const { byThread } = yield* AgentPullRequestEnds.AgentPullRequestEnds;
+          const ends = [...(byThread.get(threadId)?.values() ?? [])];
+          assert.isTrue(ends.some((end) => AgentPullRequestEnds.endsPullRequest(end, 19)));
+        }
         yield* TestClock.adjust("1 second");
         yield* Queue.take(detailReads);
         yield* Queue.take(detailReads);
@@ -5995,6 +6014,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* worker.drain();
         const thread = yield* orchestrator.getThreadShell(threadId);
         assert.isTrue(thread?.pullRequests?.every((link) => link.watch === undefined));
+        const remaining = (yield* AgentPullRequestEnds.AgentPullRequestEnds).byThread.get(threadId);
+        assert.isTrue(remaining === undefined || remaining.size === 0);
         const wakes = (yield* orchestrator.getThreadRecords(threadId, [
           "messages",
         ])).messages.flatMap((message) => message.notification?.summary ?? []);
