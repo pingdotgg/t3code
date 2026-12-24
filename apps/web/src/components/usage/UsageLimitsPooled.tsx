@@ -492,21 +492,30 @@ function SegmentTriggers({
               }}
             />
           ) : null}
-          {paceMark
-            ? (["top", "bottom"] as const).map((edge) => (
-                <span
-                  key={edge}
-                  className={
-                    edge === "top"
-                      ? "absolute top-0 flex h-1 w-1.5 -translate-x-1/2 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px"
-                      : "absolute bottom-0 flex h-1 w-1.5 -translate-x-1/2 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px"
-                  }
-                  style={paceMark.tick}
-                >
-                  <span className="h-full w-0.5 rounded-full bg-foreground" />
-                </span>
-              ))
-            : null}
+          {paceMark ? (
+            <span
+              className="absolute inset-y-0 flex w-1.5 -translate-x-1/2 flex-col justify-between"
+              style={paceMark.tick}
+            >
+              {/* Keep the middle clear when the bar carries an account name or a segment number. */}
+              <span
+                className={cn(
+                  "flex h-1 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px",
+                  !showAccountName && "@2xl/pool:h-full @2xl/pool:rounded-none @2xl/pool:py-0.5",
+                )}
+              >
+                <span className="w-0.5 rounded-full bg-foreground" />
+              </span>
+              <span
+                className={cn(
+                  "flex h-1 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px",
+                  !showAccountName && "@2xl/pool:hidden",
+                )}
+              >
+                <span className="w-0.5 rounded-full bg-foreground" />
+              </span>
+            </span>
+          ) : null}
         </div>
         <span
           aria-hidden
