@@ -73,7 +73,7 @@ import { ProviderModelsRow } from "./ProviderModelsRow";
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage, pushSettingsPage } from "./settings-navigation";
-import { ProviderAccount } from "./ProviderAccount";
+import { EMPTY_SIGN_IN_DRAFT, ProviderAccount, type SignInDraft } from "./ProviderAccount";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram";
 import { ProviderUsageAccess } from "./ProviderUsageAccess";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
@@ -93,6 +93,7 @@ export function SettingsProviderRouteScreen({
   const navigation = useNavigation();
   // Held here so a refused or ended connection, which replaces the page below, keeps what was typed.
   const [draft, setDraft] = useState(EMPTY_PROVIDER_DRAFT);
+  const signInDraftState = useState(EMPTY_SIGN_IN_DRAFT);
   const guarded = hasProviderDraft(draft);
   const leavingRef = useRef(false);
   usePreventRemove(guarded, ({ data }) => {
@@ -164,6 +165,7 @@ export function SettingsProviderRouteScreen({
       notice={notice}
       draft={draft}
       setDraft={setDraft}
+      signInDraftState={signInDraftState}
       leavingRef={leavingRef}
     />
   );
@@ -229,6 +231,7 @@ function ProviderDetail(props: {
   readonly notice: ReactNode;
   readonly draft: ProviderInstanceDraft;
   readonly setDraft: (update: (draft: ProviderInstanceDraft) => ProviderInstanceDraft) => void;
+  readonly signInDraftState: readonly [SignInDraft, (draft: SignInDraft) => void];
   readonly leavingRef: RefObject<boolean>;
 }) {
   const { environment, instanceId, readOnly, notice, draft, setDraft, leavingRef } = props;
@@ -481,7 +484,11 @@ function ProviderDetail(props: {
           </SettingsSection>
         </View>
         {!locked && provider && canManageProviderAccount(provider) ? (
-          <ProviderAccount environment={environment} provider={provider} />
+          <ProviderAccount
+            environment={environment}
+            provider={provider}
+            draftState={props.signInDraftState}
+          />
         ) : null}
         <ProviderUsageAccess
           instance={instance}

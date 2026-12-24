@@ -85,7 +85,7 @@ import {
 import { ProviderModelsRow } from "./ProviderModelsRow.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram.tsx";
-import { ProviderAccount } from "./ProvidersScreen.tsx";
+import { EMPTY_SIGN_IN_DRAFT, ProviderAccount, type SignInDraft } from "./ProvidersScreen.tsx";
 import { ProviderUsageAccess } from "./ProviderUsageAccess.tsx";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
 
@@ -99,6 +99,7 @@ export function ProviderScreen() {
   const [draft, setDraft] = useState(
     () => readHeldProviderDraft(environmentId, instanceId) ?? EMPTY_PROVIDER_DRAFT,
   );
+  const signInDraftState = useState(EMPTY_SIGN_IN_DRAFT);
   useLayoutEffect(
     () => dropHeldProviderDraft(environmentId, instanceId),
     [environmentId, instanceId],
@@ -169,6 +170,7 @@ export function ProviderScreen() {
       readOnly={access.kind === "read-only"}
       draft={draft}
       setDraft={setDraft}
+      signInDraftState={signInDraftState}
       leavingRef={leavingRef}
     />
   );
@@ -203,6 +205,7 @@ function ProviderDetail(props: {
   readonly readOnly: boolean;
   readonly draft: ProviderInstanceDraft;
   readonly setDraft: (update: (draft: ProviderInstanceDraft) => ProviderInstanceDraft) => void;
+  readonly signInDraftState: readonly [SignInDraft, (draft: SignInDraft) => void];
   readonly leavingRef: RefObject<boolean>;
 }) {
   const { environment, instanceId, readOnly, draft, setDraft, leavingRef } = props;
@@ -427,6 +430,7 @@ function ProviderDetail(props: {
         environmentId={environmentId}
         environmentLabel={environment.label}
         provider={provider}
+        draftState={props.signInDraftState}
       />
     ) : null,
     <ProviderUsageAccess

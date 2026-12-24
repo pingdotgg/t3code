@@ -45,15 +45,25 @@ import { ProblemRow } from "./components/ProblemRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { type SettingsTarget } from "./settings-environment-filter";
 
+/** What was typed into one sign-in step, whose id keeps it out of any other. */
+export interface SignInDraft {
+  readonly id: string;
+  readonly values: Record<string, string>;
+}
+export const EMPTY_SIGN_IN_DRAFT: SignInDraft = { id: "", values: {} };
+
 export function ProviderAccount({
   environment,
   provider,
   title,
+  draftState,
 }: {
   readonly environment: Pick<SettingsTarget, "environmentId" | "label">;
   /** Replaces "Account", such as where several environments each have one. */
   readonly title?: string | undefined;
   readonly provider: ServerProvider;
+  /** Held by a page that takes this section away while the connection is dropped. */
+  readonly draftState?: readonly [SignInDraft, (draft: SignInDraft) => void];
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -104,7 +114,8 @@ export function ProviderAccount({
   const [requestedMethod, setRequestedMethod] = useState<string | null>(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
   const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
-  const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
+  const ownDraftState = useState(EMPTY_SIGN_IN_DRAFT);
+  const [draft, setDraft] = draftState ?? ownDraftState;
   const state = auth.data;
   const interaction = state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
@@ -168,7 +179,7 @@ export function ProviderAccount({
       },
     });
   const clearDraft = (sent: boolean) => {
-    if (sent) setDraft({ id: "", values: {} });
+    if (sent) setDraft(EMPTY_SIGN_IN_DRAFT);
   };
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;

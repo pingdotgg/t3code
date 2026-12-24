@@ -187,12 +187,21 @@ function ProviderAccountIcon({ row }: { readonly row: ProviderAccountRow }) {
   );
 }
 
+/** What was typed into one sign-in step, whose id keeps it out of any other. */
+export interface SignInDraft {
+  readonly id: string;
+  readonly fields: Record<string, string>;
+}
+export const EMPTY_SIGN_IN_DRAFT: SignInDraft = { id: "", fields: {} };
+
 export function ProviderAccount(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   /** Replaces "Account", such as where several environments each have one. */
   readonly title?: string;
   readonly provider: ServerProvider;
+  /** Held by a page that takes this section away while the connection is dropped. */
+  readonly draftState?: readonly [SignInDraft, (draft: SignInDraft) => void];
 }) {
   const { environmentId, provider } = props;
   const m = useMessages();
@@ -235,15 +244,13 @@ export function ProviderAccount(props: {
   const [error, setError] = useState<string | null>(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
   const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
-  const [values, setValues] = useState<{
-    readonly id: string;
-    readonly fields: Record<string, string>;
-  }>({ id: "", fields: {} });
+  const ownDraftState = useState(EMPTY_SIGN_IN_DRAFT);
+  const [values, setValues] = props.draftState ?? ownDraftState;
   // The inputs keep their own text, so a sent answer is cleared by mounting them again.
   const [answers, setAnswers] = useState(0);
   const clearFields = (sent: boolean) => {
     if (!sent) return;
-    setValues({ id: "", fields: {} });
+    setValues(EMPTY_SIGN_IN_DRAFT);
     setAnswers((count) => count + 1);
   };
   const interaction = state?.interaction;
