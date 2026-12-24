@@ -7,7 +7,7 @@ import {
   audioMimeTypeFromExtension,
   mediaMimeTypeFromExtension,
 } from "@t3tools/shared/mediaPreview";
-import { expandHomePath, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import { parseMarkdownFileLink } from "@t3tools/shared/markdownLinks";
 import {
   mediaFileReference,
@@ -34,7 +34,6 @@ export function resolveMarkdownMediaPreview(
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId | undefined;
     readonly workspaceRoot: string | null | undefined;
-    readonly readHomeDirectory?: () => string | undefined;
     readonly captured?: boolean;
     readonly imageEmbed?: boolean;
   },
@@ -43,20 +42,8 @@ export function resolveMarkdownMediaPreview(
   | { readonly kind: "pdf" | "audio" | "document" | "file"; readonly source: FilePreviewSource }
   | { readonly kind: "video"; readonly source: MediaVideoPreviewSource }
   | null {
-  const link = parseMarkdownFileLink(href);
-  if (link?.line !== undefined) return null;
-  let classified = classifyMarkdownImageSource(href, input.workspaceRoot);
-  if (
-    classified._tag === "Blocked" &&
-    input.readHomeDirectory &&
-    input.workspaceRoot &&
-    link &&
-    /^~[\\/]/.test(link.path) &&
-    officeDocumentMimeType(link.path)
-  ) {
-    const path = expandHomePath(link.path, input.workspaceRoot, input.readHomeDirectory());
-    if (path) classified = { _tag: "WorkspaceFile", path };
-  }
+  if (parseMarkdownFileLink(href)?.line !== undefined) return null;
+  const classified = classifyMarkdownImageSource(href, input.workspaceRoot);
   if (classified._tag === "Direct" && /^data:(?!image\/|video\/)/i.test(classified.uri))
     return null;
   if (classified._tag !== "Blocked") {

@@ -37,7 +37,7 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useAssetUrl, useShownAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -253,10 +253,11 @@ interface FileProps {
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const theme = useTheme();
   const m = useMessages();
-  const url = useAssetUrl(
+  const { state: asset, refused } = useShownAssetUrl(
     props.threadRef.environmentId,
     workspaceAssetResource(props.threadRef, props.cwd, props.path),
   );
+  const url = asset._tag === "Success" ? asset.url : null;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -286,7 +287,13 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
           ],
         }}
       />
-      {props.view === "image" ? (
+      {refused ? (
+        <ListMessage
+          icon="exclamationmark.triangle"
+          title={m(msg("File unavailable"))}
+          detail={m(msg("Reconnect to this environment and try again."))}
+        />
+      ) : props.view === "image" ? (
         <FittedImage url={url} />
       ) : props.view === "pdf" ? (
         <PdfFilePreview url={url} />
