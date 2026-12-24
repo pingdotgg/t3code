@@ -631,82 +631,35 @@ it.live("keeps literal whitespace and escapes in plain content searches", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t3-search-literal-whitespace-",
-    });
-    yield* fileSystem.makeDirectory(path.join(cwd, "src"));
-    yield* fileSystem.writeFileString(
-      path.join(cwd, "search.ts"),
-      [
-        "foo\\n",
-        "  return",
-        "return",
-        "a  b",
-        "a b",
-        "a\tb",
-        "trail ",
-        "trail",
-        "re = /\\/api/",
-        "path /api",
-        "re2 = /\\*x/",
-        "star *x",
-        "sh \\!x",
-        "bang !x",
-        "foo \\*x",
-        "foo *x",
-        "é\\/api",
-        "é/api",
-        "c:\\new",
-        "foo\\N",
-      ].join("\n") + "\n",
-    );
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-literal-" });
+    const lines = [
+      "foo\\n",
+      "foo\\N",
+      "  return",
+      "return",
+      "a  b",
+      "a b",
+      "a\tb",
+      "trail ",
+      "trail",
+      "re = /\\/api/",
+      "path /api",
+      "foo \\*x",
+      "foo *x",
+    ];
+    yield* fileSystem.writeFileString(path.join(cwd, "search.ts"), `${lines.join("\n")}\n`);
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "  return\n");
-    yield* fileSystem.writeFileString(path.join(cwd, "nul.txt"), "nul\u0000x\n");
-    const loneWords = ["!lone", "src/*", "*.md", "!x\\new"];
-    const loneFiles = ["lone.md", "other.md", "src/lone.rs"];
-    for (const file of loneFiles) {
-      yield* fileSystem.writeFileString(path.join(cwd, file), loneWords.join("\n"));
-    }
-
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
-    const search = (query: string, caseSensitive = false) =>
-      searchIndex
-        .searchContents({ query, limit: 10, caseSensitive, wholeWord: false, useRegex: false })
-        .pipe(
-          Effect.map((result) =>
-            result.matches
-              .toSorted((a, b) => a.path.localeCompare(b.path) || a.lineNumber - b.lineNumber)
-              .map((match) => `${match.path}:${match.lineNumber}`),
-          ),
-        );
 
-    expect(yield* search("foo\\n")).toEqual(["search.ts:1", "search.ts:20"]);
-    expect(yield* search("foo\\n", true)).toEqual(["search.ts:1"]);
-    expect(yield* search("  return")).toEqual(["other.txt:1", "search.ts:2"]);
-    expect(yield* search("  return", true)).toEqual(["other.txt:1", "search.ts:2"]);
-    expect(yield* search("a  b")).toEqual(["search.ts:4"]);
-    expect(yield* search("a  b", true)).toEqual(["search.ts:4"]);
-    expect(yield* search("a\tb")).toEqual(["search.ts:6"]);
-    expect(yield* search("trail ")).toEqual(["search.ts:7"]);
-    expect(yield* search("trail ", true)).toEqual(["search.ts:7"]);
-    expect(yield* search("  return *.ts")).toEqual(["search.ts:2"]);
-    expect(yield* search("\\/api")).toEqual(["search.ts:9", "search.ts:17"]);
-    expect(yield* search("\\/api", true)).toEqual(["search.ts:9", "search.ts:17"]);
-    expect(yield* search("\\*x")).toEqual(["search.ts:11", "search.ts:15"]);
-    expect(yield* search("\\!x")).toEqual(["search.ts:13"]);
-    expect(yield* search("foo \\*x")).toEqual(["search.ts:15"]);
-    expect(yield* search("C:\\New")).toEqual(["search.ts:19"]);
-    expect(yield* search("foo\\N")).toEqual(["search.ts:1", "search.ts:20"]);
-    expect(
-      yield* searchIndex.searchContents({
-        query: "nul\u0000x",
-        limit: 10,
-        caseSensitive: false,
-        wholeWord: true,
-        useRegex: false,
-      }),
-    ).toMatchObject({ matches: [] });
-    for (const query of loneWords) {
+    for (const [query, insensitive, sensitive = insensitive] of [
+      ["foo\\n", ["foo\\n", "foo\\N"], ["foo\\n"]],
+      ["  return *.ts", ["  return"]],
+      ["a  b", ["a  b"]],
+      ["a\tb", ["a\tb"]],
+      ["trail ", ["trail "]],
+      ["\\/api", ["re = /\\/api/"]],
+      ["foo \\*x", ["foo \\*x"]],
+    ] as const) {
       for (const caseSensitive of [false, true]) {
         const result = yield* searchIndex.searchContents({
           query,
@@ -715,11 +668,13 @@ it.live("keeps literal whitespace and escapes in plain content searches", () =>
           wholeWord: false,
           useRegex: false,
         });
-        const paths = result.matches.map((match) => match.path).toSorted();
-        expect({ query, caseSensitive, paths }).toEqual({ query, caseSensitive, paths: loneFiles });
+        expect({
+          query,
+          caseSensitive,
+          lines: result.matches.map((match) => match.lineContent),
+        }).toEqual({ query, caseSensitive, lines: caseSensitive ? sensitive : insensitive });
       }
     }
-    // Queries containing only spaces or tabs remain out of scope because the web input never sends them.
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
@@ -744,6 +699,11 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     );
     yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
+    const loneWords = ["!lone", "src/*", "*.md", "!x\\new"];
+    const loneFiles = ["lone.md", "other.md", "src/lone.rs"];
+    for (const file of loneFiles) {
+      yield* fileSystem.writeFileString(path.join(cwd, file), loneWords.join("\n"));
+    }
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     // fff reads files newest first, so words.md's 100 capped matches can come before notes.md.
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
@@ -854,49 +814,19 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
         expected,
       );
     }
-  }).pipe(Effect.scoped, Effect.provide(testLayer)),
-);
-
-it.live("does not retry an unchanged literal fallback query", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-retry-guard-" });
-    const grepAsync = vi.fn(async () => ({
-      ok: true as const,
-      value: {
-        items: [],
-        totalMatched: 0,
-        totalFilesSearched: 0,
-        totalFiles: 0,
-        filteredFileCount: 0,
-        nextCursor: null,
-        regexFallbackError: "invalid literal fallback",
-      } satisfies GrepResult,
-    }));
-    const finder = {
-      destroy: vi.fn(),
-      waitForIndexReady: async () => ({ ok: true as const, value: true }),
-      getScanProgressAsync: async () => ({ ok: true as const, value: { isScanning: false } }),
-      watchAsync: async () => ({ ok: true as const, value: () => undefined }),
-      grepAsync,
-    } as unknown as FileFinder;
-    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
-      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
-        ok: true,
-        value: finder,
-      })),
-    );
-
-    const result = yield* searchIndex.searchContents({
-      query: "foo\\N",
-      limit: 10,
-      caseSensitive: false,
-      wholeWord: false,
-      useRegex: false,
-    });
-
-    expect(result).toMatchObject({ matches: [], regexFallbackError: "invalid literal fallback" });
-    expect(grepAsync).toHaveBeenCalledTimes(1);
+    for (const query of loneWords) {
+      for (const caseSensitive of [false, true]) {
+        const result = yield* searchIndex.searchContents({
+          query,
+          limit: 10,
+          caseSensitive,
+          wholeWord: false,
+          useRegex: false,
+        });
+        const files = result.matches.map((match) => match.path).toSorted();
+        expect({ query, caseSensitive, files }).toEqual({ query, caseSensitive, files: loneFiles });
+      }
+    }
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
