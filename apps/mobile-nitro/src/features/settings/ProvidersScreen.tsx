@@ -532,6 +532,20 @@ export function ProviderAccount(props: {
       ) : null}
     </View>
   ) : null;
+  // The sign-in menu lists them itself, and so does the signed-in one.
+  const removeMenu =
+    pending ||
+    active ||
+    signedIn ||
+    removeItems.length === 0 ||
+    (canSignIn && methods.length > 1) ? null : (
+      <EllipsisMenu
+        pill
+        accessibilityTitle={m(msg`${{ provider: name }} account options`)}
+        items={removeItems}
+        onSelect={selectItem}
+      />
+    );
 
   const fieldKey = (field: string) => `${draftId}:${answers}:${field}`;
 
@@ -551,7 +565,16 @@ export function ProviderAccount(props: {
             : [providerName, status].filter(Boolean).join(" · ")
         }
         email={email}
-        trailing={trailing}
+        trailing={
+          removeMenu === null ? (
+            trailing
+          ) : (
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              {trailing}
+              {removeMenu}
+            </View>
+          )
+        }
       />
       {failure === null ? null : (
         <ProblemRow
