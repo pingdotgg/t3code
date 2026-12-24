@@ -85,6 +85,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "AddEnvironment":
       return "environments";
     case "Access":
+    case "AccessPermissions":
+    case "AccessClient":
     case "PairingLink":
       return "access";
     case "Notifications":
@@ -107,10 +109,28 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "CloudVoice":
       return "voice";
     case "Providers":
+    case "ProviderEnvironments":
     case "Provider":
+    case "ProviderModels":
+    case "CustomModel":
+    case "CustomModelOption":
+    case "CustomModelChoice":
+    case "CustomModelCopy":
     case "ProviderSecret":
+    case "ProviderSessions":
     case "ProviderVariable":
-    case "ClaudeAccount":
+    case "UsageSource":
+    case "AddUsageSource":
+    case "TextGenerator":
+    case "TextGeneratorForm":
+    case "TextGeneratorModels":
+    case "AddProvider":
+    case "AddProviderEnvironments":
+    case "AddProviderAgent":
+    case "AddProviderDetails":
+    case "AddProviderVariable":
+    case "AddProviderSecret":
+    case "AddProviderSignIn":
       return "providers";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
@@ -118,6 +138,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTask":
       return "scheduled-tasks";
     case "Tools":
+    case "ToolsServer":
     case "McpServer":
     case "McpServerVariable":
       return "tools";
@@ -417,6 +438,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`environment variables`,
             msg({ context: "settings search keyword" })`API key`,
             msg({ context: "settings search keyword" })`binary path`,
+            msg({ context: "settings search keyword" })`models`,
           ],
           open: openPage("Providers"),
         },
@@ -499,6 +521,7 @@ function settingsSections(input: {
           title: m(msg("Source control & issues")),
           disabled: noServer,
           terms: [
+            msg("Source control providers"),
             "git",
             msg({ context: "settings search keyword" })`pull requests`,
             msg({ context: "settings search keyword" })`agent credits`,
