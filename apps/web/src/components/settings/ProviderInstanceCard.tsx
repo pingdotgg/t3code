@@ -277,11 +277,19 @@ export function ProviderEnvironmentSection(props: {
   const rows = draft.rows;
   const isStored = (row: EnvironmentDraftRow) => draft.seen.some(({ name }) => name === row.name);
   const [wasDropped, setWasDropped] = useState(dropped);
+  // Rows whose save had no answer yet when the connection dropped.
+  const [cutOffIds, setCutOffIds] = useState<ReadonlyArray<string>>([]);
   if (dropped !== wasDropped) {
     setWasDropped(dropped);
     // A save cut off by the drop may never arrive: show the server's list, plus rows it lacks.
     const stored = toEnvironmentDraftRows(draft.seen, rows);
     const unsaved = rows.filter((row) => !isStored(row));
+    const sent = draft.lastPublished;
+    if (sent !== undefined) {
+      setCutOffIds(
+        unsaved.filter((row) => sent.some(({ name }) => name === row.name)).map(({ id }) => id),
+      );
+    }
     setDraft({ rows: [...stored, ...unsaved], seen: draft.seen, lastPublished: undefined });
   }
   const setRows = (nextRows: ReadonlyArray<EnvironmentDraftRow>) =>
@@ -361,6 +369,7 @@ export function ProviderEnvironmentSection(props: {
                 aria-invalid={
                   (variable.valueRedacted !== true && environmentRowBlocksPublish(variable)) ||
                   (draft.lastPublished === undefined &&
+                    cutOffIds.includes(variable.id) &&
                     variable.name !== "" &&
                     !isStored(variable)) ||
                   undefined
