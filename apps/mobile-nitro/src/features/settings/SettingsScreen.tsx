@@ -135,6 +135,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "home-widgets";
     case "Projects":
     case "Project":
+    case "ProjectAction":
     case "ProjectIcon":
     case "ProjectIconFile":
       return "projects";

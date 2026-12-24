@@ -75,6 +75,8 @@ import IconFileDiff from "@tabler/icons-react-native/IconFileDiff";
 import IconFilter from "@tabler/icons-react-native/IconFilter";
 import IconFilterFilled from "@tabler/icons-react-native/IconFilterFilled";
 import IconFlask from "@tabler/icons-react-native/IconFlask";
+import IconBug from "@tabler/icons-react-native/IconBug";
+import IconListCheck from "@tabler/icons-react-native/IconListCheck";
 import IconFolder from "@tabler/icons-react-native/IconFolder";
 import IconFolderOpen from "@tabler/icons-react-native/IconFolderOpen";
 import IconHeadphones from "@tabler/icons-react-native/IconHeadphones";
@@ -241,6 +243,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   eye: IconEye,
   "eye.slash": IconEyeOff,
   flask: IconFlask,
+  ladybug: IconBug,
+  checklist: IconListCheck,
   folder: IconFolder,
   "folder.badge.plus": IconFolderPlus,
   "folder.fill": IconFolder,

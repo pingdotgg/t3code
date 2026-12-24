@@ -1,3 +1,8 @@
+import {
+  EMPTY_PROJECT_ACTION_INPUT,
+  importableProjectActions,
+  projectActionFromFile,
+} from "@t3tools/client-runtime/project-actions";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
@@ -17,11 +22,9 @@ import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
 import { textDirection } from "../../textDirection";
 import { useEnvironments } from "../../state/environments";
 import {
-  EMPTY_PROJECT_SCRIPT_INPUT,
   editorRequestForScript,
   ProjectScriptEditorDialog,
   ScriptIcon,
-  type NewProjectScriptInput,
   type ProjectScriptEditorRequest,
 } from "../projectScriptEditor";
 import { Button } from "../ui/button";
@@ -86,27 +89,9 @@ export function ProjectActionsSettings() {
     representativeMember?.environmentId ?? EnvironmentId.make("none"),
     representativeMember?.workspaceRoot ?? null,
   );
-  const importableScripts = t3File.scripts.filter(
-    (fileScript) =>
-      !scripts.some(
-        (script) =>
-          script.command === fileScript.command ||
-          script.name.toLowerCase() === fileScript.name.toLowerCase(),
-      ),
-  );
+  const importableScripts = importableProjectActions(t3File.scripts, scripts);
   const importFileScript = async (fileScript: T3ProjectFileScript) => {
-    const payload: NewProjectScriptInput = {
-      name: fileScript.name,
-      command: fileScript.command,
-      icon: fileScript.icon ?? "play",
-      runOnWorktreeCreate: fileScript.runOnWorktreeCreate ?? false,
-      waitForSetup: fileScript.runOnWorktreeCreate === true && fileScript.async === false,
-      runOnSettle: fileScript.runOnSettle ?? false,
-      stopOnSettle: fileScript.stopOnSettle ?? false,
-      keybinding: null,
-      previewUrl: fileScript.previewUrl ?? null,
-      autoOpenPreview: fileScript.previewUrl ? (fileScript.autoOpenPreview ?? false) : false,
-    };
+    const payload = projectActionFromFile(fileScript);
     let createdScriptId: string | undefined;
     const result = await submit(null, payload, (id) => {
       createdScriptId = id;
@@ -229,7 +214,7 @@ export function ProjectActionsSettings() {
             size="sm"
             variant="outline"
             disabled={saving || !canWriteSettings || targets.length === 0}
-            onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
+            onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_ACTION_INPUT })}
           >
             <PlusIcon className="size-3.5" />
             {gt({ context: "verb, adds a project action" })`Add`}

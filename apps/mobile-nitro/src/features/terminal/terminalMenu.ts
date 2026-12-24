@@ -1,3 +1,4 @@
+import { Platform } from "nitro-ui-core";
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
@@ -160,9 +161,10 @@ export function resolveProjectScriptTerminalId(input: {
 
 export function projectScriptMenuIcon(icon: ProjectScript["icon"]) {
   if (icon === "test") return "flask";
-  if (icon === "lint") return "checklist";
+  // Pierre, the only icon set on Android, has no checklist or bug.
+  if (icon === "lint") return Platform.OS === "android" ? "list.bullet" : "checklist";
   if (icon === "configure") return "wrench.and.screwdriver";
   if (icon === "build") return "hammer";
-  if (icon === "debug") return "ladybug";
+  if (icon === "debug") return Platform.OS === "android" ? "exclamationmark.triangle" : "ladybug";
   return "play";
 }

@@ -1,3 +1,7 @@
+import {
+  commandForProjectScript,
+  EMPTY_PROJECT_ACTION_INPUT,
+} from "@t3tools/client-runtime/project-actions";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -15,13 +19,12 @@ import { ChevronDownIcon, DownloadIcon, PlusIcon, SettingsIcon, WrenchIcon } fro
 import React, { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
-import { commandForProjectScript, primaryProjectScript } from "~/projectScripts";
+import { primaryProjectScript } from "~/projectScripts";
 import { textDirection } from "~/textDirection";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { serverEnvironment } from "~/state/server";
 import { readEnvironmentScope } from "~/state/session";
 import {
-  EMPTY_PROJECT_SCRIPT_INPUT,
   editorRequestForScript,
   ProjectScriptEditorDialog,
   ScriptIcon,
@@ -125,7 +128,7 @@ export default function ProjectScriptsControl({
 
   const openAddDialog = () => {
     editorRequestIdRef.current += 1;
-    setEditorRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
+    setEditorRequest({ scriptId: null, initial: EMPTY_PROJECT_ACTION_INPUT });
   };
 
   const openEditDialog = (script: ProjectScript) => {

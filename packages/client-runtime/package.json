@@ -55,6 +55,7 @@
     "./worktree-setup": "./src/worktreeSetup.ts",
     "./load-balancing": "./src/load-balancing.ts",
     "./project-model-settings": "./src/projectModelSettings.ts",
+    "./project-actions": "./src/projectActions.ts",
     "./project-icon-settings": "./src/projectIconSettings.ts",
     "./project-favicon-cache": "./src/projectFaviconCache.ts",
     "./project-content-search": "./src/projectContentSearch.ts",

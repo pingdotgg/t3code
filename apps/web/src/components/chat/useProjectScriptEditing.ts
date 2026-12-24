@@ -1,3 +1,11 @@
+import {
+  buildProjectScript,
+  commandForProjectScript,
+  decodeProjectScriptKeybindingRule,
+  keybindingValueForCommand,
+  nextProjectScriptId,
+  releaseClaimedRoles,
+} from "@t3tools/client-runtime/project-actions";
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -18,18 +26,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useRef } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import {
-  decodeProjectScriptKeybindingRule,
-  keybindingValueForCommand,
-} from "../../lib/projectScriptKeybindings";
-import {
-  buildProjectScript,
-  commandForProjectScript,
-  nextProjectScriptId,
-  projectScriptIdFromCommand,
-  projectScriptIdsInEnvironment,
-  releaseClaimedRoles,
-} from "../../projectScripts";
+import { projectScriptIdFromCommand, projectScriptIdsInEnvironment } from "../../projectScripts";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";

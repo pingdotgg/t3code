@@ -163,6 +163,7 @@ import {
   SettingsProjectIconFileRouteScreen,
   SettingsProjectIconRouteScreen,
 } from "./features/settings/SettingsProjectIconRouteScreen";
+import { SettingsProjectActionRouteScreen } from "./features/settings/SettingsProjectActionRouteScreen";
 import { SettingsProjectModelRouteScreen } from "./features/settings/SettingsProjectModelRouteScreen";
 import {
   SettingsProjectOverviewRouteScreen,
@@ -229,6 +230,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsOrganization: msg("General"),
   SettingsLanguage: msg("Language"),
   SettingsProjectOverview: msg("Projects"),
+  SettingsProjectAction: msg("Action"),
   SettingsProject: msg("Project"),
   SettingsProjectIcon: msg("Project icon"),
   SettingsProjectIconFile: msg("Image file"),
@@ -421,6 +423,10 @@ const SETTINGS_SCREENS = {
   SettingsLanguage: createNativeStackScreen({
     screen: SettingsLanguageRouteScreen,
     linking: "settings/language",
+    options: settingsPage(),
+  }),
+  SettingsProjectAction: createNativeStackScreen({
+    screen: SettingsProjectActionRouteScreen,
     options: settingsPage(),
   }),
   SettingsProject: createNativeStackScreen({
