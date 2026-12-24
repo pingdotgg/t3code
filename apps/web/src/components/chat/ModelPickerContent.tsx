@@ -348,7 +348,6 @@ function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent
 }
 
 export const ModelPickerContent = memo(function ModelPickerContent(props: {
-  preparing: boolean;
   environmentId: EnvironmentId | null;
   /** Keeps the open provider tab's catalog fresh for this directory. */
   workspaceCwd?: string | null;
@@ -395,9 +394,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const pickerContentRef = useRef<HTMLDivElement>(null);
   const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
-  useLayoutEffect(() => {
-    if (!props.preparing) return registerModelPickerContent(view.document);
-  }, [view, props.preparing]);
+  useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
   const activeEntry = props.instanceEntries.find(
@@ -473,7 +470,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
-    gitCwd: props.preparing ? null : (props.workspaceCwd ?? null),
+    gitCwd: props.workspaceCwd ?? null,
     instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
   });
   const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
@@ -978,7 +975,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   return (
     // One provider, so moving between provider icons does not repeat the hover delay.
     <TooltipProvider>
-      {!props.preparing && <WindowKeyDownListener onKeyDown={onWindowKeyDown} />}
+      <WindowKeyDownListener onKeyDown={onWindowKeyDown} />
       <div
         ref={pickerContentRef}
         className={cn(

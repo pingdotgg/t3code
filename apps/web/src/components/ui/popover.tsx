@@ -51,7 +51,6 @@ function PopoverPopup({
   collisionAvoidance,
   tooltipStyle = false,
   keepMounted = false,
-  animateContentChanges = true,
   anchor,
   touchBackdrop = false,
   ...props
@@ -64,14 +63,14 @@ function PopoverPopup({
   alignOffset?: PopoverPrimitive.Positioner.Props["alignOffset"];
   collisionAvoidance?: PopoverPrimitive.Positioner.Props["collisionAvoidance"];
   tooltipStyle?: boolean;
-  animateContentChanges?: boolean;
   keepMounted?: PopoverPrimitive.Portal.Props["keepMounted"];
   anchor?: PopoverPrimitive.Positioner.Props["anchor"];
   width?: keyof typeof popoverPopupWidthClassName;
   touchBackdrop?: boolean;
 }) {
-  // Viewport clones the content to animate trigger changes and rekeys it on close.
-  const Viewport = keepMounted || !animateContentChanges ? "div" : PopoverPrimitive.Viewport;
+  // Viewport rekeys on close; persistent single-trigger forms need stable containers for drafts and submit
+  // guards.
+  const Viewport = keepMounted ? "div" : PopoverPrimitive.Viewport;
   return (
     <PopoverPrimitive.Portal container={usePortalContainer()} keepMounted={keepMounted}>
       {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
@@ -91,7 +90,6 @@ function PopoverPopup({
         collisionPadding={variant === "panel" ? 0 : undefined}
         className={cn(
           "h-(--positioner-height) max-h-(--available-height) w-(--positioner-width) max-w-(--available-width) data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0",
-          !animateContentChanges && "inert:invisible",
           // Kept-mounted positioners first paint at the window origin, so a transform transition slides them in from there.
           !keepMounted && "transition-transform data-instant:transition-none",
           // A panel opened as a popover joins the popover tier (50), so a resized preview
@@ -101,26 +99,13 @@ function PopoverPopup({
             : "z-[130]",
         )}
         data-slot="popover-positioner"
-        // A prepared list needs layout to measure its rows. Keep it invisible and unfocusable.
-        render={
-          keepMounted && !animateContentChanges
-            ? (props, state) =>
-                renderClosingPositioner(
-                  props.hidden ? { ...props, hidden: false, inert: true } : props,
-                  state,
-                )
-            : renderClosingPositioner
-        }
+        render={renderClosingPositioner}
         side={side}
         sideOffset={sideOffset}
       >
         <PopoverPrimitive.Popup
           className={cn(
-            "relative flex h-(--popup-height,auto) w-(--popup-width,auto) origin-(--transform-origin) rounded-lg text-popover-foreground outline-none transition-[width,height,scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] has-data-[slot=calendar]:rounded-xl has-data-[slot=calendar]:before:rounded-[calc(var(--radius-xl)-1px)] data-ending-style:scale-98 data-ending-style:opacity-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
-            // Base UI suppresses transitions on mount. Fixed content can fade in on the first frame.
-            animateContentChanges
-              ? "data-starting-style:scale-98 data-starting-style:opacity-0"
-              : "inert:scale-98 inert:opacity-0 starting:scale-98 starting:opacity-0 data-starting-style:transition-[scale,opacity]!",
+            "relative flex h-(--popup-height,auto) w-(--popup-width,auto) origin-(--transform-origin) rounded-lg text-popover-foreground outline-none transition-[width,height,scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] has-data-[slot=calendar]:rounded-xl has-data-[slot=calendar]:before:rounded-[calc(var(--radius-xl)-1px)] data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
             variant !== "panel" && "dropdown-glass",
             // Without it, Chromium re-snaps text after the scale-in at fractional zoom, so hovered rows jump a pixel.
             "will-change-[scale]",

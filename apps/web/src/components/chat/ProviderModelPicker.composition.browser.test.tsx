@@ -3,7 +3,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { act, render } from "../../../test/render";
@@ -147,28 +147,29 @@ it("locks background scroll on the owning pop-out window instead of the main win
   expect(popout.document.body.style.overflow).toBe("");
 });
 
-it("prepares the docked picker on hover and keeps it open after the press is released", async () => {
-  await using _screen = await render(
-    <div style={{ paddingTop: 500 }}>
+it("opens the docked picker on press without the release picking the model under it", async () => {
+  await using screen = await render(
+    // Too little room above, so the popup opens over its trigger.
+    <div className="pt-20">
       <Picker docked />
     </div>,
   );
   const trigger = page.getByRole("button", { name: "Choose model" });
-  const content = () => document.querySelector("[data-model-picker-content]");
+  await trigger.hover();
+  await commands.pointerDown();
+  await expect.element(page.getByPlaceholder("Search models...")).toHaveFocus();
 
-  await userEvent.hover(trigger);
-  await vi.waitFor(() => expect(content()?.closest("[inert]")).toBeTruthy());
-  await userEvent.unhover(trigger);
-  await vi.waitFor(() => expect(content()).toBeNull());
-
-  await userEvent.hover(trigger);
-  await vi.waitFor(() => expect(content()).not.toBeNull());
-  await trigger.click();
-  const search = page.getByPlaceholder("Search models...");
-  await expect.element(search).toHaveFocus();
+  const row = page.getByRole("option", { name: /Target model/ });
+  // Forced: the pressed trigger, not the row, receives the pointer's events.
+  await row.hover({ force: true });
+  await commands.pointerUp();
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("original");
   await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
-  expect(content()?.closest("[inert]")).toBeNull();
 
-  await userEvent.keyboard("{Escape}");
-  await vi.waitFor(() => expect(content()).toBeNull());
+  await row.click();
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("target");
 });
