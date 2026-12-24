@@ -1,4 +1,5 @@
 import { resolveQueuedEditExit } from "@t3tools/client-runtime/queued-run-edit";
+import { inAddedOrder } from "@t3tools/client-runtime/state/attachments";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ChatAttachment,
@@ -178,5 +179,12 @@ export async function prepareQueuedEditAttachments(input: {
       ...(image.source ? { source: image.source } : {}),
     })),
   );
-  return [...input.existingAttachments, ...images, ...files];
+  const prepared = new Map<string, ChatAttachment | (typeof images)[number]>([
+    ...images.map((image) => [image.id, image] as const),
+    ...input.files.map((file, index) => [file.id, files[index]!] as const),
+  ]);
+  return [
+    ...input.existingAttachments,
+    ...inAddedOrder([...input.images, ...input.files]).map(({ id }) => prepared.get(id)!),
+  ];
 }

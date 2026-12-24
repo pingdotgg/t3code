@@ -34,6 +34,25 @@ import { getQueuedRunEdit, keptQueuedEditAttachments } from "./queued-run-edit";
 import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
+async function convertPastedUris(
+  uris: ReadonlyArray<string>,
+  options: { readonly maxBytes: number | undefined; readonly resizeImages: boolean },
+) {
+  const attachments: DraftComposerAttachment[] = [];
+  const problems = new Set<string>();
+  for (const uri of uris) {
+    const result = isPastedFileUri(uri)
+      ? await convertPastedFilesToAttachments({ uris: [uri], maxBytes: options.maxBytes })
+      : await convertPastedImagesToAttachments({
+          uris: [uri],
+          resizeImages: options.resizeImages,
+        });
+    attachments.push(...result.attachments);
+    if (result.error !== null) problems.add(result.error);
+  }
+  return { attachments, problems: [...problems] };
+}
+
 export function useComposerAttachmentActions(props: {
   readonly draftKey: string | null;
   readonly serverConfig: ServerConfig | null | undefined;
@@ -144,23 +163,16 @@ export function useComposerAttachmentActions(props: {
     const key = props.draftKey;
     if (!key || props.locked || !uris.length) return false;
     const insertion = captureComposerDraftInsertion(key);
-    const fileUris = uris.filter(isPastedFileUri);
-    const failureTitle = fileUris.length
+    const failureTitle = uris.some(isPastedFileUri)
       ? m(msg("Could not attach file"))
       : m(msg("Could not paste images"));
     const maxFileBytes = capabilities?.fileAttachments?.maxUploadBytes;
     return withDraftOperation(key, async (signal) => {
       try {
-        const images = await convertPastedImagesToAttachments({
-          uris: uris.filter((uri) => !isPastedFileUri(uri)),
+        const { attachments, problems } = await convertPastedUris(uris, {
+          maxBytes: maxFileBytes,
           resizeImages: await loadResizeImageAttachments(),
         });
-        const files = await convertPastedFilesToAttachments({
-          uris: fileUris,
-          maxBytes: maxFileBytes,
-        });
-        const attachments = [...images.attachments, ...files.attachments];
-        const problems = [images.error, files.error].filter((problem) => problem !== null);
         const rejected = await append(key, signal, attachments, insertion);
         report(failureTitle, problems.join("\n\n"), rejected);
         if (signal.aborted) return false;

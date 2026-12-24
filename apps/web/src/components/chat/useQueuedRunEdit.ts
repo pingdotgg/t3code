@@ -1,5 +1,6 @@
 import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
+import { inAddedOrder } from "@t3tools/client-runtime/state/attachments";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -134,7 +135,7 @@ async function submitQueuedRunEdit(input: {
   const m = await getMessages();
   const { environmentId, draftTarget, editing, content } = input;
   const editText = trimMessageText(content.prompt);
-  const newAttachments = [...content.images, ...content.files];
+  const newAttachments = inAddedOrder([...content.images, ...content.files]);
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
     const m = await getMessages();
     const validateFiles = () => {
