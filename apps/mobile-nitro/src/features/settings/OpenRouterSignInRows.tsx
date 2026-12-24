@@ -35,7 +35,7 @@ export function useOpenRouterSignIn(prepared: PreparedConnection | null, onSigne
       flow.leave();
     };
   }, [flow]);
-  return { ...snapshot, start: flow.start, finish: flow.finish };
+  return { ...snapshot, start: flow.start, finish: flow.finish, leave: flow.leave };
 }
 
 export function OpenRouterSignInRows(props: {
