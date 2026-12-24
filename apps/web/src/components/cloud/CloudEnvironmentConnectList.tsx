@@ -17,11 +17,8 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  resolveEnvironmentMachineKind,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,

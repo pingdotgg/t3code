@@ -54,6 +54,7 @@ const packBootstrap = packMode === "1";
 const packExecutable = packBootstrap || packMode === "bundle";
 const cliAssetDir = process.env.T3CODE_CLI_ASSET_DIR ?? "";
 if (packExecutable && !cliAssetDir) throw new Error("Build the executable with build:exe.");
+const bundledOfficeEngines = new Set<string>();
 const SEA_TARGETS = {
   "darwin-arm64": { platform: "darwin", arch: "arm64" },
   "darwin-x64": { platform: "darwin", arch: "x64" },
@@ -113,13 +114,36 @@ export default mergeConfig(
             };
           },
         },
+        {
+          // The web client beside the bundle already ships these engines.
+          name: "t3code:office-engines",
+          transform: {
+            filter: { id: /@betteroffice/, code: /_bg\.wasm/ },
+            handler: (source) => ({
+              map: null,
+              code: source.replaceAll(
+                /new URL\("\.\/generated\/(?:edit\/)?((?:docx_edit|pptx_wasm|xlsx_wasm)_bg)\.wasm",import\.meta\.url\)/g,
+                (_, engine: string) => {
+                  bundledOfficeEngines.add(engine);
+                  const assets = 'new URL("./client/assets/",import.meta.url)';
+                  return `new URL(process.getBuiltinModule("node:fs").readdirSync(${assets}).find((name)=>name.startsWith("${engine}-")),${assets})`;
+                },
+              ),
+            }),
+          },
+          buildEnd() {
+            if (!packBootstrap && bundledOfficeEngines.size !== 3)
+              this.error("BetterOffice changed how it locates its engines.");
+          },
+        },
       ],
       // SEA embeds one entry; expose the workers as hidden subcommands.
+      // Desktop precompiles server.mjs. Shared chunks can also be named server-<hash>.mjs.
       entry: packBootstrap
         ? ["src/bin.ts"]
         : packExecutable
           ? ["src/binMain.ts"]
-          : ["src/bin.ts", "src/claude-history-worker.ts"],
+          : ["src/bin.ts", "src/claude-history-worker.ts", "src/server.ts"],
       outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
       sourcemap: !packExecutable,
       // V8 keeps every loaded module's source resident.

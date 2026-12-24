@@ -11,7 +11,8 @@ import {
   type ThreadGroupHeadingAction,
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
-import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import { msg, part, plural } from "gt-i18n";
 

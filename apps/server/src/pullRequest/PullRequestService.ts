@@ -14,14 +14,17 @@ import * as PubSub from "effect/PubSub";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   PullRequestOperationError,
   PullRequestUnavailableError,
   resolvePullRequestAuthorFilter,
-  type OrchestrationProjectShell,
-  type ProjectId,
+  PullRequestStack,
+  PullRequestSummary,
   type PullRequestAction,
   type PullRequestActionInput,
   type PullRequestActivity,
@@ -71,19 +74,20 @@ import {
   type PullRequestSetFilesViewedInput,
   type PullRequestState,
   type PullRequestSubmitReviewInput,
-  PullRequestStack,
-  PullRequestSummary,
   type PullRequestThreadReplyInput,
   type PullRequestThreadResolutionInput,
   type PullRequestThreadCommentsInput,
   type PullRequestThreadCommentsResult,
   type PullRequestUpdateInput,
+} from "@t3tools/contracts/pullRequest";
+import {
   type SourceControlProviderInfo,
   SourceControlProviderKind,
-  type ThreadPullRequestKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
+import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import { mergeListSlices, parseResumePoint } from "../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -188,14 +192,24 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
+const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
 export class PullRequestService extends Context.Service<
   PullRequestService,
   {
     readonly list: (
-      input: PullRequestListInput,
-    ) => Effect.Effect<PullRequestListResult, PullRequestError>;
+      input: PullRequestListInput & {
+        /** Holds the merged list to `limit`, which otherwise bounds each repository. */
+        readonly cutToLimit?: boolean;
+      },
+    ) => Effect.Effect<
+      PullRequestListResult & {
+        /** Repositories with more rows that `nextCursors` cannot reach. */
+        readonly ended?: ReadonlyArray<{ readonly host: string; readonly repository: string }>;
+      },
+      PullRequestError
+    >;
     readonly listStats: (
       input: PullRequestListStatsInput,
     ) => Effect.Effect<PullRequestListStatsResult, PullRequestError>;
@@ -441,6 +455,8 @@ interface RepositoryBatch {
   readonly entries: ReadonlyArray<PullRequestListEntry>;
   readonly errors: ReadonlyArray<PullRequestListProjectError>;
   readonly truncated: boolean;
+  readonly thinned?: boolean | undefined;
+  readonly refillFailed?: boolean;
   readonly nextCursor: string | null;
 }
 
@@ -487,10 +503,11 @@ function nextListCursor(
   /** A provider may consume malformed offset-paged rows that never appear in `delivered`. */
   cursorAdvance = delivered.length,
   resumeAfter?: string,
+  thinned = false,
 ): string | null {
   if (fetched.length === 0) {
     // A host that filters rows itself can empty a whole slice and still have a place to resume.
-    if (resumeAfter === undefined) return null;
+    if (resumeAfter === undefined && !thinned) return null;
     const boundary = previous?.updatedBefore ?? "1970-01-01T00:00:00.000Z";
     return listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter);
   }
@@ -538,6 +555,9 @@ function repositoryReadError(
 ): string {
   if (error?.reason === "rate-limited" && error.retryAt !== undefined) {
     return `Reads of ${repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`;
+  }
+  if (error?.reason === "rate-limited") {
+    return `${repository} could not be read due to a rate limit. Try again later.`;
   }
   return error?.accessHint === undefined
     ? `${repository} could not be read.`
@@ -1574,12 +1594,13 @@ const make = Effect.gen(function* () {
 
   const decodeCursors = (
     cursors: PullRequestListInput["cursors"],
-  ): Effect.Effect<ReadonlyMap<string, ListCursor> | null, PullRequestError> => {
+  ): Effect.Effect<ReadonlyMap<string, ListCursor | undefined> | null, PullRequestError> => {
     if (cursors === undefined) return Effect.succeed(null);
-    const decoded = new Map<string, ListCursor>();
+    const decoded = new Map<string, ListCursor | undefined>();
     for (const [key, raw] of Object.entries(cursors)) {
-      const cursor = parseListCursor(raw);
-      if (cursor === null) {
+      const from = parseResumePoint(raw);
+      const cursor = from?.cursor === undefined ? undefined : parseListCursor(from.cursor);
+      if (from === null || cursor === null) {
         return Effect.fail(
           new PullRequestOperationError({
             operation: "list",
@@ -1665,7 +1686,7 @@ const make = Effect.gen(function* () {
   const resolveViewers = (
     projects: ReadonlyArray<SupportedProject>,
     viewerRoots: WorkspaceProjects["viewerRoots"],
-    options?: { readonly allowPaused: boolean },
+    options?: { readonly allowPaused?: boolean; readonly requests?: Semaphore.Semaphore },
   ) =>
     Effect.forEach(
       [...new Set(projects.map((project) => credentialKey(project.host, project.credentialScope)))],
@@ -1694,10 +1715,12 @@ const make = Effect.gen(function* () {
             [...new Set(roots)].sort(),
             allowPaused,
           ]);
-          if (allowPaused) return Cache.get(viewerFlights, key);
+          const lookup = Cache.get(viewerFlights, key);
+          const read = options?.requests ? options.requests.withPermit(lookup) : lookup;
+          if (allowPaused) return read;
           // Check pauses outside the shared lookup so background reads cannot spawn repeated failing CLIs and extend the pause.
           return rateLimits.check({ provider: api.kind, host }).pipe(
-            Effect.flatMap(() => Cache.get(viewerFlights, key)),
+            Effect.andThen(read),
             Effect.catch((error) =>
               Effect.succeed<ResolvedViewer>({
                 host,
@@ -1808,7 +1831,274 @@ const make = Effect.gen(function* () {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
     }
 
-    const viewerResults = yield* resolveViewers(projects, viewerRoots);
+    const selected =
+      continuation === null
+        ? projects
+        : projects.filter(({ cursorKey }) => continuation.has(cursorKey));
+    const accountOf = (project: SupportedProject) =>
+      credentialKey(project.host, project.credentialScope);
+    // A batch must release its permit before its fallback repositories can acquire theirs.
+    const requests = yield* Semaphore.make(REPOSITORY_CONCURRENCY);
+    const accounts = new Map<string, Effect.Effect<ResolvedViewer>>();
+    for (const [key, group] of Map.groupBy(projects, accountOf)) {
+      accounts.set(
+        key,
+        yield* Effect.cached(
+          resolveViewers(group, viewerRoots, { requests }).pipe(Effect.map(([viewer]) => viewer!)),
+        ),
+      );
+    }
+    const limit = input.limit ?? DEFAULT_REPOSITORY_LIST_LIMIT;
+    const cursorOf = (project: SupportedProject): ListCursor | undefined =>
+      continuation?.get(project.cursorKey);
+
+    const readSlice = (
+      project: SupportedProject,
+      cursor: ListCursor | undefined,
+      viewer: string,
+    ): Effect.Effect<RepositoryBatch> => {
+      {
+        const key = project.cursorKey;
+        return project.api
+          .listChangeRequests({
+            cwd: project.project.workspaceRoot,
+            repository: project.repository,
+            host: project.host,
+            state: input.state,
+            involvement,
+            viewer,
+            limit,
+            query: input.query,
+            filters: input.filters,
+            ...(cursor === undefined
+              ? {}
+              : {
+                  cursor: {
+                    updatedBefore: cursor.updatedBefore,
+                    delivered: cursor.delivered,
+                    seenAt: cursor.seenAt,
+                    resumeAfter: cursor.resumeAfter,
+                  },
+                }),
+          })
+          .pipe(
+            observeRead,
+            requests.withPermit,
+            Effect.map(({ value: page, observedAt }): RepositoryBatch => {
+              // The boundary instant was asked for inclusively, so the rows already sent at it
+              // come back with the slice. Dropping them here rather than asking for strictly
+              // older is what keeps their neighbours at the same instant from being skipped.
+              const items =
+                cursor === undefined
+                  ? page.items
+                  : page.items.filter(
+                      (item) =>
+                        item.updatedAt !== cursor.updatedBefore ||
+                        !cursor.seenAt.includes(item.number),
+                    );
+              return {
+                key,
+                entries: items
+                  .filter((item) => matchesRowFilters(item, input.filters, viewer))
+                  .map((item) => toEntry({ project, item, viewer, observedAt })),
+                errors: [],
+                truncated: page.truncated,
+                thinned: page.thinned,
+                nextCursor:
+                  page.continues && page.truncated
+                    ? nextListCursor(
+                        cursor,
+                        page.items,
+                        items,
+                        page.cursorAdvance,
+                        page.resumeAfter,
+                        page.thinned,
+                      )
+                    : null,
+              };
+            }),
+            Effect.catch((error): Effect.Effect<RepositoryBatch> =>
+              Effect.succeed({
+                key,
+                entries: [],
+                errors: [
+                  {
+                    projectId: project.project.id,
+                    projectTitle: project.project.title,
+                    message: repositoryReadError(project.repository, error),
+                    ...(error.reason === "failed" ? {} : { reason: error.reason }),
+                  },
+                ],
+                // A continuation keeps its cursor so the next load retries the slice that failed.
+                truncated: input.cursors?.[key] !== undefined,
+                nextCursor: input.cursors?.[key] ?? null,
+              }),
+            ),
+          );
+      }
+    };
+
+    // Filters a host cannot apply thin out the slices it hands over, so a repository keeps
+    // reading until it has a page's worth or runs out. The reads are bounded: a filter that
+    // matches nothing would otherwise walk the repository's whole history in one request.
+    const readRepository = (
+      project: SupportedProject,
+      viewer: string,
+    ): Effect.Effect<RepositoryBatch> => {
+      const fill = (batch: RepositoryBatch, reads: number): Effect.Effect<RepositoryBatch> => {
+        const cursor = batch.nextCursor === null ? null : parseListCursor(batch.nextCursor);
+        if (
+          (input.filters === undefined && batch.thinned !== true) ||
+          cursor === null ||
+          batch.errors.length > 0 ||
+          batch.entries.length >= limit ||
+          reads >= FILTERED_LIST_READS
+        ) {
+          return Effect.succeed(batch);
+        }
+        return readSlice(project, cursor, viewer).pipe(
+          Effect.flatMap((next) =>
+            // A slice that failed keeps the cursor before it, so the reader can try again.
+            next.errors.length > 0
+              ? Effect.succeed({ ...batch, errors: next.errors, refillFailed: true })
+              : fill({ ...next, entries: [...batch.entries, ...next.entries] }, reads + 1),
+          ),
+        );
+      };
+      return readSlice(project, cursorOf(project), viewer).pipe(
+        Effect.flatMap((batch) => fill(batch, 1)),
+      );
+    };
+
+    const readTogether = (
+      chunk: ReadonlyArray<SupportedProject>,
+      viewer: string,
+    ): Effect.Effect<ReadonlyArray<RepositoryBatch>> => {
+      const first = chunk[0]!;
+      const readAcross = first.api.listChangeRequestsAcross;
+      const separately = () =>
+        Effect.forEach(chunk, (project) => readRepository(project, viewer), {
+          concurrency: REPOSITORY_CONCURRENCY,
+        });
+      if (readAcross === undefined) return separately();
+
+      const cursor = cursorOf(first);
+      return readAcross({
+        cwd: first.project.workspaceRoot,
+        host: first.host,
+        repositories: chunk.map((project) => project.repository),
+        state: input.state,
+        involvement,
+        viewer,
+        limit,
+        query: input.query,
+        filters: input.filters,
+        ...(cursor === undefined
+          ? {}
+          : {
+              cursor: {
+                updatedBefore: cursor.updatedBefore,
+                delivered: cursor.delivered,
+                seenAt: chunk.flatMap((project) =>
+                  (cursorOf(project)?.seenAt ?? []).map((number) => ({
+                    repository: project.repository,
+                    number,
+                  })),
+                ),
+              },
+            }),
+      }).pipe(
+        observeRead,
+        requests.withPermit,
+        Effect.flatMap(({ value: page, observedAt }) => {
+          const rows = new Map<string, Array<ProviderChangeRequest>>();
+          for (const item of page.items) {
+            const key = item.repository.trim().toLowerCase();
+            const held = rows.get(key);
+            if (held === undefined) rows.set(key, [item]);
+            else held.push(item);
+          }
+          const unresolved = new Set(
+            (page.unresolved ?? []).map((repository) => repository.trim().toLowerCase()),
+          );
+          const boundary = page.items.reduce<string | null>(
+            (oldest, item) =>
+              oldest === null || item.updatedAt < oldest ? item.updatedAt : oldest,
+            null,
+          );
+          return Effect.forEach(
+            chunk,
+            (project): Effect.Effect<RepositoryBatch> => {
+              const key = project.repository.trim().toLowerCase();
+              const fetched = rows.get(key) ?? [];
+              if (fetched.length === 0 && unresolved.has(key))
+                return readRepository(project, viewer);
+              const cursorHere = cursorOf(project);
+              const items =
+                cursorHere === undefined
+                  ? fetched
+                  : fetched.filter(
+                      (item) =>
+                        item.updatedAt !== cursorHere.updatedBefore ||
+                        !cursorHere.seenAt.includes(item.number),
+                    );
+              return Effect.succeed({
+                key: project.cursorKey,
+                entries: items
+                  .filter((item) => matchesRowFilters(item, input.filters, viewer))
+                  .map((item) => toEntry({ project, item, viewer, observedAt })),
+                errors: [],
+                truncated: page.truncated,
+                nextCursor:
+                  page.truncated && boundary !== null
+                    ? listCursorAt(cursorHere, boundary, fetched, items.length)
+                    : null,
+              });
+            },
+            { concurrency: REPOSITORY_CONCURRENCY },
+          );
+        }),
+        Effect.catch(separately),
+      );
+    };
+
+    const together = new Map<string, Array<SupportedProject>>();
+    const separate: Array<SupportedProject> = [];
+    for (const project of selected) {
+      if (project.api.listChangeRequestsAcross === undefined) {
+        separate.push(project);
+        continue;
+      }
+      const key = `${credentialKey(project.host, project.credentialScope)}\n${cursorOf(project)?.updatedBefore ?? ""}`;
+      const group = together.get(key);
+      if (group === undefined) together.set(key, [project]);
+      else group.push(project);
+    }
+    const chunks = separate.map((project) => [project]);
+    for (const group of together.values()) {
+      for (let start = 0; start < group.length; start += REPOSITORY_SEARCH_CHUNK) {
+        chunks.push(group.slice(start, start + REPOSITORY_SEARCH_CHUNK));
+      }
+    }
+    // Account lookups and searches share the same limit. A search waits only for its own viewer.
+    const reads = chunks.map((chunk) =>
+      accounts
+        .get(accountOf(chunk[0]!))!
+        .pipe(
+          Effect.flatMap(({ viewer }) =>
+            viewer === null ? Effect.succeed([]) : readTogether(chunk, viewer),
+          ),
+        ),
+    );
+    const results = yield* Effect.all([...accounts.values(), ...reads], {
+      concurrency: REPOSITORY_CONCURRENCY,
+    });
+    const viewerResults: ResolvedViewer[] = [];
+    const batches: RepositoryBatch[] = [];
+    for (const result of results) {
+      if ("viewer" in result) viewerResults.push(result);
+      else batches.push(...result);
+    }
     const viewerByAccount = new Map<string, string>();
     // The first account read on each host, for a client that predates rows carrying their own
     // viewer. Rows read as another account on the host name theirs.
@@ -1858,10 +2148,6 @@ const make = Effect.gen(function* () {
       })),
     ];
 
-    const selected =
-      continuation === null
-        ? projects
-        : projects.filter(({ cursorKey }) => continuation.has(cursorKey));
     const readable = selected.filter((project) => viewerFor(project) !== undefined);
     const unreadable = selected
       .filter((project) => viewerFor(project) === undefined)
@@ -1900,229 +2186,6 @@ const make = Effect.gen(function* () {
       return listResult;
     }
 
-    const limit = input.limit ?? DEFAULT_REPOSITORY_LIST_LIMIT;
-    const cursorOf = (project: SupportedProject): ListCursor | undefined =>
-      continuation?.get(project.cursorKey);
-
-    const readSlice = (
-      project: SupportedProject,
-      cursor: ListCursor | undefined,
-    ): Effect.Effect<RepositoryBatch> => {
-      {
-        const viewer = viewerFor(project)!;
-        const key = project.cursorKey;
-        return project.api
-          .listChangeRequests({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            state: input.state,
-            involvement,
-            viewer,
-            limit,
-            query: input.query,
-            filters: input.filters,
-            ...(cursor === undefined
-              ? {}
-              : {
-                  cursor: {
-                    updatedBefore: cursor.updatedBefore,
-                    delivered: cursor.delivered,
-                    seenAt: cursor.seenAt,
-                    resumeAfter: cursor.resumeAfter,
-                  },
-                }),
-          })
-          .pipe(
-            observeRead,
-            Effect.map(({ value: page, observedAt }): RepositoryBatch => {
-              // The boundary instant was asked for inclusively, so the rows already sent at it
-              // come back with the slice. Dropping them here rather than asking for strictly
-              // older is what keeps their neighbours at the same instant from being skipped.
-              const items =
-                cursor === undefined
-                  ? page.items
-                  : page.items.filter(
-                      (item) =>
-                        item.updatedAt !== cursor.updatedBefore ||
-                        !cursor.seenAt.includes(item.number),
-                    );
-              return {
-                key,
-                entries: items
-                  .filter((item) => matchesRowFilters(item, input.filters, viewer))
-                  .map((item) => toEntry({ project, item, viewer, observedAt })),
-                errors: [],
-                truncated: page.truncated,
-                nextCursor:
-                  page.continues && page.truncated
-                    ? nextListCursor(
-                        cursor,
-                        page.items,
-                        items,
-                        page.cursorAdvance,
-                        page.resumeAfter,
-                      )
-                    : null,
-              };
-            }),
-            Effect.catch((error): Effect.Effect<RepositoryBatch> =>
-              Effect.succeed({
-                key,
-                entries: [],
-                errors: [
-                  {
-                    projectId: project.project.id,
-                    projectTitle: project.project.title,
-                    message: repositoryReadError(project.repository, error),
-                    ...(error.reason === "failed" ? {} : { reason: error.reason }),
-                  },
-                ],
-                // A continuation keeps its cursor so the next load retries the slice that failed.
-                truncated: cursor !== undefined,
-                nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
-              }),
-            ),
-          );
-      }
-    };
-
-    // Filters a host cannot apply thin out the slices it hands over, so a repository keeps
-    // reading until it has a page's worth or runs out. The reads are bounded: a filter that
-    // matches nothing would otherwise walk the repository's whole history in one request.
-    const readRepository = (project: SupportedProject): Effect.Effect<RepositoryBatch> => {
-      const fill = (batch: RepositoryBatch, reads: number): Effect.Effect<RepositoryBatch> => {
-        const cursor = batch.nextCursor === null ? null : parseListCursor(batch.nextCursor);
-        if (
-          input.filters === undefined ||
-          cursor === null ||
-          batch.errors.length > 0 ||
-          batch.entries.length >= limit ||
-          reads >= FILTERED_LIST_READS
-        ) {
-          return Effect.succeed(batch);
-        }
-        return readSlice(project, cursor).pipe(
-          Effect.flatMap((next) =>
-            // A slice that failed keeps the cursor before it, so the reader can try again.
-            next.errors.length > 0
-              ? Effect.succeed(batch)
-              : fill({ ...next, entries: [...batch.entries, ...next.entries] }, reads + 1),
-          ),
-        );
-      };
-      return readSlice(project, cursorOf(project)).pipe(Effect.flatMap((batch) => fill(batch, 1)));
-    };
-
-    const readTogether = (
-      chunk: ReadonlyArray<SupportedProject>,
-    ): Effect.Effect<ReadonlyArray<RepositoryBatch>> => {
-      const first = chunk[0]!;
-      const readAcross = first.api.listChangeRequestsAcross;
-      const separately = () =>
-        Effect.forEach(chunk, readRepository, { concurrency: REPOSITORY_CONCURRENCY });
-      if (readAcross === undefined) return separately();
-      const viewer = viewerFor(first)!;
-      const cursor = cursorOf(first);
-      return readAcross({
-        cwd: first.project.workspaceRoot,
-        host: first.host,
-        repositories: chunk.map((project) => project.repository),
-        state: input.state,
-        involvement,
-        viewer,
-        limit,
-        query: input.query,
-        filters: input.filters,
-        ...(cursor === undefined
-          ? {}
-          : {
-              cursor: {
-                updatedBefore: cursor.updatedBefore,
-                delivered: cursor.delivered,
-                seenAt: chunk.flatMap((project) =>
-                  (cursorOf(project)?.seenAt ?? []).map((number) => ({
-                    repository: project.repository,
-                    number,
-                  })),
-                ),
-              },
-            }),
-      }).pipe(
-        observeRead,
-        Effect.flatMap(({ value: page, observedAt }) => {
-          const rows = new Map<string, Array<ProviderChangeRequest>>();
-          for (const item of page.items) {
-            const key = item.repository.trim().toLowerCase();
-            const held = rows.get(key);
-            if (held === undefined) rows.set(key, [item]);
-            else held.push(item);
-          }
-          const unresolved = new Set(
-            (page.unresolved ?? []).map((repository) => repository.trim().toLowerCase()),
-          );
-          const boundary = page.items.reduce<string | null>(
-            (oldest, item) =>
-              oldest === null || item.updatedAt < oldest ? item.updatedAt : oldest,
-            null,
-          );
-          return Effect.forEach(
-            chunk,
-            (project): Effect.Effect<RepositoryBatch> => {
-              const key = project.repository.trim().toLowerCase();
-              const fetched = rows.get(key) ?? [];
-              if (fetched.length === 0 && unresolved.has(key)) return readRepository(project);
-              const cursorHere = cursorOf(project);
-              const items =
-                cursorHere === undefined
-                  ? fetched
-                  : fetched.filter(
-                      (item) =>
-                        item.updatedAt !== cursorHere.updatedBefore ||
-                        !cursorHere.seenAt.includes(item.number),
-                    );
-              return Effect.succeed({
-                key: project.cursorKey,
-                entries: items
-                  .filter((item) => matchesRowFilters(item, input.filters, viewer))
-                  .map((item) => toEntry({ project, item, viewer, observedAt })),
-                errors: [],
-                truncated: page.truncated,
-                nextCursor:
-                  page.truncated && boundary !== null
-                    ? listCursorAt(cursorHere, boundary, fetched, items.length)
-                    : null,
-              });
-            },
-            { concurrency: REPOSITORY_CONCURRENCY },
-          );
-        }),
-        Effect.catch(separately),
-      );
-    };
-
-    const together = new Map<string, Array<SupportedProject>>();
-    const separate: Array<SupportedProject> = [];
-    for (const project of readable) {
-      if (project.api.listChangeRequestsAcross === undefined) {
-        separate.push(project);
-        continue;
-      }
-      const key = `${credentialKey(project.host, project.credentialScope)}\n${cursorOf(project)?.updatedBefore ?? ""}`;
-      const group = together.get(key);
-      if (group === undefined) together.set(key, [project]);
-      else group.push(project);
-    }
-    const reads: Array<Effect.Effect<ReadonlyArray<RepositoryBatch>>> = separate.map((project) =>
-      readRepository(project).pipe(Effect.map((batch) => [batch])),
-    );
-    for (const group of together.values()) {
-      for (let start = 0; start < group.length; start += REPOSITORY_SEARCH_CHUNK) {
-        reads.push(readTogether(group.slice(start, start + REPOSITORY_SEARCH_CHUNK)));
-      }
-    }
-    const batches = (yield* Effect.all(reads, { concurrency: REPOSITORY_CONCURRENCY })).flat();
-
     const nextCursors: Record<string, string> = {};
     // A repository whose host could not be read this time is retried from where it stopped.
     for (const project of selected) {
@@ -2132,11 +2195,28 @@ const make = Effect.gen(function* () {
       }
     }
     for (const batch of batches) {
-      if (batch.nextCursor !== null) nextCursors[batch.key] = batch.nextCursor;
+      if (batch.errors.length > 0 && !batch.refillFailed && batch.nextCursor !== null) {
+        nextCursors[batch.key] = batch.nextCursor;
+      }
     }
-    const entries = batches
-      .flatMap((batch) => batch.entries)
-      .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    const merged = mergeListSlices(
+      batches
+        // A failed refill still has the rows read before it.
+        .filter((batch) => batch.errors.length === 0 || batch.refillFailed)
+        .map((batch) => ({
+          key: batch.key,
+          from: parseResumePoint(input.cursors?.[batch.key])!,
+          rows: batch.entries,
+          nextCursor: batch.nextCursor,
+        })),
+      {
+        limit: input.cutToLimit === true ? limit : undefined,
+        idOf: (entry) => String(entry.number),
+        compare: (left, right) => right.updatedAt.localeCompare(left.updatedAt),
+      },
+    );
+    const entries = merged.rows;
+    Object.assign(nextCursors, merged.nextCursors);
     // Hover cards on listed rows read from here. A pinned account or a mid-read refresh is another
     // scope; half the cache stays free for previews read directly.
     if ((yield* routingCredential) === null && epochCounter === epochAtStart) {
@@ -2167,8 +2247,21 @@ const make = Effect.gen(function* () {
       providers,
       entries,
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
-      truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
+      truncated:
+        batches.some((batch) => batch.truncated) ||
+        merged.ended.length > 0 ||
+        Object.keys(nextCursors).length > 0,
       nextCursors,
+      ...(batches.some((batch) => batch.refillFailed) ? { [refillFailed]: true } : {}),
+      ...(merged.ended.length === 0
+        ? {}
+        : {
+            ended: selected.flatMap((project) =>
+              merged.ended.includes(project.cursorKey)
+                ? [{ host: project.host, repository: project.repository }]
+                : [],
+            ),
+          }),
     };
   });
 
@@ -3873,6 +3966,7 @@ const make = Effect.gen(function* () {
         host,
         limit,
         query,
+        cutToLimit,
         cursorEntries,
       ] = JSON.parse(key) as [
         number,
@@ -3884,6 +3978,7 @@ const make = Effect.gen(function* () {
         string | null,
         number | null,
         string | null,
+        boolean,
         ReadonlyArray<[string, string]> | null,
       ];
       return listUncached({
@@ -3895,14 +3990,16 @@ const make = Effect.gen(function* () {
         ...(host === null ? {} : { host }),
         ...(limit === null ? {} : { limit }),
         ...(query === null ? {} : { query }),
+        cutToLimit,
         ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
-      } as PullRequestListInput);
+      } as Parameters<typeof listUncached>[0]);
     },
     {
       capacity: LIST_CACHE_CAPACITY,
-      // A continuation that failed somewhere is retried with the same cursors, so it must read again.
+      // A failed continuation or refill is retried with the same key, so it must read again.
       timeToLive: (exit, key) =>
         Exit.isSuccess(exit) &&
+        !(refillFailed in exit.value) &&
         (exit.value.errors.length === 0 ||
           (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
           ? LIST_CACHE_TTL
@@ -3930,6 +4027,7 @@ const make = Effect.gen(function* () {
       input.limit ?? null,
       // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
       input.query?.normalize("NFC") ?? null,
+      input.cutToLimit === true,
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
@@ -5068,6 +5166,7 @@ const make = Effect.gen(function* () {
           number: input.number,
           mergedAt: confirmed.mergedAt ?? DateTime.formatIso(yield* DateTime.now),
         });
+        if (input.replyWithSummary === true) return confirmed;
       }
     }
     return input.replyWithSummary === true ? summary : undefined;
