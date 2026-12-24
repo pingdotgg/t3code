@@ -23,6 +23,10 @@ import {
   ServerSettingsError,
   type ServerSettings as ServerSettingsType,
 } from "@t3tools/contracts/settings";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t3tools/contracts/threadPullRequest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -2364,6 +2368,94 @@ it.effect(
         Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, toolCallSweepGate: sweeps })),
       );
     }),
+);
+
+it.effect("a pull request watch started by the current run counts as a pending wake", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const mcpConfigs = yield* Ref.make<
+      ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+    >([]);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-watch-wake");
+      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "run.created",
+            threadId,
+            runId,
+            nodeId: idAllocator.derive.rootNode({ runId }),
+            driver: CODEX_DRIVER,
+            occurredAt: now,
+            payload: makeRun(threadId, runId, now, { status: "running" }),
+          },
+        ],
+      });
+      yield* manager.open({
+        threadId,
+        providerSessionId: yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        }),
+        modelSelection,
+        runtimePolicy,
+      });
+      const captured = (yield* Ref.get(mcpConfigs))[0];
+      assert.isDefined(captured);
+
+      const later = DateTime.formatIso(DateTime.add(now, { seconds: 1 }));
+      const watch: ThreadPullRequestWatch = {
+        startedAt: later,
+        headSha: "abc123",
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        checksPending: true,
+        remarksThrough: later,
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      };
+      const hasPendingWakeWith = Effect.fnUntraced(function* (
+        fields: Pick<ThreadPullRequestLink, "watch" | "endedWatch">,
+      ) {
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "thread.pull-request-link-updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                host: "github.com",
+                repository: "pingdotgg/t3code",
+                number: 1,
+                url: "https://github.com/pingdotgg/t3code/pull/1",
+                source: "agent",
+                linkedAt: later,
+                snapshot: null,
+                stack: null,
+                ...fields,
+              },
+            },
+          ],
+        });
+        return yield* captured!.hasPendingWake!;
+      });
+
+      assert.isFalse(yield* hasPendingWakeWith({}));
+      assert.isFalse(yield* hasPendingWakeWith({ endedWatch: watch }));
+      assert.isTrue(yield* hasPendingWakeWith({ watch }));
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
+  }),
 );
 
 it.effect(
