@@ -939,15 +939,14 @@ export const layer = Layer.effectContext(
           ),
         })),
     });
+    const findCredential = (connectionId: string) => (document: ConnectionCatalogDocumentType) =>
+      Option.fromUndefinedOr(
+        document.credentials.find((entry) => entry.connectionId === connectionId)?.credential,
+      );
     const credentialStore = CredentialStore.make({
-      get: (connectionId) =>
-        catalog.read.pipe(
-          Effect.map((document) =>
-            Option.fromUndefinedOr(
-              document.credentials.find((entry) => entry.connectionId === connectionId)?.credential,
-            ),
-          ),
-        ),
+      get: (connectionId) => catalog.read.pipe(Effect.map(findCredential(connectionId))),
+      getStored: (connectionId) =>
+        catalog.readStored.pipe(Effect.map(findCredential(connectionId))),
       put: (connectionId, credential) =>
         catalog.update((document) => ({
           ...document,

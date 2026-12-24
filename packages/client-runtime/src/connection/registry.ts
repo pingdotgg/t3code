@@ -830,12 +830,14 @@ export const make = Effect.gen(function* () {
           // token instead of the primary's same-origin cookie. Stash it where
           // the resolver's bearer broker looks it up.
           let bearerChanged = false;
+          let bearerKnown = false;
           if (registration._tag === "BearerConnectionRegistration") {
             const stored = yield* credentials
               .get(registration.target.connectionId)
               .pipe(Effect.orElseSucceed(() => Option.none<ConnectionCredential>()));
             bearerChanged =
               Option.isSome(stored) && !Equal.equals(stored.value, registration.credential);
+            bearerKnown = Option.isSome(stored) && !bearerChanged;
           }
 
           if (persisted) {
@@ -865,17 +867,30 @@ export const make = Effect.gen(function* () {
 
           let bearerReplaced = false;
           if (registration._tag === "BearerConnectionRegistration") {
-            const written = yield* credentials
-              .put(registration.target.connectionId, registration.credential)
-              .pipe(
-                Effect.as(true),
-                Effect.catch((error) =>
-                  Effect.logWarning("Could not store the platform bearer credential.", {
-                    environmentId: target.environmentId,
-                    error,
-                  }).pipe(Effect.as(false)),
+            // Another window, or the removal above, may have deleted a credential that matched.
+            const alreadyStored =
+              bearerKnown &&
+              (yield* (credentials.getStored ?? credentials.get)(
+                registration.target.connectionId,
+              ).pipe(
+                Effect.map(
+                  Option.exists((stored) => Equal.equals(stored, registration.credential)),
                 ),
-              );
+                Effect.orElseSucceed(() => false),
+              ));
+            const written =
+              alreadyStored ||
+              (yield* credentials
+                .put(registration.target.connectionId, registration.credential)
+                .pipe(
+                  Effect.as(true),
+                  Effect.catch((error) =>
+                    Effect.logWarning("Could not store the platform bearer credential.", {
+                      environmentId: target.environmentId,
+                      error,
+                    }).pipe(Effect.as(false)),
+                  ),
+                ));
             // Only a bearer that was actually stored can be retried with; a
             // failed write leaves the rejected one in place.
             bearerReplaced = written && bearerChanged;
