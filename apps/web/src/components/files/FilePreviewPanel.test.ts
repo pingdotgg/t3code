@@ -4,9 +4,13 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
+import { buildFileReviewComment } from "~/reviewCommentContext";
+import {
+  remapFileCommentAnnotations,
+  restoreFileCommentAnnotations,
+} from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
 import {
   resolveFilePreviewPath,
@@ -15,6 +19,50 @@ import {
 } from "./filePreviewMode";
 
 describe("file comment annotations", () => {
+  it("restores this file's comments under their last line, without quotes", () => {
+    const comment = (id: string, filePath: string, startLine: number, text: string) =>
+      buildFileReviewComment({ id, filePath, startLine, endLine: 3, text, contents: "a\nb\nc\n" });
+
+    expect(
+      restoreFileCommentAnnotations(
+        [
+          comment("range", "a.ts", 1, "First"),
+          comment("quote", "a.ts", 3, ""),
+          comment("other-file", "b.ts", 3, "Elsewhere"),
+          { ...comment("diff", "a.ts", 3, "In a diff"), sectionId: "turn:1" },
+          comment("single", "a.ts", 3, "Second"),
+          { ...comment("changed", "a.ts", 3, "Code changed"), diff: "old" },
+        ],
+        "a.ts",
+        "a\nb\nc\n",
+      ),
+    ).toEqual([
+      {
+        lineNumber: 3,
+        metadata: {
+          entries: [
+            {
+              id: "range",
+              kind: "comment",
+              startLine: 1,
+              endLine: 3,
+              text: "First",
+              restored: true,
+            },
+            {
+              id: "single",
+              kind: "comment",
+              startLine: 3,
+              endLine: 3,
+              text: "Second",
+              restored: true,
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
   it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
     expect(
       remapFileCommentAnnotations([
@@ -146,10 +194,10 @@ describe("document preview contents", () => {
       "<p data-rtf-whitespace>A<br>B<br></p>",
       "<p data-rtf-whitespace>C</p>",
     ]);
-    // \pard and \intbl can follow the lines they format.
+    // \pard and \intbl can follow the lines they format, even past a hidden footnote.
     const lateTableProperties = openRtf(
       bytes(
-        String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\line C\intbl\par D\u10?E\cell\row F\'0a{\b G}\line H\pard\par}`,
+        String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\line C{\v\footnote hidden}\intbl\par D\u10?E\cell\row F\'0a{\b G}\line H\pard\par}`,
       ),
     );
     if (lateTableProperties.type !== "document") throw new Error("Expected document");
@@ -166,6 +214,19 @@ describe("document preview contents", () => {
     expect(nestedTableState.pages[0]!.html).toBe(
       "<p data-rtf-whitespace>A B\t<br>C<br>DE\t<br><br></p>",
     );
+    const textBoxParagraph = openRtf(
+      bytes(String.raw`{\rtf1 A\line B{\shptxt inner\par}\intbl\cell\row}`),
+    );
+    if (textBoxParagraph.type !== "document") throw new Error("Expected document");
+    expect(textBoxParagraph.pages[0]!.html).toBe("<p data-rtf-whitespace>A Binner<br>\t<br></p>");
+    const boxPage = openRtf(
+      bytes(String.raw`{\rtf1 A\line B{\shptxt C\page D\line E}F\line G\intbl\cell\row}`),
+    );
+    if (boxPage.type !== "document") throw new Error("Expected document");
+    expect(boxPage.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>A<br>BC</p>",
+      "<p data-rtf-whitespace>D<br>EF G\t<br></p>",
+    ]);
     const unfinishedParagraph = openRtf(bytes(String.raw`{\rtf1 First\page Last\line}`));
     if (unfinishedParagraph.type !== "document") throw new Error("Expected document");
     expect(unfinishedParagraph.pages.map((page) => page.html)).toEqual([
@@ -2234,7 +2295,7 @@ describe("document preview contents", () => {
       )
       .file(
         "Book/book.opf",
-        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="b" href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id=" b " href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref=" b "/><itemref idref=" a "/></spine></package>',
       )
       .file(
         "Book/one.xhtml",

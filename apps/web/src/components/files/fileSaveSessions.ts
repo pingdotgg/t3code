@@ -1,9 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  AuthFilesystemWriteScope,
-  type EnvironmentId,
-  ProjectWriteFileError,
-} from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -13,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
