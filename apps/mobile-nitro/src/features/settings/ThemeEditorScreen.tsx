@@ -4,25 +4,23 @@ import {
   setThemeDraftAdvanced,
   setThemeDraftColor,
   type ThemeDraft,
-  type ThemeDraftField,
   themeDraftProblem,
   themeDraftSections,
   themeFromDraft,
 } from "@t3tools/client-runtime/theme-editor";
-import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { customMobileThemeId, type MobileThemeAppearance } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { preferencesAtom, readPreferences } from "../../state/preferences.ts";
+import { ColorRow } from "../../ui/ColorRow.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { themeFor, useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
@@ -30,54 +28,6 @@ import { FieldRow, SettingsPage, ToggleRow } from "./controls.tsx";
 import { saveCustomTheme } from "./CustomThemes.tsx";
 import { themeEditorAtom, updateThemeDraft } from "./themeEditor.ts";
 import { ThemePreviewPane } from "./ThemePreviewPane.tsx";
-
-/** A color of the draft: its name, the typed value and a swatch. Uncontrolled, like FieldRow. */
-function ColorRow(props: {
-  readonly label: string;
-  readonly field: ThemeDraftField;
-  readonly onChange: (text: string) => void;
-}) {
-  const theme = useTheme();
-  const focus = useRef<(() => void) | null>(null);
-  return (
-    <Pressable
-      onPress={() => focus.current?.()}
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        minHeight: 48,
-        paddingLeft: 18,
-        paddingRight: 18,
-      }}
-    >
-      <Text
-        fontSize={17}
-        color={props.field.invalid ? theme.danger : theme.foreground}
-        numberOfLines={1}
-        ellipsizeMode="tail"
-        layout={{ flex: 1 }}
-      >
-        {props.label}
-      </Text>
-      <TextInput
-        ref={(view) => {
-          focus.current = view === null ? null : () => void view.focus();
-        }}
-        defaultValue={props.field.value}
-        placeholder="#2563eb"
-        verbatim
-        onTextChanged={(change) => props.onChange(change.text)}
-        onBeforeTextChange={(edit) => plainTypedText(edit.text, edit.proposedText)}
-        layout={{ width: 104, height: 48 }}
-      />
-      <View
-        layout={{ width: 24, height: 24, borderWidth: 1 }}
-        style={{ background: props.field.color, borderColor: theme.border, cornerRadius: 12 }}
-      />
-    </Pressable>
-  );
-}
 
 function DraftPreview(props: {
   readonly draft: ThemeDraft;
@@ -229,12 +179,14 @@ function ThemeForm(props: { readonly draft: ThemeDraft; readonly changed: boolea
               <ColorRow
                 key={`${appearance}:${draft.advanced}:${field.role}`}
                 label={m(field.label)}
-                field={field}
-                onChange={(text) =>
+                value={field.value}
+                showsValue
+                onPick={(color) => {
+                  if (color === undefined) return;
                   updateThemeDraft((current) =>
-                    setThemeDraftColor(current, appearance, field.role, text),
-                  )
-                }
+                    setThemeDraftColor(current, appearance, field.role, color),
+                  );
+                }}
               />
             ))}
           </GroupedSection>

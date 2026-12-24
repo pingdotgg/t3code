@@ -113,7 +113,6 @@ function RowBody(props: {
         paddingBottom: 10,
       }}
     >
-      {props.leading}
       {props.icon === undefined ? null : props.busy === true ? (
         <ActivityIndicator layout={{ width: 22, height: 22 }} />
       ) : (
