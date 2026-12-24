@@ -1020,8 +1020,8 @@ const make = Effect.gen(function* () {
   type Gitlink = { readonly repository: string; readonly file: string };
   /** One sweep's knowledge of submodule tags that a remote also holds. */
   type SubmoduleTags = {
-    /** Per submodule Git directory, `rev-list` exclusions for its tags a remote has unchanged. */
-    readonly published: Map<string, string>;
+    /** Per submodule Git directory whose tags its remotes all hold, the remotes' tag lines. */
+    readonly published: Map<string, ReadonlySet<string>>;
     /** Submodule repositories whose history kept a checkout in the current removal attempt. */
     readonly blocked: Array<{ readonly cwd: string; readonly directory: string }>;
     /** `ls-remote` tag lines per remote URL; null when the remote could not be listed. */
@@ -1282,10 +1282,50 @@ const make = Effect.gen(function* () {
       appendTruncationMarker: true,
     });
 
+  /**
+   * The `rev-list` exclusions for a submodule's tags when every one of them is in `listed`, the
+   * `ls-remote` lines of its remotes. One tag the remotes lack or hold at another object is
+   * enough for null: its commit may also carry a published name, and only the tag would be lost.
+   */
+  const submoduleTagExclusions = Effect.fnUntraced(function* (
+    cwd: string,
+    directory: string,
+    listed?: ReadonlySet<string>,
+  ) {
+    // The same line format as ls-remote prints.
+    const local = yield* git.execute({
+      operation: "StorageCleanup.submoduleTags",
+      cwd,
+      args: [
+        "--git-dir",
+        directory,
+        "--work-tree",
+        cwd,
+        "for-each-ref",
+        "--format=%(objectname)%09%(refname)",
+        "refs/tags",
+      ],
+      maxOutputBytes: 16 * 1024 * 1024,
+      appendTruncationMarker: true,
+    });
+    const lines = local.stdout.split(/\r?\n/).filter(Boolean);
+    if (local.stdoutTruncated || lines.length === 0) return null;
+    if (listed !== undefined && !lines.every((line) => listed.has(line))) return null;
+    return {
+      lines,
+      exclusions: lines.map((line) => `^${line.slice(0, line.indexOf("\t"))}\n`).join(""),
+    };
+  });
+
   // Runs without the workspace lease: provider startup must not wait for a submodule's remote.
   const publishedSubmoduleTags = Effect.fn("StorageCleanup.publishedSubmoduleTags")(
     function* ({ cwd, directory }: SubmoduleTags["blocked"][number], tags: SubmoduleTags) {
       if (tags.published.has(directory)) return false;
+      const local = yield* submoduleTagExclusions(cwd, directory);
+      if (local === null) return false;
+      // Commits that no tag reaches are unpushed work, and no remote is asked about those.
+      const unpushed = yield* unpushedSubmoduleCommits(cwd, directory, local.exclusions);
+      if (unpushed.stdoutTruncated || unpushed.stdout.trim() !== "") return false;
       const inspect = (args: string[], timeoutMs?: number) =>
         git.execute({
           operation: "StorageCleanup.submoduleTags",
@@ -1295,23 +1335,7 @@ const make = Effect.gen(function* () {
           maxOutputBytes: 16 * 1024 * 1024,
           appendTruncationMarker: true,
         });
-      // The same line format as ls-remote, so a tag is published when a remote prints its line.
-      const local = yield* inspect([
-        "for-each-ref",
-        "--format=%(objectname)%09%(refname)",
-        "refs/tags",
-      ]);
-      const localTags = local.stdout.split(/\r?\n/).filter(Boolean);
-      if (local.stdoutTruncated || localTags.length === 0) return false;
-      const exclude = (lines: string[]) =>
-        lines.map((line) => `^${line.slice(0, line.indexOf("\t"))}\n`).join("");
-      const clears = Effect.fnUntraced(function* (lines: string[]) {
-        const unpushed = yield* unpushedSubmoduleCommits(cwd, directory, exclude(lines));
-        return !unpushed.stdoutTruncated && unpushed.stdout.trim() === "";
-      });
-      // Commits that no tag reaches are unpushed work, and no remote is asked about those.
-      if (!(yield* clears(localTags))) return false;
-      const remoteTags: Array<ReadonlySet<string>> = [];
+      const listed = new Set<string>();
       for (const line of (yield* inspect(["remote", "-v"])).stdout.split(/\r?\n/)) {
         const tab = line.indexOf("\t");
         const end = line.lastIndexOf(" (fetch)");
@@ -1319,10 +1343,10 @@ const make = Effect.gen(function* () {
         const url = line.slice(tab + 1, end);
         // A relative path names a different repository from each submodule.
         const key = url.includes(":") || path.isAbsolute(url) ? url : `${directory}\0${url}`;
-        let listed = tags.remotes.get(key);
-        if (listed === undefined) {
+        let remote = tags.remotes.get(key);
+        if (remote === undefined) {
           // Failures are cached too, so one unreachable remote costs one timeout per sweep.
-          listed = yield* inspect(
+          remote = yield* inspect(
             ["ls-remote", "--refs", "--tags", "--", line.slice(0, tab)],
             20_000,
           ).pipe(
@@ -1331,15 +1355,12 @@ const make = Effect.gen(function* () {
             ),
             Effect.orElseSucceed(() => null),
           );
-          tags.remotes.set(key, listed);
+          tags.remotes.set(key, remote);
         }
-        if (listed !== null) remoteTags.push(listed);
+        for (const tag of remote ?? []) listed.add(tag);
       }
-      // A local-only tag, or one the remote holds at another object, is never counted as published.
-      const published = localTags.filter((line) => remoteTags.some((listed) => listed.has(line)));
-      if (published.length === 0) return false;
-      if (published.length < localTags.length && !(yield* clears(published))) return false;
-      tags.published.set(directory, exclude(published));
+      if (!local.lines.every((line) => listed.has(line))) return false;
+      tags.published.set(directory, listed);
       return true;
     },
     Effect.orElseSucceed(() => false),
@@ -1402,9 +1423,13 @@ const make = Effect.gen(function* () {
         if (yield* fs.exists(path.join(directory, "HEAD"))) {
           let unpushed = yield* unpushedSubmoduleCommits(cwd, directory);
           // `--all` counts tags and `--remotes` only branches, so tags the remote holds are named.
+          // They are read again here: a tag made since the remote was asked keeps the checkout.
           const published = tags.published.get(canonical);
-          if (published !== undefined && unpushed.stdout.trim() !== "")
-            unpushed = yield* unpushedSubmoduleCommits(cwd, directory, published);
+          if (published !== undefined && unpushed.stdout.trim() !== "") {
+            const local = yield* submoduleTagExclusions(cwd, directory, published);
+            if (local !== null)
+              unpushed = yield* unpushedSubmoduleCommits(cwd, directory, local.exclusions);
+          }
           if (unpushed.stdoutTruncated || unpushed.stderrTruncated)
             return { force: false, reason: "submodule inspection exceeded the limit" };
           if (unpushed.stdout.trim() !== "") {

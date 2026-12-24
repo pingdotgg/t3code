@@ -1928,6 +1928,11 @@ it.live("keeps submodules whose off-branch commits the remote's tags do not hold
       expect(yield* outcome).toBe("kept");
       yield* command(submodule, ["tag", "-f", "v0.9.1", release]);
 
+      // The published name vouches for the commit, not for a second tag only this clone has.
+      yield* command(submodule, ["tag", "-a", "-m", "release notes", "private", release]);
+      expect(yield* outcome).toBe("kept");
+      yield* command(submodule, ["tag", "-d", "private"]);
+
       yield* command(submodule, ["commit", "--allow-empty", "-m", "abandoned"]);
       yield* command(submodule, ["reset", "--hard", "HEAD~1"]);
       expect(yield* outcome).toBe("kept");
