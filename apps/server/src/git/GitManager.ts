@@ -2166,7 +2166,7 @@ export const make = Effect.gen(function* () {
         context: { provider, remoteName: preferredRemoteName, remoteUrl },
       })
       .pipe(Effect.orElseSucceed(() => null));
-    return handle?.context?.provider ?? provider;
+    return handle?.offlineProvider ?? handle?.context?.provider ?? provider;
   });
   const resolveHostingProviderForLocalStatus = (cwd: string, branch: string | null) =>
     Effect.suspend(() => {

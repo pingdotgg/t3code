@@ -1,6 +1,6 @@
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
+import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -364,6 +364,107 @@ it.effect("asks once for every checkout of a server no integration claims", () =
     yield* TestClock.adjust("1 minute");
     yield* resolveUnknown(registry, "a");
     assert.deepStrictEqual(asked, [...once, ...once]);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+/** A host CLI whose own files still name a server that does not answer, as `glab config` does. */
+const offlineClaimingCli = (claims: string): SourceControlCliDiscoverySpec => ({
+  ...claimingCli(claims),
+  offlineRemoteArgs: ({ provider }) => [["config", "get", "user", "--host", provider.name]],
+  refineOfflineRemote: ({ context, outputs }) =>
+    outputs[0]?.trim()
+      ? { kind: kind(claims), name: `${claims} Self-Hosted`, baseUrl: context.provider.baseUrl }
+      : null,
+});
+
+const timedOut = ({ operation, command, cwd }: VcsProcess.VcsProcessInput) =>
+  Effect.fail(new VcsProcessTimeoutError({ operation, command, cwd, timeoutMs: 5_000 }));
+
+it.effect("prefers a server that answers over a login for a server that does not", () =>
+  Effect.gen(function* () {
+    let probes = 0;
+    const registry = yield* makeRegistry({
+      remotes: [],
+      discovery: [
+        offlineClaimingCli("gitlab"),
+        managedCli("forgejo", ({ context }) =>
+          Effect.succeed({
+            kind: kind("forgejo"),
+            name: "Forgejo",
+            baseUrl: context.provider.baseUrl,
+          }),
+        ),
+      ],
+      run: (input) => {
+        if (input.args[0] === "config") return signedIn("unused");
+        probes += 1;
+        return timedOut(input);
+      },
+    });
+
+    const handle = yield* resolveUnknown(registry, "a");
+    assert.strictEqual(handle.provider.kind, "forgejo");
+    assert.strictEqual(handle.offlineProvider, undefined);
+    // The earlier host may still claim the server once it answers, so it is asked again.
+    yield* resolveUnknown(registry, "b");
+    assert.strictEqual(probes, 2);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+it.effect("names an offline server's host without waiting on it again until it answers", () =>
+  Effect.gen(function* () {
+    let host: "down" | "stalled" | "up" = "down";
+    let probes = 0;
+    const stalled = yield* Deferred.make<void>();
+    const registry = yield* makeRegistry({
+      remotes: [],
+      discovery: [offlineClaimingCli("gitlab")],
+      run: (input) => {
+        if (input.args[0] === "config") return signedIn("unused");
+        probes += 1;
+        return (host === "stalled" ? Deferred.await(stalled) : Effect.void).pipe(
+          Effect.andThen(
+            Effect.suspend(() =>
+              host === "up" ? signedIn("git.example.internal") : timedOut(input),
+            ),
+          ),
+        );
+      },
+    });
+    const kinds = (
+      handle: SourceControlProviderRegistry.SourceControlProviderHandle,
+    ): ReadonlyArray<string | undefined> => [
+      handle.provider.kind,
+      handle.context?.provider.kind,
+      handle.offlineProvider?.kind,
+    ];
+    const offline = ["unknown", "unknown", "gitlab"];
+
+    assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "a")), offline);
+    yield* TestClock.adjust("4 seconds");
+    assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "b")), offline);
+    assert.strictEqual(probes, 1);
+
+    // Still offline: reads share one probe and stop waiting for it after a second.
+    yield* TestClock.adjust("1 second");
+    host = "stalled";
+    const reads = yield* Effect.forEach(["a", "b"], (name) => resolveUnknown(registry, name), {
+      concurrency: "unbounded",
+    }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual((yield* Fiber.join(reads)).map(kinds), [offline, offline]);
+    assert.strictEqual(probes, 2);
+
+    // Back online: the read that sees the probe answer uses the host at once.
+    host = "up";
+    yield* Deferred.succeed(stalled, undefined);
+    assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "a")), [
+      "gitlab",
+      "gitlab",
+      undefined,
+    ]);
+    yield* resolveUnknown(registry, "b");
+    assert.strictEqual(probes, 2);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 

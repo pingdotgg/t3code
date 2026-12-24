@@ -3,12 +3,15 @@ import {
   SourceControlProviderError,
   type SourceControlProviderDiscoveryItem,
 } from "@t3tools/contracts/sourceControl";
+import type { SourceControlProviderInfo } from "@t3tools/contracts/sourceControl";
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -33,6 +36,10 @@ const PROVIDER_DETECTION_CACHE_CAPACITY = 2_048;
 const PROVIDER_DETECTION_CACHE_TTL = Duration.seconds(5);
 const UNKNOWN_REMOTE_CACHE_CAPACITY = 512;
 const UNKNOWN_REMOTE_CACHE_TTL = Duration.hours(1);
+// A host that did not answer is asked again at the pace detection is, by a read that waits
+// only this long for it.
+const OFFLINE_HOST_RECHECK_INTERVAL = PROVIDER_DETECTION_CACHE_TTL;
+const OFFLINE_HOST_RECHECK_WAIT = Duration.seconds(1);
 
 export interface SourceControlProviderRegistration {
   readonly kind: SourceControlProviderKind;
@@ -43,6 +50,11 @@ export interface SourceControlProviderRegistration {
 export interface SourceControlProviderHandle {
   readonly provider: SourceControlProvider.SourceControlProvider["Service"];
   readonly context: SourceControlProvider.SourceControlProviderContext | null;
+  /**
+   * The forge a CLI's own files name for a host that is not answering. It names the repository;
+   * `provider` and `context` stay the unknown host's until it answers, so nothing waits on it.
+   */
+  readonly offlineProvider?: SourceControlProviderInfo;
 }
 
 export class SourceControlProviderRegistry extends Context.Service<
@@ -280,13 +292,51 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
     input.get(kind).pipe(Effect.map((provider) => provider ?? unsupportedProvider(kind)));
 
   const unknownRemoteCache = yield* Cache.makeWith(
-    (request: UnknownRemoteLookup) => request.lookup,
+    (request: UnknownRemoteLookup) =>
+      Effect.zipWith(request.lookup, Clock.currentTimeMillis, (verdict, checkedAtMs) => ({
+        verdict,
+        checkedAtMs,
+      })),
     {
       capacity: UNKNOWN_REMOTE_CACHE_CAPACITY,
       timeToLive: (exit) =>
-        Exit.isSuccess(exit) && exit.value.settled ? UNKNOWN_REMOTE_CACHE_TTL : Duration.zero,
+        Exit.isSuccess(exit) && exit.value.verdict.settled
+          ? UNKNOWN_REMOTE_CACHE_TTL
+          : Duration.zero,
     },
   );
+  const scope = yield* Effect.scope;
+  const offlineHostRechecks = new Map<
+    string,
+    Fiber.Fiber<{ readonly verdict: UnknownRemoteVerdict }>
+  >();
+  // A remembered offline host costs a read no probe timeout. The probe that would notice the
+  // host answering again runs in the background, shared by every read that is waiting on it.
+  const unknownRemoteVerdict = Effect.fnUntraced(function* (request: UnknownRemoteLookup) {
+    const known = yield* Cache.get(unknownRemoteCache, request);
+    if (
+      known.verdict.offline !== true ||
+      (yield* Clock.currentTimeMillis) - known.checkedAtMs <
+        Duration.toMillis(OFFLINE_HOST_RECHECK_INTERVAL)
+    ) {
+      return known.verdict;
+    }
+    let recheck = offlineHostRechecks.get(request.key);
+    if (recheck === undefined) {
+      recheck = yield* Cache.refresh(unknownRemoteCache, request).pipe(
+        Effect.ensuring(Effect.sync(() => offlineHostRechecks.delete(request.key))),
+        Effect.forkIn(scope),
+      );
+      offlineHostRechecks.set(request.key, recheck);
+    }
+    const answered = yield* Fiber.join(recheck).pipe(
+      Effect.timeoutOption(OFFLINE_HOST_RECHECK_WAIT),
+    );
+    return Option.match(answered, {
+      onNone: () => known.verdict,
+      onSome: ({ verdict }) => verdict,
+    });
+  });
   const settingsChanges = yield* serverSettings.subscribeChanges;
   yield* Stream.runForEach(settingsChanges, () => Cache.invalidateAll(unknownRemoteCache)).pipe(
     Effect.forkScoped,
@@ -297,11 +347,10 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
   const refineContext = (
     cwd: string,
     context: SourceControlProvider.SourceControlProviderContext | null,
-  ): Effect.Effect<SourceControlProvider.SourceControlProviderContext | null> =>
+  ): Effect.Effect<Pick<SourceControlProviderHandle, "context" | "offlineProvider">> =>
     context === null || context.provider.kind !== "unknown"
-      ? Effect.succeed(context)
-      : Cache.get(
-          unknownRemoteCache,
+      ? Effect.succeed({ context })
+      : unknownRemoteVerdict(
           new UnknownRemoteLookup(
             context,
             input
@@ -312,7 +361,15 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
                 ),
               ),
           ),
-        ).pipe(Effect.map(({ provider }) => (provider ? { ...context, provider } : context)));
+        ).pipe(
+          Effect.map(({ provider, offline }) =>
+            provider === null
+              ? { context }
+              : offline
+                ? { context, offlineProvider: provider }
+                : { context: { ...context, provider } },
+          ),
+        );
 
   const detectProviderContext = Effect.fn("SourceControlProviderRegistry.detectProviderContext")(
     function* (cwd: string) {
@@ -340,7 +397,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
             }),
         ),
       );
-      return yield* refineContext(cwd, selectProviderContext(remotes.remotes));
+      return (yield* refineContext(cwd, selectProviderContext(remotes.remotes))).context;
     },
   );
 
@@ -355,17 +412,17 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
 
   const resolveHandle: SourceControlProviderRegistry["Service"]["resolveHandle"] = (input) =>
     (input.context === undefined
-      ? Cache.get(providerContextCache, input.cwd)
+      ? Effect.map(Cache.get(providerContextCache, input.cwd), (context) => ({ context }))
       : refineContext(input.cwd, input.context)
     ).pipe(
-      Effect.flatMap((context) => {
-        const kind = context?.provider.kind ?? SourceControlProviderKind.make("unknown");
+      Effect.flatMap((refined) => {
+        const kind = refined.context?.provider.kind ?? SourceControlProviderKind.make("unknown");
         return get(kind).pipe(
           Effect.map(
             (provider) =>
               ({
-                provider: bindProviderContext(provider, context),
-                context,
+                ...refined,
+                provider: bindProviderContext(provider, refined.context),
               }) satisfies SourceControlProviderHandle,
           ),
         );

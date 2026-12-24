@@ -501,7 +501,15 @@ const layerRepositoryIdentityResolver = Layer.effect(
           const refined = yield* provider.refineRepositoryIdentity({
             identity,
             resolveContext: (input) =>
-              registry.resolveHandle(input).pipe(Effect.map((handle) => handle.context)),
+              registry
+                .resolveHandle(input)
+                .pipe(
+                  Effect.map(({ context, offlineProvider }) =>
+                    context && offlineProvider
+                      ? { ...context, provider: offlineProvider }
+                      : context,
+                  ),
+                ),
           });
           if (refined !== identity) return refined;
         }

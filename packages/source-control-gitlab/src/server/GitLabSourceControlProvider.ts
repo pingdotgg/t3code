@@ -116,11 +116,26 @@ function refineUnknownGitLabRemote(input: SourceControlUnknownRemoteRefinementIn
     return GITLAB_HOST_NOT_LOGGED_IN_PATTERN.test(output) ? null : undefined;
   }
 
+  return selfHostedGitLab(input.context);
+}
+
+function selfHostedGitLab(context: SourceControlProvider.SourceControlProviderContext) {
   return {
     kind: SourceControlProviderKind.make("gitlab"),
     name: "GitLab Self-Hosted",
-    baseUrl: input.context.provider.baseUrl,
+    baseUrl: context.provider.baseUrl,
   } as const;
+}
+
+// glab host matching requires the remote's exact spelling.
+function glabHost({ provider, remoteUrl }: SourceControlProvider.SourceControlProviderContext) {
+  const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)/iu.exec(remoteUrl.trim())?.[1];
+  const remoteHost = authority
+    ? authority.slice(authority.lastIndexOf("@") + 1)
+    : remoteUrl.trim().replace(/^[^@:/]+@/u, "");
+  return remoteHost.toLowerCase().startsWith(provider.name.toLowerCase())
+    ? remoteHost.slice(0, provider.name.length)
+    : provider.name;
 }
 
 /** The caller refines only an identity no host recognised, so its remote is on an unknown host. */
@@ -178,17 +193,15 @@ export const discovery = {
       ? {}
       : GitLabCli.WITHOUT_ENVIRONMENT_TOKEN;
   },
-  // glab host matching requires the remote's exact spelling.
-  remoteRefinementArgs: ({ provider, remoteUrl }) => {
-    const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)/iu.exec(remoteUrl.trim())?.[1];
-    const remoteHost = authority
-      ? authority.slice(authority.lastIndexOf("@") + 1)
-      : remoteUrl.trim().replace(/^[^@:/]+@/u, "");
-    const host = remoteHost.toLowerCase().startsWith(provider.name.toLowerCase())
-      ? remoteHost.slice(0, provider.name.length)
-      : provider.name;
-    return ["auth", "status", "--hostname", host];
-  },
+  remoteRefinementArgs: (context) => ["auth", "status", "--hostname", glabHost(context)],
+  // `glab config get` answers an unconfigured host with the global value, so the login is read
+  // through `api_host`, which only a host's own entry sets to that host.
+  offlineRemoteArgs: (context) =>
+    ["api_host", "user"].map((key) => ["config", "get", key, "--host", glabHost(context)]),
+  refineOfflineRemote: ({ context, outputs: [apiHost = "", user = ""] }) =>
+    apiHost.trim().toLowerCase() === glabHost(context).toLowerCase() && user.trim() !== ""
+      ? selfHostedGitLab(context)
+      : null,
   parseAuth: parseGitLabAuth,
   refineUnknownRemote: refineUnknownGitLabRemote,
   installHint:
