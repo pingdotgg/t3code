@@ -515,12 +515,13 @@ const CLAUDE_ROOT_REFUSAL =
   "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 // Claude Code's answer to a --resume whose session store is gone, as a result error and on stderr.
 const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
-// Startup failures Claude Code reports as a result on its own, which settles the turn. It reports the
-// others only when CLAUDE_CODE_STARTUP_FAILURE_RESULTS asks, and those stay process exits.
+// Startup failures Claude Code always reports as a result, so they keep being handled as one. It
+// reports the others only when CLAUDE_CODE_STARTUP_FAILURE_RESULTS asks, and those stay process exits.
 const CLAUDE_UNREQUESTED_STARTUP_RESULTS: ReadonlySet<string> = new Set([
   "config_file_invalid",
   "org_config_refused",
   "org_config_required_unavailable",
+  "org_signin_ended",
   "resume_target_not_found",
   "sandbox_required_unavailable",
 ]);
@@ -1016,12 +1017,22 @@ const CLAUDE_PROCESS_EXIT_ERROR_CLASSES: ReadonlySet<unknown> = new Set([
 ]);
 
 function claudeStartupFailure(message: SDKMessage): string | undefined {
-  return message.type === "result" &&
-    message.subtype !== "success" &&
-    message.startup_failure_reason !== undefined &&
-    !CLAUDE_UNREQUESTED_STARTUP_RESULTS.has(message.startup_failure_reason)
-    ? message.errors[0]
-    : undefined;
+  if (
+    message.type !== "result" ||
+    message.subtype === "success" ||
+    message.startup_failure_reason === undefined ||
+    CLAUDE_UNREQUESTED_STARTUP_RESULTS.has(message.startup_failure_reason)
+  ) {
+    return undefined;
+  }
+  const reason = resultUserFacingError(message);
+  if (!reason) return undefined;
+  if (message.startup_failure_reason === "proxy_invalid") {
+    // Older Claude Code versions, 2.1.326 among them, quote the proxy value here, password included.
+    const setting = /^Invalid proxy URL in (\w+):/.exec(reason)?.[1] ?? "The proxy setting";
+    return `${setting} is not a valid proxy URL. Set it to a complete URL, such as http://proxy.example.com:8080, and percent-encode special characters in the user name or password.`;
+  }
+  return makeProviderFailure({ message: reason }).message;
 }
 
 // The SDK's exit Error appends Claude's stderr tail to `message`; `telemetryMessage` omits it.
@@ -5955,9 +5966,10 @@ function providerFailureFromResult(
   const listedError = resultUserFacingError(message);
   const apiErrorMessage =
     message.subtype === "success" &&
-    message.is_error &&
     message.terminal_reason === "api_error" &&
-    message.result.trim().length > 0
+    (message.is_error
+      ? message.result.trim().length > 0
+      : message.result.trim().startsWith("API Error:"))
       ? withoutTrailingHighSurrogate(
           makeProviderFailure({ message: message.result }).message.slice(0, 500),
         )

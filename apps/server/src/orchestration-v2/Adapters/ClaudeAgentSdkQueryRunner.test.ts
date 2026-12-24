@@ -998,11 +998,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         type: "result",
         subtype: "error_during_execution",
         is_error: true,
-        errors: ["Invalid proxy URL in HTTPS_PROXY: http://user:sk-private-123@proxy.example.com"],
+        // What Claude Code 2.1.326 writes.
+        errors: [
+          'Invalid proxy URL in HTTPS_PROXY: "user:pa ss-private-123@proxy" cannot be parsed',
+        ],
         startup_failure_reason: "proxy_invalid",
       });
-      assert.include(reported, "Invalid proxy URL in HTTPS_PROXY: http://proxy.example.com");
-      assert.notInclude(reported, "sk-private-123");
+      assert.include(reported, "HTTPS_PROXY is not a valid proxy URL");
+      assert.notInclude(reported, "private-123");
 
       const missingConversation = yield* startupFailureMessage(
         "No conversation found with session ID: sk-private-123",
