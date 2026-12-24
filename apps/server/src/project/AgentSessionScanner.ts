@@ -84,6 +84,7 @@ const METADATA_READ_BYTES = 8 * 1024;
 const MAX_TRANSCRIPT_SCAN_BYTES = 1024 * 1024;
 const MAX_CODEX_SESSION_INDEX_BYTES = 1024 * 1024;
 const MAX_CODEX_PROJECT_ROOT_ROWS = 100_000;
+const MAX_CODEX_GLOBAL_STATE_BYTES = 32 * 1024 * 1024;
 
 const MAX_TRANSCRIPTS_PER_SOURCE = 5000;
 const SOURCE_CONCURRENCY = 3;
@@ -225,8 +226,33 @@ const compareTranscriptsNewestFirst = (
 const COMPRESSED_TRANSCRIPT_SUFFIX = ".jsonl.zst";
 const isCompressedTranscript = (filePath: string) =>
   filePath.endsWith(COMPRESSED_TRANSCRIPT_SUFFIX);
-// Codex records a chat's project only here; moving a chat leaves its rollout cwd unchanged.
+// Codex records a chat's project here, not in the rollout; moving a chat leaves its cwd unchanged.
 const CODEX_STATE_DATABASE = "state_5.sqlite";
+// Codex Desktop records a move into a local project only in its own global state. Older versions
+// used the JSON file; newer ones use SQLite and leave a stale JSON file behind.
+const CODEX_GLOBAL_STATE_DATABASE = ".codex-global-state.sqlite";
+const CODEX_GLOBAL_STATE_JSON = ".codex-global-state.json";
+const CodexGlobalStateEntries = Schema.Record(Schema.String, Schema.Unknown);
+const decodeCodexGlobalStateJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      "thread-project-assignments": CodexGlobalStateEntries,
+      "local-projects": CodexGlobalStateEntries,
+    }),
+  ),
+);
+const decodeCodexGlobalStateRows = Schema.decodeUnknownOption(
+  Schema.Struct({
+    "thread-project-assignments": Schema.fromJsonString(CodexGlobalStateEntries),
+    "local-projects": Schema.fromJsonString(CodexGlobalStateEntries),
+  }),
+);
+const decodeCodexProjectAssignment = Schema.decodeUnknownOption(
+  Schema.Struct({ projectKind: Schema.Literal("local"), projectId: Schema.String }),
+);
+const decodeCodexLocalProject = Schema.decodeUnknownOption(
+  Schema.Struct({ rootPaths: Schema.Array(Schema.String) }),
+);
 const decodeCodexSessionIndexEntry = Schema.decodeUnknownOption(
   Schema.fromJsonString(CodexSessionIndexEntry),
 );
@@ -1863,38 +1889,88 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const readCodexProjectRoots = Effect.fn("AgentSessionScanner.readCodexProjectRoots")(function* (
-    homePath: string,
+  const readCodexRows = Effect.fn("AgentSessionScanner.readCodexRows")(function* (
+    databasePath: string,
+    query: string,
+    limit: number,
   ) {
-    const rootsByThread = new Map<string, Array<string>>();
-    const databasePath = path.join(homePath, CODEX_STATE_DATABASE);
     return yield* Effect.try({
       try: () => {
         const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
         try {
           database.exec("PRAGMA busy_timeout = 100");
-          const rows = database
-            .prepare(
-              `SELECT threads.id AS id, project_roots.path AS path
-               FROM threads JOIN project_roots ON project_roots.project_id = threads.project_id
-               ORDER BY threads.rowid DESC, project_roots.position LIMIT ?`,
-            )
-            .all(MAX_CODEX_PROJECT_ROOT_ROWS);
-          for (const { id, path: root } of rows) {
-            if (typeof id !== "string" || typeof root !== "string" || root.trim().length === 0) {
-              continue;
-            }
-            const roots = rootsByThread.get(id);
-            if (roots === undefined) rootsByThread.set(id, [root]);
-            else roots.push(root);
-          }
-          return rootsByThread;
+          return database.prepare(query).all(limit);
         } finally {
           database.close();
         }
       },
       catch: (cause) => new CodexStateReadError({ databasePath, cause }),
-    }).pipe(Effect.orElseSucceed((): ReadonlyMap<string, ReadonlyArray<string>> => new Map()));
+    }).pipe(Effect.orElseSucceed(() => []));
+  });
+
+  const readCodexGlobalStateJson = Effect.fn("AgentSessionScanner.readCodexGlobalStateJson")(
+    function* (homePath: string) {
+      const filePath = path.join(homePath, CODEX_GLOBAL_STATE_JSON);
+      const stats = yield* statOption(filePath);
+      if (
+        Option.isNone(stats) ||
+        stats.value.type !== "File" ||
+        Number(stats.value.size) > MAX_CODEX_GLOBAL_STATE_BYTES
+      ) {
+        return Option.none();
+      }
+      const contents = yield* fileSystem.readFileString(filePath).pipe(Effect.option);
+      return Option.flatMap(contents, decodeCodexGlobalStateJson);
+    },
+  );
+
+  const readCodexProjectRoots = Effect.fn("AgentSessionScanner.readCodexProjectRoots")(function* (
+    homePath: string,
+  ) {
+    const rootsByThread = new Map<string, Array<string>>();
+    const rows = yield* readCodexRows(
+      path.join(homePath, CODEX_STATE_DATABASE),
+      `SELECT threads.id AS id, project_roots.path AS path
+       FROM threads JOIN project_roots ON project_roots.project_id = threads.project_id
+       ORDER BY threads.rowid DESC, project_roots.position LIMIT ?`,
+      MAX_CODEX_PROJECT_ROOT_ROWS,
+    );
+    for (const { id, path: root } of rows) {
+      if (typeof id !== "string" || typeof root !== "string" || root.trim().length === 0) {
+        continue;
+      }
+      const roots = rootsByThread.get(id);
+      if (roots === undefined) rootsByThread.set(id, [root]);
+      else roots.push(root);
+    }
+
+    const settings = yield* readCodexRows(
+      path.join(homePath, CODEX_GLOBAL_STATE_DATABASE),
+      `SELECT key, value FROM settings
+       WHERE scope = 'global' AND key IN ('thread-project-assignments', 'local-projects')
+         AND length(value) <= ?`,
+      MAX_CODEX_GLOBAL_STATE_BYTES,
+    );
+    const databaseState = decodeCodexGlobalStateRows(
+      Object.fromEntries(settings.map(({ key, value }) => [key, value])),
+    );
+    const globalState = Option.isSome(databaseState)
+      ? databaseState
+      : yield* readCodexGlobalStateJson(homePath);
+    if (Option.isNone(globalState)) return rootsByThread;
+    const localProjects = new Map(Object.entries(globalState.value["local-projects"]));
+    for (const [threadId, value] of Object.entries(
+      globalState.value["thread-project-assignments"],
+    )) {
+      if (rootsByThread.has(threadId)) continue;
+      const roots = decodeCodexProjectAssignment(value).pipe(
+        Option.flatMap(({ projectId }) => decodeCodexLocalProject(localProjects.get(projectId))),
+        Option.map(({ rootPaths }) => rootPaths.filter((root) => root.trim().length > 0)),
+        Option.getOrElse((): Array<string> => []),
+      );
+      if (roots.length > 0) rootsByThread.set(threadId, roots);
+    }
+    return rootsByThread;
   });
 
   // Only chats left in a scratch folder, such as Codex's, take their project's root; T3's own stay excluded.

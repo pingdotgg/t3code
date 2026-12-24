@@ -1573,6 +1573,16 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           if (globalState.endsWith(".json")) {
             yield* fileSystem.writeFileString(globalStatePath, JSON.stringify(settings));
           } else {
+            // The JSON file stays behind after the move to SQLite and must not count any more.
+            yield* fileSystem.writeFileString(
+              path.join(codexHomePath, ".codex-global-state.json"),
+              JSON.stringify({
+                ...settings,
+                "thread-project-assignments": {
+                  [chats[1]!.id]: { projectKind: "local", projectId },
+                },
+              }),
+            );
             yield* Effect.sync(() => {
               const db = new NodeSqlite.DatabaseSync(globalStatePath);
               try {
@@ -1623,6 +1633,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           );
           expect(result.candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual(
             [{ path: projectDir, threadCount: 1 }],
+          );
+          expect(result.candidates[0]?.lastActiveAt).toBe(
+            DateTime.formatIso(DateTime.makeUnsafe(nowMs - 60_000)),
           );
         }),
     );
