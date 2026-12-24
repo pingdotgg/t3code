@@ -20,6 +20,7 @@ import {
 } from "@t3tools/client-runtime/thread-origin";
 import {
   foldedUserMessageSummary,
+  IDLE_COMPACTING_LABELS,
   resolveUserMessageFileCards,
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
@@ -48,18 +49,30 @@ import {
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
+  idleCompactionLabel,
   resolveWorkEntryToolPresentation,
   type ToolGroupSummaryKind,
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
+import {
+  type EnvironmentId,
+  type RunId,
+  type ThreadId,
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import {
+  idleCompactionOf,
+  isCompactionCommandMessage,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
+import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
@@ -88,7 +101,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -97,7 +110,12 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
+import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
@@ -132,6 +150,7 @@ import { useMcpSignIn } from "./McpSignInSheet.tsx";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
   ContextDividerLabel,
+  ThreadContextDivider,
   ThreadHandoffRow,
   ThreadModelSwitchNote,
   ThreadMovedDivider,
@@ -187,6 +206,11 @@ function useCiteSelection(messageId: MessageId) {
   );
 }
 
+export interface CompactionLabels {
+  readonly title: string;
+  readonly compacting: string;
+}
+
 /** One feed entry as a list cell, with the screen state that changes how it draws. */
 export interface TimelineRow {
   readonly entry: ThreadFeedEntry & {
@@ -200,6 +224,8 @@ export interface TimelineRow {
   /** A steer straight after another steer; only the first of them is labelled. */
   readonly continuesSteer?: boolean;
   readonly compactionActive: boolean;
+  /** Why T3 Code compacted, when nobody asked for it. */
+  readonly compactionLabels?: CompactionLabels | undefined;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
   /** The cached entry can be out of date while the thread checks in. */
@@ -504,11 +530,13 @@ export function foldedMessageRowId(messageId: string): string {
   return `folded-message:${messageId}`;
 }
 
-export type UserMessageKind = "user" | "automation" | "agent";
+export type UserMessageKind = "user" | "automation" | "agent" | "compaction";
 
-/** Which of the three bubbles draws a user message. Each has list cells of its own. */
+/** How a user message is drawn. Each kind has list cells of its own. */
 export function userMessageKind(message: MessageEntry["message"]): UserMessageKind {
   if (isThreadMoveMessage(message)) return "user";
+  // One still waiting to be sent has no run, and stays a message.
+  if (message.runId !== null && isCompactionCommandMessage(message)) return "compaction";
   const { attribution } = resolveUserMessagePresentation(message);
   switch (attribution) {
     case "automation":
@@ -1051,7 +1079,9 @@ const UserMessage = memo(function UserMessage(props: {
         <View layout={USER_META_LAYOUT}>
           <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
+            {props.entry.pendingRecordings === undefined
+              ? formatMessageTime(message.createdAt)
+              : m(msg({ context: "message not yet sent" })`Pending`)}
           </Text>
           {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
         </View>
@@ -1299,6 +1329,8 @@ function ShimmerWorkContent(props: {
   readonly active: boolean;
   readonly label: string;
   readonly icon: string;
+  /** Replaces the icon with a provider's logo. */
+  readonly driver?: string | undefined;
   /** Sits in the work log's fixed-width icon column. */
   readonly iconSlot?: boolean;
 }) {
@@ -1312,6 +1344,10 @@ function ShimmerWorkContent(props: {
             size={14}
             color={highlighted ? theme.foreground : theme.iconSubtle}
           />
+        </View>
+      ) : props.driver !== undefined ? (
+        <View style={{ opacity: 0.7 }}>
+          <ProviderIcon driver={props.driver} size={14} />
         </View>
       ) : (
         <Icon
@@ -1369,6 +1405,7 @@ const ThinkingRow = memo(function ThinkingRow(props: {
         active
         label={label}
         icon={props.entry.waitingOnSubagents ? "robot" : "brain"}
+        driver={props.entry.providerStartingDriver}
       />
     </View>
   );
@@ -1618,6 +1655,48 @@ function CommandOutputNotice({ path }: { path: string | null }) {
   );
 }
 
+const ERROR_ACTION_LAYOUT = {
+  flexDirection: "row",
+  marginLeft: 26,
+  paddingTop: 6,
+  paddingBottom: 4,
+} as const;
+
+/** Runs a failed or stopped workspace setup again, while its turn can still start. */
+function WorkspacePreparationRetry(props: { readonly threadId: ThreadId; readonly runId: RunId }) {
+  const m = useMessages();
+  const { environmentId } = useActions().threadRef;
+  const [busy, setBusy] = useState(false);
+  const retryable = useAtomValue(
+    environmentThreadDetails.threadAtom({ environmentId, threadId: props.threadId }),
+    (thread) => {
+      const run = thread?.projection.runs.find((candidate) => candidate.id === props.runId);
+      return (
+        thread != null &&
+        run !== undefined &&
+        workspacePreparationRetryRunIds([run], thread.projection.turnItems).has(run.id)
+      );
+    },
+  );
+  if (!retryable) return null;
+  return (
+    <Button
+      label={m(msg("Retry"))}
+      tone="secondary"
+      icon="arrow.clockwise"
+      compact
+      disabled={busy}
+      onPress={() => {
+        setBusy(true);
+        void runAtomCommand(appAtomRegistry, threadEnvironment.retryWorkspacePreparation, {
+          environmentId,
+          input: { threadId: props.threadId, runId: props.runId },
+        }).finally(() => setBusy(false));
+      }}
+    />
+  );
+}
+
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const theme = useTheme();
   const m = useMessages();
@@ -1636,6 +1715,8 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
     : props.row.summary;
   const color = warning ? theme.warningForeground : theme.danger;
   const verificationUrl = item.failure.verificationUrl;
+  const retryRunId =
+    item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE ? item.runId : null;
   const errorRow = (
     <Pressable
       onPress={() => {}}
@@ -1661,11 +1742,20 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
     </Pressable>
   );
   return verificationUrl === undefined ? (
-    errorRow
+    retryRunId === null ? (
+      errorRow
+    ) : (
+      <View>
+        {errorRow}
+        <View layout={ERROR_ACTION_LAYOUT}>
+          <WorkspacePreparationRetry threadId={item.threadId} runId={retryRunId} />
+        </View>
+      </View>
+    )
   ) : (
     <View>
       {errorRow}
-      <View layout={{ flexDirection: "row", marginLeft: 26, paddingTop: 6, paddingBottom: 4 }}>
+      <View layout={ERROR_ACTION_LAYOUT}>
         <Button
           label={m(msg("Verify Google account"))}
           tone="secondary"
@@ -1829,7 +1919,11 @@ const WorkRow = memo(function WorkRow(props: {
           },
         );
       }}
-      layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}
+      layout={
+        (readTarget !== null && readTitle) || item.type === "run_interrupt_result"
+          ? WORK_READ_ROW
+          : WORK_TOGGLE_ROW
+      }
     >
       {row.live && !expanded ? (
         <ShimmerWorkContent active label={label} icon={icon} iconSlot />
@@ -1916,6 +2010,13 @@ const WorkRow = memo(function WorkRow(props: {
         <View layout={WORK_READ_OUTER}>
           {header}
           <ThreadReadLink target={readTarget.ref} />
+        </View>
+      ) : item.type === "run_interrupt_result" &&
+        item.runId !== null &&
+        row.projectedItem.visibility === "local" ? (
+        <View layout={WORK_READ_OUTER}>
+          {header}
+          <WorkspacePreparationRetry threadId={item.threadId} runId={item.runId} />
         </View>
       ) : (
         header
@@ -2148,6 +2249,7 @@ const ActivityGroup = memo(function ActivityGroup(props: {
 }) {
   const { entry } = props;
   const m = useMessages();
+  const locale = useLocale();
   const { threadRef } = useActions();
   const first = entry.activities[0];
   if (first === undefined) return null;
@@ -2183,8 +2285,14 @@ const ActivityGroup = memo(function ActivityGroup(props: {
           failure
             ? `${first.summary} · ${failure}`
             : props.row.compactionActive
-              ? m(msg("Compacting context"))
-              : first.summary
+              ? (props.row.compactionLabels?.compacting ?? m(msg("Compacting context")))
+              : idleCompactionLabel(
+                  first.summary,
+                  props.row.compactionLabels?.title,
+                  item,
+                  m,
+                  locale,
+                )
         }
         failed={item.status === "failed"}
         active={props.row.compactionActive}
@@ -2220,7 +2328,15 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       if (entry.message.role !== "user") {
         return <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />;
       }
-      return <UserMessageEntry row={props.row} entry={entry} />;
+      return entry.message.projectedItem?.item.type === "user_message" &&
+        entry.message.projectedItem.item.freshContext ? (
+        <View>
+          <NewSessionDivider />
+          <UserMessageEntry row={props.row} entry={entry} />
+        </View>
+      ) : (
+        <UserMessageEntry row={props.row} entry={entry} />
+      );
     case "run-fold":
       return (
         <RunFold
@@ -2248,6 +2364,34 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   }
 }
 
+/** Above the message that started a fresh session: the agent sees nothing before it. */
+function NewSessionDivider() {
+  const m = useMessages();
+  return <ThreadContextDivider icon="arrow.clockwise" label={m(msg("New session"))} />;
+}
+
+/** A sent /compact, standing in for the compaction item until the provider reports it. */
+function CompactionCommand(props: {
+  readonly message: MessageEntry["message"];
+  readonly active: boolean;
+}) {
+  const m = useMessages();
+  const reason = idleCompactionOf(props.message);
+  return (
+    <ContextDivider
+      label={
+        !props.active
+          ? m(msg("Context compaction"))
+          : reason === undefined
+            ? m(msg("Compacting context"))
+            : m(IDLE_COMPACTING_LABELS[reason])
+      }
+      failed={false}
+      active={props.active}
+    />
+  );
+}
+
 function UserMessageEntry(props: { readonly row: TimelineRow; readonly entry: MessageEntry }) {
   const { entry, row } = props;
   const continuesSteer = row.continuesSteer === true;
@@ -2259,6 +2403,8 @@ function UserMessageEntry(props: { readonly row: TimelineRow; readonly entry: Me
       );
     case "agent":
       return <AgentMessage entry={entry} expanded={expanded} continuesSteer={continuesSteer} />;
+    case "compaction":
+      return <CompactionCommand message={entry.message} active={row.compactionActive} />;
     case "user":
       return <UserMessage entry={entry} continuesSteer={continuesSteer} />;
   }
