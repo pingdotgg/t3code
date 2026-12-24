@@ -40,7 +40,8 @@ const setup = async (
   const grants = new WebsiteGrants({ directory, thread: caller, launch });
   onTestFinished(async () => {
     await grants.close();
-    await NodeFSP.rm(directory, { force: true, recursive: true });
+    // Chromium can still be writing its profile when a cancelled capture returns.
+    await NodeFSP.rm(directory, { force: true, recursive: true, maxRetries: 10 });
   });
   await NodeFSP.mkdir(profile, { recursive: true });
   await NodeFSP.writeFile(file, JSON.stringify(config));
