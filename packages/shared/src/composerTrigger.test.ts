@@ -195,6 +195,9 @@ describe("detectComposerTrigger", () => {
 
   it.each([
     "budget $9.99",
+    "予算 ￥１００",
+    "price $١٬٢٣٤٫٥٠",
+    "cost ₹१२३/१M",
     "[budget $50]",
     "*about $20/month*",
     "**Total: $5**",
@@ -216,12 +219,15 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["$", ":", ":2fa", ":123"])("still detects the skill prefix %j", (text) => {
-    expect(detectComposerTrigger(text, text.length)).toMatchObject({
-      kind: "skill",
-      query: text.slice(1),
-    });
-  });
+  it.each(["$", ":", ":2fa", ":123", "$２fa", ":１２３"])(
+    "still detects the skill prefix %j",
+    (text) => {
+      expect(detectComposerTrigger(text, text.length)).toMatchObject({
+        kind: "skill",
+        query: text.slice(1),
+      });
+    },
+  );
 });
 
 describe("serializeComposerFileLink", () => {
