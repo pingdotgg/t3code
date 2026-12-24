@@ -1,4 +1,28 @@
-import type { PullRequestReaction, PullRequestReactionContent } from "@t3tools/contracts";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+import { formatConjunctionList } from "./listFormat.ts";
+import type {
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestReaction,
+  PullRequestReactionContent,
+} from "@t3tools/contracts/pullRequest";
+
+export function canReactPullRequestComment(
+  detail: Pick<PullRequestDetail, "provider" | "capabilities">,
+  comment: Pick<PullRequestComment, "kind">,
+): boolean {
+  if (detail.capabilities.reactions !== true) return false;
+  if (comment.kind !== "review") return true;
+  return !["gitcafe", "gitlab", "bitbucket-data-center"].includes(detail.provider);
+}
+
+/** Bitbucket Data Center takes reactions on comments only. */
+export function canReactPullRequestDescription(
+  detail: Pick<PullRequestDetail, "provider" | "capabilities">,
+): boolean {
+  return detail.capabilities.reactions === true && detail.provider !== "bitbucket-data-center";
+}
 
 export const PULL_REQUEST_REACTION_ORDER: ReadonlyArray<PullRequestReactionContent> = [
   "thumbs-up",
@@ -22,65 +46,148 @@ const REACTION_EMOJI: Record<PullRequestReactionContent, string> = {
   eyes: "👀",
 };
 
-const REACTION_NAME: Record<PullRequestReactionContent, string> = {
-  "thumbs-up": "thumbs up",
-  "thumbs-down": "thumbs down",
-  laugh: "laugh",
-  hooray: "hooray",
-  confused: "confused",
-  heart: "heart",
-  rocket: "rocket",
-  eyes: "eyes",
+const REACTION_NAME: Record<PullRequestReactionContent, string | Msg> = {
+  "thumbs-up": msg({ context: "reaction emoji name" })`thumbs up`,
+  "thumbs-down": msg({ context: "reaction emoji name" })`thumbs down`,
+  laugh: msg({ context: "reaction emoji name" })`laugh`,
+  hooray: msg({ context: "reaction emoji name" })`hooray`,
+  confused: msg({ context: "reaction emoji name" })`confused`,
+  heart: msg({ context: "reaction emoji name" })`heart`,
+  rocket: msg({ context: "reaction emoji name" })`rocket`,
+  eyes: msg({ context: "reaction emoji name" })`eyes`,
 };
 
 export function pullRequestReactionEmoji(content: PullRequestReactionContent): string {
   return REACTION_EMOJI[content];
 }
 
-export function pullRequestReactionName(content: PullRequestReactionContent): string {
-  return REACTION_NAME[content];
+export function pullRequestReactionName(
+  content: PullRequestReactionContent,
+  resolve: M = mSource,
+): string {
+  return resolve(REACTION_NAME[content]);
 }
 
 const NAMED_ACTOR_LIMIT = 3;
 
-function joinNames(parts: ReadonlyArray<string>): string {
-  if (parts.length <= 1) return parts[0] ?? "";
-  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
-  return `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}`;
+function countRemainder(count: number, named: boolean, resolve: M): string {
+  return named
+    ? resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} other`,
+            other: part`${{ count }} others`,
+          },
+        )}`,
+      )
+    : resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} person`,
+            other: part`${{ count }} people`,
+          },
+        )}`,
+      );
 }
 
-function countRemainder(count: number, named: boolean): string {
-  if (named) return `${count} ${count === 1 ? "other" : "others"}`;
-  return `${count} ${count === 1 ? "person" : "people"}`;
+function reactedWith(content: PullRequestReactionContent, names: string, resolve: M): string {
+  switch (content) {
+    case "thumbs-up":
+      return resolve(msg`${{ names }} reacted with thumbs up emoji`);
+    case "thumbs-down":
+      return resolve(msg`${{ names }} reacted with thumbs down emoji`);
+    case "laugh":
+      return resolve(msg`${{ names }} reacted with laugh emoji`);
+    case "hooray":
+      return resolve(msg`${{ names }} reacted with hooray emoji`);
+    case "confused":
+      return resolve(msg`${{ names }} reacted with confused emoji`);
+    case "heart":
+      return resolve(msg`${{ names }} reacted with heart emoji`);
+    case "rocket":
+      return resolve(msg`${{ names }} reacted with rocket emoji`);
+    case "eyes":
+      return resolve(msg`${{ names }} reacted with eyes emoji`);
+  }
 }
 
 /** Hosts omit the viewer from actors; add You only if count has room, since viewer login is unavailable. */
-export function pullRequestReactionTooltip(reaction: PullRequestReaction): string {
+export function pullRequestReactionTooltip(
+  reaction: PullRequestReaction,
+  resolve: M = mSource,
+  locale = "en",
+): string {
   const viewerHasRoom = reaction.actors.length < reaction.count;
   const names =
-    reaction.viewerHasReacted && viewerHasRoom ? ["You", ...reaction.actors] : [...reaction.actors];
+    reaction.viewerHasReacted && viewerHasRoom
+      ? [
+          resolve(msg({ context: "the viewer, in a list of people who reacted" })`You`),
+          ...reaction.actors,
+        ]
+      : [...reaction.actors];
   const shown = names.slice(0, Math.min(NAMED_ACTOR_LIMIT, reaction.count));
   const others = Math.max(0, reaction.count - shown.length);
-  const parts = [...shown, ...(others > 0 ? [countRemainder(others, shown.length > 0)] : [])];
-  return `${joinNames(parts)} reacted with ${pullRequestReactionName(reaction.content)} emoji`;
+  const parts = [
+    ...shown,
+    ...(others > 0 ? [countRemainder(others, shown.length > 0, resolve)] : []),
+  ];
+  return reactedWith(reaction.content, formatConjunctionList(parts, locale, resolve), resolve);
 }
 
-/** Changes whenever the host reports different reactions, so pending overlays can reset. */
-export function pullRequestReactionsSignature(
+/** Its identity tells a request apart from a later toggle of the same reaction. */
+interface PendingPullRequestReaction {
+  readonly reacted: boolean;
+  readonly saved?: boolean;
+}
+
+type PendingReactions = ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>;
+
+export const EMPTY_PENDING_REACTIONS: PendingReactions = new Map();
+
+export async function togglePullRequestReaction(
+  content: PullRequestReactionContent,
+  reacted: boolean,
+  onReact: (content: PullRequestReactionContent, reacted: boolean) => Promise<boolean>,
+  setPending: (update: (current: PendingReactions) => PendingReactions) => void,
+) {
+  const entry = { reacted };
+  setPending((current) => new Map(current).set(content, entry));
+  const saved = await onReact(content, reacted);
+  setPending((current) => {
+    if (current.get(content) !== entry) return current;
+    const next = new Map(current);
+    if (saved) next.set(content, { ...entry, saved });
+    else next.delete(content);
+    return next;
+  });
+  return saved;
+}
+
+/** The matching host report and the save can arrive in either order. */
+export function retainPendingPullRequestReactions(
   reactions: ReadonlyArray<PullRequestReaction>,
-): string {
-  return reactions
-    .map((reaction) => `${reaction.content}:${reaction.count}:${reaction.viewerHasReacted ? 1 : 0}`)
-    .join(" ");
+  pending: PendingReactions,
+): PendingReactions {
+  if (pending.size === 0) return pending;
+  const reacted = new Set(
+    reactions.filter((reaction) => reaction.viewerHasReacted).map((reaction) => reaction.content),
+  );
+  return new Map(
+    [...pending].filter(
+      ([content, entry]) => !entry.saved || reacted.has(content) !== entry.reacted,
+    ),
+  );
 }
 
 export function applyPendingPullRequestReactions(
   reactions: ReadonlyArray<PullRequestReaction>,
-  pending: ReadonlyMap<PullRequestReactionContent, boolean>,
+  pending: PendingReactions,
 ): ReadonlyArray<PullRequestReaction> {
   if (pending.size === 0) return reactions;
   const byContent = new Map(reactions.map((reaction) => [reaction.content, reaction] as const));
-  for (const [content, reacted] of pending) {
+  for (const [content, { reacted }] of pending) {
     const current = byContent.get(content);
     if (current === undefined) {
       if (reacted) {

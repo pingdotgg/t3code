@@ -8,6 +8,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { BOOT_SERVICE_UNIT_FILE } from "./bootService.ts";
+import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 
 const PROTECT_DROP_IN = "90-t3code-protect.conf";
 const SYSTEM_UNIT_DIR = "/etc/systemd/system";
@@ -119,13 +120,13 @@ export function renderPrivilegedScript(plan: ProtectionPlan, mode: "apply" | "un
     }
   } else {
     remove(plan.system.filter((dropIn) => dropIn.shared !== true));
-    const otherUsers = `${quoteShell(plan.systemUnitDir)}/user@*.service.d/${PROTECT_DROP_IN}`;
-    lines.push(`set -- ${otherUsers}`, 'if [ ! -e "$1" ]; then');
-    remove(
-      plan.system.filter((dropIn) => dropIn.shared === true),
-      "  ",
-    );
-    lines.push("fi");
+    const shared = plan.system.filter((dropIn) => dropIn.shared === true);
+    if (shared.length > 0) {
+      const otherUsers = `${quoteShell(plan.systemUnitDir)}/user@*.service.d/${PROTECT_DROP_IN}`;
+      lines.push(`set -- ${otherUsers}`, 'if [ ! -e "$1" ]; then');
+      remove(shared, "  ");
+      lines.push("fi");
+    }
   }
   lines.push(
     "systemctl daemon-reload",
@@ -172,7 +173,7 @@ function parseUnits(text: string): Array<Map<string, string>> {
 }
 
 /** Loaded remote-access units by canonical name, so an alias such as sshd.service counts once. */
-export function loadedRemoteAccessUnits(systemctlShow: string): ReadonlyArray<string> {
+function loadedRemoteAccessUnits(systemctlShow: string): ReadonlyArray<string> {
   const units = parseUnits(systemctlShow)
     .filter((values) => values.get("LoadState") === "loaded")
     .map((values) => values.get("Id") ?? "")
@@ -210,10 +211,12 @@ export const detectRemoteAccessUnits = run("list remote-access services", "syste
   Effect.withSpan("ServiceProtection.detectRemoteAccessUnits"),
 );
 
-const reloadUserManager = run("reload systemd user units", "systemctl", [
-  "--user",
-  "daemon-reload",
-]);
+const reloadUserManager = Effect.andThen(
+  run("reload systemd user units", "systemctl", ["--user", "daemon-reload"]),
+  run("restore systemd-oomd's watch", "/bin/sh", ["-c", RESTORE_OOMD_WATCH_SCRIPT]).pipe(
+    Effect.ignore,
+  ),
+);
 
 const writeDropIns = Effect.fn("ServiceProtection.writeDropIns")(function* (
   dropIns: ReadonlyArray<DropIn>,
@@ -290,16 +293,41 @@ export const installedProtection = Effect.fn("ServiceProtection.installed")(func
   plan: ProtectionPlan,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const exists = (dropIn: DropIn) => fs.exists(dropIn.path).pipe(Effect.orElseSucceed(() => false));
+  const pathExists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
+  const exists = (dropIn: DropIn) => pathExists(dropIn.path);
   const system = yield* Effect.filter(plan.system, exists);
   const user = yield* Effect.filter(plan.user, exists);
   const managerDefaults = yield* exists(plan.managerDefaults);
-  return system.length + user.length === 0 && !managerDefaults
-    ? undefined
-    : { ...plan, system, user };
+  if (system.length + user.length === 0 && !managerDefaults) return undefined;
+  if (user.length === 0 && !managerDefaults && system.every((dropIn) => dropIn.shared === true)) {
+    const entries = yield* fs
+      .readDirectory(plan.systemUnitDir)
+      .pipe(Effect.orElseSucceed(() => []));
+    for (const entry of entries) {
+      if (!entry.startsWith("user@") || !entry.endsWith(".service.d")) continue;
+      if (yield* pathExists(`${plan.systemUnitDir}/${entry}/${PROTECT_DROP_IN}`)) return undefined;
+    }
+  }
+  return { ...plan, system, user };
 });
 
+/**
+ * False when the kernel lacks the memory cgroup controller (Raspberry Pi OS
+ * disables it by default), so only OOM scores can apply. True when unknown.
+ */
+export const memoryControllerAvailable = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const controllers = yield* fs
+    .readFileString("/sys/fs/cgroup/cgroup.controllers")
+    .pipe(Effect.option);
+  return Option.match(controllers, {
+    onNone: () => true,
+    onSome: (text) => text.split(/\s+/).includes("memory"),
+  });
+}).pipe(Effect.withSpan("ServiceProtection.memoryControllerAvailable"));
+
 export interface ServiceProtectionState {
+  readonly memoryControllerAvailable: boolean;
   /** The first cgroup from the top that grants the server no memory protection. */
   readonly unprotected: string | undefined;
   readonly oomScoreAdj: number | undefined;
@@ -325,9 +353,11 @@ export const readProtection = Effect.fn("ServiceProtection.read")(function* (use
       Effect.map((text) => text.trim()),
       Effect.orElseSucceed(() => ""),
     );
+  const memoryController = yield* memoryControllerAvailable;
   let unprotected: string | undefined;
   const grants = (value: string) => value !== "" && value !== "0";
-  for (let depth = 1; depth <= controlGroup.length && unprotected === undefined; depth++) {
+  const depths = memoryController ? controlGroup.length : 0;
+  for (let depth = 1; depth <= depths && unprotected === undefined; depth++) {
     const directory = path.join("/sys/fs/cgroup", ...controlGroup.slice(0, depth));
     const low = yield* read(path.join(directory, "memory.low"));
     const min = yield* read(path.join(directory, "memory.min"));
@@ -336,6 +366,7 @@ export const readProtection = Effect.fn("ServiceProtection.read")(function* (use
   const pid = Number(values.get("MainPID") ?? 0);
   const score = pid > 0 ? yield* read(`/proc/${pid}/oom_score_adj`) : "";
   return {
+    memoryControllerAvailable: memoryController,
     unprotected,
     oomScoreAdj: score === "" ? undefined : Number(score),
     setByProtect: yield* fs

@@ -2,7 +2,8 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 export class ScenarioError extends Schema.TaggedError<ScenarioError>()("ScenarioError", {
   message: Schema.String,
@@ -52,7 +53,7 @@ export const run = Effect.fn("scenario.run")(
     );
     if (!(options.allowExit ?? [0]).includes(exitCode)) {
       return yield* new ScenarioError({
-        message: `${program} ${args.slice(0, 3).join(" ")} exited with ${exitCode}: ${stderr.trim().slice(-600)}`,
+        message: `${program} ${args.slice(0, 3).join(" ")} exited with ${exitCode}: ${(stderr.trim() || stdout.trim()).slice(-600)}`,
       });
     }
     return { stdout, stderr, exitCode: Number(exitCode) };

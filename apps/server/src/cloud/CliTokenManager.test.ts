@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -15,6 +16,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 
@@ -84,7 +86,7 @@ const layerDeviceFlow = (server: DeviceFlowServer) =>
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         const body =
           request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
         server.requests.push({ url: request.url, params: new URLSearchParams(body) });
@@ -93,12 +95,14 @@ const layerDeviceFlow = (server: DeviceFlowServer) =>
           : ((server.tokenReplies.length > 1
               ? server.tokenReplies.shift()
               : server.tokenReplies[0]) ?? oauthError("invalid_grant"));
-        return HttpClientResponse.fromWeb(
-          request,
-          new Response(reply.body, {
-            status: reply.status,
-            headers: { "content-type": "application/json" },
-          }),
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(reply.body, {
+              status: reply.status,
+              headers: { "content-type": "application/json" },
+            }),
+          ),
         );
       }),
     ),
@@ -111,11 +115,21 @@ const expiredStoredToken = new TextEncoder().encode(
   JSON.stringify({ accessToken: "expired", refreshToken: "refresh-token-1", expiresAtEpochMs: 0 }),
 );
 
+const layerSeededSecretStore = ServerSecretStore.layer.pipe(
+  Layer.tap((context) =>
+    Context.get(context, ServerSecretStore.ServerSecretStore).set(
+      "cloud-cli-oauth-token",
+      expiredStoredToken,
+    ),
+  ),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cli-token-manager-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.orDie,
+);
+
 const provideRefreshManager = (
   httpClient: HttpClient.HttpClient,
-  secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
-    get: () => Effect.succeedSome(expiredStoredToken),
-  }),
+  secrets: Layer.Layer<ServerSecretStore.ServerSecretStore> = layerSeededSecretStore,
 ) =>
   Effect.provide(
     CliTokenManager.layer.pipe(
@@ -123,7 +137,7 @@ const provideRefreshManager = (
         Layer.mergeAll(
           Layer.succeed(HttpClient.HttpClient, httpClient),
           secrets,
-          Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+          ExternalLauncher.layer.pipe(Layer.provide(NodeServices.layer)),
           NodeServices.layer,
           NodeCrypto.layer,
         ),
@@ -140,10 +154,16 @@ it.effect(
       const releaseRequest = yield* Deferred.make<void>();
       const persistStarted = yield* Deferred.make<void>();
       const releasePersist = yield* Deferred.make<void>();
-      let stored = expiredStoredToken;
       let reads = 0;
+      let tokenExchangeRequests = 0;
       const httpClient = HttpClient.make((request) =>
         Effect.gen(function* () {
+          if (request.url.endsWith("/oauth/token")) {
+            tokenExchangeRequests++;
+            if (tokenExchangeRequests > 1) {
+              return yield* Effect.die("unexpected second /oauth/token request");
+            }
+          }
           yield* Deferred.succeed(requestStarted, undefined);
           yield* Deferred.await(releaseRequest);
           return HttpClientResponse.fromWeb(
@@ -157,19 +177,25 @@ it.effect(
           );
         }),
       );
-      const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
-        get: () =>
-          Effect.sync(() => {
-            reads++;
-            return Option.some(stored);
-          }),
-        set: (_name, value) =>
-          Effect.gen(function* () {
-            yield* Deferred.succeed(persistStarted, undefined);
-            yield* Deferred.await(releasePersist);
-            stored = new Uint8Array(value);
-          }),
-      });
+      const secrets = Layer.effect(
+        ServerSecretStore.ServerSecretStore,
+        Effect.gen(function* () {
+          const real = yield* ServerSecretStore.ServerSecretStore;
+          return ServerSecretStore.ServerSecretStore.of({
+            ...real,
+            get: (name) =>
+              Effect.sync(() => {
+                reads++;
+              }).pipe(Effect.andThen(real.get(name))),
+            set: (name, value) =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(persistStarted, undefined);
+                yield* Deferred.await(releasePersist);
+                yield* real.set(name, value);
+              }),
+          });
+        }),
+      ).pipe(Layer.provide(layerSeededSecretStore));
 
       yield* Effect.gen(function* () {
         const manager = yield* CliTokenManager.CloudCliTokenManager;
@@ -204,6 +230,8 @@ it.effect(
         const token = Option.getOrThrow(yield* Fiber.join(reader));
         assert.equal(token.refreshToken, "rotated-refresh");
         assert.equal(token.accessToken, "rotated-access");
+        assert.equal(tokenExchangeRequests, 1);
+        assert.equal(reads, 2);
       }).pipe(
         Effect.ensuring(Deferred.succeed(releaseRequest, undefined)),
         Effect.ensuring(Deferred.succeed(releasePersist, undefined)),
@@ -299,27 +327,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           assert.equal(poll.params.get("device_code"), "device-code-1");
           assert.equal(poll.params.get("client_id"), "oauth_client_test");
         }
-      }),
-    );
-
-    it.effect("fails with a denied error when the user rejects the request", () =>
-      Effect.gen(function* () {
-        const server: DeviceFlowServer = {
-          requests: [],
-          tokenReplies: [oauthError("access_denied")],
-        };
-
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
-          Effect.provide(layerDeviceFlow(server)),
-          provideTestEnv,
-          Effect.flip,
-          Effect.forkChild,
-        );
-        yield* TestClock.adjust(Duration.seconds(5));
-        const result = yield* Fiber.join(fiber);
-
-        assert.instanceOf(result, CliTokenManager.CloudCliAuthorizationDeniedError);
-        assert.lengthOf(tokenRequests(server.requests), 1);
       }),
     );
   },

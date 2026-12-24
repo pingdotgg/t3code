@@ -1,26 +1,40 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
-import type { PullRequestActor } from "@t3tools/contracts";
+import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
 import { Image } from "expo-image";
+import { useGT, select } from "gt-react-native";
 import { View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { EmptyState } from "../../components/ui/EmptyState";
 
 export function PullRequestReadStatus(props: {
   readonly pending: boolean;
   readonly error: string | null;
   readonly terminology: ChangeRequestTerminology;
+  readonly onOpenSettings?: () => void;
 }) {
+  const gt = useGT();
   return props.pending ? (
     <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
   ) : props.error ? (
     <EmptyState
-      title={`Couldn't load this ${props.terminology.singular}`}
+      title={gt`Couldn't load this ${select(
+        { term: changeRequestTermKind(props.terminology) },
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )}`}
       detail={props.error}
+      {...(props.onOpenSettings === undefined
+        ? {}
+        : { actionLabel: gt`Open settings`, onAction: props.onOpenSettings })}
       variant="plain"
     />
   ) : null;
@@ -58,7 +72,7 @@ export function PullRequestAvatar(props: {
       style={{ width: size, height: size }}
     >
       <Text className="font-t3-medium text-foreground-muted" style={{ fontSize: size * 0.45 }}>
-        {props.actor?.login.slice(0, 1).toUpperCase() ?? "?"}
+        {props.actor ? [...props.actor.login][0]?.toUpperCase() : "?"}
       </Text>
     </View>
   );

@@ -1,10 +1,15 @@
-import type { UsageModelPriceOverride } from "@t3tools/contracts";
+import { msg } from "gt-react";
+import type { UsageModelPriceOverride } from "@t3tools/contracts/settings";
 
 export const USAGE_PRICE_FIELDS = [
-  { key: "inputCostPerMillionTokens", label: "Input", optional: false },
-  { key: "outputCostPerMillionTokens", label: "Output", optional: false },
-  { key: "cacheReadCostPerMillionTokens", label: "Cache read", optional: true },
-  { key: "cacheWriteCostPerMillionTokens", label: "Cache write", optional: true },
+  {
+    key: "inputCostPerMillionTokens",
+    label: msg({ context: "input tokens" })`Input`,
+    optional: false,
+  },
+  { key: "outputCostPerMillionTokens", label: msg("Output"), optional: false },
+  { key: "cacheReadCostPerMillionTokens", label: msg("Cache read"), optional: true },
+  { key: "cacheWriteCostPerMillionTokens", label: msg("Cache write"), optional: true },
 ] as const;
 
 export type UsagePriceForm = { model: string } & Record<
@@ -32,6 +37,17 @@ export function isUsagePriceEdit(previous: string, next: string): boolean {
   return next.slice(start) === previous.slice(previous.length - (next.length - start));
 }
 
+/** `undefined` for a blank rate, `null` for text that is not a non-negative number. */
+export function parseUsagePriceRate(text: string): number | null | undefined {
+  const raw = text.trim().replace(",", ".");
+  if (raw === "") return undefined;
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) return null;
+  if (value === 0 && /[1-9]/.test(raw.split(/e/i)[0] ?? "")) return null;
+  return value;
+}
+
 /** Blank cache prices use the input rate; explicit zero means free. */
 export function parseUsagePriceForm(
   form: UsagePriceForm,
@@ -40,14 +56,12 @@ export function parseUsagePriceForm(
   if (model.length === 0) return null;
   const rates: Partial<Record<(typeof USAGE_PRICE_FIELDS)[number]["key"], number>> = {};
   for (const field of USAGE_PRICE_FIELDS) {
-    const raw = form[field.key].trim().replace(",", ".");
-    if (raw === "") {
+    const value = parseUsagePriceRate(form[field.key]);
+    if (value === null) return null;
+    if (value === undefined) {
       if (field.optional) continue;
       return null;
     }
-    if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
-    const value = Number(raw);
-    if (!Number.isFinite(value) || value < 0) return null;
     rates[field.key] = value;
   }
   if (

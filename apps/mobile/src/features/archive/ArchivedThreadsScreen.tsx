@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { Button } from "../../components/ui/Button";
 import type {
@@ -5,18 +6,18 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { LegendList } from "@legendapp/list/react-native";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useNavigation } from "@react-navigation/native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppBar } from "../../components/ui/AppBar";
+import { AppBar, listSearchMode } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { T, useGT } from "gt-react-native";
 import { useMemo, useRef, type ComponentProps } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { Platform, useWindowDimensions, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -29,7 +30,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
-import { ThreadSwipeable } from "../home/thread-swipe-actions";
+import { ThreadSwipeable, type ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import type { ArchivedThreadGroup, ArchivedThreadSortOrder } from "./archivedThreadList";
 import { SettingsScreenContent } from "../settings/components/SettingsScreen";
 
@@ -49,40 +50,43 @@ function ArchivedThreadsHeader(props: {
   readonly onSortOrderChange: (sortOrder: ArchivedThreadSortOrder) => void;
 }) {
   const navigation = useNavigation();
+  const gt = useGT();
+  const symbolOf = useEnvironmentSymbol();
   const { width } = useWindowDimensions();
   const hasCustomFilter = props.selectedEnvironmentId !== null || props.sortOrder !== "newest";
   return (
     <AppBar
-      title="Archived threads"
+      title={gt`Archived threads`}
       onBack={() => navigation.goBack()}
       search={{
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,
-        placeholder: "Search archived threads",
-        compactPlaceholder: "Search",
-        mode: "inline",
+        placeholder: gt`Search archived threads`,
+        compactPlaceholder: gt({ context: "search field placeholder" })`Search`,
+        mode: listSearchMode,
         compactToolbar: width < 700,
       }}
       menus={[
         {
-          title: "Archived thread options",
+          title: gt`Archived thread options`,
           icon: hasCustomFilter
             ? "line.3.horizontal.decrease.circle.fill"
             : "line.3.horizontal.decrease.circle",
           items: [
             {
               id: "environment",
-              title: "Environment",
+              title: gt({ context: "filter menu heading" })`Environment`,
               items: [
                 {
-                  id: "environment:all",
-                  title: "All environments",
+                  id: "all-environments",
+                  title: gt`All environments`,
                   selected: props.selectedEnvironmentId === null,
                   onPress: () => props.onEnvironmentChange(null),
                 },
                 ...props.environments.map((environment) => ({
                   id: `environment:${environment.environmentId}`,
                   title: environment.label,
+                  icon: symbolOf(environment.environmentId),
                   selected: props.selectedEnvironmentId === environment.environmentId,
                   onPress: () => props.onEnvironmentChange(environment.environmentId),
                 })),
@@ -90,17 +94,17 @@ function ArchivedThreadsHeader(props: {
             },
             {
               id: "sort",
-              title: "Sort by archived date",
+              title: gt`Sort by archived date`,
               items: [
                 {
                   id: "sort:newest",
-                  title: "Newest first",
+                  title: gt`Newest first`,
                   selected: props.sortOrder === "newest",
                   onPress: () => props.onSortOrderChange("newest"),
                 },
                 {
                   id: "sort:oldest",
-                  title: "Oldest first",
+                  title: gt`Oldest first`,
                   selected: props.sortOrder === "oldest",
                   onPress: () => props.onSortOrderChange("oldest"),
                 },
@@ -108,7 +112,7 @@ function ArchivedThreadsHeader(props: {
             },
             {
               id: "refresh",
-              title: "Refresh archived threads",
+              title: gt`Refresh archived threads`,
               onPress: props.onRefresh,
             },
           ],
@@ -124,6 +128,7 @@ type ArchivedThreadListItem =
       readonly key: string;
       readonly environmentLabel: string | null;
       readonly environmentMachine: EnvironmentMachineKind;
+      readonly isFirstGroup: boolean;
       readonly project: EnvironmentProject;
     }
   | {
@@ -184,6 +189,7 @@ function ArchivedThreadRow(props: {
   readonly thread: EnvironmentThreadShell;
 }) {
   const { width: windowWidth } = useWindowDimensions();
+  const gt = useGT();
   const cardColor = useUniwindTheme()["--color-grouped-card"];
   const canOperateThread = useEnvironmentScope(
     props.thread.environmentId,
@@ -192,8 +198,10 @@ function ArchivedThreadRow(props: {
   const subtitle = [props.environmentLabel, props.thread.branch].filter((part): part is string =>
     Boolean(part),
   );
-  const rowContent = (
+  const rowContent = (swipeAccessibility?: ThreadSwipeAccessibility) => (
     <View
+      accessible={swipeAccessibility !== undefined}
+      {...swipeAccessibility}
       className={`flex-row items-center gap-3 bg-grouped-card px-4 py-3 ${props.isLast ? "" : "border-b border-separator"}`}
     >
       <View className="h-[34px] w-[34px] items-center justify-center rounded-[11px] bg-subtle">
@@ -243,7 +251,7 @@ function ArchivedThreadRow(props: {
     borderBottomRightRadius: props.isLast ? 20 : 0,
     overflow: "hidden" as const,
   };
-  if (!canOperateThread) return <View style={containerStyle}>{rowContent}</View>;
+  if (!canOperateThread) return <View style={containerStyle}>{rowContent()}</View>;
 
   return (
     <ThreadSwipeable
@@ -256,28 +264,29 @@ function ArchivedThreadRow(props: {
       onSwipeableClose={props.onSwipeableClose}
       onSwipeableWillOpen={props.onSwipeableWillOpen}
       primaryAction={{
-        accessibilityLabel: `Unarchive ${props.thread.title}`,
+        accessibilityLabel: gt`Unarchive ${{ title: props.thread.title }}`,
         icon: "arrow.uturn.backward",
-        label: "Unarchive",
+        label: gt({ context: "verb, swipe action" })`Unarchive`,
         onPress: props.onUnarchive,
       }}
       simultaneousWith={props.simultaneousSwipeGesture}
       threadTitle={props.thread.title}
     >
-      {() => rowContent}
+      {(_close, swipeAccessibility) => rowContent(swipeAccessibility)}
     </ThreadSwipeable>
   );
 }
 
 function ArchiveError(props: { readonly message: string; readonly onRetry: () => void }) {
+  const gt = useGT();
   return (
-    <View className="rounded-[20px] border border-danger-border bg-danger p-4">
+    <View className="mb-4 rounded-[20px] border border-danger-border bg-danger p-4">
       <Text className="text-base font-t3-bold text-danger-foreground">
-        Could not load every archive
+        <T>Could not load every archive</T>
       </Text>
       <Text className="mt-1 text-sm text-foreground-muted">{props.message}</Text>
       <View className="mt-3">
-        <Button label="Try again" tone="secondary" onPress={props.onRetry} />
+        <Button label={gt`Try again`} tone="secondary" onPress={props.onRetry} />
       </View>
     </View>
   );
@@ -299,6 +308,8 @@ export function ArchivedThreadsScreen(props: {
   readonly onUnarchiveThread: (thread: EnvironmentThreadShell) => void;
 }) {
   const { onDeleteThread, onUnarchiveThread } = props;
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const archiveScrollGesture = useNativeGesture();
   const environmentLabelsById = useMemo(
@@ -311,7 +322,8 @@ export function ArchivedThreadsScreen(props: {
   const serverConfigs = useServerConfigs();
   const listItems = useMemo<ReadonlyArray<ArchivedThreadListItem>>(() => {
     const items: ArchivedThreadListItem[] = [];
-    for (const group of props.groups) {
+    for (let groupIndex = 0; groupIndex < props.groups.length; groupIndex++) {
+      const group = props.groups[groupIndex]!;
       const environmentLabel = environmentLabelsById.get(group.project.environmentId) ?? null;
       items.push({
         kind: "project",
@@ -320,6 +332,7 @@ export function ArchivedThreadsScreen(props: {
         environmentMachine: resolveEnvironmentMachineKind(
           serverConfigs.get(group.project.environmentId) ?? null,
         ),
+        isFirstGroup: groupIndex === 0,
         project: group.project,
       });
 
@@ -352,7 +365,7 @@ export function ArchivedThreadsScreen(props: {
   const renderListItem = ({ item }: { item: ArchivedThreadListItem }) => {
     if (item.kind === "project") {
       return (
-        <View className="pt-4">
+        <View className={item.isFirstGroup ? undefined : "pt-4"}>
           <ProjectGroupLabel
             environmentLabel={item.environmentLabel}
             environmentMachine={item.environmentMachine}
@@ -381,7 +394,9 @@ export function ArchivedThreadsScreen(props: {
       return (
         <View className="items-center py-16">
           <AppActivityIndicator colorClassName="accent-icon" />
-          <Text className="mt-3 text-sm text-foreground-muted">Loading archive...</Text>
+          <Text className="mt-3 text-sm text-foreground-muted">
+            <T>Loading archive...</T>
+          </Text>
         </View>
       );
     }
@@ -390,13 +405,13 @@ export function ArchivedThreadsScreen(props: {
       <EmptyState
         detail={
           isFiltered
-            ? "Try another search or environment."
-            : "Threads you archive will appear here."
+            ? gt`Try another search or environment.`
+            : gt`Threads you archive will appear here.`
         }
-        title={isFiltered ? "No matching threads" : "No archived threads"}
+        title={isFiltered ? gt`No matching threads` : gt`No archived threads`}
       />
     );
-  }, [isFiltered, isInitialLoad]);
+  }, [gt, isFiltered, isInitialLoad]);
 
   return (
     // Without this native container, formSheet resizing mistakes the background for a header and collapses the list.
@@ -412,15 +427,15 @@ export function ArchivedThreadsScreen(props: {
         sortOrder={props.sortOrder}
       />
 
-      <SettingsScreenContent>
+      <SettingsScreenContent avoidsKeyboard>
         <GestureDetector gesture={archiveScrollGesture}>
           <LegendList
             renderScrollComponent={NativeScrollView}
             className="flex-1"
             contentContainerStyle={{
-              paddingBottom: 32,
+              paddingBottom: Platform.OS === "ios" ? 32 : Math.max(insets.bottom, 16) + 16,
               paddingHorizontal: 16,
-              paddingTop: 4,
+              paddingTop: 16,
             }}
             contentInsetAdjustmentBehavior="automatic"
             data={listItems}

@@ -1,24 +1,24 @@
-import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts";
+import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts/filesystem";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
+import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
   isAbsolutePath,
+  isNetworkPath,
   isWindowsAbsolutePath,
   resolveWorkspaceFilePath,
 } from "@t3tools/shared/path";
 
 export const WORKSPACE_BASENAME_LOOKUP_LIMIT = 25;
 
-// All callers open one panel; the newest click must win across callers.
-let latestLookupSequence = 0;
-
-export function claimWorkspaceBasenameLookup(): () => boolean {
-  latestLookupSequence += 1;
-  const claimed = latestLookupSequence;
-  return () => claimed === latestLookupSequence;
-}
-
 export interface WorkspaceEntryCandidate {
   readonly path: string;
   readonly kind: "file" | "directory";
+}
+
+interface WorkspaceSearch {
+  readonly root: string;
+  readonly entries: ReadonlyArray<WorkspaceEntryCandidate>;
 }
 
 function basenameOfPath(path: string): string {
@@ -91,18 +91,33 @@ export function pickWorkspaceLinkMatch(
 ): string | null {
   const trimmed = relativePath.trim();
   if (needsWorkspaceBasenameLookup(trimmed)) return pickWorkspaceBasenameMatch(trimmed, entries);
-  const stripped = stripRepeatedWorkspacePrefix(trimmed, cwd);
+  const matches = workspaceQualifiedPathMatches(trimmed, cwd, entries);
+  return matches.length === 1 ? (matches[0] ?? null) : null;
+}
+
+function workspaceQualifiedPathMatches(
+  relativePath: string,
+  cwd: string,
+  entries: ReadonlyArray<WorkspaceEntryCandidate>,
+): ReadonlyArray<string> {
+  const stripped = stripRepeatedWorkspacePrefix(relativePath, cwd);
   const strippedMatch =
     stripped === null ? null : pickStrippedWorkspaceMatch(stripped, cwd, entries);
-  if (strippedMatch !== null) return strippedMatch;
-  const suffix = trimmed.replaceAll("\\", "/");
-  const matches = entries.filter(
-    (entry) =>
-      entry.kind === "file" &&
-      (entry.path.replaceAll("\\", "/") === suffix ||
-        entry.path.replaceAll("\\", "/").endsWith(`/${suffix}`)),
-  );
-  return matches.length === 1 ? (matches[0]?.path ?? null) : null;
+  if (strippedMatch !== null) return [strippedMatch];
+  return suffixMatches(relativePath, entries, (path) => path.replaceAll("\\", "/"));
+}
+
+function suffixMatches(
+  relativePath: string,
+  entries: ReadonlyArray<WorkspaceEntryCandidate>,
+  key: (path: string) => string,
+): ReadonlyArray<string> {
+  const suffix = key(relativePath);
+  return entries.flatMap((entry) => {
+    if (entry.kind !== "file") return [];
+    const path = key(entry.path);
+    return path === suffix || path.endsWith(`/${suffix}`) ? [entry.path] : [];
+  });
 }
 
 function pickStrippedWorkspaceMatch(
@@ -120,21 +135,75 @@ function pickStrippedWorkspaceMatch(
 }
 
 /**
- * The absolute path of the one file a chat link names across other project roots, or null when
- * no root or more than one has it. Agents cite paths relative to whichever repo they worked in.
+ * The absolute path of the one file a chat link names across project roots, or null when
+ * no root has it or roots name different files. Agents cite paths relative to their repo.
+ * Nested project roots list the same file more than once, which still names one file.
  */
 export function pickProjectLinkMatch(
   relativePath: string,
-  searches: ReadonlyArray<{
-    readonly root: string;
-    readonly entries: ReadonlyArray<WorkspaceEntryCandidate>;
-  }>,
+  searches: ReadonlyArray<WorkspaceSearch>,
 ): string | null {
-  const matches = searches.flatMap(({ root, entries }) => {
-    const match = pickWorkspaceLinkMatch(relativePath, root, entries);
-    return match === null ? [] : [resolveWorkspaceFilePath(match, root)];
-  });
-  return matches.length === 1 ? (matches[0] ?? null) : null;
+  const target = relativePath.trim();
+  const isBasename = needsWorkspaceBasenameLookup(target);
+  const folded = target.toLowerCase();
+  const isFoldedMatch = (entry: WorkspaceEntryCandidate) =>
+    entry.kind === "file" && basenameOfPath(entry.path).toLowerCase() === folded;
+  const matches = new Map<string, string>();
+  let rootHits = 0;
+  const addMatch = (path: string) => {
+    // Windows paths that differ only by case stay distinct: a directory can be case-sensitive.
+    const key = isWindowsAbsolutePath(path) ? path.replaceAll("/", "\\") : path;
+    if (!matches.has(key)) matches.set(key, path);
+  };
+  for (const { root, entries } of searches) {
+    if (isBasename) {
+      if (!entries.some(isFoldedMatch)) continue;
+      rootHits += 1;
+      const match = pickWorkspaceBasenameMatch(target, entries);
+      if (match !== null) addMatch(resolveWorkspaceFilePath(match, root));
+    } else {
+      for (const match of workspaceQualifiedPathMatches(target, root, entries)) {
+        addMatch(resolveWorkspaceFilePath(match, root));
+      }
+    }
+  }
+  if (isBasename && rootHits > 1) {
+    // A root's pick, or a root left ambiguous by case, can hide another file elsewhere.
+    for (const { root, entries } of searches) {
+      for (const entry of entries) {
+        if (isFoldedMatch(entry)) addMatch(resolveWorkspaceFilePath(entry.path, root));
+      }
+    }
+  }
+  return matches.size === 1 ? ([...matches.values()][0] ?? null) : null;
+}
+
+/**
+ * The one file a path with a folder names once case is ignored, as Windows reads paths: in the
+ * thread's workspace, else its absolute path across `projects`. Callers try it only after every
+ * lookup that keeps case has missed, so it never replaces a file a link spells exactly.
+ */
+export function pickCaseInsensitiveLinkMatch(
+  relativePath: string,
+  own: WorkspaceSearch,
+  projects: ReadonlyArray<WorkspaceSearch>,
+): string | null {
+  const target = relativePath.trim();
+  if (needsWorkspaceBasenameLookup(target)) return null;
+  const matchesIn = ({ root, entries }: WorkspaceSearch) =>
+    isWindowsAbsolutePath(root)
+      ? suffixMatches(target, entries, (path) => path.replaceAll("\\", "/").toLowerCase())
+      : [];
+  const ownMatches = matchesIn(own);
+  if (ownMatches.length === 1) return ownMatches[0] ?? null;
+  const matches = new Map<string, string>();
+  for (const search of [own, ...projects]) {
+    for (const match of matchesIn(search)) {
+      const path = resolveWorkspaceFilePath(match, search.root);
+      matches.set(path.replaceAll("/", "\\"), path);
+    }
+  }
+  return matches.size === 1 ? ([...matches.values()][0] ?? null) : null;
 }
 
 const AGENT_DIRECTORY_SEARCH_LIMIT = 4;
@@ -152,31 +221,61 @@ export async function findAgentDirectoryMatch(
   }>,
 ): Promise<string | null> {
   for (const directory of directories.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)) {
-    const match = pickProjectLinkMatch(relativePath, [await searchRoot(directory)]);
-    if (match !== null) return match;
+    const { root, entries } = await searchRoot(directory);
+    const match = pickWorkspaceLinkMatch(relativePath, root, entries);
+    if (match !== null) return resolveWorkspaceFilePath(match, root);
   }
   return null;
 }
 
 // A quoted string or a comment is one token, so `cd` inside either is not read as a command.
 const SHELL_TOKEN = /(?<![^\s;&|()])#[^\n]*|"[^"]*"|'[^']*'|[;&|()\n]|[ \t]+|[^\s;&|()"']+/g;
-const SHELL_NAME = /(?:^|\/)(?:ba|z|da)?sh$/;
-const CD_OPTION = /^-[LPe@]*$|^--$/;
+const SHELL_NAME = /(?:^|\/)(?:ba|z|da|k|mk|a)?sh$/;
+const CD_OPTION = /^-[LPe@]+$/;
 
-/** The operands of the `cd` commands in `script`, in order, through `sh -c "<script>"`. */
-function cdOperands(script: string): Array<string> {
+type CommandOperands = (words: ReadonlyArray<string>) => ReadonlyArray<string>;
+
+const cdOperands: CommandOperands = ([name, ...rest]) => {
+  if (name !== "cd") return [];
+  let index = 0;
+  while (index < rest.length && CD_OPTION.test(rest[index]!)) index++;
+  if (rest[index] === "--") index++;
+  const operand = rest[index];
+  return operand === "-" ? [] : [operand ?? "~"];
+};
+
+const GIT_OPTION_WITH_VALUE = /^(?:-c|--(?:git-dir|work-tree|namespace|config-env|attr-source))$/;
+
+// Git's global `-C <path>`, before the subcommand. A later relative `-C` starts from the one
+// before it, so only the last one names the folder, and only when it is written in full.
+const gitDirectoryOperands: CommandOperands = (words) => {
+  let index = 0;
+  while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index] ?? "")) index++;
+  if (!/(?:^|\/)git$/.test(words[index] ?? "")) return [];
+  let operand: string | undefined;
+  for (index++; words[index]?.startsWith("-"); index++) {
+    if (words[index] === "-C") operand = words[++index];
+    else if (GIT_OPTION_WITH_VALUE.test(words[index]!)) index++;
+  }
+  return operand === undefined ? [] : [operand];
+};
+
+/** What `operandsOf` reads from the commands in `script`, in order, through `sh -c "<script>"`. */
+function commandOperands(script: string, operandsOf: CommandOperands): Array<string> {
   const operands: Array<string> = [];
   let words: Array<string> = [];
   let wordOpen = false;
   const endCommand = () => {
     const [name = "", ...rest] = words;
-    if (name === "cd") {
-      const operand = rest.find((word) => !CD_OPTION.test(word));
-      if (operand !== undefined) operands.push(operand);
-    } else if (SHELL_NAME.test(name)) {
-      const inner = rest[rest.findIndex((word) => /^-[a-z]*c$/.test(word)) + 1];
+    operands.push(...operandsOf(words));
+    if (SHELL_NAME.test(name)) {
+      const endOfOptions = rest.indexOf("--");
+      const options = endOfOptions < 0 ? rest : rest.slice(0, endOfOptions);
+      // `-o`/`-O` take an argument, which would move the script past the next word.
+      const flag = options.findIndex((word) => /^-[a-np-zA-NP-Z]*c[a-np-zA-NP-Z]*$/.test(word));
+      const inner = flag < 0 ? undefined : rest[rest[flag + 1] === "--" ? flag + 2 : flag + 1];
       if (inner !== undefined && /^(["']).*\1$/s.test(inner)) {
-        operands.push(...cdOperands(inner.slice(1, -1)));
+        operands.push(...commandOperands(inner.slice(1, -1), operandsOf));
       }
     }
     words = [];
@@ -184,7 +283,7 @@ function cdOperands(script: string): Array<string> {
   };
   for (const [token] of script.matchAll(SHELL_TOKEN)) {
     // A here-document's body is data, and where it ends is the shell's to say.
-    if (!/^["'#]/.test(token) && token.includes("<<")) break;
+    if (!/^["'#]/.test(token) && /(?<!<)<<(?!<)/.test(token)) break;
     if (/^[;&|()\n]/.test(token)) endCommand();
     else if (/^[ \t]/.test(token) || (!wordOpen && token.startsWith("#"))) wordOpen = false;
     else if (wordOpen) words[words.length - 1] += token;
@@ -197,10 +296,21 @@ function cdOperands(script: string): Array<string> {
   return operands;
 }
 
-function literalDirectory(operand: string): string | null {
-  const path = /^["']/.test(operand) ? operand.slice(1, -1) : operand;
+function literalDirectory(operand: string, workspaceRoot: string): string | null {
+  // The shell keeps a quoted `~/` as written, so only a bare one means the home folder.
+  const isHome =
+    operand.startsWith("~/") || (isWindowsAbsolutePath(workspaceRoot) && operand.startsWith("~\\"));
+  const path = /^["']/.test(operand)
+    ? operand.slice(1, -1)
+    : operand === "~"
+      ? (expandHomePath("~/", workspaceRoot)?.slice(0, -1) ?? operand)
+      : isHome
+        ? (expandHomePath(operand, workspaceRoot) ?? operand)
+        : operand;
   // The shell would expand these, and only it knows to what.
   if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;
+  // Search roots are local directories; the server stats each one.
+  if (isNetworkPath(path)) return null;
   return path.includes("\\") && !isWindowsAbsolutePath(path) ? null : path;
 }
 
@@ -209,16 +319,15 @@ interface TimelineItemSource {
   readonly sourceItemId: string;
 }
 
-/**
- * The folders the commands above `reply` in a thread's timeline changed into, the latest first.
- * A reply cites paths relative to where the agent worked, which no project has to be rooted at.
- * Rows below the reply, a fork's own commands under an inherited one included, came after it.
- */
-export function agentWorkingDirectories(
-  items: ReadonlyArray<
-    TimelineItemSource & { readonly item: { readonly type: string; readonly input?: unknown } }
-  >,
+type CommandTimelineItems = ReadonlyArray<
+  TimelineItemSource & { readonly item: { readonly type: string; readonly input?: unknown } }
+>;
+
+function commandDirectories(
+  items: CommandTimelineItems,
   reply: TimelineItemSource,
+  workspaceRoot: string,
+  operandsOf: CommandOperands,
 ): ReadonlyArray<string> {
   const directories = new Set<string>();
   const replyIndex = items.findIndex(
@@ -227,11 +336,156 @@ export function agentWorkingDirectories(
   for (let index = replyIndex - 1; index >= 0; index--) {
     const item = items[index]?.item;
     if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
-    for (const operand of cdOperands(item.input).reverse()) {
-      const directory = literalDirectory(operand);
+    for (const operand of commandOperands(item.input, operandsOf).reverse()) {
+      const directory = literalDirectory(operand, workspaceRoot);
       if (directory !== null) directories.add(directory);
       if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
     }
   }
   return [...directories];
+}
+
+/**
+ * The folders the commands above `reply` in a thread's timeline changed into, the latest first.
+ * A reply cites paths relative to where the agent worked, which no project has to be rooted at.
+ * Rows below the reply, a fork's own commands under an inherited one included, came after it.
+ */
+export function agentWorkingDirectories(
+  items: CommandTimelineItems,
+  reply: TimelineItemSource,
+  workspaceRoot: string,
+): ReadonlyArray<string> {
+  return commandDirectories(items, reply, workspaceRoot, cdOperands);
+}
+
+/**
+ * The folders the commands above `reply` ran Git in with `git -C`, the latest first, leaving out
+ * `exclude`. Git ran there without the shell moving, so callers try these after the workspace's
+ * own files and every folder the agent did change into.
+ */
+export function agentGitDirectories(
+  items: CommandTimelineItems,
+  reply: TimelineItemSource,
+  workspaceRoot: string,
+  exclude: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const seen = new Set(exclude.map(directoryKey));
+  return commandDirectories(items, reply, workspaceRoot, gitDirectoryOperands).filter(
+    (directory) => !seen.has(directoryKey(directory)),
+  );
+}
+
+// Separators past a folder name repeat the folder; a root keeps its own.
+const directoryKey = (path: string) => {
+  if (isWindowsAbsolutePath(path)) {
+    const normalized = path.replaceAll("/", "\\");
+    return /^[A-Za-z]:\\+$/.test(normalized)
+      ? `${normalized.slice(0, 2)}\\`
+      : normalized.replace(/\\+$/, "");
+  }
+  return /^\/+$/.test(path) ? "/" : path.replace(/\/+$/, "");
+};
+
+/**
+ * The worktrees of the subagents the reply's own thread had delegated by the time it finished, the
+ * latest first, leaving out `exclude`. A reply can cite a repository-relative path a delegate wrote
+ * in its checkout; an inherited reply's delegates belong to its source.
+ */
+export function agentDelegateWorktrees(
+  items: ReadonlyArray<
+    TimelineItemSource & {
+      readonly item: { readonly type: string; readonly completedAt: DateTime.Utc | null };
+    }
+  >,
+  reply: TimelineItemSource,
+  exclude: ReadonlyArray<string>,
+  environmentThreads: ReadonlyArray<
+    Pick<OrchestrationV2ThreadShell, "lineage" | "worktreePath" | "createdAt">
+  >,
+): ReadonlyArray<string> {
+  const replyItem = items.find(
+    (row) => row.sourceThreadId === reply.sourceThreadId && row.sourceItemId === reply.sourceItemId,
+  )?.item;
+  // A reply still being written can cite any delegate so far; one not in `items`, none.
+  const repliedAt =
+    replyItem === undefined
+      ? Number.NEGATIVE_INFINITY
+      : replyItem.completedAt === null
+        ? Number.POSITIVE_INFINITY
+        : DateTime.toEpochMillis(replyItem.completedAt);
+  const seen = new Set(exclude.map(directoryKey));
+  return environmentThreads
+    .flatMap((thread) => {
+      const at = DateTime.toEpochMillis(thread.createdAt);
+      return thread.lineage.relationshipToParent === "subagent" &&
+        thread.lineage.parentThreadId === reply.sourceThreadId &&
+        thread.worktreePath !== null &&
+        at <= repliedAt
+        ? [{ path: thread.worktreePath, at }]
+        : [];
+    })
+    .sort((a, b) => b.at - a.at)
+    .flatMap(({ path }) => {
+      const key = directoryKey(path);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [path];
+    })
+    .slice(0, FILESYSTEM_METADATA_BATCH_LIMIT);
+}
+
+/** Folders to look in together, read only once every earlier group missed. */
+export type AgentDirectoryGroup = () => ReadonlyArray<string> | Promise<ReadonlyArray<string>>;
+
+/**
+ * The file `relativePath` names in the first group of folders that has it: the path as written in
+ * any of the group's folders, then a search inside them for a bare name. A later group is read only
+ * when every earlier one missed, so a delegate's file never wins over one where the agent worked.
+ */
+export async function findAgentReplyFile(
+  relativePath: string,
+  groups: ReadonlyArray<AgentDirectoryGroup>,
+  literalFile: (roots: ReadonlyArray<string>) => Promise<string | null>,
+  searchRoot: Parameters<typeof findAgentDirectoryMatch>[2],
+): Promise<string | null> {
+  for (const group of groups) {
+    const roots = await group();
+    if (roots.length === 0) continue;
+    const literal = await literalFile(roots);
+    if (literal !== null) return literal;
+    if (!needsWorkspaceBasenameLookup(relativePath)) continue;
+    const match = await findAgentDirectoryMatch(relativePath, roots, searchRoot);
+    if (match !== null) return match;
+  }
+  return null;
+}
+
+/**
+ * `findAgentReplyFile` for a client that has not searched the reply's workspace: the folders in
+ * `groups`, then in a Windows workspace the one file the path shortens, with case ignored if need
+ * be, then the `gitDirectories`. The workspace's own file wins over a folder Git only ran in: a
+ * Windows host finds a file there under any case, so a hit says nothing about the link's spelling.
+ */
+export async function findReplyFileBeyondWorkspacePath(
+  relativePath: string,
+  workspaceRoot: string,
+  groups: ReadonlyArray<AgentDirectoryGroup>,
+  gitDirectories: AgentDirectoryGroup,
+  literalFile: Parameters<typeof findAgentReplyFile>[2],
+  searchRoot: Parameters<typeof findAgentDirectoryMatch>[2],
+): Promise<string | null> {
+  const found = await findAgentReplyFile(relativePath, groups, literalFile, searchRoot);
+  if (found !== null) return found;
+  const own =
+    isWindowsAbsolutePath(workspaceRoot) &&
+    !needsWorkspaceBasenameLookup(relativePath) &&
+    workspaceLinkLookupQuery(relativePath, workspaceRoot) !== null
+      ? await searchRoot(workspaceRoot)
+      : null;
+  const match =
+    (own &&
+      (pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries) ??
+        pickCaseInsensitiveLinkMatch(relativePath, own, []))) ??
+    (await findAgentReplyFile(relativePath, [gitDirectories], literalFile, searchRoot));
+  return match === null ? null : resolveWorkspaceFilePath(match, workspaceRoot);
 }

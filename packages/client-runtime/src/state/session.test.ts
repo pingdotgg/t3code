@@ -1,14 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -19,7 +23,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createEnvironmentSessionAtoms } from "./session.ts";
+import { createEnvironmentSessionAtoms, sessionDeniesScope } from "./session.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -52,6 +56,7 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
   reply: (requestNumber: number) => Promise<Response>,
 ) {
   let requestCount = 0;
+  const originChecks = yield* Ref.make(0);
   const transport = yield* SubscriptionRef.make(Option.some(rpcSession()));
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
@@ -61,17 +66,21 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
+    checkHttpOrigin: Ref.update(originChecks, (count) => count + 1),
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
     _environmentId,
     stream,
   ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+  const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_environmentId, effect) =>
+    Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
   const runtime = Atom.runtime(
     Layer.mergeAll(
       Layer.succeed(
         EnvironmentRegistry.EnvironmentRegistry,
         EnvironmentRegistry.EnvironmentRegistry.of({
           followStream,
+          run,
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
       ),
       RpcHttp.layerRemoteHttpClient(async () => reply(++requestCount)),
@@ -94,7 +103,7 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
       if (!result.waiting && result._tag !== "Initial") return result;
     }
   });
-  return { transport, nextSettled };
+  return { transport, originChecks, nextSettled };
 });
 
 const unreachable = () => Promise.reject(new TypeError("Network request failed"));
@@ -128,6 +137,33 @@ describe("environment session state", () => {
 
       yield* TestClock.adjust("2 seconds");
       expect(yield* harness.nextSettled()).toMatchObject({ _tag: "Success", value: SESSION });
+    }),
+  );
+
+  // "Cannot control" must reflect the host's answer, not a lookup still pending or lost on the network.
+  it.effect("denies a scope only once the host has answered without it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness((requestNumber) => {
+        if (requestNumber === 1) return Promise.resolve(Response.json(SESSION));
+        if (requestNumber === 2) return unreachable();
+        return Promise.resolve(new Response(null, { status: 401 }));
+      });
+      expect(sessionDeniesScope(AsyncResult.initial(), "orchestration:read")).toBe(false);
+
+      const answered = yield* harness.nextSettled();
+      expect(sessionDeniesScope(answered, "orchestration:read")).toBe(false);
+      expect(sessionDeniesScope(answered, "orchestration:operate")).toBe(true);
+      expect(yield* Ref.get(harness.originChecks)).toBe(0);
+
+      yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
+      const networkFailure = yield* harness.nextSettled();
+      expect(networkFailure._tag).toBe("Failure");
+      expect(sessionDeniesScope(networkFailure, "orchestration:operate")).toBe(false);
+      expect(yield* Ref.get(harness.originChecks)).toBe(1);
+
+      yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
+      expect(sessionDeniesScope(yield* harness.nextSettled(), "orchestration:read")).toBe(true);
+      expect(yield* Ref.get(harness.originChecks)).toBe(1);
     }),
   );
 });

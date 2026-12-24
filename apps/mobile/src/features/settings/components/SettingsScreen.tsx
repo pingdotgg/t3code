@@ -5,7 +5,7 @@ import { View } from "react-native";
 import type { AppBarProps } from "../../../components/ui/AppBar.types";
 import { AppBar } from "../../../components/ui/AppBar";
 import { ScreenContent as SettingsScreenContent } from "../../../components/ui/ScreenContent";
-import { useWorkspaceTabs } from "../../layout/workspace/WorkspaceTabsContext";
+import { useWorkspaceTabControls } from "../../layout/workspace/WorkspaceTabsContext";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { useCompactWorkspaceTabs } from "../../layout/workspace/useSystemWorkspaceTabBar";
 import { useSettingsPageBack } from "../useSettingsPageBack";
@@ -19,14 +19,22 @@ export { SettingsScreenContent };
 export function SettingsScreen(
   props: Pick<
     AppBarProps,
-    "title" | "actions" | "refresh" | "trailing" | "search" | "menus" | "guardBack"
+    | "title"
+    | "subtitle"
+    | "actions"
+    | "refresh"
+    | "trailing"
+    | "search"
+    | "menus"
+    | "guardBack"
+    | "confirm"
   > & {
     readonly children: ReactNode;
     readonly workspaceRoot?: boolean;
   },
 ) {
   const route = useRoute();
-  const workspace = useWorkspaceTabs();
+  const workspace = useWorkspaceTabControls();
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
   const back = useSettingsPageBack();
@@ -40,18 +48,22 @@ export function SettingsScreen(
     <View collapsable={false} className={`flex-1 ${surfaceClassName}`}>
       <AppBar
         title={props.title}
+        subtitle={props.subtitle}
         actions={props.actions}
         refresh={props.refresh}
         search={props.search}
         trailing={props.trailing}
         menus={props.menus}
+        confirm={props.confirm}
         onBack={workspaceRoot ? undefined : back}
         guardBack={props.guardBack}
         hideBottomBorder
       />
       <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>
         <ScreenScrollViewSurface value={surfaceClassName}>
-          <SettingsScreenContent>{props.children}</SettingsScreenContent>
+          <SettingsScreenContent avoidsKeyboard={Boolean(props.search)}>
+            {props.children}
+          </SettingsScreenContent>
         </ScreenScrollViewSurface>
       </ScreenScrollViewBottomInset>
     </View>

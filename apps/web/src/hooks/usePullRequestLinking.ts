@@ -1,4 +1,6 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadPullRequestLink } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -13,7 +15,9 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import { useMessages, msg } from "gt-react";
+
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
@@ -31,6 +35,7 @@ const linkModeAtom = Atom.family((environmentId: EnvironmentId | null) =>
 );
 
 export function usePullRequestLinking(environmentId: EnvironmentId | null | undefined) {
+  const m = useMessages();
   const mode = useAtomValue(linkModeAtom(environmentId ?? null));
   const link = useAtomCommand(threadEnvironment.linkPullRequest, { reportFailure: false });
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: false });
@@ -56,7 +61,7 @@ export function usePullRequestLinking(environmentId: EnvironmentId | null | unde
       threadRef.environmentId !== environmentId ||
       (linked && !canLink(url))
     )
-      throw new Error("The pull request is not available in this environment.");
+      throw new Error(m(msg("The pull request is not available in this environment.")));
     const mutation = planThreadPullRequestMutation({
       capabilities: appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId)
         ?.environment.capabilities,
@@ -65,12 +70,12 @@ export function usePullRequestLinking(environmentId: EnvironmentId | null | unde
       linked,
     });
     if (mutation === null)
-      throw new Error("This environment does not support linking this pull request.");
+      throw new Error(m(msg("This environment does not support linking this pull request.")));
     const result = await (mutation.type === "thread.pull-request.link"
       ? link({ environmentId: threadRef.environmentId, input: mutation.input })
       : unlink({ environmentId: threadRef.environmentId, input: mutation.input }));
     if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) throw new Error("Link update interrupted.");
+      if (isAtomCommandInterrupted(result)) throw new Error(m(msg("Link update interrupted.")));
       throw squashAtomCommandFailure(result);
     }
   };

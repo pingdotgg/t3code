@@ -1,7 +1,9 @@
-import type { RepositoryIdentity } from "@t3tools/contracts";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 const PULL_REQUEST_NUMBER_PATTERN = /^#?(\d+)$/;
 
@@ -11,10 +13,10 @@ export function parsePullRequestReference(input: string): string | null {
     return null;
   }
 
-  const normalizedInput =
-    sourceControlClients.definitions
-      .map((definition) => definition.checkoutCommandArgument(trimmed))
-      .find((argument) => argument !== null) ?? trimmed;
+  const argument = sourceControlClients.definitions
+    .map((definition) => definition.checkoutCommandArgument(trimmed))
+    .find((value) => value !== null);
+  const normalizedInput = argument?.replace(/^(["'])((?:(?!\1)\S)+)\1$/u, "$2") ?? trimmed;
   if (normalizedInput.length === 0) {
     return null;
   }
@@ -22,14 +24,16 @@ export function parsePullRequestReference(input: string): string | null {
   if (
     sourceControlClients.definitions.some((definition) =>
       definition.isChangeRequestReference(normalizedInput),
-    )
+    ) &&
+    sourceControlClients.parseChangeRequestUrl(normalizedInput) !== null
   ) {
     return normalizedInput;
   }
 
   const numberMatch = PULL_REQUEST_NUMBER_PATTERN.exec(normalizedInput);
   if (numberMatch?.[1]) {
-    return numberMatch[1];
+    const number = Number(numberMatch[1]);
+    return Number.isSafeInteger(number) && number > 0 ? numberMatch[1] : null;
   }
 
   return null;
@@ -66,16 +70,19 @@ interface ResolvedLink {
   readonly url: string;
 }
 
-export function resolveLinkPullRequestInput(input: {
-  readonly reference: string;
-  readonly project: {
-    readonly host: string;
-    readonly repository: string;
-    readonly terminology: ChangeRequestTerminology;
-    readonly webUrl: (number: number) => string | null;
-  } | null;
-  readonly hasProject: (reference: ResolvedLink) => boolean;
-}): { link: ResolvedLink } | { error: string } | null {
+export function resolveLinkPullRequestInput(
+  input: {
+    readonly reference: string;
+    readonly project: {
+      readonly host: string;
+      readonly repository: string;
+      readonly terminology: ChangeRequestTerminology;
+      readonly webUrl: (number: number) => string | null;
+    } | null;
+    readonly hasProject: (reference: ResolvedLink) => boolean;
+  },
+  resolve: M = mSource,
+): { link: ResolvedLink } | { error: string } | null {
   const parsed =
     sourceControlClients.parseChangeRequestUrl(input.reference.trim()) !== null
       ? input.reference.trim()
@@ -84,7 +91,11 @@ export function resolveLinkPullRequestInput(input: {
   const url = sourceControlClients.parseChangeRequestUrl(parsed)?.link;
   if (url !== undefined) {
     if (!input.hasProject({ ...url, url: parsed })) {
-      return { error: `No project in this environment can read ${url.host}/${url.repository}.` };
+      return {
+        error: resolve(
+          msg`No project in this environment can read ${{ host: url.host }}/${{ repository: url.repository }}.`,
+        ),
+      };
     }
     return {
       link: {
@@ -99,8 +110,11 @@ export function resolveLinkPullRequestInput(input: {
   if (!Number.isSafeInteger(number) || number < 1) return null;
   if (input.project === null) {
     return {
-      error:
-        "Paste the full pull request URL; this thread has no repository to resolve the number against.",
+      error: resolve(
+        msg(
+          "Paste the full pull request URL; this thread has no repository to resolve the number against.",
+        ),
+      ),
     };
   }
   const webUrl = input.project.webUrl(number);
@@ -108,7 +122,9 @@ export function resolveLinkPullRequestInput(input: {
     webUrl === null ? undefined : sourceControlClients.parseChangeRequestUrl(webUrl)?.link;
   if (webUrl === null || webReference === undefined) {
     return {
-      error: `Paste a full URL; this project's host has no known ${input.project.terminology.singular} URL.`,
+      error: resolve(
+        msg`Paste a full URL; this project's host has no known ${{ changeRequest: input.project.terminology.singular }} URL.`,
+      ),
     };
   }
   return {

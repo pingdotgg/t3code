@@ -1,4 +1,5 @@
-import { downloadAttachmentForPreview } from "./attachmentDownload";
+import { downloadAttachmentForPreview, FileResponseMismatchError } from "./attachmentDownload";
+import { getMessages, msg } from "gt-react-native";
 
 export function isPdfPreviewUri(uri: string): boolean {
   try {
@@ -40,7 +41,11 @@ export async function preparePdfPreview(uri: string, signal: AbortSignal) {
     try {
       const header = await handle.readBytes(5);
       if (String.fromCharCode(...header) !== "%PDF-") {
-        throw new Error("The server did not return a PDF. Check the connection and try again.");
+        throw new FileResponseMismatchError({
+          message: (await getMessages())(
+            msg("The server did not return a PDF. Check the connection and try again."),
+          ),
+        });
       }
     } finally {
       handle.close();

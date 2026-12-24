@@ -1,4 +1,10 @@
-import type { BrowserImportFailureReason, BrowserImportSource } from "@t3tools/contracts";
+import { mSource, msg, plural, part } from "gt-react";
+
+import type { MessageResolver } from "../../i18n/messages";
+import type {
+  BrowserImportFailureReason,
+  BrowserImportSource,
+} from "@t3tools/contracts/browserImport";
 
 export interface WizardTargetProfile {
   readonly id: string;
@@ -142,9 +148,23 @@ export function isRetryableReason(reason: BrowserImportFailureReason): boolean {
   }
 }
 
-export function formatSkippedDomains(domains: ReadonlyArray<string>): string {
+export function formatSkippedDomains(
+  domains: ReadonlyArray<string>,
+  resolve: MessageResolver = mSource,
+): string {
   if (domains.length === 0) return "";
   if (domains.length === 1) return domains[0]!;
-  if (domains.length <= 3) return `${domains.slice(0, -1).join(", ")} and ${domains.at(-1)}`;
-  return `${domains.slice(0, 3).join(", ")} and ${domains.length - 3} more`;
+  if (domains.length <= 3)
+    return resolve(
+      msg`${{ domains: domains.slice(0, -1).join(", ") }} and ${{ last: domains.at(-1) }}`,
+    );
+  return resolve(
+    msg`${plural(
+      { count: domains.length - 3 },
+      {
+        one: part`${{ domains: domains.slice(0, 3).join(", ") }} and ${{ count: domains.length - 3 }} more`,
+        other: part`${{ domains: domains.slice(0, 3).join(", ") }} and ${{ count: domains.length - 3 }} more`,
+      },
+    )}`,
+  );
 }

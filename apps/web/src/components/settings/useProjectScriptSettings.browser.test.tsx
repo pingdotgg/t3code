@@ -1,12 +1,14 @@
 import { act, render } from "../../../test/render";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  type ProjectScript,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { NewProjectScriptInput } from "../projectScriptEditor";
@@ -16,6 +18,13 @@ const commands = vi.hoisted(() => ({
   upsertKeybinding: vi.fn(),
   removeKeybinding: vi.fn(),
 }));
+const mocked = vi.hoisted(() => ({
+  projects: [] as readonly {
+    environmentId: EnvironmentId;
+    id: ProjectId;
+    scripts: readonly ProjectScript[];
+  }[],
+}));
 
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -23,7 +32,7 @@ vi.mock(import("../../state/session"), async (original) => ({
 }));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
-  useProjects: () => [],
+  useProjects: () => mocked.projects as never,
 }));
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
@@ -89,6 +98,7 @@ function Probe(props: {
 async function renderSettings(
   keybindings: ResolvedKeybindingsConfig,
   scope: "project" | "environment" = "project",
+  scripts: readonly ProjectScript[] = [lint],
 ) {
   let settings: ProjectScriptSettings | undefined;
   const screen = await render(
@@ -98,12 +108,10 @@ async function renderSettings(
           environmentId,
           settings: {
             ...DEFAULT_SERVER_SETTINGS,
-            defaultProjectScripts: scope === "environment" ? [lint] : [],
+            defaultProjectScripts: scope === "environment" ? scripts : [],
           },
           keybindings,
-          ...(scope === "project"
-            ? { project: { id: ProjectId.make("project"), scripts: [lint] } }
-            : {}),
+          ...(scope === "project" ? { project: { id: ProjectId.make("project"), scripts } } : {}),
         },
       ]}
       onResult={(next) => (settings = next)}
@@ -129,6 +137,7 @@ async function submitInAct(
 }
 function setup() {
   vi.clearAllMocks();
+  mocked.projects = [];
   for (const command of Object.values(commands))
     command.mockResolvedValue(AsyncResult.success(undefined));
 }
@@ -157,6 +166,92 @@ describe("useProjectScriptSettings", () => {
       });
       expect(commands.removeKeybinding).not.toHaveBeenCalled();
       expect(commands.upsertKeybinding).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["delete", "reset"] as const)(
+    "removes the shortcut once when %s clears the action from every checkout",
+    async (change) => {
+      setup();
+      const checkouts = [ProjectId.make("checkout-a"), ProjectId.make("checkout-b")];
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: Object.fromEntries(
+          checkouts.map((id) => [id, { defaultProjectScripts: [lint] }]),
+        ),
+      };
+      let saved: ServerSettings = settings;
+      commands.updateSettings.mockImplementation(
+        async ({ input }: { input: { patch: ServerSettingsPatch } }) =>
+          AsyncResult.success((saved = applyServerSettingsPatch(saved, input.patch))),
+      );
+      let hook: ProjectScriptSettings | undefined;
+      await using _screen = await render(
+        <Probe
+          targets={checkouts.map((id) => ({
+            environmentId,
+            settings,
+            keybindings: lintBinding,
+            project: { id, scripts: [] },
+          }))}
+          onResult={(next) => (hook = next)}
+        />,
+      );
+
+      await act(async () => {
+        await (change === "delete"
+          ? hook!.persist((current) => current.filter(({ id }) => id !== lint.id), lint.id, null)
+          : hook!.persist(() => null));
+      });
+
+      expect(commands.updateSettings).toHaveBeenCalledTimes(2);
+      expect(commands.removeKeybinding).toHaveBeenCalledExactlyOnceWith({
+        environmentId,
+        input: expect.objectContaining({ command: "script.lint.run" }),
+      });
+    },
+  );
+
+  it.each([
+    { name: "a folded project's stale scripts", folded: true, removesShortcut: true },
+    { name: "an unfolded legacy project's scripts", folded: false, removesShortcut: false },
+  ])(
+    "deleting a default action checks $name for its shortcut",
+    async ({ folded, removesShortcut }) => {
+      setup();
+      const otherProjectId = ProjectId.make("other");
+      mocked.projects = [{ environmentId, id: otherProjectId, scripts: [lint] }];
+      const settings: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultProjectScripts: [lint],
+        projectSettingsFolded: folded,
+      };
+      let saved: ServerSettings = settings;
+      commands.updateSettings.mockImplementation(
+        async ({ input }: { input: { patch: ServerSettingsPatch } }) =>
+          AsyncResult.success((saved = applyServerSettingsPatch(saved, input.patch))),
+      );
+      let hook: ProjectScriptSettings | undefined;
+      await using _screen = await render(
+        <Probe
+          targets={[{ environmentId, settings, keybindings: lintBinding }]}
+          onResult={(next) => (hook = next)}
+        />,
+      );
+
+      await act(async () => {
+        await hook!.persist((current) => current.filter(({ id }) => id !== lint.id), lint.id, null);
+      });
+
+      expect(commands.updateSettings).toHaveBeenCalledTimes(1);
+      if (removesShortcut) {
+        expect(commands.removeKeybinding).toHaveBeenCalledExactlyOnceWith({
+          environmentId,
+          input: expect.objectContaining({ command: "script.lint.run" }),
+        });
+      } else {
+        expect(commands.removeKeybinding).not.toHaveBeenCalled();
+      }
     },
   );
 });

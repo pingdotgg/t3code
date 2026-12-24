@@ -1,19 +1,19 @@
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItemStatus,
-  OrchestrationProjectShell,
-  ServerProvider,
-  ProviderDriverKind,
-  ProviderInstanceId,
   OrchestrationV2Subagent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   resolveSubagentMetadata,
-  subagentDetailPreview,
+  subagentCardPreview,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
-import { getModelSelectionStringOptionValue, resolveSelectableModel } from "@t3tools/shared/model";
+import { formatSelectedEffort } from "@t3tools/client-runtime/state/thread-execution";
+import { resolveSelectableModel } from "@t3tools/shared/model";
 import { getTraitsSpeedDisplay, TraitsSpeedIcon } from "./TraitsSpeed";
+import { useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 import {
   BotIcon,
@@ -50,6 +50,8 @@ export function SubagentTooltipContent(props: {
   result?: string | null | undefined;
   progress?: string | null | undefined;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const childSelection =
     props.modelSelection ??
     (props.origin === "app_owned" ? props.childThread?.modelSelection : undefined);
@@ -57,8 +59,18 @@ export function SubagentTooltipContent(props: {
     modelLabel,
     modelSlug,
     workspace: metadata,
-  } = resolveSubagentMetadata({ ...props, modelSelection: childSelection });
-  const preview = subagentDetailPreview(props);
+  } = resolveSubagentMetadata(
+    {
+      ...props,
+      modelSelection: props.model?.trim() ? props.modelSelection : childSelection,
+    },
+    messages,
+  );
+  const hasProjectRow =
+    props.parentThread !== undefined &&
+    props.childProject !== undefined &&
+    props.childProject.id !== props.parentThread.projectId;
+  const preview = subagentCardPreview(props);
   const providerModel = props.provider?.models.find((candidate) => candidate.slug === modelSlug);
   const childModel = props.provider
     ? (resolveSelectableModel(
@@ -72,9 +84,10 @@ export function SubagentTooltipContent(props: {
     childModel === modelSlug && childSelection?.instanceId === props.providerInstanceId
       ? childSelection
       : undefined;
-  const effort = REASONING_EFFORT_OPTION_IDS.map((id) =>
-    getModelSelectionStringOptionValue(matchingSelection, id),
-  ).find(Boolean);
+  const effort = formatSelectedEffort(
+    matchingSelection,
+    providerModel?.capabilities?.optionDescriptors,
+  );
   const speed = provider
     ? providerModel?.capabilities?.optionDescriptors
         ?.map((descriptor) => {
@@ -84,10 +97,13 @@ export function SubagentTooltipContent(props: {
             descriptor.type === "boolean" &&
             typeof saved?.value === "boolean"
           ) {
-            return getTraitsSpeedDisplay({
-              ...descriptor,
-              currentValue: saved.value,
-            });
+            return getTraitsSpeedDisplay(
+              {
+                ...descriptor,
+                currentValue: saved.value,
+              },
+              messages,
+            );
           }
           if (
             descriptor.id === "serviceTier" &&
@@ -95,10 +111,13 @@ export function SubagentTooltipContent(props: {
             typeof saved?.value === "string" &&
             descriptor.options.some((option) => option.id === saved.value)
           ) {
-            return getTraitsSpeedDisplay({
-              ...descriptor,
-              currentValue: saved.value,
-            });
+            return getTraitsSpeedDisplay(
+              {
+                ...descriptor,
+                currentValue: saved.value,
+              },
+              messages,
+            );
           }
           return null;
         })
@@ -129,7 +148,7 @@ export function SubagentTooltipContent(props: {
             showBadge={showInstanceBadge && entry?.accentColor !== undefined}
             badgeContent="none"
             badgeClassName="h-2 min-w-2 px-0"
-            iconClassName="size-3 shrink-0 grayscale opacity-60"
+            iconClassName="size-3 shrink-0 opacity-60"
           />
         ) : (
           <BotIcon className="size-3 shrink-0" />
@@ -163,12 +182,29 @@ export function SubagentTooltipContent(props: {
           )}
         >
           <StatusIcon aria-hidden className="size-3 shrink-0" />
-          {props.status.replaceAll("_", " ")}
+          {props.status === "idle"
+            ? gt({ context: "subagent status" })`idle`
+            : props.status === "pending"
+              ? gt({ context: "subagent status" })`pending`
+              : props.status === "running"
+                ? gt({ context: "subagent status" })`running`
+                : props.status === "waiting"
+                  ? gt({ context: "subagent status" })`waiting`
+                  : props.status === "completed"
+                    ? gt({ context: "subagent status" })`completed`
+                    : props.status === "failed"
+                      ? gt({ context: "subagent status" })`failed`
+                      : props.status === "cancelled"
+                        ? gt({ context: "subagent status" })`cancelled`
+                        : props.status === "interrupted"
+                          ? gt({ context: "subagent status" })`interrupted`
+                          : (props.status as string).replaceAll("_", " ")}
         </span>
         {props.elapsed}
       </div>
-      {metadata.map(({ label, value }) => {
-        const Icon = label === "Branch" ? GitBranchIcon : FolderIcon;
+      {metadata.map(({ label, value }, index) => {
+        const Icon =
+          props.childThread?.branch && !(hasProjectRow && index === 0) ? GitBranchIcon : FolderIcon;
         return (
           <div key={label} className="flex min-w-0 items-center gap-2">
             <Icon aria-hidden className="size-3 shrink-0" />

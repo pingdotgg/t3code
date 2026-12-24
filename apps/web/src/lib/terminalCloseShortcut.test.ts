@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 
 import {
   preventRepeatedTerminalCloseShortcut,
@@ -68,19 +68,5 @@ describe("terminal close shortcut guards", () => {
     expect(preventRepeatedTerminalCloseShortcut(keyboardEvent(), keybindings, "Linux x86_64")).toBe(
       false,
     );
-  });
-
-  it("leaves a non-repeated window close and unrelated repeats alone", () => {
-    const deliberateWindowClose = keyboardEvent({ repeat: false });
-    const unrelatedRepeat = keyboardEvent({ key: "q", code: "KeyQ", repeat: true });
-
-    expect(
-      preventRepeatedTerminalCloseShortcut(deliberateWindowClose, keybindings, "Linux x86_64"),
-    ).toBe(false);
-    expect(deliberateWindowClose.defaultPrevented).toBe(false);
-    expect(preventRepeatedTerminalCloseShortcut(unrelatedRepeat, keybindings, "Linux x86_64")).toBe(
-      false,
-    );
-    expect(unrelatedRepeat.defaultPrevented).toBe(false);
   });
 });

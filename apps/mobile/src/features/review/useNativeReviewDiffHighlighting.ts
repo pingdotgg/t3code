@@ -1,7 +1,7 @@
 import type { HighlightScheme } from "../../lib/highlights";
 
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -137,7 +137,11 @@ export function useNativeReviewDiffHighlighting(input: {
                 : highlightedRowIdsRef.current,
             signal: abortController.signal,
             onChunk: (chunk) => {
-              for (const rowId of Object.keys(chunk.tokensByRowId)) deliveredRowIds.add(rowId);
+              // Provisional rows still need the final result's tokens.
+              const retryable = new Set(chunk.retryableRowIds);
+              for (const rowId of Object.keys(chunk.tokensByRowId)) {
+                if (!retryable.has(rowId)) deliveredRowIds.add(rowId);
+              }
               enqueueChunk(chunk);
             },
           }),

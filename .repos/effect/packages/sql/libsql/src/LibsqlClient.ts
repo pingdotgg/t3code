@@ -4,8 +4,9 @@
  * This module provides a {@link LibsqlClient} and the generic SQL client
  * service for `@libsql/client`. It uses Effect SQL's SQLite compiler, supports
  * managed SDK clients or caller-owned live clients, classifies libSQL and
- * SQLite failures as `SqlError`s, and provides transaction support with
- * savepoints. Streaming queries are not implemented by this driver.
+ * SQLite failures as `SqlError`s, provides transaction support with
+ * savepoints, and sends `SqlClient.batch` as one libSQL batch. Streaming
+ * queries are not implemented by this driver.
  *
  * @stability unstable
  * @since 4.0.0
@@ -56,7 +57,7 @@ export type TypeId = "~@effect/sql-libsql/LibsqlClient"
  * @category services
  * @since 4.0.0
  */
-export interface LibsqlClient extends Client.SqlClient {
+export interface LibsqlClient extends Client.Base {
   readonly [TypeId]: TypeId
   readonly config: LibsqlClientConfig
 }
@@ -72,7 +73,9 @@ export interface LibsqlClient extends Client.SqlClient {
  * @category services
  * @since 4.0.0
  */
-export const LibsqlClient = Context.Service<LibsqlClient>("@effect/sql-libsql/LibsqlClient")
+export const LibsqlClient = Context.Service<LibsqlClient, LibsqlClient & Client.SqlClient>(
+  "@effect/sql-libsql/LibsqlClient"
+)
 
 let clientIdCounter = 0
 
@@ -189,7 +192,7 @@ interface LibsqlConnection extends Connection {
  */
 export const make = (
   options: LibsqlClientConfig
-): Effect.Effect<LibsqlClient, never, Scope.Scope | Reactivity.Reactivity> =>
+): Effect.Effect<LibsqlClient & Client.SqlClient, never, Scope.Scope | Reactivity.Reactivity> =>
   Effect.gen(function*() {
     const LibsqlTransaction = Context.Service<readonly [LibsqlConnection, counter: number]>(
       `@effect/sql-libsql/LibsqlClient/LibsqlTransaction/${clientIdCounter++}`
@@ -201,10 +204,10 @@ export const make = (
       ).array :
       undefined
 
-    const spanAttributes: Array<[string, unknown]> = [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-      [ATTR_DB_SYSTEM_NAME, "sqlite"]
-    ]
+    const spanAttributes = Object.entries({
+      [ATTR_DB_SYSTEM_NAME]: "sqlite",
+      ...options.spanAttributes
+    })
 
     class LibsqlConnectionImpl implements LibsqlConnection {
       readonly sdk: Libsql.Client | Libsql.Transaction
@@ -259,6 +262,21 @@ export const make = (
         transformRows: (<A extends object>(row: ReadonlyArray<A>) => ReadonlyArray<A>) | undefined
       ) {
         return this.execute(sql, params, transformRows)
+      }
+      executeBatch(statements: ReadonlyArray<readonly [sql: string, params: ReadonlyArray<unknown>]>) {
+        return Effect.map(
+          Effect.tryPromise({
+            // Take the write lock up front, as `beginTransaction` does. A
+            // `Transaction` ignores the mode.
+            try: () =>
+              (this.sdk as Libsql.Client).batch(
+                statements.map(([sql, params]) => ({ sql, args: params as Array<any> })),
+                "write"
+              ),
+            catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to execute batch", "execute") })
+          }),
+          (results) => results.map((result) => result.rows)
+        )
       }
       executeStream() {
         return Stream.die("executeStream not implemented")
@@ -339,7 +357,7 @@ export const make = (
       Effect.serviceOption(LibsqlTransaction),
       Option.match({
         onNone: () => lease,
-        onSome: ([conn]) => Effect.succeed(conn)
+        onSome: Client.activeTransactionConnection
       })
     )
 

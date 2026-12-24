@@ -1,11 +1,14 @@
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, Text } from "react-native";
 import type { MarkdownStyle } from "react-native-enriched-markdown";
 
 import { Menu } from "../components/ui/Menu";
+import { CopyTextButton } from "../features/threads/CopyTextButton";
 import { useMarkdownCodeHighlight } from "../features/threads/markdownCodeHighlightState";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
-import type { HighlightScheme } from "../lib/highlights";
+import { type HighlightScheme, withTokenStarts } from "../lib/highlights";
+import { themeColorWithAlpha } from "../lib/mobileTheme";
 import { CodeBlockFrame, CodeBlockHeaderButton } from "./CodeBlockFrame";
 import { fencedCodeMarkdown } from "./codeBlockMarkdown";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
@@ -30,8 +33,12 @@ const FENCE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
 
 // The native block's long-press menu, with its labels and iOS symbols.
 const CODE_MENU_ACTIONS = [
-  { id: "copy-code", title: "Copy", image: "doc.on.doc" },
-  { id: "copy-markdown", title: "Copy as Markdown", image: "doc.text" },
+  {
+    id: "copy-code",
+    title: msg({ context: "verb, copies the code" })`Copy`,
+    image: "doc.on.doc",
+  },
+  { id: "copy-markdown", title: msg("Copy as Markdown"), image: "doc.text" },
 ];
 
 /** A fence in a language enriched-markdown cannot colour, drawn like its native block. */
@@ -46,6 +53,8 @@ export function HighlightedCodeBlock(props: {
   readonly codeStyle: NonNullable<MarkdownStyle["codeBlock"]>;
 }) {
   const { code, codeStyle, textStyle } = props;
+  const gt = useGT();
+  const resolve = useMessages();
   const [wrapped, setWrapped] = useState(false);
   const lines = useMarkdownCodeHighlight({
     code,
@@ -54,7 +63,6 @@ export function HighlightedCodeBlock(props: {
     enabled: props.complete,
   });
   const fence = props.fence.toLowerCase();
-  let offset = 0;
   const text = (
     // Not selectable: as in the native block, a long-press opens the copy menu instead.
     <Text
@@ -65,14 +73,11 @@ export function HighlightedCodeBlock(props: {
         lineHeight: codeStyle.lineHeight,
       }}
     >
-      {lines?.flatMap((line, lineIndex) => {
+      {(lines ? withTokenStarts(lines) : undefined)?.flatMap((line, lineIndex) => {
         const separator = lineIndex > 0 ? "\n" : "";
-        offset += separator.length;
         return [
           separator,
-          ...line.map((token) => {
-            const start = offset;
-            offset += token.content.length;
+          ...line.map(({ token, start }) => {
             return (
               <Text key={start} style={token.color ? { color: token.color } : undefined}>
                 {token.content}
@@ -87,7 +92,7 @@ export function HighlightedCodeBlock(props: {
   const content = (
     <Menu
       shouldOpenOnLongPress
-      actions={CODE_MENU_ACTIONS}
+      actions={CODE_MENU_ACTIONS.map((action) => ({ ...action, title: resolve(action.title) }))}
       style={{ flexGrow: 1 }}
       onPressAction={({ nativeEvent }) => {
         copyTextWithHaptic(
@@ -106,16 +111,18 @@ export function HighlightedCodeBlock(props: {
         <>
           <CodeBlockHeaderButton
             icon="text.alignleft"
-            label={wrapped ? "Disable line wrap" : "Wrap lines"}
+            label={wrapped ? gt`Disable line wrap` : gt`Wrap lines`}
             textStyle={textStyle}
             active={wrapped}
             onPress={() => setWrapped((value) => !value)}
           />
-          <CodeBlockHeaderButton
-            icon="doc.on.doc"
-            label="Copy code"
-            textStyle={textStyle}
-            onPress={() => copyTextWithHaptic(code)}
+          <CopyTextButton
+            accessibilityLabel={gt`Copy code`}
+            text={code}
+            buttonSize={18}
+            iconSize={14}
+            tintColor={themeColorWithAlpha(textStyle.codeColor, 0.6)}
+            copiedTintColor={textStyle.codeColor}
           />
         </>
       }

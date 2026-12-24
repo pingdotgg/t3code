@@ -1,8 +1,10 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { X } from "lucide-react";
 
 import { isValidHistoryTimestamp, type BrowserHistoryEntry } from "~/browserHistoryStore";
 import { RelativeTime } from "~/components/RelativeTime";
+import { textDirection } from "~/textDirection";
 
 import { PreviewFaviconIcon } from "./PreviewFaviconIcon";
 
@@ -14,6 +16,7 @@ interface Props {
 }
 
 export function PreviewRecentUrlCard({ threadRef, entry, onOpen, onRemove }: Props) {
+  const gt = useGT();
   const parsed = new URL(entry.url);
   const path = parsed.pathname === "/" ? "" : parsed.pathname;
   const label = `${parsed.host}${path}${parsed.search}${parsed.hash}`;
@@ -29,7 +32,10 @@ export function PreviewRecentUrlCard({ threadRef, entry, onOpen, onRemove }: Pro
       >
         <PreviewFaviconIcon threadRef={threadRef} url={entry.url} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-medium text-foreground">
+          <span
+            className="truncate text-sm font-medium text-foreground"
+            dir={entry.title ? textDirection(entry.title) : undefined}
+          >
             {entry.title ?? label}
           </span>
           <span className="truncate text-xs text-muted-foreground">
@@ -40,7 +46,7 @@ export function PreviewRecentUrlCard({ threadRef, entry, onOpen, onRemove }: Pro
       </button>
       <button
         type="button"
-        aria-label={`Remove ${label} from history`}
+        aria-label={gt`Remove ${{ url: label }} from history`}
         onClick={onRemove}
         className="absolute right-3 rounded p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
       >

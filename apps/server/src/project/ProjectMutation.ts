@@ -1,8 +1,8 @@
-import { type ProjectMutation } from "@t3tools/contracts";
+import type { ProjectMutation } from "@t3tools/contracts/project";
 import * as Effect from "effect/Effect";
 
-import { type ProjectCloneTracker } from "./ProjectCloneTracker.ts";
-import { type ProjectService } from "./ProjectService.ts";
+import type { ProjectCloneTracker } from "./ProjectCloneTracker.ts";
+import type { ProjectService } from "./ProjectService.ts";
 
 type ProjectMutations = Pick<ProjectService["Service"], "create" | "delete" | "update">;
 
@@ -24,6 +24,9 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
           ? {}
           : { defaultModelSelection: mutation.defaultModelSelection }),
         ...(mutation.scripts === undefined ? {} : { scripts: mutation.scripts }),
+        ...(mutation.trackedFolders === undefined
+          ? {}
+          : { trackedFolders: mutation.trackedFolders }),
       });
 
     case "project.update":
@@ -42,6 +45,13 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
           ? {}
           : { defaultThreadEnvMode: mutation.defaultThreadEnvMode }),
         ...(mutation.scripts === undefined ? {} : { scripts: mutation.scripts }),
+        ...(mutation.trackedFolders === undefined
+          ? {}
+          : { trackedFolders: mutation.trackedFolders }),
+        ...(mutation.trackFolders === undefined ? {} : { trackFolders: mutation.trackFolders }),
+        ...(mutation.untrackFolders === undefined
+          ? {}
+          : { untrackFolders: mutation.untrackFolders }),
         ...(mutation.pinned === undefined ? {} : { pinned: mutation.pinned }),
         ...(mutation.archived === undefined ? {} : { archived: mutation.archived }),
       });
@@ -51,6 +61,12 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
         commandId: mutation.commandId,
         projectId: mutation.projectId,
         ...(mutation.force === undefined ? {} : { force: mutation.force }),
+        ...(mutation.expectedThreadIds === undefined
+          ? {}
+          : { expectedThreadIds: mutation.expectedThreadIds }),
+        ...(mutation.snapshotSequence === undefined
+          ? {}
+          : { snapshotSequence: mutation.snapshotSequence }),
       });
   }
 });

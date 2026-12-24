@@ -1,4 +1,5 @@
-import type { AssetResource, ThreadId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   audioMimeTypeFromExtension,
   mediaMimeType,
@@ -68,7 +69,8 @@ export function resolveMediaSource(
       ? splitMarkdownLinkSearchAndHash(classified.uri).path
       : splitFilePathPosition(classified.path).path;
   // Local paths have already been decoded. Do not interpret literal #, ?, or % characters again.
-  const basename = fileBasename(path);
+  // A data URI carries no file name; its last path segment is the payload.
+  const basename = /^data:/i.test(path) ? "" : fileBasename(path);
   const extensionIndex = basename.lastIndexOf(".");
   const detectedMimeType =
     classified._tag === "Direct"

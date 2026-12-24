@@ -541,6 +541,42 @@ describe("HashMap", () => {
       }
     }
 
+    it("set and remove leave earlier maps unchanged while trie nodes grow and shrink", () => {
+      const count = 200
+      // maps[n] holds the keys below n
+      const maps = [HashMap.empty<number, number>()]
+      for (let i = 0; i < count; i++) maps.push(HashMap.set(maps[i], i, i))
+      // removed[n] holds the keys from n on
+      const removed = [maps[count]]
+      for (let i = 0; i < count; i++) removed.push(HashMap.remove(removed[i], i))
+      for (let n = 0; n <= count; n++) {
+        assert.strictEqual(HashMap.size(maps[n]), n)
+        assert.strictEqual(HashMap.size(removed[n]), count - n)
+        for (let i = 0; i < count; i++) {
+          assert.deepStrictEqual(HashMap.get(maps[n], i), i < n ? Option.some(i) : Option.none())
+          assert.deepStrictEqual(HashMap.get(removed[n], i), i >= n ? Option.some(i) : Option.none())
+        }
+      }
+    })
+
+    it("handles custom hashes that are not 32-bit integers", () => {
+      const fractional = new FixedHashKey("fractional", 1.25)
+      const other = new FixedHashKey("other", 1.5)
+      const large = new FixedHashKey("large", 2 ** 32 + 1)
+
+      let map = HashMap.make([fractional, "a"], [other, "b"])
+      map = HashMap.set(map, large, "c")
+      assert.strictEqual(HashMap.size(map), 3)
+      assert.isTrue(HashMap.has(map, other))
+      assert.deepStrictEqual(HashMap.get(map, large), Option.some("c"))
+      assert.deepStrictEqual(HashMap.getHash(map, fractional, 1.25), Option.some("a"))
+      assert.isTrue(HashMap.hasHash(map, large, 2 ** 32 + 1))
+
+      map = HashMap.remove(map, fractional)
+      assert.isFalse(HashMap.has(map, fractional))
+      assert.deepStrictEqual(HashMap.get(map, large), Option.some("c"))
+    })
+
     it("keeps entries addressable when bit 31 is present in indexed leaf insert", () => {
       const bit31Key = new FixedHashKey("bit31", 31)
       const bit30Key = new FixedHashKey("bit30", 30)

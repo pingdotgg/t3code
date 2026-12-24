@@ -1,39 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The fake native notification and webContents expose Electron's event lifecycle.
 import * as NodeEvents from "node:events";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId, type DesktopThreadNotification } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopThreadNotification } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
-
-const native = vi.hoisted(() => ({
-  create: null as unknown as (options: Electron.NotificationConstructorOptions) => object,
-  activate: null as null | ((details: Electron.ActivationArguments) => void),
-  initial: null as null | Electron.ActivationArguments,
-}));
-vi.mock("electron", () => ({
-  Notification: class {
-    constructor(options: Electron.NotificationConstructorOptions) {
-      return native.create(options);
-    }
-    static isSupported() {
-      return true;
-    }
-    static handleActivation(callback: (details: Electron.ActivationArguments) => void) {
-      native.activate = callback;
-      if (native.initial) {
-        const first = native.initial;
-        native.initial = null;
-        callback(first);
-      }
-    }
-  },
-}));
 
 import * as DesktopThreadNotifications from "./DesktopThreadNotifications.ts";
 
@@ -62,14 +37,26 @@ class NativeNotification extends NodeEvents.EventEmitter {
   }
 }
 
-function setup() {
-  native.activate = null;
-  native.initial = null;
+/** `initial` is an activation Windows delivers as soon as the app starts listening. */
+function setup(initial: Electron.ActivationArguments | null = null) {
   const notifications: NativeNotification[] = [];
-  native.create = (options) => {
-    const notification = new NativeNotification(options);
-    notifications.push(notification);
-    return notification;
+  const native = {
+    activate: null as null | ((details: Electron.ActivationArguments) => void),
+  };
+  const nativeNotifications: DesktopThreadNotifications.NativeNotifications = {
+    isSupported: () => true,
+    create: (options) => {
+      const notification = new NativeNotification(options);
+      notifications.push(notification);
+      return notification as unknown as Electron.Notification;
+    },
+    handleActivation: (callback) => {
+      native.activate = callback;
+      if (initial === null) return;
+      const first = initial;
+      initial = null;
+      callback(first);
+    },
   };
   const sent: Array<unknown> = [];
   const app = new NodeEvents.EventEmitter();
@@ -81,7 +68,10 @@ function setup() {
     },
   });
   const window = { webContents } as unknown as Electron.BrowserWindow;
-  const layer = DesktopThreadNotifications.layer.pipe(
+  const layer = Layer.effect(
+    DesktopThreadNotifications.DesktopThreadNotifications,
+    DesktopThreadNotifications.makeWith(nativeNotifications),
+  ).pipe(
     Layer.provide([
       Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "win32",
@@ -106,7 +96,7 @@ function setup() {
       } as ElectronApp.ElectronApp["Service"]),
     ]),
   );
-  return { notifications, sent, app, webContents, layer };
+  return { notifications, native, sent, app, webContents, layer };
 }
 
 const activationFor = (notification: NativeNotification) => {
@@ -118,7 +108,7 @@ const activationFor = (notification: NativeNotification) => {
 it.effect(
   "times out normally, retains clickability, and delivers one navigation across both native callbacks",
   () => {
-    const { notifications, sent, webContents, layer } = setup();
+    const { notifications, native, sent, webContents, layer } = setup();
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopThreadNotifications.DesktopThreadNotifications;
@@ -153,8 +143,7 @@ it.effect(
 it.effect(
   "replays a cold activation after renderer readiness and rejects malformed destinations",
   () => {
-    const { sent, layer } = setup();
-    native.initial = {
+    const cold = {
       type: "click",
       arguments:
         "t3-thread-v1:" +
@@ -163,7 +152,8 @@ it.effect(
           environment: input.environmentId,
           thread: input.threadId,
         }),
-    };
+    } as Electron.ActivationArguments;
+    const { native, sent, layer } = setup(cold);
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopThreadNotifications.DesktopThreadNotifications;
@@ -178,7 +168,7 @@ it.effect(
         ]) {
           native.activate!({ type: "click", arguments: arguments_ });
         }
-        native.activate!({ type: "reply", arguments: native.initial?.arguments ?? "" });
+        native.activate!({ ...cold, type: "reply" } as Electron.ActivationArguments);
         yield* service.setRendererReady(true);
         assert.strictEqual(sent.length, 1);
       }),

@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CliArgsString, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
 
@@ -29,7 +29,7 @@ export const ManagedProviderInstance = Schema.Struct({
     ),
   ),
   binaryPath: Schema.optionalKey(TrimmedNonEmptyString),
-  launchArgs: Schema.optionalKey(TrimmedNonEmptyString),
+  launchArgs: Schema.optionalKey(CliArgsString.check(isNonBlank)),
 });
 export type ManagedProviderInstance = typeof ManagedProviderInstance.Type;
 
@@ -81,6 +81,14 @@ export const ManagedPolicyLimits = Schema.Struct({
   /** Can only turn product analytics off, never force it on. */
   telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
+  /** `false` turns the preview tunnel off: no client reaches this machine's loopback ports. */
+  previewTunnel: Schema.optionalKey(Schema.Boolean),
+  /** `false` turns a project's `worktreeLayout` commands off: none runs, approved or not. */
+  worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
+  /** `false` turns links to other environments off, existing ones included; they can still be unlinked. */
+  linkedEnvironments: Schema.optionalKey(Schema.Boolean),
+  /** `false` leaves MCP sign-in and command server startup to the agents. */
+  mcpGateway: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(ManagedProviderLimits),
   updates: Schema.optionalKey(ManagedUpdatesPolicy),
 });
@@ -95,6 +103,10 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   webhookTasks: Schema.optionalKey(Schema.Boolean),
   telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
+  previewTunnel: Schema.optionalKey(Schema.Boolean),
+  worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
+  linkedEnvironments: Schema.optionalKey(Schema.Boolean),
+  mcpGateway: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(
     Schema.Struct({
       /** Absent means every driver is allowed. */
@@ -116,6 +128,22 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
 export type ManagedPolicySummaryLimits = typeof ManagedPolicySummaryLimits.Type;
 
 /**
+ * Where the policy itself lives, for administrators who deploy only a pointer. `url` serves a JWT
+ * signed by an Ed25519 key whose SPKI PEM is in `publicKeys`; its claims are the policy document
+ * plus `aud` (the URL). Pinning two keys lets one replace the other.
+ */
+export const ManagedPolicyRemote = Schema.Struct({
+  url: HttpsUrl,
+  publicKeys: Schema.NonEmptyArray(TrimmedNonEmptyString),
+  /**
+   * `false` starts unrestricted with neither a download nor a saved copy, instead of refusing to
+   * start. Users can bring that about: they own the copy and can block the download.
+   */
+  required: Schema.optionalKey(Schema.Boolean),
+});
+export type ManagedPolicyRemote = typeof ManagedPolicyRemote.Type;
+
+/**
  * The machine-wide policy file an administrator deploys. Decoded with excess properties
  * rejected: a key this build does not know might be a restriction it cannot enforce, and
  * starting anyway would look managed without being managed.
@@ -127,7 +155,16 @@ export const ManagedPolicyDocument = Schema.Struct({
   supportUrl: Schema.optionalKey(TrimmedNonEmptyString),
   settings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   limits: Schema.optionalKey(ManagedPolicyLimits),
-});
+  /** Replaces this document with the one it points at, so it excludes `settings` and `limits`. */
+  remote: Schema.optionalKey(ManagedPolicyRemote),
+}).check(
+  Schema.makeFilter(
+    (document) =>
+      document.remote === undefined ||
+      (document.settings === undefined && document.limits === undefined),
+    { expected: "a policy with either `remote` or its own `settings` and `limits`, not both" },
+  ),
+);
 export type ManagedPolicyDocument = typeof ManagedPolicyDocument.Type;
 
 /** What clients learn about the policy: enough to explain a locked control, no values. */
@@ -209,6 +246,10 @@ const CAPABILITY_LABELS = {
   connect: "T3 Connect",
   webhookTasks: "webhook tasks",
   browserCookieImport: "importing browser cookies",
+  previewTunnel: "opening this machine's local servers on other devices",
+  worktreeLayoutCommands: "project worktree layout commands",
+  linkedEnvironments: "linked environments",
+  mcpGateway: "the MCP gateway",
 } as const;
 
 /** Why a capability is unavailable on an environment with `summary`, or undefined when allowed. */
@@ -225,6 +266,16 @@ export function managedCapabilityDenial(
   return denied
     ? managedPolicyDeniedMessage(summary.organization, CAPABILITY_LABELS[capability])
     : undefined;
+}
+
+/** Whether the preview tunnel serves: the setting is on and no policy switches it off. */
+export function allowsPreviewTunnel(config: {
+  readonly settings: { readonly enablePreviewTunnel: boolean };
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
+}): boolean {
+  return (
+    config.settings.enablePreviewTunnel && config.managedPolicy?.limits?.previewTunnel !== false
+  );
 }
 
 /** Whether the policy lets `driver` run; clients name it with their own provider label. */

@@ -1,18 +1,20 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
-  isManagedSettingPath,
   isNullableProjectSettingsOverride,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  type EnvironmentId,
-  type ProjectId,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
 
+import { mSource, msg } from "gt-react-native";
+
+import type { MessageResolver } from "../../i18n/messages";
 import type { SettingsTarget } from "./settings-environment-filter";
 
 export interface ScopedMobileSettingsTarget {
@@ -28,12 +30,15 @@ export interface ScopedMobileSettingsTarget {
  */
 export function managedSettingReason(
   targets: readonly ScopedMobileSettingsTarget[],
-  ...paths: readonly string[]
+  paths: readonly string[],
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   const policy = targets
     .map((target) => target.environment.serverConfig.managedPolicy)
     .find((candidate) => paths.some((path) => isManagedSettingPath(candidate, path)));
-  return policy === undefined ? undefined : `Managed by ${policy.organization}.`;
+  return policy === undefined
+    ? undefined
+    : resolve(msg`Managed by ${{ organization: policy.organization }}.`);
 }
 
 export function resolveMobileSettingsTargets(

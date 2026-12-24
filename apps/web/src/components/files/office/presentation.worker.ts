@@ -11,10 +11,18 @@ import {
 } from "@betteroffice/pptx";
 import { slideFonts } from "./slide-fonts";
 import type { SlideMethods, SlidePainted, SlideSummary } from "./slide-protocol";
-import { maxImageSide, type VectorBitmap, type VectorRequest } from "./vector-pictures";
+import {
+  cappedVectorSize,
+  intrinsicTileScale,
+  maxImageSide,
+  type VectorBitmap,
+  type VectorRequest,
+  type VectorSize,
+} from "./vector-pictures";
 import { deckText } from "./slide-text";
 import { officeImageBitmap } from "./image-bitmap";
 import { serveWorker, Transfer } from "./worker-rpc";
+import { PreviewError } from "../previewFailure";
 
 // One worker holds one open PowerPoint deck: its engine, fonts, laid-out slides, decoded pictures and painting. The
 // window terminates the worker when the deck closes, which is the only way the engine's memory is given back.
@@ -40,7 +48,7 @@ const shadowPixelsPerPixel = 16;
  */
 const pictureBudget = 128 * 1024 * 1024;
 
-type Size = { readonly width: number; readonly height: number };
+type Size = VectorSize;
 
 /**
  * A picture as the painter draws it: a bitmap, an SVG that the window rasterizes (a worker has no SVG decoder) with
@@ -52,6 +60,7 @@ type Picture =
       readonly kind: "vector";
       readonly blob: Blob;
       bitmap: ImageBitmap | undefined;
+      size: Size | undefined;
       failed: boolean;
     }
   | { readonly kind: "missing" };
@@ -107,7 +116,7 @@ function required() {
 
 /** The worker's own font set, which its canvases draw text with. */
 function workerFonts() {
-  if (!("fonts" in self)) throw new Error("This browser has no fonts in workers");
+  if (!("fonts" in self)) throw new PreviewError({ code: "presentation-no-worker-fonts" });
 
   // SAFETY: a worker's global scope is a FontFaceSource, whose `fonts` is a FontFaceSet (CSS Font Loading, exposed to
   // workers). The window's types declare it on documents only, and workers expose no FontFaceSet to check against.
@@ -141,7 +150,8 @@ function createDeck(
     const blob = presentationImageBlob(handle.mediaBytes(asset));
 
     // SVG decodes through an image element, which a worker lacks.
-    if (needsElementDecode(blob)) return { kind: "vector", blob, bitmap: undefined, failed: false };
+    if (needsElementDecode(blob))
+      return { kind: "vector", blob, bitmap: undefined, size: undefined, failed: false };
 
     const source = await officeImageBitmap(blob).catch(() => undefined);
 
@@ -170,13 +180,15 @@ function createDeck(
     }
     if (primitive.kind !== "image" || !primitive.tile || !primitive.assetId) return primitive;
     const found = await picture(primitive.assetId);
-    if (found.kind !== "bitmap") return primitive;
+    if (found.kind === "missing") return primitive;
+    const scale = intrinsicTileScale(found.size, found.bitmap);
+    if (!scale) return primitive;
     return {
       ...primitive,
       tile: {
         ...primitive.tile,
-        scaleX: primitive.tile.scaleX * (found.size.width / found.bitmap.width),
-        scaleY: primitive.tile.scaleY * (found.size.height / found.bitmap.height),
+        scaleX: primitive.tile.scaleX * scale.x,
+        scaleY: primitive.tile.scaleY * scale.y,
       },
     };
   };
@@ -229,9 +241,15 @@ function createDeck(
 
         if (found.kind === "missing" || found.failed) return null;
 
-        const need = needs.get(asset);
+        const request = vectorRequestFor(
+          asset,
+          found.blob,
+          found.bitmap,
+          found.size,
+          needs.get(asset),
+        );
 
-        if (!covers(found.bitmap, need)) wanted.set(asset, { asset, blob: found.blob, size: need });
+        if (request) wanted.set(asset, request);
 
         if (found.bitmap) {
           drawn.delete(asset);
@@ -308,6 +326,8 @@ function createDeck(
 
           if (found.kind !== "vector") return entry.bitmap?.close();
 
+          if (entry.size) found.size ??= entry.size;
+
           if (found.bitmap && (!entry.bitmap || covers(found.bitmap, entry.bitmap)))
             return entry.bitmap?.close();
 
@@ -321,12 +341,17 @@ function createDeck(
   };
 }
 
+type VectorNeed = {
+  readonly size: Size | undefined;
+  readonly tile: boolean;
+};
+
 /**
  * The bitmap size each SVG picture on a slide needs at `scale`: its drawn size in device pixels, before cropping and
- * up to `maxImageSide`. A tiled picture repeats at its own size, so it needs exactly that (undefined).
+ * up to `maxImageSide`, plus whether any primitive tiles it (requiring at least its capped natural size).
  */
 function vectorSizes(primitives: readonly SlidePrimitive[], scale: number) {
-  const sizes = new Map<string, Size | undefined>();
+  const needs = new Map<string, VectorNeed>();
 
   const visit = (primitive: SlidePrimitive): void => {
     if (primitive.kind === "table" || primitive.kind === "chart")
@@ -335,28 +360,55 @@ function vectorSizes(primitives: readonly SlidePrimitive[], scale: number) {
     if (primitive.kind !== "image" || !primitive.assetId) return;
 
     const asset = primitive.assetId;
-    const previous = sizes.get(asset);
+    const previous = needs.get(asset);
 
-    if (primitive.tile || (sizes.has(asset) && !previous)) return void sizes.set(asset, undefined);
+    if (primitive.tile) {
+      needs.set(asset, { size: previous?.size, tile: true });
+      return;
+    }
 
     const visibleX = 1 - fraction(primitive.crop?.left) - fraction(primitive.crop?.right);
     const visibleY = 1 - fraction(primitive.crop?.top) - fraction(primitive.crop?.bottom);
 
     if (visibleX <= 0 || visibleY <= 0) return;
 
-    const width = Math.max(previous?.width ?? 0, (primitive.w * scale) / visibleX);
-    const height = Math.max(previous?.height ?? 0, (primitive.h * scale) / visibleY);
+    const width = (primitive.w * scale) / visibleX;
+    const height = (primitive.h * scale) / visibleY;
     const shrink = Math.min(1, maxImageSide / Math.max(width, height));
 
-    sizes.set(asset, {
-      width: Math.max(1, Math.ceil(width * shrink)),
-      height: Math.max(1, Math.ceil(height * shrink)),
+    needs.set(asset, {
+      size: maxSize(previous?.size, {
+        width: Math.max(1, Math.min(maxImageSide, Math.ceil(width * shrink))),
+        height: Math.max(1, Math.min(maxImageSide, Math.ceil(height * shrink))),
+      }),
+      tile: previous?.tile ?? false,
     });
   };
 
   primitives.forEach(visit);
 
-  return sizes;
+  return needs;
+}
+
+function vectorRequestFor(
+  asset: string,
+  blob: Blob,
+  bitmap: Size | undefined,
+  intrinsic: Size | undefined,
+  need: VectorNeed | undefined,
+): VectorRequest | undefined {
+  const tileSize = need?.tile && intrinsic ? cappedVectorSize(intrinsic) : undefined;
+  const required = need?.size && tileSize ? maxSize(need.size, tileSize) : (need?.size ?? tileSize);
+
+  if (covers(bitmap, required)) return undefined;
+
+  const size = required && bitmap ? maxSize(bitmap, required) : required;
+
+  return need?.tile ? { asset, blob, size, tile: true } : { asset, blob, size };
+}
+
+function maxSize(a: Size | undefined, b: Size): Size {
+  return a ? { width: Math.max(a.width, b.width), height: Math.max(a.height, b.height) } : b;
 }
 
 function pixelBytes(bitmap: ImageBitmap) {
@@ -364,7 +416,7 @@ function pixelBytes(bitmap: ImageBitmap) {
 }
 
 /** Whether a rasterized SVG picture is as fine as `need`; undefined needs the picture's own size, rasterized once. */
-function covers(bitmap: ImageBitmap | undefined, need: Size | undefined) {
+function covers(bitmap: Size | undefined, need: Size | undefined) {
   if (!bitmap) return false;
 
   if (!need) return true;

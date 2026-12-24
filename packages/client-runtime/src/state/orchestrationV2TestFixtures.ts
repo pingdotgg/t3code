@@ -1,12 +1,12 @@
-import {
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { MessageId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 export const v2Now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
@@ -100,6 +100,40 @@ export const v2Projection: OrchestrationV2ThreadProjection = {
   visibleTurnItems: [],
   updatedAt: v2Now,
 };
+
+/** A completed user message row of `v2ThreadId`, identified by its text. */
+export function v2MessageRow(text: string, ordinal: number): OrchestrationV2ProjectedTurnItem {
+  const itemId = TurnItemId.make(text);
+  return {
+    position: 0,
+    visibility: "local",
+    sourceThreadId: v2ThreadId,
+    sourceItemId: itemId,
+    item: {
+      id: itemId,
+      threadId: v2ThreadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed",
+      title: null,
+      startedAt: v2Now,
+      completedAt: v2Now,
+      updatedAt: v2Now,
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make(text),
+      inputIntent: "turn_start",
+      text,
+      attachments: [],
+    },
+  };
+}
 
 export const v2ShellSnapshot: OrchestrationV2ShellSnapshot = {
   schemaVersion: 1,

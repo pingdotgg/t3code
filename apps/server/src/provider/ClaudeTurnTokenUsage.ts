@@ -1,5 +1,5 @@
 import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { RuntimeTurnState, TurnTokenUsage } from "@t3tools/contracts";
+import type { RuntimeTurnState, TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 
 function finiteNonNegativeInteger(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0
@@ -88,6 +88,22 @@ export function claudeReportedContextWindows(modelUsage: unknown): ReadonlyMap<s
     if (window !== undefined && window > 0) windows.set(model, window);
   }
   return windows;
+}
+
+const CLAUDE_1M_SUFFIX = /\[1m\]$/i;
+
+/**
+ * The window Claude Code reported for `apiModelId`. Claude Code drops the `[1m]` suffix from a
+ * Claude model id before sending it, so `anthropic/claude-opus-5-5[1m]` reports usage under
+ * `anthropic/claude-opus-5-5`, while other ids keep the suffix.
+ */
+export function claudeReportedContextWindow(
+  windows: ReadonlyMap<string, number>,
+  apiModelId: string,
+): number | undefined {
+  const exact = windows.get(apiModelId);
+  if (exact !== undefined || !CLAUDE_1M_SUFFIX.test(apiModelId)) return exact;
+  return windows.get(apiModelId.replace(CLAUDE_1M_SUFFIX, ""));
 }
 
 /** Ledger growth since `previous`. Unknown without a baseline or when a counter goes backwards. */

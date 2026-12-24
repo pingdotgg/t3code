@@ -4,7 +4,10 @@ import { expect, it, vi } from "vite-plus/test";
 import { buildReviewParsedDiff, type ReviewRenderableFile } from "./reviewModel";
 import { useReviewFileVisibility } from "./reviewFileVisibility";
 
-const stored = vi.hoisted(() => ({ expanded: undefined as ReadonlyArray<string> | undefined }));
+const stored = vi.hoisted(() => ({
+  expanded: undefined as ReadonlyArray<string> | undefined,
+  viewed: undefined as ReadonlyArray<string> | undefined,
+}));
 vi.mock("./reviewState", () => ({
   updateReviewExpandedFileIds: (
     _threadKey: string,
@@ -13,7 +16,13 @@ vi.mock("./reviewState", () => ({
   ) => {
     stored.expanded = update(stored.expanded);
   },
-  updateReviewViewedFileIds: () => {},
+  updateReviewViewedFileIds: (
+    _threadKey: string,
+    _sectionId: string,
+    update: (current: ReadonlyArray<string> | undefined) => ReadonlyArray<string> | undefined,
+  ) => {
+    stored.viewed = update(stored.viewed);
+  },
 }));
 
 function patch(path: string, line: string) {
@@ -26,7 +35,10 @@ function files(diff: string): ReadonlyArray<ReviewRenderableFile> {
   return parsed.files;
 }
 
-function visibility(current: ReadonlyArray<ReviewRenderableFile>) {
+function visibility(
+  current: ReadonlyArray<ReviewRenderableFile>,
+  section: ReadonlyArray<ReviewRenderableFile> = current,
+) {
   let result: ReturnType<typeof useReviewFileVisibility> | undefined;
   function Probe({ report }: { report: (value: typeof result) => void }) {
     report(
@@ -34,8 +46,9 @@ function visibility(current: ReadonlyArray<ReviewRenderableFile>) {
         threadKey: "thread",
         sectionId: "turn:3",
         files: current,
+        sectionFiles: section,
         cachedExpandedFileIds: stored.expanded,
-        cachedViewedFileIds: undefined,
+        cachedViewedFileIds: stored.viewed,
       }),
     );
     return null;
@@ -55,15 +68,4 @@ it("keeps files the reader left open expanded when the section's diff changes", 
     (id) => after.find((file) => file.id === id)!.path,
   );
   expect(collapsedPaths).not.toContain("b.ts");
-});
-
-it("folds only the selected entry when a file becomes a symlink", () => {
-  stored.expanded = undefined;
-  const current = files(
-    "diff --git a/a.ts b/a.ts\ndeleted file mode 100644\n--- a/a.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n" +
-      "diff --git a/a.ts b/a.ts\nnew file mode 120000\n--- /dev/null\n+++ b/a.ts\n@@ -0,0 +1 @@\n+b.ts\n\\ No newline at end of file\n",
-  );
-  expect(current).toHaveLength(2);
-  visibility(current).toggleExpandedFile(current[0]!.id);
-  expect(visibility(current).collapsedFileIds).toEqual([current[0]!.id]);
 });

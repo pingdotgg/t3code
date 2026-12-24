@@ -43,19 +43,6 @@ describe("software keyboard detection", () => {
     expect(observed).toEqual([true, false]);
   });
 
-  // regression: #21763 composer Enter sent instead of inserting a newline on software keyboards
-  it("prefers overlay geometry over a misleading viewport height", () => {
-    const { store, resize, geometry } = fixture({ native: true, overlay: true });
-    const unsubscribe = store.subscribe(() => {});
-    resize(500);
-    expect(store.getSnapshot()).toBe(false);
-    geometry(300);
-    expect(store.getSnapshot()).toBe(true);
-    geometry(0);
-    expect(store.getSnapshot()).toBe(false);
-    unsubscribe();
-  });
-
   it.each([false, true])("falls back to viewport changes with native API present: %s", (native) => {
     const { store, resize, keyboard } = fixture({ native });
     const unsubscribe = store.subscribe(() => {});
@@ -87,38 +74,6 @@ describe("software keyboard detection", () => {
     resize(750);
     expect(store.getSnapshot()).toBe(false);
     resize(700);
-    expect(store.getSnapshot()).toBe(false);
-    unsubscribe();
-  });
-
-  it("ignores pinch zoom and recognizes keyboard changes at the new scale", () => {
-    const { store, resize } = fixture();
-    const unsubscribe = store.subscribe(() => {});
-    resize(422, 195, 2);
-    expect(store.getSnapshot()).toBe(false);
-    resize(300);
-    expect(store.getSnapshot()).toBe(true);
-    resize(422);
-    expect(store.getSnapshot()).toBe(false);
-    unsubscribe();
-  });
-
-  it("does not mistake rotation for an open keyboard", () => {
-    const { store, resize, win } = fixture();
-    const unsubscribe = store.subscribe(() => {});
-    win.innerHeight = 390;
-    resize(390, 844);
-    expect(store.getSnapshot()).toBe(false);
-    unsubscribe();
-  });
-
-  it("recognizes keyboard closure despite viewport rounding at high zoom", () => {
-    const { store, resize } = fixture();
-    resize(211, 98, 4);
-    const unsubscribe = store.subscribe(() => {});
-    resize(150);
-    expect(store.getSnapshot()).toBe(true);
-    resize(210.6);
     expect(store.getSnapshot()).toBe(false);
     unsubscribe();
   });

@@ -8,7 +8,7 @@ import {
   MIN_CODE_FONT_SIZE,
   MIN_INTERFACE_FONT_SIZE,
   MIN_PROMPT_FONT_SIZE,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 
 export const DEFAULT_SANS_FONT_STACK =
   '-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif';
@@ -274,6 +274,18 @@ function resolveGenericFamilyLabel(generic: string): string | null {
     return monoLike ? "SF Mono" : "SF Pro";
   }
   return null;
+}
+
+// Synthetic Apple labels are not necessarily available as named CSS families.
+export function displayFontFamily(family: string): string {
+  const label = family
+    .trim()
+    .replace(/^(['"])(.*)\1$/, "$2")
+    .trim()
+    .toLowerCase();
+  if (label === "sf pro") return appearanceFontStack(family, DEFAULT_SANS_FONT_STACK);
+  if (label === "sf mono") return DEFAULT_CODE_FONT_STACK;
+  return cssFontFamilies(family) ?? "";
 }
 
 export function resolveDefaultFamilyLabel(stack: string): string | null {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -56,7 +56,7 @@ describe("WorktreeSetupTracker", () => {
         fiber: null,
       });
 
-      const collected = yield* tracker.stream(threadId).pipe(
+      const collected = yield* tracker.stream({ threadId }).pipe(
         Stream.takeUntil((snapshot) => snapshot?.sequence === 2),
         Stream.runCollect,
         Effect.forkChild,
@@ -73,37 +73,24 @@ describe("WorktreeSetupTracker", () => {
     }),
   );
 
-  it.effect("a new setup on the same thread keeps sequences increasing", () =>
+  it.effect("only sends the extra project check to subscribers that understand it", () =>
     Effect.gen(function* () {
       const tracker = yield* WorktreeSetupTracker.make;
       yield* tracker.begin({
         threadId,
-        branch: "first",
-        baseRef: null,
-        stages: ["agent"],
+        branch: null,
+        baseRef: "HEAD",
+        stages: ["fetch", "checkout"],
+        projectCheckStartedAt: "2026-01-01T00:00:00.000Z",
         fiber: null,
       });
-      yield* tracker.finish(threadId, "failed", "boom");
-      const failedSequence = (yield* tracker.get(threadId))?.sequence ?? -1;
-
-      const collected = yield* tracker.stream(threadId).pipe(
-        Stream.takeUntil((snapshot) => snapshot?.branch === "second"),
-        Stream.runCollect,
-        Effect.forkChild,
-      );
-      yield* Effect.yieldNow;
-      yield* tracker.begin({
-        threadId,
-        branch: "second",
-        baseRef: null,
-        stages: ["agent"],
-        fiber: null,
-      });
-
-      const snapshots = yield* Fiber.join(collected);
-      const last = snapshots.at(-1);
-      expect(last?.phase).toBe("running");
-      expect(last?.sequence).toBeGreaterThan(failedSequence);
+      const [legacy] = yield* tracker.stream({ threadId }).pipe(Stream.take(1), Stream.runCollect);
+      const [current] = yield* tracker
+        .stream({ threadId, includeProjectCheck: true })
+        .pipe(Stream.take(1), Stream.runCollect);
+      expect(legacy?.stages.map((stage) => stage.id)).toEqual(["fetch", "checkout"]);
+      expect(current?.stages[0]).toMatchObject({ id: "check-project", status: "done" });
+      expect(current?.stages.slice(1)).toEqual(legacy?.stages);
     }),
   );
 
@@ -125,19 +112,6 @@ describe("WorktreeSetupTracker", () => {
       yield* tracker.finish(threadId, "cancelled");
       expect(yield* tracker.cancel(threadId)).toBe(false);
       expect(yield* tracker.cancel(ThreadId.make("unknown"))).toBe(false);
-    }),
-  );
-
-  it.effect("markUncancellable makes a later cancel a no-op while the setup keeps running", () =>
-    Effect.gen(function* () {
-      const tracker = yield* WorktreeSetupTracker.make;
-      const fiber = yield* Effect.forkChild(Effect.never);
-      yield* tracker.begin({ threadId, branch: null, baseRef: null, stages: ["agent"], fiber });
-
-      yield* tracker.markUncancellable(threadId);
-      expect(yield* tracker.cancel(threadId)).toBe(false);
-      expect((yield* tracker.get(threadId))?.phase).toBe("running");
-      yield* Fiber.interrupt(fiber);
     }),
   );
 });

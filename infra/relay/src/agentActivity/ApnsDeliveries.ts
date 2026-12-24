@@ -10,6 +10,7 @@ import {
   RelayAgentAwarenessPreferences as RelayAgentAwarenessPreferencesSchema,
   RelayDeliveryKind as RelayDeliveryKindSchema,
 } from "@t3tools/contracts/relay";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Mac from "effect/crypto/Mac";
@@ -18,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import {
   isExpiredAgentActivityState,
@@ -46,6 +48,8 @@ import { withSpanAttributes } from "../observability.ts";
 
 import {
   alertForAttentionTransition,
+  alertForActivityRows,
+  alertForFirstResult,
   alertForNewlyTerminal,
   alertForTerminalAggregate,
   rowPhasesChanged,
@@ -132,6 +136,7 @@ const decodeRelayAgentAwarenessPreferencesJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentAwarenessPreferencesSchema),
 );
 const decodeSignedApnsDeliveryJob = Schema.decodeUnknownEffect(SignedApnsDeliveryJob);
+const decodeSignedApnsDeliveryJobOption = Schema.decodeUnknownOption(SignedApnsDeliveryJob);
 
 function parseAggregate(value: string | null): RelayAgentActivityAggregateState | null {
   if (!value) {
@@ -206,6 +211,7 @@ function notificationForState(input: {
 function chooseLiveActivityDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
+  readonly state?: RelayAgentActivityState | null;
   readonly nowMs: number;
   readonly replay?: boolean;
 }): ChosenLiveActivityDelivery | "suppressed" | null {
@@ -243,6 +249,7 @@ function chooseLiveActivityDelivery(input: {
   }
   const nextAggregate = input.aggregate;
   const previousAggregate = parseAggregate(input.target.last_aggregate_json);
+  const { state } = input;
   return shouldUpdateLiveActivity({
     previousAggregate,
     nextAggregate,
@@ -266,7 +273,16 @@ function chooseLiveActivityDelivery(input: {
               preferences,
               nowMs: input.nowMs,
               includeUnobserved: true,
-            })),
+            }) ??
+            (previousAggregate === null && state
+              ? alertForFirstResult({
+                  nextAggregate,
+                  preferences,
+                  nowMs: input.nowMs,
+                  isPublished: (row) =>
+                    row.environmentId === state.environmentId && row.threadId === state.threadId,
+                })
+              : null)),
       }
     : "suppressed";
 }
@@ -490,6 +506,9 @@ export class ApnsDeliveries extends Context.Service<
     readonly processSignedJob: (
       body: unknown,
     ) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryError>;
+    readonly processBatch: (
+      stream: Stream.Stream<{ readonly body: unknown }>,
+    ) => Effect.Effect<void, Arr.NonEmptyArray<ApnsDeliveryError>>;
     readonly sendPushNotification: (input: {
       readonly target: LiveActivityDeliveryTarget;
       readonly token: string;
@@ -548,12 +567,14 @@ const make = Effect.gen(function* () {
             current.phase === input.phase &&
             current.updatedAt === input.updatedAt,
         ),
+        // Fail closed: this recheck is what stops a transferred environment's
+        // content from reaching the previous owner's devices.
         Effect.catchCause((cause) =>
-          Effect.logWarning("agent-activity state recheck failed; allowing queued delivery", {
+          Effect.logWarning("agent-activity state recheck failed; skipping queued delivery", {
             cause,
             environmentId: input.environmentId,
             threadId: input.threadId,
-          }).pipe(Effect.as(true)),
+          }).pipe(Effect.as(false)),
         ),
       );
   });
@@ -580,10 +601,10 @@ const make = Effect.gen(function* () {
         });
       }),
       Effect.catchCause((cause) =>
-        Effect.logWarning("agent-activity aggregate recheck failed; allowing queued delivery", {
+        Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
           cause,
           userId: input.userId,
-        }).pipe(Effect.as(true)),
+        }).pipe(Effect.as(false)),
       ),
     );
   });
@@ -681,6 +702,7 @@ const make = Effect.gen(function* () {
     }
     deliveryTarget = currentTarget;
     if (alert) {
+      const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
@@ -697,7 +719,21 @@ const make = Effect.gen(function* () {
               preferences,
               nowMs: now.epochMilliseconds,
               includeUnobserved: true,
-            }));
+            }) ??
+            (previousAggregate === null
+              ? alertForFirstResult({
+                  nextAggregate: aggregate,
+                  preferences,
+                  nowMs: now.epochMilliseconds,
+                  // The job names no thread, so its alert text identifies the published row.
+                  isPublished: (row) => {
+                    const rowAlert = alertForActivityRows([row]);
+                    return (
+                      rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
+                    );
+                  },
+                })
+              : null));
     }
     if (
       aggregate !== null &&
@@ -1003,10 +1039,37 @@ const make = Effect.gen(function* () {
     }).pipe(withSpanAttributes({ "user.id": payload.target.userId }));
   });
 
+  const processBatch: ApnsDeliveries["Service"]["processBatch"] = Effect.fn(
+    "relay.apn_delivery_queue.process_batch",
+  )(function* (stream) {
+    const messages = yield* Stream.runCollect(stream);
+    const groups = Arr.groupBy(messages, (message) => {
+      const job = decodeSignedApnsDeliveryJobOption(message.body);
+      return Option.isSome(job)
+        ? JSON.stringify([job.value.payload.target.userId, job.value.payload.target.deviceId])
+        : "";
+    });
+    // Finish other devices before surfacing failures so their in-flight sends aren't cancelled.
+    yield* Effect.validate(
+      Object.values(groups),
+      (group) =>
+        Effect.forEach(
+          group,
+          (message) =>
+            processSignedJob(message.body).pipe(
+              Effect.withSpan("relay.apn_delivery_queue.process_message"),
+            ),
+          { discard: true },
+        ),
+      { concurrency: 10, discard: true },
+    );
+  });
+
   return ApnsDeliveries.of({
     sendLiveActivity,
     sendPushNotification,
     processSignedJob,
+    processBatch,
     sendForTarget: Effect.fnUntraced(function* (input) {
       if (!config.apns) return null;
       const delivery = chooseDelivery(input);

@@ -1,9 +1,10 @@
-import type { EnvironmentId, ServerSelfUpdateInput } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSelfUpdateInput } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as HttpClient from "effect/http/HttpClient";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 import type * as Socket from "effect/socket/Socket";
 
 import { describeOutdatedHost, updateOutdatedHost } from "../connection/outdatedHostUpdate.ts";
@@ -11,11 +12,7 @@ import type * as ConnectionResolver from "../connection/resolver.ts";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import { createAtomCommandScheduler, createRuntimeCommand } from "./runtime.ts";
-import {
-  serverUpdateFailureMessage,
-  serverUpdateStateAtom,
-  type ServerUpdateStage,
-} from "./server.ts";
+import { serverUpdateFailure, serverUpdateStateAtom, type ServerUpdateStage } from "./server.ts";
 
 export interface OutdatedServerUpdateTarget {
   readonly environmentId: EnvironmentId;
@@ -80,7 +77,7 @@ export function createOutdatedServerUpdateCommand<E>(
               stage: currentStage,
               fromVersion,
               targetVersion,
-              message: serverUpdateFailureMessage(Cause.squash(exit.cause)),
+              ...serverUpdateFailure(Cause.squash(exit.cause)),
             });
           }),
         ),

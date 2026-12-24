@@ -25,6 +25,8 @@ export const DesktopBrowserEvent = Schema.Union([
   }),
   /** Its `<webview>` started or stopped being on screen in a desktop window. */
   Schema.Struct({ type: Schema.Literal("shown"), ...TabKey, shown: Schema.Boolean }),
+  /** The desktop app's own recorder, which can film a tab that is not on screen, started or stopped. */
+  Schema.Struct({ type: Schema.Literal("recording"), ...TabKey, recording: Schema.Boolean }),
 ]);
 export type DesktopBrowserEvent = typeof DesktopBrowserEvent.Type;
 
@@ -37,6 +39,12 @@ export const DesktopBrowserCommand = Schema.Union([
     phase: Schema.Literals(["move", "click"]),
     x: Schema.Finite,
     y: Schema.Finite,
+  }),
+  /** The size a streamed viewer asks for; the page takes it only while no desktop window shows it. */
+  Schema.Struct({
+    type: Schema.Literal("viewerSize"),
+    ...TabKey,
+    size: Schema.NullOr(Schema.Struct({ width: Schema.Int, height: Schema.Int })),
   }),
   /** Whether an agent turn runs on the thread, so the tabs it uses stay focused between steps. */
   Schema.Struct({

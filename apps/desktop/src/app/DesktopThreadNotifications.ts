@@ -1,7 +1,7 @@
 import {
   DesktopThreadNotificationTarget,
   type DesktopThreadNotification,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -47,6 +47,13 @@ interface PendingNotification {
   readonly settle: (shown: boolean) => void;
 }
 
+/** The parts of Electron's Notification this service uses. */
+export interface NativeNotifications {
+  readonly isSupported: () => boolean;
+  readonly create: (options: Electron.NotificationConstructorOptions) => Electron.Notification;
+  readonly handleActivation: (callback: (details: Electron.ActivationArguments) => void) => void;
+}
+
 export class DesktopThreadNotifications extends Context.Service<
   DesktopThreadNotifications,
   {
@@ -57,7 +64,9 @@ export class DesktopThreadNotifications extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopThreadNotifications") {}
 
-const make = Effect.gen(function* () {
+export const makeWith = Effect.fn("DesktopThreadNotifications.make")(function* (
+  native: NativeNotifications,
+) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const windows = yield* ElectronWindow.ElectronWindow;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
@@ -108,8 +117,8 @@ const make = Effect.gen(function* () {
 
   return DesktopThreadNotifications.of({
     register: Effect.gen(function* () {
-      if (environment.platform !== "win32" || !Electron.Notification.isSupported()) return;
-      Electron.Notification.handleActivation((details) => {
+      if (environment.platform !== "win32" || !native.isSupported()) return;
+      native.handleActivation((details) => {
         if (details.type !== "click") return;
         const target = readActivation(details.arguments);
         if (target) activate(target);
@@ -120,7 +129,7 @@ const make = Effect.gen(function* () {
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           stopListening();
-          Electron.Notification.handleActivation(() => undefined);
+          native.handleActivation(() => undefined);
           // Timed-out notices stay in Action Center and carry their own restart destination.
           for (const entry of pending.values()) entry.settle(false);
           pending.clear();
@@ -128,7 +137,7 @@ const make = Effect.gen(function* () {
       );
     }),
     show: Effect.fn("DesktopThreadNotifications.show")(function (input) {
-      if (quitting || environment.platform !== "win32" || !Electron.Notification.isSupported()) {
+      if (quitting || environment.platform !== "win32" || !native.isSupported()) {
         return Effect.succeed(false);
       }
       return Effect.promise(
@@ -157,8 +166,9 @@ const make = Effect.gen(function* () {
                 thread: target.threadId,
               }).toString();
             try {
-              const notification = new Electron.Notification({
-                id: input.tag,
+              const notification = native.create({
+                // Windows closes a toast that reuses a shown toast's ID, so each gets its own.
+                id: input.id,
                 groupId: "t3-threads",
                 timeoutType: "default",
                 silent: true,
@@ -226,4 +236,11 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(DesktopThreadNotifications, make);
+export const layer = Layer.effect(
+  DesktopThreadNotifications,
+  makeWith({
+    isSupported: () => Electron.Notification.isSupported(),
+    create: (options) => new Electron.Notification(options),
+    handleActivation: (callback) => Electron.Notification.handleActivation(callback),
+  }),
+);

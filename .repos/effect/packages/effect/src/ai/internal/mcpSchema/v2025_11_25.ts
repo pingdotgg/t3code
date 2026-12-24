@@ -3,8 +3,6 @@
  *
  * This module is a dated delta from v2025-06-18. Experimental Tasks are not
  * part of the supported vocabulary for this adapter.
- *
- * @internal
  */
 import * as Rpc from "../../../rpc/Rpc.ts"
 import * as RpcGroup from "../../../rpc/RpcGroup.ts"
@@ -543,14 +541,6 @@ export const GetPromptResult = Schema.Struct({
 /**
  * @internal
  */
-export const ListToolsResult = Schema.Struct({
-  ...Previous.PaginatedResult.fields,
-  tools: Schema.Array(Tool)
-})
-
-/**
- * @internal
- */
 export class ListResources extends Rpc.make("resources/list", {
   success: ListResourcesResult,
   error: Previous.McpError,
@@ -592,7 +582,7 @@ export class GetPrompt extends Rpc.make("prompts/get", {
  * @internal
  */
 export class ListTools extends Rpc.make("tools/list", {
-  success: ListToolsResult,
+  success: Previous.ListToolsResult,
   error: Previous.McpError,
   payload: Schema.UndefinedOr(Previous.PaginatedRequest)
 }) {}

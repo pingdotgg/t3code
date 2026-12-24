@@ -1,16 +1,15 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import {
+  SourceControlProviderKind,
+  SourceControlProviderError,
+  type ChangeRequest,
+} from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
-import {
-  PositiveInt,
-  SourceControlProviderError,
-  TrimmedNonEmptyString,
-  type ChangeRequest,
-} from "@t3tools/contracts";
 import {
   probeSourceControlProvider,
   providerAuth,
@@ -28,6 +27,7 @@ import * as GitCafeCredentials from "./GitCafeCredentials.ts";
 import * as GitCafeHosts from "./gitCafeHosts.ts";
 
 const AUTH_HOST = "git.cafe";
+const isGitCafeApiError = Schema.is(GitCafeApi.GitCafeApiError);
 const ADMISSION_TIMEOUT = "30 seconds";
 const ADMISSION_POLL_INTERVAL = "500 millis";
 const cliArgs = (host: string) => [
@@ -143,7 +143,7 @@ export const makeDiscovery = Effect.gen(function* () {
 
 const Repository = Schema.Struct({
   name: TrimmedNonEmptyString,
-  defaultBranch: Schema.NullOr(TrimmedNonEmptyString),
+  defaultBranch: Schema.NullOr(GitRefName),
 });
 const Pull = Schema.Struct({
   number: PositiveInt,
@@ -151,7 +151,7 @@ const Pull = Schema.Struct({
   state: Schema.Literals(["open", "closed", "merged"]),
   draft: Schema.Boolean,
   sourceBranch: TrimmedNonEmptyString,
-  targetBranch: TrimmedNonEmptyString,
+  targetBranch: GitRefName,
   headOid: Schema.optional(Schema.NullOr(Schema.String)),
   updatedAt: Schema.OptionFromNullOr(Schema.DateTimeUtcFromString),
 });
@@ -410,6 +410,20 @@ export const make = Effect.gen(function* () {
           input.cwd,
           { host: target.host, path: `/repos/${target.repository}` },
           Repository,
+        ).pipe(
+          Effect.mapError((failure) => {
+            const cause = failure.cause;
+            if (!isGitCafeApiError(cause) || cause.reason !== "not-found") return failure;
+            return error(
+              "getRepositoryCloneUrls",
+              input.cwd,
+              failure.detail,
+              new GitCafeApi.GitCafeApiError({
+                ...cause,
+                userFacingDetail: SourceControlProvider.repositoryNotFoundDetail(target.repository),
+              }),
+            );
+          }),
         );
         return cloneUrls(target);
       },

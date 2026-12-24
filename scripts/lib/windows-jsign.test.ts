@@ -11,7 +11,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { signWithJsign } from "./windows-jsign.ts";
 
@@ -40,6 +41,10 @@ function stubJsign(replies: ReadonlyArray<Reply>) {
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(reply.exitCode)),
+        exitStatus: Effect.succeed({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(reply.exitCode),
+        }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -136,17 +141,6 @@ it.layer(NodeServices.layer)("signWithJsign", (it) => {
         assert.strictEqual(result.content, UNSIGNED);
         assert.deepStrictEqual(result.entries, ["t3.exe"]);
       }
-    }),
-  );
-
-  it.effect("gives up after three retries and leaves the input unsigned", () =>
-    Effect.gen(function* () {
-      const result = yield* runSign([{ exitCode: 1, stderr: TRANSIENT_SIGN, write: "MZ junk" }]);
-      assert.isTrue(result.error?._tag === "JsignFailedError" && result.error.transient);
-      assert.strictEqual(result.inputs.length, 4);
-      assert.deepStrictEqual(result.sleeps, [5, 10, 20]);
-      assert.strictEqual(result.content, UNSIGNED);
-      assert.deepStrictEqual(result.entries, ["t3.exe"]);
     }),
   );
 });

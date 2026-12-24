@@ -1,15 +1,19 @@
+import type { GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import type {
+  GuestMessageAttribution,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
 import {
   GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
   GUEST_PENDING_MESSAGE_LIMIT,
   GUEST_RESOLVED_MESSAGE_LIMIT,
-  type GuestMessageAttribution,
-  type GuestMessageId,
-  type OrchestrationMessageContext,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ServerCommand,
   type ThreadGuestMessage,
   type ThreadGuestShare,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/guestShare";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
@@ -113,6 +117,9 @@ export function decideGuestShareCommand(input: {
   switch (command.type) {
     case "thread.guest-share.open": {
       if (thread.archivedAt !== null) return Result.fail("Archived threads cannot be shared.");
+      if (share?.messages.some((message) => message.status === "pending")) {
+        return Result.fail("Answer or dismiss waiting guest messages before replacing this link.");
+      }
       return withShare({
         id: command.shareId,
         host: command.host,
@@ -125,7 +132,13 @@ export function decideGuestShareCommand(input: {
     case "thread.guest-share.close":
       return share === null ? Result.succeed(thread) : withShare(null);
     case "thread.guest-share.redeem": {
-      if (share === null || share.id !== command.shareId || isExpired(share, now)) {
+      if (
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null ||
+        share === null ||
+        share.id !== command.shareId ||
+        isExpired(share, now)
+      ) {
         return Result.fail(GUEST_FAILURE.inactive);
       }
       if (share.guestName !== null) return Result.fail(GUEST_FAILURE.used);
@@ -133,6 +146,8 @@ export function decideGuestShareCommand(input: {
     }
     case "thread.guest-message.submit": {
       if (
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null ||
         share === null ||
         share.id !== command.shareId ||
         share.guestName === null ||

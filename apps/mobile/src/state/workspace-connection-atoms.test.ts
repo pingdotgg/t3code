@@ -6,9 +6,11 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import type { EnvironmentShellSummary } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { createWorkspaceConnectionAtoms } from "./workspace-connection-atoms";
 import { projectWorkspaceState } from "./workspaceModel";
@@ -29,6 +31,7 @@ function presentation(): EnvironmentPresentation {
     },
     connection: { phase: "connected", error: null, traceId: null },
     serverConfig: null,
+    refusedRouteIds: [],
   };
 }
 function harness() {
@@ -82,7 +85,7 @@ describe("workspace connection subscriptions", () => {
       expect(broadChanges).toBe(20);
       expect(connectionChanges).toBe(0);
       for (let index = 0; index < 4; index++) {
-        const config = { cwd: `/workspace-${index}` } as ServerConfig;
+        const config = { cwd: `/workspace-${index}`, environment: {} } as ServerConfig;
         h.registry.set(h.source, { ...presentation(), serverConfig: config });
         expect(h.registry.get(h.source)?.serverConfig).toBe(config);
         expect(h.registry.get(h.stateAtom)).toBe(initial);

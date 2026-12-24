@@ -1,12 +1,18 @@
+import { foldSearchText } from "@t3tools/shared/path";
+import { mSource, msg } from "gt-react";
+
+import type { MessageResolver } from "./i18n/messages";
+
 export const CODE_BLOCK_LANGUAGES = [
-  { id: "", label: "Plain text" },
-  { id: "asm", label: "Assembly" },
+  { id: "", label: msg("Plain text") },
+  { id: "asm", label: msg("Assembly") },
   { id: "bash", label: "Bash" },
   { id: "c", label: "C" },
   { id: "cpp", label: "C++" },
   { id: "csharp", label: "C#" },
   { id: "css", label: "CSS" },
   { id: "dart", label: "Dart" },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- code language name
   { id: "diff", label: "Diff" },
   { id: "dockerfile", label: "Dockerfile" },
   { id: "elixir", label: "Elixir" },
@@ -32,9 +38,13 @@ export const CODE_BLOCK_LANGUAGES = [
   { id: "sql", label: "SQL" },
   { id: "svelte", label: "Svelte" },
   { id: "swift", label: "Swift" },
+  { id: "systemverilog", label: "SystemVerilog" },
   { id: "toml", label: "TOML" },
   { id: "tsx", label: "TSX" },
   { id: "typescript", label: "TypeScript" },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- code language name
+  { id: "verilog", label: "Verilog" },
+  { id: "vhdl", label: "VHDL" },
   { id: "vue", label: "Vue" },
   { id: "xml", label: "XML" },
   { id: "yaml", label: "YAML" },
@@ -46,6 +56,7 @@ export type CodeBlockLanguage = { readonly id: string; readonly label: string };
 const LANGUAGE_ALIASES: Record<string, string> = {
   assembly: "asm",
   cs: "csharp",
+  "c#": "csharp",
   "c++": "cpp",
   js: "javascript",
   md: "markdown",
@@ -56,6 +67,8 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   s: "asm",
   sh: "bash",
   shell: "bash",
+  sv: "systemverilog",
+  "system-verilog": "systemverilog",
   text: "",
   ts: "typescript",
   txt: "",
@@ -75,10 +88,30 @@ export function withInfoStringLanguage(info: string, language: string): string {
 }
 
 export function codeLanguageEntry(language: string): CodeBlockLanguage | null {
-  const id = LANGUAGE_ALIASES[language.toLowerCase()] ?? language;
-  return CODE_BLOCK_LANGUAGES.find((entry) => entry.id === id.toLowerCase()) ?? null;
+  const key = language.toLowerCase();
+  const id = (Object.hasOwn(LANGUAGE_ALIASES, key) ? LANGUAGE_ALIASES[key] : undefined) ?? key;
+  return CODE_BLOCK_LANGUAGES.find((entry) => entry.id === id) ?? null;
 }
 
-export function codeLanguageLabel(language: string): string {
-  return codeLanguageEntry(language)?.label ?? language;
+/** Substring matches on label or id, with the entry an alias names (`ts`, `yml`) first. */
+export function filterCodeLanguages<T extends CodeBlockLanguage>(
+  items: readonly T[],
+  query: string,
+): readonly T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return items;
+  const aliasId = codeLanguageEntry(needle)?.id;
+  const folded = foldSearchText(needle);
+  const aliased = items.find((entry) => entry.id === aliasId);
+  const matches = items.filter(
+    (entry) =>
+      entry !== aliased &&
+      (foldSearchText(entry.label).includes(folded) || entry.id.includes(needle)),
+  );
+  return aliased ? [aliased, ...matches] : matches;
+}
+
+export function codeLanguageLabel(language: string, resolve: MessageResolver = mSource): string {
+  const label = codeLanguageEntry(language)?.label;
+  return label === undefined ? language : resolve(label);
 }

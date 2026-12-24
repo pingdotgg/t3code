@@ -9,10 +9,15 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, isNull, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
-import { relayEnvironmentLinks } from "../persistence/schema.ts";
+import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
+import {
+  allocationSelection,
+  type ManagedEndpointAllocation,
+} from "./ManagedEndpointAllocations.ts";
 
 export interface RelayLinkedEnvironmentRecord extends RelayClientEnvironmentRecord {
   readonly environmentPublicKey: string;
@@ -100,6 +105,20 @@ export class EnvironmentLinkRevokePersistenceError extends Schema.TaggedError<En
   }
 }
 
+export class EnvironmentLinkPrunePersistenceError extends Schema.TaggedError<EnvironmentLinkPrunePersistenceError>()(
+  "EnvironmentLinkPrunePersistenceError",
+  {
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return "Failed to prune revoked environment links";
+  }
+}
+
+export const REVOKED_ENVIRONMENT_LINK_RETENTION_DAYS = 30;
+const ENVIRONMENT_LINK_PRUNE_BATCH_SIZE = 1_000;
+
 export class EnvironmentLinks extends Context.Service<
   EnvironmentLinks,
   {
@@ -126,6 +145,17 @@ export class EnvironmentLinks extends Context.Service<
       readonly userId: string;
       readonly environmentId: string;
     }) => Effect.Effect<RelayLinkedEnvironmentRecord | null, EnvironmentLinkLookupPersistenceError>;
+    /** One query for connect and status, which need both rows on every call. */
+    readonly getWithAllocationForUser: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+    }) => Effect.Effect<
+      {
+        readonly link: RelayLinkedEnvironmentRecord;
+        readonly allocation: ManagedEndpointAllocation | null;
+      } | null,
+      EnvironmentLinkLookupPersistenceError
+    >;
     /** Narrow by user or proven key: a public environment id alone does not authorize access to its links. */
     readonly findActiveManagedForEnvironment: (input: {
       readonly environmentId: string;
@@ -145,14 +175,22 @@ export class EnvironmentLinks extends Context.Service<
       readonly environmentPublicKey: string;
       readonly holdWebhooksWhileOffline: boolean;
     }) => Effect.Effect<void, EnvironmentLinkEnvironmentLookupPersistenceError>;
+    readonly updateLiveActivityPreference: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+      readonly environmentPublicKey: string;
+      readonly liveActivitiesEnabled: boolean;
+    }) => Effect.Effect<boolean, EnvironmentLinkEnvironmentLookupPersistenceError>;
     readonly revokeForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
     }) => Effect.Effect<boolean, EnvironmentLinkRevokePersistenceError>;
+    /** Deletes links revoked before the retention period; returns how many were removed. */
+    readonly pruneRevoked: Effect.Effect<number, EnvironmentLinkPrunePersistenceError>;
   }
 >()("t3code-relay/environments/EnvironmentLinks") {}
 
-function agentAwarenessDeliveryUserKeyCondition(input: {
+export function agentAwarenessDeliveryUserKeyCondition(input: {
   readonly environmentId: string;
   readonly environmentPublicKey: string;
 }) {
@@ -165,6 +203,40 @@ function agentAwarenessDeliveryUserKeyCondition(input: {
     ),
     eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
   );
+}
+
+const linkSelection = {
+  environmentId: relayEnvironmentLinks.environmentId,
+  environmentLabel: relayEnvironmentLinks.environmentLabel,
+  environmentPublicKey: relayEnvironmentLinks.environmentPublicKey,
+  endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
+  endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
+  endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
+  createdAt: relayEnvironmentLinks.createdAt,
+};
+
+const whereActiveLink = (input: { readonly userId: string; readonly environmentId: string }) =>
+  and(
+    eq(relayEnvironmentLinks.userId, input.userId),
+    eq(relayEnvironmentLinks.environmentId, input.environmentId),
+    isNull(relayEnvironmentLinks.revokedAt),
+  );
+
+function toLinkedEnvironment(
+  row: Pick<typeof relayEnvironmentLinks.$inferSelect, keyof typeof linkSelection>,
+): RelayLinkedEnvironmentRecord {
+  return {
+    environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
+    label: row.environmentLabel.trim().length > 0 ? row.environmentLabel : row.environmentId,
+    endpoint: {
+      httpBaseUrl: row.endpointHttpBaseUrl,
+      wsBaseUrl: row.endpointWsBaseUrl,
+      providerKind:
+        row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
+    },
+    environmentPublicKey: row.environmentPublicKey,
+    linkedAt: row.createdAt,
+  };
 }
 
 const make = Effect.gen(function* () {
@@ -187,42 +259,62 @@ const make = Effect.gen(function* () {
           AND other.hold_webhooks_while_offline
       )`;
       const { endpoint } = input;
-      yield* db
-        .insert(relayEnvironmentLinks)
-        .values({
-          userId: input.userId,
-          environmentId,
-          holdWebhooksWhileOffline: inheritedHoldWebhooks,
-          environmentLabel: proof.descriptor.label,
-          environmentPublicKey: proof.environmentPublicKey,
-          endpointHttpBaseUrl: endpoint.httpBaseUrl,
-          endpointWsBaseUrl: endpoint.wsBaseUrl,
-          endpointProviderKind: endpoint.providerKind,
-          notificationsEnabled: request.notificationsEnabled,
-          liveActivitiesEnabled: request.liveActivitiesEnabled,
-          managedTunnelsEnabled: request.managedTunnelsEnabled,
-          createdByDeviceId: request.deviceId ?? null,
-          revokedAt: null,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .onConflictDoUpdate({
-          target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
-          set: {
-            environmentPublicKey: proof.environmentPublicKey,
-            environmentLabel: proof.descriptor.label,
-            endpointHttpBaseUrl: endpoint.httpBaseUrl,
-            endpointWsBaseUrl: endpoint.wsBaseUrl,
-            endpointProviderKind: endpoint.providerKind,
-            notificationsEnabled: request.notificationsEnabled,
-            liveActivitiesEnabled: request.liveActivitiesEnabled,
-            managedTunnelsEnabled: request.managedTunnelsEnabled,
-            createdByDeviceId: request.deviceId ?? null,
-            revokedAt: null,
-            updatedAt: now,
-            holdWebhooksWhileOffline: inheritedHoldWebhooks,
-          },
-        })
+      yield* db.$client
+        .withTransaction(
+          Effect.gen(function* () {
+            // Serialize account switches for the same proven environment identity.
+            yield* db.execute(
+              sql`select pg_advisory_xact_lock(hashtext(${environmentId}), hashtext(${proof.environmentPublicKey}))`,
+            );
+            yield* db
+              .insert(relayEnvironmentLinks)
+              .values({
+                userId: input.userId,
+                environmentId,
+                holdWebhooksWhileOffline: inheritedHoldWebhooks,
+                environmentLabel: proof.descriptor.label,
+                environmentPublicKey: proof.environmentPublicKey,
+                endpointHttpBaseUrl: endpoint.httpBaseUrl,
+                endpointWsBaseUrl: endpoint.wsBaseUrl,
+                endpointProviderKind: endpoint.providerKind,
+                notificationsEnabled: request.notificationsEnabled,
+                liveActivitiesEnabled: request.liveActivitiesEnabled,
+                managedTunnelsEnabled: request.managedTunnelsEnabled,
+                createdByDeviceId: request.deviceId ?? null,
+                revokedAt: null,
+                createdAt: now,
+                updatedAt: now,
+              })
+              .onConflictDoUpdate({
+                target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
+                set: {
+                  environmentPublicKey: proof.environmentPublicKey,
+                  environmentLabel: proof.descriptor.label,
+                  endpointHttpBaseUrl: endpoint.httpBaseUrl,
+                  endpointWsBaseUrl: endpoint.wsBaseUrl,
+                  endpointProviderKind: endpoint.providerKind,
+                  notificationsEnabled: request.notificationsEnabled,
+                  liveActivitiesEnabled: request.liveActivitiesEnabled,
+                  managedTunnelsEnabled: request.managedTunnelsEnabled,
+                  createdByDeviceId: request.deviceId ?? null,
+                  revokedAt: null,
+                  updatedAt: now,
+                  holdWebhooksWhileOffline: inheritedHoldWebhooks,
+                },
+              });
+            yield* db
+              .update(relayEnvironmentLinks)
+              .set({ revokedAt: now, updatedAt: now })
+              .where(
+                and(
+                  eq(relayEnvironmentLinks.environmentId, environmentId),
+                  eq(relayEnvironmentLinks.environmentPublicKey, proof.environmentPublicKey),
+                  ne(relayEnvironmentLinks.userId, input.userId),
+                  isNull(relayEnvironmentLinks.revokedAt),
+                ),
+              );
+          }),
+        )
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -313,45 +405,12 @@ const make = Effect.gen(function* () {
         "relay.environment_id": input.environmentId,
       });
       return yield* db
-        .select({
-          environmentId: relayEnvironmentLinks.environmentId,
-          environmentLabel: relayEnvironmentLinks.environmentLabel,
-          environmentPublicKey: relayEnvironmentLinks.environmentPublicKey,
-          endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
-          endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
-          endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
-          createdAt: relayEnvironmentLinks.createdAt,
-        })
+        .select(linkSelection)
         .from(relayEnvironmentLinks)
-        .where(
-          and(
-            eq(relayEnvironmentLinks.userId, input.userId),
-            eq(relayEnvironmentLinks.environmentId, input.environmentId),
-            isNull(relayEnvironmentLinks.revokedAt),
-          ),
-        )
+        .where(whereActiveLink(input))
         .limit(1)
         .pipe(
-          Effect.map((rows) => {
-            const row = rows[0];
-            return row
-              ? {
-                  environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
-                  label:
-                    row.environmentLabel.trim().length > 0
-                      ? row.environmentLabel
-                      : row.environmentId,
-                  endpoint: {
-                    httpBaseUrl: row.endpointHttpBaseUrl,
-                    wsBaseUrl: row.endpointWsBaseUrl,
-                    providerKind:
-                      row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
-                  },
-                  environmentPublicKey: row.environmentPublicKey,
-                  linkedAt: row.createdAt,
-                }
-              : null;
-          }),
+          Effect.map((rows) => (rows[0] ? toLinkedEnvironment(rows[0]) : null)),
           Effect.mapError(
             (cause) =>
               new EnvironmentLinkLookupPersistenceError({
@@ -362,6 +421,44 @@ const make = Effect.gen(function* () {
           ),
         );
     }),
+
+    getWithAllocationForUser: Effect.fn("relay.environment_links.get_with_allocation_for_user")(
+      function* (input) {
+        yield* Effect.annotateCurrentSpan({
+          "relay.environment_id": input.environmentId,
+        });
+        return yield* db
+          .select({ link: linkSelection, allocation: allocationSelection })
+          .from(relayEnvironmentLinks)
+          .leftJoin(
+            relayManagedEndpointAllocations,
+            and(
+              eq(relayManagedEndpointAllocations.userId, relayEnvironmentLinks.userId),
+              eq(
+                relayManagedEndpointAllocations.environmentId,
+                relayEnvironmentLinks.environmentId,
+              ),
+            ),
+          )
+          .where(whereActiveLink(input))
+          .limit(1)
+          .pipe(
+            Effect.map((rows) =>
+              rows[0]
+                ? { link: toLinkedEnvironment(rows[0].link), allocation: rows[0].allocation }
+                : null,
+            ),
+            Effect.mapError(
+              (cause) =>
+                new EnvironmentLinkLookupPersistenceError({
+                  userId: input.userId,
+                  environmentId: input.environmentId,
+                  cause,
+                }),
+            ),
+          );
+      },
+    ),
 
     findActiveManagedForEnvironment: Effect.fn(
       "relay.environment_links.find_active_managed_for_environment",
@@ -445,6 +542,36 @@ const make = Effect.gen(function* () {
         );
     }),
 
+    updateLiveActivityPreference: Effect.fn(
+      "relay.environment_links.update_live_activity_preference",
+    )(function* (input) {
+      const rows = yield* db
+        .update(relayEnvironmentLinks)
+        .set({
+          liveActivitiesEnabled: input.liveActivitiesEnabled,
+          updatedAt: DateTime.formatIso(yield* DateTime.now),
+        })
+        .where(
+          and(
+            eq(relayEnvironmentLinks.userId, input.userId),
+            eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
+            isNull(relayEnvironmentLinks.revokedAt),
+          ),
+        )
+        .returning({ environmentId: relayEnvironmentLinks.environmentId })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentLinkEnvironmentLookupPersistenceError({
+                environmentId: input.environmentId,
+                cause,
+              }),
+          ),
+        );
+      return rows.length > 0;
+    }),
+
     revokeForUser: Effect.fn("relay.environment_links.revoke_for_user")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.environmentId,
@@ -476,6 +603,63 @@ const make = Effect.gen(function* () {
         );
       return rows.length > 0;
     }),
+
+    pruneRevoked: Effect.gen(function* () {
+      const before = DateTime.formatIso(
+        DateTime.subtract(yield* DateTime.now, { days: REVOKED_ENVIRONMENT_LINK_RETENTION_DAYS }),
+      );
+      yield* Effect.annotateCurrentSpan({ "relay.environment_links_prune.before": before });
+      // Tunnel limits read a revoked link to skip an allocation whose teardown is still owed.
+      const prunable = and(
+        lt(relayEnvironmentLinks.revokedAt, before),
+        notExists(
+          new QueryBuilder()
+            .select({ userId: relayManagedEndpointAllocations.userId })
+            .from(relayManagedEndpointAllocations)
+            .where(
+              and(
+                eq(relayManagedEndpointAllocations.userId, relayEnvironmentLinks.userId),
+                eq(
+                  relayManagedEndpointAllocations.environmentId,
+                  relayEnvironmentLinks.environmentId,
+                ),
+              ),
+            ),
+        ),
+      );
+      const keys = yield* db
+        .select({
+          userId: relayEnvironmentLinks.userId,
+          environmentId: relayEnvironmentLinks.environmentId,
+        })
+        .from(relayEnvironmentLinks)
+        .where(prunable)
+        .limit(ENVIRONMENT_LINK_PRUNE_BATCH_SIZE);
+      if (keys.length === 0) return 0;
+      const deleted = yield* db
+        .delete(relayEnvironmentLinks)
+        .where(
+          and(
+            prunable,
+            or(
+              ...keys.map((key) =>
+                and(
+                  eq(relayEnvironmentLinks.userId, key.userId),
+                  eq(relayEnvironmentLinks.environmentId, key.environmentId),
+                ),
+              ),
+            ),
+          ),
+        )
+        .returning({ environmentId: relayEnvironmentLinks.environmentId });
+      yield* Effect.annotateCurrentSpan({
+        "relay.environment_links_prune.deleted": deleted.length,
+      });
+      return deleted.length;
+    }).pipe(
+      Effect.mapError((cause) => new EnvironmentLinkPrunePersistenceError({ cause })),
+      Effect.withSpan("relay.environment_links.prune_revoked"),
+    ),
   });
 });
 

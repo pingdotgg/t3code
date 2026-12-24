@@ -1,29 +1,31 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import type {
+  AuthBrowserSessionRequest,
+  AuthBrowserSessionResult,
+  AuthCreatePairingCredentialInput,
+  AuthEnvironmentScope,
+  AuthPairingCredentialResult,
+  AuthSessionState,
+} from "@t3tools/contracts/auth";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import {
-  AuthSessionId,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
   EnvironmentVoiceBodyLimit,
-  type AuthBrowserSessionRequest,
-  type AuthBrowserSessionResult,
-  type AuthCreatePairingCredentialInput,
-  type AuthEnvironmentScope,
-  type AuthPairingCredentialResult,
-  type AuthSessionState,
-  type ExecutionEnvironmentDescriptor,
   type EnvironmentAuthInvalidError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import * as DateTime from "effect/DateTime";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
-import { HttpApiTest } from "effect/http-api";
+import * as HttpApiTest from "effect/http-api/HttpApiTest";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { PrimaryEnvironmentHttpClient } from "../src/environments/primary/httpClient";
-import { __setPrimaryHttpRunnerForTests } from "../src/lib/runtime";
+import { __setPrimaryHttpRunnerForTests, type PrimaryHttpEffectRunner } from "../src/lib/runtime";
 
 type BrowserSessionHandler = (
   payload: AuthBrowserSessionRequest,
@@ -110,13 +112,15 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
                 calls.pairingCredential.push(payload);
                 return yield* (
                   scenario.pairingCredential?.(payload) ??
-                    unexpectedEndpoint("auth.pairingCredential")
+                  unexpectedEndpoint("auth.pairingCredential")
                 );
               }),
             )
             .handle("revokePairingLink", () => unexpectedEndpoint("auth.revokePairingLink"))
             .handle("revokeClient", () => unexpectedEndpoint("auth.revokeClient"))
-            .handle("revokeOtherClients", () => unexpectedEndpoint("auth.revokeOtherClients")),
+            .handle("revokeOtherClients", () => unexpectedEndpoint("auth.revokeOtherClients"))
+            .handle("approveConnectDevice", () => unexpectedEndpoint("auth.approveConnectDevice"))
+            .handle("revokeConnectDevice", () => unexpectedEndpoint("auth.revokeConnectDevice")),
         ),
       ]),
       Effect.provideService(EnvironmentAuthenticatedAuth, authenticatedAuth),
@@ -125,10 +129,12 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
   );
 
   const runtime = ManagedRuntime.make(Layer.succeed(PrimaryEnvironmentHttpClient, client));
-  __setPrimaryHttpRunnerForTests((effect) => runtime.runPromise(effect));
+  const run: PrimaryHttpEffectRunner = (effect) => runtime.runPromise(effect);
+  __setPrimaryHttpRunnerForTests(run);
 
   return {
     calls,
+    run,
     async dispose() {
       __setPrimaryHttpRunnerForTests();
       await runtime.dispose();

@@ -3,25 +3,22 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
-  ProviderDriverKind,
   RunId,
   TurnItemId,
-  type GuestShareView,
-  type GuestStreamEvent,
-  type OrchestrationV2TurnItem,
-  type ThreadGuestMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
+import type { GuestShareView, GuestStreamEvent } from "@t3tools/contracts/guestStream";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import {
   applyGuestStreamEvent,
-  formatGuestExpiry,
-  guestFilesProblem,
+  createGuestAttachmentUrls,
   initialGuestStreamState,
-  inviteShareId,
-  parseGuestStreamEvent,
   unplacedGuestMessages,
   type GuestStreamState,
 } from "./guestStream.logic";
@@ -151,47 +148,80 @@ describe("applyGuestStreamEvent", () => {
     expect(merged.historyCursor).toBeNull();
   });
 
+  it("keeps an approved message from a queued run waiting when the page opens after approval", () => {
+    const guestMessageId = GuestMessageId.make("approved");
+    const runId = RunId.make("run-queued");
+    const queuedSnapshot: GuestStreamEvent = {
+      type: "thread",
+      item: {
+        kind: "snapshot",
+        snapshotSequence: 1,
+        projection: {
+          ...projection,
+          runs: [
+            {
+              id: runId,
+              threadId: projection.thread.id,
+              ordinal: 2,
+              providerInstanceId: projection.thread.providerInstanceId,
+              modelSelection: projection.thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("m-approved"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "queued",
+              requestedAt: now,
+              startedAt: null,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ],
+          messages: [
+            {
+              id: MessageId.make("m-approved"),
+              threadId: projection.thread.id,
+              runId,
+              nodeId: null,
+              role: "user",
+              createdBy: "user",
+              creationSource: "web",
+              text: "Why?",
+              context: {
+                version: 1,
+                records: [],
+                guest: { guestMessageId, name: "Sam", text: "Why?" },
+              },
+              attachments: [],
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+        },
+      },
+    };
+    const sentView: GuestShareView = {
+      ...view,
+      messages: [
+        {
+          id: guestMessageId,
+          text: "Why?",
+          status: "sent",
+          submittedAt: "2026-10-23T10:00:00.000Z",
+        },
+      ],
+    };
+    const opened = apply([{ type: "view", view: sentView }, queuedSnapshot]);
+    expect([...opened.awaitingRowIds]).toEqual([guestMessageId]);
+    const placed = apply([itemEvent(2, guestMessageRow("u1", guestMessageId))], opened);
+    expect(placed.awaitingRowIds.size).toBe(0);
+  });
+
   it("replaces the thread on a new snapshot, as after a reconnect", () => {
     const before = apply([snapshot(1), itemEvent(2, reply("a1", "Hi")), { type: "ended" }]);
     const after = apply([snapshot(1)], { ...before, ended: false });
     expect(itemIds(after)).toEqual([]);
-  });
-
-  it("ends when the view names another link than the page's", () => {
-    const state = apply([
-      { type: "view", view },
-      { type: "view", view: { ...view, shareId: GuestShareId.make("share-2") } },
-    ]);
-    expect(state.ended).toBe(true);
-    expect(state.view?.shareId).toBe(view.shareId);
-  });
-
-  it("remembers a waiting message across a reconnect until its row arrives", () => {
-    const waiting = {
-      id: GuestMessageId.make("m1"),
-      text: "Why?",
-      status: "pending" as const,
-      submittedAt: "2026-10-23T10:00:00.000Z",
-    };
-    const sent = { ...waiting, status: "sent" as const };
-    const queued = apply([
-      { type: "view", view: { ...view, messages: [waiting] } },
-      snapshot(1),
-      { type: "view", view: { ...view, messages: [sent] } },
-    ]);
-    expect([...queued.awaitingRowIds]).toEqual([waiting.id]);
-
-    // Once placed, a later snapshot whose window no longer holds the row must not resurrect it.
-    const placed = apply([itemEvent(2, guestMessageRow("u1", waiting.id)), snapshot(3)], queued);
-    expect(placed.awaitingRowIds.size).toBe(0);
-  });
-});
-
-describe("parseGuestStreamEvent", () => {
-  it("decodes a valid frame and rejects malformed ones", () => {
-    expect(parseGuestStreamEvent(JSON.stringify({ type: "ended" }))).toEqual({ type: "ended" });
-    expect(parseGuestStreamEvent("{not json")).toBeNull();
-    expect(parseGuestStreamEvent(JSON.stringify({ type: "unknown" }))).toBeNull();
   });
 });
 
@@ -231,31 +261,51 @@ describe("unplacedGuestMessages", () => {
   });
 });
 
-describe("formatGuestExpiry", () => {
-  const now = Date.parse("2026-10-23T00:00:00.000Z");
-  it("shows whole hours, then minutes, then expired", () => {
-    expect(formatGuestExpiry("2026-10-23T23:59:00.000Z", now)).toBe("23h left");
-    expect(formatGuestExpiry("2026-10-23T00:45:30.000Z", now)).toBe("45m left");
-    expect(formatGuestExpiry("2026-10-23T00:00:00.000Z", now)).toBe("Expired");
+describe("createGuestAttachmentUrls", () => {
+  const rowOf = (item: OrchestrationV2TurnItem, position: number) => ({
+    position,
+    visibility: "local" as const,
+    sourceThreadId: projection.thread.id,
+    sourceItemId: item.id,
+    item,
   });
-});
 
-describe("inviteShareId", () => {
-  it("reads the share id before the signature and rejects anything else", () => {
-    expect(inviteShareId("k3J9xQ2mT8vL5nR1pW7yZa.sig")).toBe("k3J9xQ2mT8vL5nR1pW7yZa");
-    expect(inviteShareId("no-signature")).toBeNull();
-    expect(inviteShareId(".sig")).toBeNull();
-    expect(inviteShareId("")).toBeNull();
-  });
-});
+  const userWithAttachments = (id: string, attachmentIds: ReadonlyArray<string>) =>
+    rowOf(
+      {
+        ...base,
+        id: TurnItemId.make(id),
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make(id),
+        inputIntent: "turn_start",
+        text: "Look",
+        attachments: attachmentIds.map((attId) => ({
+          type: "image" as const,
+          id: ChatAttachmentId.make(attId),
+          name: `${attId}.png`,
+          mimeType: "image/png",
+          sizeBytes: 100,
+        })),
+      },
+      0,
+    );
 
-describe("guestFilesProblem", () => {
-  const file = (type: string, size = 1) => ({ type, size });
-  it("takes up to four files and 10 MB, with images in the types the owner's composer takes", () => {
-    expect(guestFilesProblem([file("image/png"), file("application/pdf"), file("")])).toBeNull();
-    expect(guestFilesProblem([1, 2, 3, 4, 5].map(() => file("image/png")))).toMatch(/up to 4/);
-    expect(guestFilesProblem([file("image/png", 10 * 1024 * 1024 + 1)])).toMatch(/10 MB/);
-    expect(guestFilesProblem([file("image/svg+xml")])).toMatch(/PNG, JPEG, GIF, or WebP/);
-    expect(guestFilesProblem([file("text/plain", 0)])).toMatch(/cannot be attached/);
+  it("keeps Map identity across streaming ticks when attachment ids are unchanged", () => {
+    const resolveUrls = createGuestAttachmentUrls("share-1");
+    const first = resolveUrls([userWithAttachments("u1", ["att-1"]), rowOf(reply("a1", "Hel"), 1)]);
+    const second = resolveUrls([
+      userWithAttachments("u1", ["att-1"]),
+      rowOf(reply("a1", "Hello"), 1),
+    ]);
+    expect(second).toBe(first);
+
+    const third = resolveUrls([
+      userWithAttachments("u1", ["att-1", "att-2"]),
+      rowOf(reply("a1", "Hello"), 1),
+    ]);
+    expect(third).not.toBe(first);
+    expect(third.size).toBe(2);
   });
 });

@@ -3,16 +3,16 @@ import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/e
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PreviewEvent,
   PreviewListResult,
   PreviewSessionSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
@@ -56,6 +56,8 @@ function applyEvent(current: ThreadPreviewTabs, event: PreviewEvent): ThreadPrev
           code: event.code,
           description: event.description,
         },
+        canGoBack: event.canGoBack ?? existing.canGoBack,
+        canGoForward: event.canGoForward ?? existing.canGoForward,
         updatedAt: event.createdAt,
       };
     }
@@ -64,6 +66,8 @@ function applyEvent(current: ThreadPreviewTabs, event: PreviewEvent): ThreadPrev
   }
   return { ...current, serverEpoch: event.serverEpoch, revision: event.revision, sessions };
 }
+
+const PREVIEW_TABS_IDLE_TTL_MS = 5 * 60_000;
 
 const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   const ref = parseScopedThreadKey(threadKey);
@@ -75,6 +79,7 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   const eventsAtom = previewEnvironment.events({ environmentId: ref.environmentId, input: {} });
   return Atom.make((get) => {
     let disposed = false;
+    let sawLiveList = false;
     let state = EMPTY_TABS;
     // Lists can land after events they predate; replay newer events on each list.
     let list: PreviewListResult | null = null;
@@ -97,6 +102,7 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     });
     get.subscribe(listAtom, (result) => {
       if (!AsyncResult.isSuccess(result)) return;
+      sawLiveList = true;
       const next = applyList(result.value);
       if (next) publish(next);
     });
@@ -116,27 +122,74 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     get.mount(eventsAtom);
     const cached = get.once(listAtom);
     if (AsyncResult.isSuccess(cached)) state = applyList(cached.value) ?? state;
-    queueMicrotask(() => {
-      if (!disposed) get.refresh(listAtom);
-    });
+    if (!sawLiveList && !AsyncResult.isInitial(cached) && !cached.waiting) {
+      queueMicrotask(() => {
+        if (disposed || sawLiveList) return;
+        const current = get.once(listAtom);
+        if (!AsyncResult.isInitial(current) && !current.waiting) get.refresh(listAtom);
+      });
+    }
     return state;
-  }).pipe(Atom.setIdleTTL(1_000), Atom.withLabel(`mobile-preview-tabs:${threadKey}`));
+  }).pipe(
+    Atom.setIdleTTL(PREVIEW_TABS_IDLE_TTL_MS),
+    Atom.withLabel(`mobile-preview-tabs:${threadKey}`),
+  );
 });
+
+interface ServerBrowserTabs {
+  readonly tabs: ReadonlyArray<PreviewSessionSnapshot>;
+  readonly loaded: boolean;
+}
+
+const sameServerBrowserTabs = (previous: ServerBrowserTabs, next: ServerBrowserTabs) =>
+  previous.loaded === next.loaded &&
+  previous.tabs.length === next.tabs.length &&
+  previous.tabs.every((tab, index) => tab === next.tabs[index]);
+
+// A list or event that leaves the thread's server tabs as they were notifies no one, so the
+// thread screen does not re-render each time it reads the list again.
+export const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
+  Atom.make((get): ServerBrowserTabs => {
+    const tabs = get(threadPreviewTabsAtom(threadKey));
+    return {
+      tabs: tabs.sessions.filter((session) => session.runtime === "server"),
+      loaded: tabs.listed,
+    };
+  }).pipe(Atom.withEquality(sameServerBrowserTabs), Atom.setIdleTTL(1_000)),
+);
+const emptyServerBrowserTabsAtom = Atom.make<ServerBrowserTabs>({ tabs: [], loaded: false });
+const serverBrowserTabCountAtom = Atom.family((threadKey: string) =>
+  Atom.make((get) => get(serverBrowserTabsAtom(threadKey)).tabs.length),
+);
+const noServerBrowserTabsAtom = Atom.make(0);
 
 export function useThreadServerBrowserTabs(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly enabled: boolean;
-}) {
-  const tabs = useAtomValue(
+}): ServerBrowserTabs {
+  return useAtomValue(
     input.enabled
-      ? threadPreviewTabsAtom(
+      ? serverBrowserTabsAtom(
           scopedThreadKey({ environmentId: input.environmentId, threadId: input.threadId }),
         )
-      : emptyTabsAtom,
+      : emptyServerBrowserTabsAtom,
   );
-  const sessions = tabs.sessions.filter((session) => session.runtime === "server");
-  return { tabs: sessions, loaded: tabs.listed };
+}
+
+/** How many server browser tabs the thread has, for screens that only show the count. */
+export function useThreadServerBrowserTabCount(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly enabled: boolean;
+}): number {
+  return useAtomValue(
+    input.enabled
+      ? serverBrowserTabCountAtom(
+          scopedThreadKey({ environmentId: input.environmentId, threadId: input.threadId }),
+        )
+      : noServerBrowserTabsAtom,
+  );
 }
 
 // The earliest time the next access request may go out.

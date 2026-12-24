@@ -1,51 +1,63 @@
+import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
-import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 export function modelFavoriteKey(provider: ProviderInstanceId, model: string): string {
   return `${provider}:${model}`;
 }
 
-export function favoritesFirst(
-  models: ReadonlyArray<ModelOption>,
-  favoriteKeys: ReadonlySet<string>,
-): ReadonlyArray<ModelOption> {
-  const favorites: ModelOption[] = [];
-  const others: ModelOption[] = [];
-  for (const model of models) {
-    (favoriteKeys.has(model.key) ? favorites : others).push(model);
-  }
-  return [...favorites, ...others];
+export function isCatalogModelVisible(model: ModelOption): boolean {
+  return !model.isRetired || model.isUnavailable === true;
 }
 
-export function modelMatchesCatalogQuery(input: {
-  readonly model: ModelOption;
-  readonly providerLabel: string;
-  readonly query: string;
-}): boolean {
-  const query = input.query.trim().toLocaleLowerCase();
-  if (query.length === 0) {
-    return true;
-  }
+export function searchCatalogModels(
+  groups: ReadonlyArray<ProviderGroup>,
+  query: string,
+  favoriteKeys: ReadonlySet<string>,
+) {
+  return rankModelPickerSearch(
+    groups.flatMap((group) => group.models),
+    query,
+    (option) => ({
+      driverKind: option.providerDriver,
+      providerDisplayName: option.providerLabel,
+      name: option.label,
+      slug: option.selection.model,
+      shortName: option.shortName ?? "",
+      subProvider: option.subtitle,
+      isFavorite: favoriteKeys.has(option.key),
+    }),
+  ).filter(isCatalogModelVisible);
+}
 
-  return [
-    input.model.label,
-    input.model.subtitle,
-    input.model.selection.model,
-    input.providerLabel,
-  ].some((value) => value.toLocaleLowerCase().includes(query));
+export function favoriteCatalogModels(
+  providerGroups: ReadonlyArray<ProviderGroup>,
+  favoriteKeys: ReadonlySet<string>,
+): ReadonlyArray<ModelOption> {
+  if (favoriteKeys.size === 0) {
+    return [];
+  }
+  return providerGroups.flatMap((group) =>
+    group.models.filter(
+      (model) =>
+        favoriteKeys.has(model.key) &&
+        isCatalogModelVisible(model) &&
+        !group.subProviders?.some(
+          (subProvider) =>
+            subProvider.name === model.subtitle && subProvider.unavailableReason !== undefined,
+        ),
+    ),
+  );
 }
 
 export function pendingModelAfterPress(input: {
-  readonly current: ModelOption | null;
   readonly pressed: ModelOption;
   readonly pressedIsApplied: boolean;
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
 }): ModelOption | null {
   if (input.pressedIsApplied) {
     return null;
-  }
-  if (input.current?.key === input.pressed.key) {
-    return input.current;
   }
   return input.restoreSelection
     ? { ...input.pressed, selection: input.restoreSelection(input.pressed.selection) }
@@ -66,10 +78,6 @@ export function canCommitPendingModel(
 export function providerSectionIsCollapsed(input: {
   readonly defaultExpanded: boolean;
   readonly hasExpansionOverride: boolean;
-  readonly isNarrowed: boolean;
 }): boolean {
-  if (input.isNarrowed) {
-    return false;
-  }
   return input.defaultExpanded ? input.hasExpansionOverride : !input.hasExpansionOverride;
 }

@@ -1,12 +1,10 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
-  MessageId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
 
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 
@@ -14,6 +12,7 @@ export const SHOWCASE_PENDING_TASK_DEFINITIONS = [
   {
     projectId: "t3code",
     id: "offline-launch-checklist",
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- showcase fixture data
     text: "Ship the offline launch checklist before touchdown ✈️",
     branch: "feat/offline-launchpad",
     minutesAgo: 8,
@@ -21,6 +20,7 @@ export const SHOWCASE_PENDING_TASK_DEFINITIONS = [
   {
     projectId: "react",
     id: "train-tunnel-suspense",
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- showcase fixture data
     text: "Polish the Suspense handoff for the train tunnel 🚇",
     branch: "perf/tunnel-handoff",
     minutesAgo: 27,

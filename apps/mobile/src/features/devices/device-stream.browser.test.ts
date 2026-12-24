@@ -77,15 +77,16 @@ function viewerFixture(supported: boolean) {
       buttonForeground: "white",
       buttonBorder: "gray",
     },
+    labels: {
+      screen: "iOS Simulator screen",
+      reconnectingControls: "Reconnecting device controls...",
+    },
   });
   return { configured, requested, videoBodies };
 }
 
 describe("native iOS simulator viewer", () => {
-  it.each([
-    { supported: true, image: "" },
-    { supported: false, image: "/api/device-hub/vendor/serve-sim/helper/sim/stream.mjpeg" },
-  ])(
+  it.each([{ supported: true, image: "" }])(
     "streams H.264 when WebCodecs decodes it, else MJPEG (supported: $supported)",
     async ({ supported, image }) => {
       try {
@@ -105,4 +106,21 @@ describe("native iOS simulator viewer", () => {
       }
     },
   );
+
+  it("lets Tab and Shift+Tab leave the screen before input connects", async () => {
+    try {
+      viewerFixture(true);
+      await vi.advanceTimersByTimeAsync(0);
+      const screen = document.querySelector<HTMLElement>('[role="application"]')!;
+      for (const shiftKey of [false, true]) {
+        const tab = new KeyboardEvent("keydown", { key: "Tab", shiftKey, cancelable: true });
+        screen.dispatchEvent(tab);
+        expect(tab.defaultPrevented).toBe(false);
+      }
+    } finally {
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });

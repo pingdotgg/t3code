@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { flushSync } from "react-dom";
 import { dispatchCommandPalette } from "../commandPaletteStore";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
@@ -22,7 +22,7 @@ export function startPaletteThreadDrag(
       distance: 6,
       onAttach: () => {},
       onFinish: endThreadContextDrag,
-      onDrop: (point) => dropThreadContext(point, [thread]),
+      onDrop: (point) => dropThreadContext(point, [{ ...thread, title }]),
     },
     onStart: () => {
       flushSync(() => dispatchCommandPalette({ _tag: "SetOpen", open: false }));

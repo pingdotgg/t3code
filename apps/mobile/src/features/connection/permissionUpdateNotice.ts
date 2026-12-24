@@ -1,7 +1,8 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { sessionHasLegacyPermissions } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { sessionHasLegacyPermissions } from "@t3tools/contracts/auth";
+import * as Atom from "effect/reactivity/Atom";
 import * as SecureStore from "expo-secure-store";
+import { getMessages, msg } from "gt-react-native";
 
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -47,8 +48,10 @@ export function installPermissionUpdateNotice(): () => void {
   let showing = false;
   let disposed = false;
 
-  const presentNext = () => {
+  const presentNext = async () => {
     if (disposed || dismissed === null || showing) return;
+    const m = await getMessages();
+    if (disposed || showing) return;
     const known = dismissed;
     const environment = appAtomRegistry
       .get(legacyPermissionEnvironmentsAtom)
@@ -62,12 +65,16 @@ export function installPermissionUpdateNotice(): () => void {
       known.add(environment.environmentId);
       showing = false;
       void SecureStore.setItemAsync(storageKey, JSON.stringify([...known])).catch(() => {});
-      presentNext();
+      void presentNext();
     };
     Dialog.alert(
-      `Permissions have changed for ${environment.label}`,
-      "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
-      [{ text: "Got it", onPress: dismiss }],
+      m(msg`Permissions have changed for ${{ environment: environment.label }}`),
+      m(
+        msg(
+          "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
+        ),
+      ),
+      [{ text: m(msg("Got it")), onPress: dismiss }],
       { cancelable: false },
     );
   };
@@ -77,7 +84,7 @@ export function installPermissionUpdateNotice(): () => void {
   });
   void loadDismissedEnvironmentIds().then((ids) => {
     dismissed = ids;
-    presentNext();
+    void presentNext();
   });
   return () => {
     disposed = true;

@@ -1,8 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This macOS platform boundary spawns the native modifier-key poller with Node.
+// oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary spawns the native modifier-key poller with Node.
 
 import * as NodeChildProcess from "node:child_process";
 
-import type { SnapShotModifier } from "@t3tools/contracts";
+import type { SnapShotModifier } from "@t3tools/contracts/settings";
+
+import { JXA_STDIN_ARGS, sendJxaScript } from "../electron/MacJxa.ts";
+import pollerScript from "./modifierPair.jxa.js?raw";
 
 const MAC_MODIFIER_PAIR_DEVICE_MASKS: Record<SnapShotModifier, readonly [number, number]> = {
   shift: [0x2, 0x4],
@@ -10,27 +13,6 @@ const MAC_MODIFIER_PAIR_DEVICE_MASKS: Record<SnapShotModifier, readonly [number,
   alt: [0x20, 0x40],
   meta: [0x8, 0x10],
 };
-
-// CoreGraphics registers osascript as a foreground app; go background-only first to avoid a Dock tile.
-const POLLER_SCRIPT = `
-ObjC.import("AppKit");
-$.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyProhibited);
-ObjC.import("CoreGraphics");
-ObjC.import("unistd");
-function run(argv) {
-  const left = Number(argv[0]);
-  const right = Number(argv[1]);
-  const both = left | right;
-  let active = false;
-  console.log("ready");
-  while ($.getppid() !== 1) {
-    const pressed = ($.CGEventSourceFlagsState(0) & both) === both;
-    if (pressed && !active) console.log("trigger");
-    active = pressed;
-    delay(0.05);
-  }
-  return "orphaned";
-}`;
 
 export function startMacModifierPairShortcutProcess(
   modifier: SnapShotModifier,
@@ -40,9 +22,10 @@ export function startMacModifierPairShortcutProcess(
   const [left, right] = MAC_MODIFIER_PAIR_DEVICE_MASKS[modifier];
   const poller = NodeChildProcess.spawn(
     "/usr/bin/osascript",
-    ["-l", "JavaScript", "-e", POLLER_SCRIPT, String(left), String(right)],
-    { stdio: ["ignore", "ignore", "pipe"] },
+    [...JXA_STDIN_ARGS, String(left), String(right)],
+    { stdio: ["pipe", "ignore", "pipe"] },
   );
+  sendJxaScript(poller.stdin, pollerScript);
 
   return new Promise((resolve, reject) => {
     let settled = false;

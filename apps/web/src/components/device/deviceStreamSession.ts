@@ -7,10 +7,13 @@ import {
   type DeviceStreamStatus,
 } from "@t3tools/client-runtime/device/stream";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
-import type { DevicePlatform, EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DevicePlatform } from "@t3tools/contracts/device";
+import type { M } from "gt-react";
+import * as Atom from "effect/reactivity/Atom";
 
 import { refreshDeviceHubAccess } from "~/state/device";
+import { deviceStreamScreenAtom } from "./deviceStreamScreen";
 
 export interface DeviceStreamState {
   readonly status: DeviceStreamStatus;
@@ -38,6 +41,7 @@ export interface DeviceStreamSession {
 }
 
 export interface DeviceStreamKey {
+  readonly resolve: M;
   readonly environmentId: EnvironmentId;
   readonly hostId: string;
   readonly platform: DevicePlatform;
@@ -60,18 +64,6 @@ export const IDLE_DEVICE_STREAM_STATE: DeviceStreamState = {
   duoControl: { pending: false, requested: null, error: null },
   phoneUnavailable: false,
 };
-
-export const deviceScreenKey = (environmentId: EnvironmentId, hostId: string, deviceId: string) =>
-  `${environmentId}\u0000${hostId}\u0000${deviceId}`;
-
-/**
- * The screen one view's stream last reported, null while that view streams nothing.
- * Keyed by view, not device: two views of one device stream independently, and one
- * ending must not clear the other's size. The mini player lays out its frame from it.
- */
-export const deviceStreamScreenAtom = Atom.family((viewId: string) =>
-  Atom.make<DeviceScreenSize | null>(null).pipe(Atom.withLabel(`device-stream-screen:${viewId}`)),
-);
 
 /** A device's video and input connection, live while a view reads it. */
 export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
@@ -118,6 +110,7 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
         onInputConnected: (connected, detail) =>
           update({ input: { connected, ...(detail ? { detail } : {}) } }),
       },
+      key.resolve,
     );
     session = {
       stream: client,

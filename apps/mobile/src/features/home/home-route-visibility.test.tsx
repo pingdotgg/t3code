@@ -1,5 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -41,6 +42,7 @@ function setup() {
     presented: true,
     selectedThreadKey: "env-1:thread-1",
     selectedPullRequestKey: null,
+    selectedIssueKey: null,
   };
   return {
     registry,

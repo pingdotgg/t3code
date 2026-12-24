@@ -2,20 +2,22 @@
  * The hosted app's side of an agent sign-in on a T3 Connect environment: it reads the request
  * and sends the decision with the owner's own Connect session there, so no code is needed.
  */
+import { msg } from "gt-i18n";
+import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import type {
   AuthMcpApprovalDecisionRequest,
   AuthMcpApprovalDetails,
   AuthMcpAuthorizationRequest,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as HttpClient from "effect/http/HttpClient";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import { RelayConnectionTarget } from "../connection/model.ts";
+import { ConnectionTransientError, RelayConnectionTarget } from "../connection/model.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import { createRuntimeCommand } from "./runtime.ts";
@@ -28,9 +30,15 @@ export class ConnectMcpApprovalUnavailableError extends Schema.TaggedError<Conne
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Could not reach that environment through T3 Connect with this account.";
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Could not reach that environment through T3 Connect with this account.")];
   }
 }
+
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 export type ConnectMcpApprovalAnswer =
   | { readonly kind: "details"; readonly details: AuthMcpApprovalDetails }
@@ -115,7 +123,13 @@ const callConnectMcpApproval = Effect.fn("clientRuntime.state.connectMcpApproval
           });
     return { answer, environmentUrl: authorized.httpBaseUrl, environmentLabel: authorized.label };
   },
-  Effect.mapError((cause) => new ConnectMcpApprovalUnavailableError({ cause })),
+  Effect.mapError((cause) => {
+    // Renewing a rejected token wraps the authorization failure.
+    const source = cause._tag === "RemoteEnvironmentAuthFetchError" ? cause.cause : cause;
+    return isConnectionTransientError(source) && source.reason === "approval-pending"
+      ? source
+      : new ConnectMcpApprovalUnavailableError({ cause });
+  }),
 );
 
 export function createConnectMcpApprovalCommand<R, E>(
