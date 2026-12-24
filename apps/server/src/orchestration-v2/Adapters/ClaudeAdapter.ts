@@ -5842,10 +5842,7 @@ function isClaudeNonResettingRateLimit(info: {
 
 function isClaudeCreditsRequiredResult(message: SDKResultMessage): boolean {
   return message.subtype === "success"
-    ? (message.is_error ||
-        message.terminal_reason === "api_error" ||
-        message.terminal_reason === "blocking_limit" ||
-        message.api_error_status === 429) &&
+    ? message.is_error &&
         // The SDK does not declare this tag for a model that only runs on usage credits.
         (("api_error" in message && message.api_error === "model_requires_usage_credits") ||
           CLAUDE_CREDITS_REQUIRED_ERROR.test(message.result.trim()))
@@ -5979,7 +5976,7 @@ function providerFailureFromResult(
       class: failureClass,
     });
   }
-  if (!message.is_error && !creditsRequired && structuredError === undefined) {
+  if (!message.is_error && structuredError === undefined) {
     return null;
   }
   const apiErrorStatus = message.api_error_status ?? null;
