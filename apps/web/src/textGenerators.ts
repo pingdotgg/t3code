@@ -1,20 +1,22 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import {
+  createTextGeneratorModelAtoms,
+  textGeneratorBrand,
+  textGeneratorDisplayName,
+  textGeneratorModelsKey,
+} from "@t3tools/client-runtime/text-generators";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import type {
   ServerSettings,
   TextGeneratorConfig,
-  TextGeneratorKind,
   TextGeneratorModel,
 } from "@t3tools/contracts/settings";
-import * as Effect from "effect/Effect";
-import { getMessages, mSource, msg, useMessages } from "gt-react";
+import { getMessages, useMessages } from "gt-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
 
 import {
   deriveProviderInstanceEntries,
@@ -26,132 +28,13 @@ import { appAtomRegistry } from "./rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "./state/query";
 import { serverEnvironment } from "./state/server";
 
-export interface TextGeneratorPreset {
-  readonly id: "openai" | "openrouter" | "anthropic" | "custom";
-  readonly label: string;
-  readonly kind: TextGeneratorKind;
-  /** Empty for a custom server, whose URL the user enters. */
-  readonly baseUrl: string;
-}
-
-export const TEXT_GENERATOR_PRESETS: ReadonlyArray<TextGeneratorPreset> = [
-  { id: "openai", label: "OpenAI", kind: "openaiCompatible", baseUrl: "https://api.openai.com/v1" },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    kind: "openaiCompatible",
-    baseUrl: "https://openrouter.ai/api/v1",
-  },
-  {
-    id: "anthropic",
-    label: "Anthropic",
-    kind: "anthropic",
-    baseUrl: "https://api.anthropic.com/v1",
-  },
-  {
-    id: "custom",
-    label: msg("Custom (OpenAI-compatible)"),
-    kind: "openaiCompatible",
-    baseUrl: "",
-  },
-];
-
-export function textGeneratorDisplayName(
-  config: TextGeneratorConfig,
-  resolve: MessageResolver = mSource,
-): string {
-  if (config.label) return config.label;
-  const preset = TEXT_GENERATOR_PRESETS.find(
-    (candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind,
-  );
-  if (preset) return resolve(preset.label);
-  try {
-    return new URL(config.baseUrl).host;
-  } catch {
-    return config.baseUrl;
-  }
-}
-
-/**
- * The service a text generator reaches, which picks its picker icon. It stands in for the driver
- * kind in picker entries only, so generators of one service share an icon and get instance badges.
- */
-export function textGeneratorBrand(config: Pick<TextGeneratorConfig, "kind" | "baseUrl">) {
-  if (config.kind === "anthropic") return ProviderDriverKind.make("anthropic");
-  let url: URL | null = null;
-  try {
-    url = new URL(config.baseUrl);
-  } catch {}
-  const host = url?.hostname ?? "";
-  if (host === "openrouter.ai" || host.endsWith(".openrouter.ai")) {
-    return ProviderDriverKind.make("openrouter");
-  }
-  if (host === "api.openai.com") return ProviderDriverKind.make("openai");
-  if (url?.port === "11434" || host.includes("ollama")) return ProviderDriverKind.make("ollama");
-  return ProviderDriverKind.make("openaiCompatible");
-}
-
-/**
- * A new text generator id. Selections name a text generator by the same id as a provider
- * instance, so it must not match a configured instance, a driver's default instance, or
- * another text generator.
- */
-export function nextTextGeneratorId(
-  base: string,
-  settings: Pick<ServerSettings, "providerInstances" | "textGenerators">,
-  providers: ReadonlyArray<Pick<ServerProvider, "instanceId">>,
-): ProviderInstanceId {
-  const taken = new Set<string>([
-    ...Object.keys(settings.providerInstances),
-    ...Object.keys(settings.textGenerators),
-    ...providers.map((provider) => provider.instanceId),
-    ...providerClients.definitions.map((definition) => definition.driverKind),
-  ]);
-  let id = base;
-  for (let suffix = 2; taken.has(id); suffix += 1) {
-    id = `${base}-${suffix}`;
-  }
-  return ProviderInstanceId.make(id);
-}
-
-type ModelsKey = readonly [
-  environmentId: EnvironmentId,
-  id: ProviderInstanceId,
-  // The connection settings, so editing them asks again instead of reusing a stale list.
-  kind: TextGeneratorKind,
-  baseUrl: string,
-  apiKey: TextGeneratorConfig["apiKey"],
-];
-
-const refreshCountAtom = Atom.family((key: string) =>
-  Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`text-generator-refresh:${key}`)),
+const textGeneratorModels = createTextGeneratorModelAtoms(
+  serverEnvironment.listTextGeneratorModels,
 );
 
-const textGeneratorModelsAtom = Atom.family((key: string) => {
-  const [environmentId, id] = JSON.parse(key) as ModelsKey;
-  return Atom.make((get) => {
-    // Read again after a refresh; the server's cache already holds the new list by then.
-    get(refreshCountAtom(`${environmentId}:${id}`));
-    return serverEnvironment.listTextGeneratorModels
-      .run(get.registry, { environmentId, input: { id } })
-      .pipe(Effect.map((result) => result.models));
-  }).pipe(Atom.setIdleTTL(5 * 60_000), Atom.withLabel(`text-generator-models:${key}`));
-});
-
-const textGeneratorCatalogAtom = Atom.family((keys: string) =>
-  Atom.make((get) =>
-    (JSON.parse(keys) as ReadonlyArray<string>).map((key) => get(textGeneratorModelsAtom(key))),
-  ).pipe(Atom.withLabel(`text-generator-catalog:${keys}`)),
-);
-
-/**
- * Has open pickers ask the server again. Needed after a saved key changes: clients only see the
- * redaction marker, so the cache key does not change with it.
- */
-export function rereadTextGeneratorModels(environmentId: EnvironmentId, id: ProviderInstanceId) {
-  const atom = refreshCountAtom(`${environmentId}:${id}`);
-  appAtomRegistry.set(atom, appAtomRegistry.get(atom) + 1);
-}
+/** Has open pickers ask the server again, as after a saved key changed. */
+export const rereadTextGeneratorModels = (environmentId: EnvironmentId, id: ProviderInstanceId) =>
+  textGeneratorModels.reread(appAtomRegistry, environmentId, id);
 
 /**
  * Asks the API for its model list again, skipping the server's cache, then has open pickers
@@ -217,15 +100,7 @@ export function useTextGeneratorModels(
   config: TextGeneratorConfig,
 ): AsyncResult.AsyncResult<ReadonlyArray<TextGeneratorModel>, unknown> {
   return useAtomValue(
-    textGeneratorModelsAtom(
-      JSON.stringify([
-        environmentId,
-        id,
-        config.kind,
-        config.baseUrl,
-        config.apiKey,
-      ] satisfies ModelsKey),
-    ),
+    textGeneratorModels.modelsAtom(textGeneratorModelsKey(environmentId, id, config)),
   );
 }
 
@@ -302,16 +177,10 @@ export function useTextGenerationTargets(input: {
           .map(([id, config]) => ({
             id,
             config,
-            key: JSON.stringify([
-              environmentId,
-              id,
-              config.kind,
-              config.baseUrl,
-              config.apiKey,
-            ] satisfies ModelsKey),
+            key: textGeneratorModelsKey(environmentId, id, config),
           }));
   const results = useAtomValue(
-    textGeneratorCatalogAtom(JSON.stringify(generators.map((generator) => generator.key))),
+    textGeneratorModels.catalogAtom(JSON.stringify(generators.map((generator) => generator.key))),
   );
   const generatorProviders = generators.map(({ id, config }, index) =>
     textGeneratorSnapshot(
