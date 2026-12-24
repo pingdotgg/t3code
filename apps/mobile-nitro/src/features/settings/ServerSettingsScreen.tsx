@@ -409,11 +409,6 @@ export function ServerSettingsScreen() {
       planScopedSettingsPatch(scope, current, patch, { canWrite: canWriteNow }, m),
     );
 
-  const clearProjectOverrides = () =>
-    void saveSettings(selectedTargets, (current) =>
-      planScopedSettingsClear(scope, current, projectKeys, { canWrite: canWriteNow }, m),
-    );
-
   const savedText = (key: WorktreeTextKey) =>
     uniformMobileSetting(availability([key]).targets, key);
   const texts = useWorktreeTexts({
@@ -424,6 +419,12 @@ export function ServerSettingsScreen() {
     },
     write,
   });
+  const clearProjectOverrides = () => {
+    texts.discard();
+    void saveSettings(selectedTargets, (current) =>
+      planScopedSettingsClear(scope, current, projectKeys, { canWrite: canWriteNow }, m),
+    );
+  };
 
   const navBar = (
     <NavigationBar

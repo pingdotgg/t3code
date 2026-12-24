@@ -219,10 +219,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     saveSettings(selectedTargets, (current) =>
       planScopedSettingsPatch(scope, current, patch, { canWrite: canWriteNow }, m),
     );
-  const clearProjectOverrides = () =>
-    void saveSettings(selectedTargets, (current) =>
-      planScopedSettingsClear(scope, current, projectKeys, { canWrite: canWriteNow }, m),
-    );
   const texts = useWorktreeTexts({
     targetsKey,
     saved: {
@@ -231,6 +227,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     },
     write,
   });
+  const clearProjectOverrides = () => {
+    texts.discard();
+    void saveSettings(selectedTargets, (current) =>
+      planScopedSettingsClear(scope, current, projectKeys, { canWrite: canWriteNow }, m),
+    );
+  };
   const lockNote = (key: string) => availability([key]).note;
   // A locked row keeps its explanation and says who manages it, or where it stays as it is.
   const managedSubtitle = (key: string, subtitle: string) => {
