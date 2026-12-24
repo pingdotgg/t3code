@@ -47,7 +47,7 @@ export class ProjectCloneTracker extends Context.Service<
     /** Interrupts a running clone and deletes the partial checkout. */
     readonly cancel: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly retry: (projectId: ProjectId) => Effect.Effect<boolean, SourceControlRepositoryError>;
-    /** Stops tracking, interrupts any running clone and removes unfinished checkouts. */
+    /** Stops tracking and cancels a running clone; a clone that already ended keeps its folder. */
     readonly discard: (projectId: ProjectId) => Effect.Effect<void>;
     readonly get: (projectId: ProjectId) => Effect.Effect<ProjectCloneSnapshot | null>;
     readonly stream: Stream.Stream<ReadonlyArray<ProjectCloneSnapshot>>;
@@ -415,7 +415,23 @@ export const make = Effect.gen(function* () {
       ) {
         return false;
       }
-      yield* repositories.discardClone(tracked.input.destinationPath);
+      // The user may have filled the folder since, so Retry refuses instead of emptying it.
+      yield* repositories
+        .prepareClone({
+          remoteUrl: tracked.input.cloneUrl,
+          destinationPath: tracked.input.destinationPath,
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            error.detail === SourceControlRepositoryService.DESTINATION_NOT_EMPTY
+              ? new SourceControlRepositoryError({
+                  ...error,
+                  detail:
+                    "The folder isn't empty. Empty it and retry, or remove this project and add the folder as a project.",
+                })
+              : error,
+          ),
+        );
       const startedAt = yield* nowIso;
       yield* modify(projectId, (entry) => ({
         ...entry,
@@ -444,9 +460,10 @@ export const make = Effect.gen(function* () {
     if (!tracked) return;
     if (tracked.fiber) yield* Fiber.interrupt(tracked.fiber);
     // Git may have finished while the interrupt was landing; the project
-    // is going away either way, but a complete checkout is the user's.
+    // is going away either way, but a complete checkout is the user's. A clone
+    // that ended earlier may since have the user's own files in its folder.
     const after = yield* get(projectId);
-    if (after?.phase !== "done") {
+    if (tracked.snapshot.phase === "running" && after?.phase !== "done") {
       yield* repositories.discardClone(tracked.input.destinationPath).pipe(Effect.ignore);
     }
     yield* clearRetention(projectId);

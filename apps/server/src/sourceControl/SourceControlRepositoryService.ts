@@ -81,6 +81,8 @@ export interface SourceControlCloneOptions {
   readonly timeoutMs?: number | null;
 }
 
+export const DESTINATION_NOT_EMPTY = "Destination path already exists and is not empty.";
+
 // Older/mobile synchronous RPCs need deadlines; tracked clones use progress and Cancel instead.
 const CLONE_TIMEOUT_MS = 120_000;
 const CLONE_ENV = {
@@ -338,7 +340,7 @@ export const make = Effect.gen(function* () {
           return yield* new SourceControlRepositoryError({
             operation: "cloneRepository",
             provider: SourceControlProviderKind.make("unknown"),
-            detail: "Destination path already exists and is not empty.",
+            detail: DESTINATION_NOT_EMPTY,
           });
         }
       } else {

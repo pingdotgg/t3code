@@ -172,9 +172,48 @@ describe("ProjectCloneTracker", () => {
       expect(failed).toMatchObject({ phase: "failed", error: "fatal: repository not found" });
 
       expect(yield* tracker.retry(projectId)).toBe(true);
-      expect(harness.discarded).toEqual(["/workspace/t3code"]);
       expect((yield* awaitPhase(tracker, projectId, "done")).phase).toBe("done");
       expect(protocols).toEqual(["ssh", "ssh"]);
+      expect(harness.discarded).toEqual([]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("Retry and Remove keep a repository the user put in a failed clone's folder", () => {
+    const failure = (detail: string) =>
+      new SourceControlRepositoryError({
+        operation: "cloneRepository",
+        provider: SourceControlProviderKind.make("unknown"),
+        detail,
+      });
+    let occupied = false;
+    const harness = makeHarness({
+      prepare: (input) =>
+        Effect.suspend(() =>
+          occupied
+            ? Effect.fail(failure(SourceControlRepositoryService.DESTINATION_NOT_EMPTY))
+            : Effect.succeed({
+                destinationPath: input.destinationPath,
+                remoteUrl: input.remoteUrl ?? "",
+                cloneUrl: input.remoteUrl ?? "",
+                repository: null,
+              }),
+        ),
+      clone: () => Effect.fail(failure("fatal: repository not found")),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start(startInput, harness.hooks);
+      yield* awaitPhase(tracker, projectId, "failed");
+      occupied = true;
+
+      const refused = yield* Effect.flip(tracker.retry(projectId));
+      expect(refused.detail).toContain("remove this project and add the folder as a project");
+      expect(yield* tracker.get(projectId)).toMatchObject({
+        phase: "failed",
+        error: "fatal: repository not found",
+      });
+      yield* tracker.discard(projectId);
+      expect(harness.discarded).toEqual([]);
     }).pipe(Effect.provide(harness.layer));
   });
 
