@@ -52,8 +52,8 @@ export function ScopedSettingSwitch<Environment extends MatrixEnvironment>(props
       {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
-      state={state}
-      pending={pending}
+      state={pending === null ? state : { ...state, value: pending.on, mixed: false, note: null }}
+      saving={pending?.busy === true}
       onChange={(on) => void save(state.writes(on), on)}
     />
   );
