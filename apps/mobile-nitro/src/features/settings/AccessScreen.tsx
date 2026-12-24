@@ -26,6 +26,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { AccessSettingRows } from "./AccessSettings.tsx";
 import {
   CLIENT_ICONS,
   confirmRevokeOthers,
@@ -68,6 +69,7 @@ export function AccessScreen() {
           <UnreadAccess environments={environments} />
           <Clients {...access} />
           <GroupedSection title={m(msg("Settings"))}>
+            <AccessSettingRows environments={online} />
             <GroupedRow
               icon="person.crop.circle"
               title={m(msg("Your permissions"))}

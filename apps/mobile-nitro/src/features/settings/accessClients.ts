@@ -39,7 +39,7 @@ export const CLIENT_ICONS: Record<AccessClientRow["deviceType"], string> = {
   unknown: "globe",
 };
 
-const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
+export const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
   presentationsAtom: environmentPresentations.presentationsAtom,
   sessionStateAtom: environmentSession.sessionStateAtom,
   accessChanges: authEnvironment.accessChanges,
