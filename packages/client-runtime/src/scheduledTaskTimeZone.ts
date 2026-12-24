@@ -33,9 +33,16 @@ export function scheduleTimeZoneLabel(
       format = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName });
       zoneNameFormats.set(key, format);
     }
-    return format
-      .formatToParts(runAt ? DateTime.toEpochMillis(DateTime.makeUnsafe(runAt)) : undefined)
-      .find((part) => part.type === "timeZoneName")?.value;
+    const parts = format.formatToParts(
+      runAt ? DateTime.toEpochMillis(DateTime.makeUnsafe(runAt)) : undefined,
+    );
+    // Hermes on iOS splits "GMT+1" into a "GMT" name and literals. The zone comes last in en-US.
+    const start = parts.findIndex((part) => part.type === "timeZoneName");
+    if (start === -1) return undefined;
+    return parts
+      .slice(start)
+      .map((part) => part.value)
+      .join("");
   } catch {
     return undefined;
   }
