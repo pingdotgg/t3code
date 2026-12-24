@@ -1,3 +1,4 @@
+import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER,
@@ -49,8 +50,6 @@ import {
   LockIcon,
   LockOpenIcon,
 } from "lucide-react";
-import * as Arr from "effect/Array";
-import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
@@ -64,14 +63,15 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 
 import {
-  type CustomModelDefinition,
-  readCustomModelEntries,
-  toCustomModelSetting,
-} from "@t3tools/shared/model";
+  readInstanceCustomModels,
+  withCustomModels,
+} from "@t3tools/client-runtime/custom-model-editor";
+import { providerModelsForDisplay } from "@t3tools/client-runtime/provider-models";
+import type { CustomModelDefinition } from "@t3tools/shared/model";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -105,12 +105,7 @@ import {
   pendingCustomModelSaves,
   settleCustomModelSave,
 } from "./customModelSaves.logic";
-import { getProviderRestartNotice } from "../ProviderUpdateLaunchNotification.logic";
-import {
-  getProviderReinstallCommand,
-  getProviderVersionAdvisoryPresentation,
-  PROVIDER_STATUS_STYLES,
-} from "./providerStatus";
+import { PROVIDER_STATUS_STYLES } from "./providerStatus";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function ProviderStatusDiagnostic({
@@ -122,45 +117,6 @@ function ProviderStatusDiagnostic({
 }) {
   if (!detail) return children;
   return <SharedTooltipTrigger render={children} label={detail} />;
-}
-
-/** Preserve explicit empty arrays/objects; clearing a custom list differs from selecting driver defaults. */
-function nextConfigBlobWithValue(
-  config: unknown,
-  key: string,
-  value: unknown,
-): Record<string, unknown> {
-  const base: Record<string, unknown> =
-    config !== null && typeof config === "object" ? { ...(config as Record<string, unknown>) } : {};
-  base[key] = value;
-  return base;
-}
-
-function deriveProviderModelsForDisplay(input: {
-  readonly liveModels: ReadonlyArray<ServerProviderModel> | undefined;
-  readonly customModels: ReadonlyArray<CustomModelDefinition>;
-}): ReadonlyArray<ServerProviderModel> {
-  const liveCustomModelsBySlug = new Map(
-    Arr.filterMap(input.liveModels ?? [], (model) =>
-      model.isCustom ? Result.succeed([model.slug, model] as const) : Result.failVoid,
-    ),
-  );
-  const serverModels = input.liveModels?.filter((model) => !model.isCustom) ?? [];
-  const serverSlugs = new Set(serverModels.map((model) => model.slug));
-  const customModels = input.customModels.flatMap((entry) =>
-    serverSlugs.has(entry.slug)
-      ? []
-      : [
-          {
-            slug: entry.slug,
-            name: entry.name,
-            isCustom: true,
-            capabilities:
-              entry.capabilities ?? liveCustomModelsBySlug.get(entry.slug)?.capabilities ?? null,
-          },
-        ],
-  );
-  return [...serverModels, ...customModels];
 }
 
 function ProviderAuthEmail(props: { readonly email: string | undefined }) {
@@ -179,22 +135,17 @@ function ProviderAuthEmail(props: { readonly email: string | undefined }) {
   );
 }
 
-type ProviderVersionAdvisory = NonNullable<
-  ReturnType<typeof getProviderVersionAdvisoryPresentation>
->;
-
 // The popover and the Status row both offer the same update action, so the
 // label, busy state and progress line live in one place.
 function ProviderVersionUpdateAction(props: {
-  readonly advisory: ProviderVersionAdvisory;
-  readonly isReinstall: boolean;
+  readonly label: string;
   readonly isUpdating: boolean;
   readonly progress: string | null;
   readonly problem: string | null;
   readonly stretch: boolean;
   readonly onRun: () => void;
 }) {
-  const { advisory, isReinstall, isUpdating, progress, problem, stretch, onRun } = props;
+  const { label, isUpdating, progress, problem, stretch, onRun } = props;
   const gt = useGT();
   return (
     <>
@@ -207,13 +158,7 @@ function ProviderVersionUpdateAction(props: {
         onClick={onRun}
       >
         {isUpdating ? <Spinner /> : <DownloadIcon />}
-        {isUpdating
-          ? gt`Updating`
-          : advisory.targetVersion
-            ? gt`Install ${{ version: getProviderVersionLabel(advisory.targetVersion) }}`
-            : isReinstall
-              ? gt`Reinstall`
-              : gt`Update now`}
+        {isUpdating ? gt`Updating` : label}
       </Button>
       {progress || problem ? (
         <p
@@ -631,9 +576,10 @@ interface ProviderInstanceCardProps {
   readonly onFavoriteModelsChange: (next: ReadonlyArray<string>) => void;
   readonly onToggleFavorite: (model: string) => void;
   readonly onModelOrderChange: (next: ReadonlyArray<string>) => void;
-  readonly onRunUpdate?: (() => void) | undefined;
-  readonly onInstallRecommended?: (() => void) | undefined;
-  readonly isUpdating?: boolean | undefined;
+  /** Undefined where this session can't change the provider. */
+  readonly onRunUpdate?: ((targetVersion: string | undefined) => void) | undefined;
+  /** This client asked for an update whose answer is still out. */
+  readonly isUpdateDispatching?: boolean | undefined;
   readonly onAcceptUrlAuth?: ((action: AcpRegistryUrlAuthAction) => void) | undefined;
   readonly environmentId?: EnvironmentId | undefined;
   readonly secretSources?: ReadonlyArray<SecretSource>;
@@ -649,7 +595,6 @@ interface ProviderInstanceCardProps {
 
 const EMPTY_ACP_PROJECTS: NonNullable<ProviderInstanceCardProps["acpProjects"]> = [];
 const NO_SECRET_SOURCES: ReadonlyArray<SecretSource> = [];
-const NO_CUSTOM_MODELS: ReadonlyArray<CustomModelDefinition> = [];
 
 /**
  * Every custom model save writes the whole list, so the next edit starts from the last list sent
@@ -703,8 +648,7 @@ export function ProviderInstanceCard({
   onToggleFavorite,
   onModelOrderChange,
   onRunUpdate,
-  onInstallRecommended,
-  isUpdating = false,
+  isUpdateDispatching = false,
   onAcceptUrlAuth,
   environmentId,
   acpProjects = EMPTY_ACP_PROJECTS,
@@ -728,50 +672,26 @@ export function ProviderInstanceCard({
       ? (providerAuthLabel(liveProvider.auth, m) ?? null)
       : null;
   const versionLabel = getProviderVersionLabel(liveProvider?.version);
-  const updateAdvisory = getProviderVersionAdvisoryPresentation(
-    liveProvider?.versionAdvisory,
-    liveProvider?.compatibilityAdvisory,
-    enabled,
-    m,
-  );
-  const reinstallCommand =
-    enabled && !updateAdvisory ? getProviderReinstallCommand(liveProvider) : null;
-  const isReinstall = reinstallCommand !== null;
-  const versionAdvisory =
-    updateAdvisory ??
-    (isReinstall
-      ? {
-          title: gt`Reinstall needed`,
-          detail: gt`This installation is missing files it needs to start. Reinstall it to fix it.`,
-          updateCommand: reinstallCommand,
-          emphasis: "strong" as const,
-          targetVersion: null,
-        }
-      : null);
+  const {
+    advisory: versionAdvisory,
+    isReinstall,
+    isUpdating,
+    progress: updateProgress,
+    problem: updateProblem,
+    restartNotice,
+    run: versionAction,
+  } = providerVersionState(liveProvider, { enabled, dispatching: isUpdateDispatching }, m);
   const updateCommand = versionAdvisory?.updateCommand ?? null;
-  const updateState = liveProvider?.updateState;
-  const updateProgress = isUpdating
-    ? ((updateState?.status === "queued" || updateState?.status === "running"
-        ? updateState.message
-        : null) ?? gt`Starting update`)
-    : null;
-  const updateProblem =
-    !isUpdating && (updateState?.status === "failed" || updateState?.status === "unchanged")
-      ? updateState.message
-      : null;
-  const restartNotice =
-    enabled && !isUpdating && liveProvider ? getProviderRestartNotice(liveProvider) : null;
   const hasCompatibilityWarning =
     compatibility !== undefined &&
     compatibility.status !== "supported" &&
     compatibility.status !== "unknown";
   const VersionAdvisoryIcon =
     hasCompatibilityWarning || isReinstall ? AlertTriangleIcon : ArrowUpCircleIcon;
-  const onRunVersionAction = readOnly
-    ? undefined
-    : versionAdvisory?.targetVersion
-      ? onInstallRecommended
-      : onRunUpdate;
+  const onRunVersionAction =
+    readOnly || versionAction === null || onRunUpdate === undefined
+      ? undefined
+      : () => onRunUpdate(versionAction.targetVersion);
   const urlAuthAction = liveProvider?.auth.action;
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
@@ -808,28 +728,11 @@ export function ProviderInstanceCard({
   const driverKind: ProviderDriverKind | null = isProviderDriverKind(instance.driver)
     ? instance.driver
     : null;
-  const storedCustomModels =
-    instance.config !== null && typeof instance.config === "object"
-      ? (instance.config as Record<string, unknown>).customModels
-      : undefined;
   const [customModels, updateCustomModels] = useCustomModelSaves(
-    instance.driver === "antigravity"
-      ? NO_CUSTOM_MODELS
-      : readCustomModelEntries(storedCustomModels),
-    (next) => {
-      const nextConfig = nextConfigBlobWithValue(
-        instance.config,
-        "customModels",
-        next.map(toCustomModelSetting),
-      );
-      const { config: _omit, ...rest } = instance;
-      return onUpdate({ ...rest, config: nextConfig } as ProviderInstanceConfig);
-    },
+    readInstanceCustomModels(instance),
+    (next) => onUpdate(withCustomModels(instance, next)),
   );
-  const modelsForDisplay = deriveProviderModelsForDisplay({
-    liveModels: liveProvider?.models,
-    customModels,
-  });
+  const modelsForDisplay = providerModelsForDisplay(liveProvider?.models, customModels);
   const updateDisplayName = (value: string) => onUpdate(withProviderDisplayName(instance, value));
 
   const updateEnabled = (value: boolean) => {
@@ -988,8 +891,7 @@ export function ProviderInstanceCard({
           </div>
           {onRunVersionAction ? (
             <ProviderVersionUpdateAction
-              advisory={versionAdvisory}
-              isReinstall={isReinstall}
+              label={versionAction?.label ?? ""}
               isUpdating={isUpdating}
               progress={updateProgress}
               problem={updateProblem}
@@ -1183,8 +1085,7 @@ export function ProviderInstanceCard({
       {versionAdvisory && onRunVersionAction ? (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <ProviderVersionUpdateAction
-            advisory={versionAdvisory}
-            isReinstall={isReinstall}
+            label={versionAction?.label ?? ""}
             isUpdating={isUpdating}
             progress={updateProgress}
             problem={updateProblem}
