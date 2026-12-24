@@ -15,27 +15,18 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { ChildProcessSpawner } from "effect/process";
+import type * as Scope from "effect/Scope";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
 import {
   GitCommandError,
-  VcsCheckpointStorageError,
-  VcsProcessExitError,
-  VcsRepositoryDetectionError,
-  VcsUnsupportedOperationError,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
   type VcsCreateRefInput,
   type VcsCreateRefResult,
-  type VcsError,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
-  type ReviewBranchCommitsInput,
-  type ReviewBranchCommitsResult,
-  type ReviewDiffPreviewInput,
-  type ReviewDiffPreviewResult,
-  type ReviewDiffFileContentsInput,
-  type ReviewDiffFileContentsResult,
   type VcsInitInput,
   type VcsListRefsInput,
   type VcsListRefsResult,
@@ -43,8 +34,22 @@ import {
   type VcsRemoveWorktreeInput,
   type VcsStatusInput,
   type VcsStatusResult,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
+import type {
+  ReviewBranchCommitsInput,
+  ReviewBranchCommitsResult,
+  ReviewDiffPreviewInput,
+  ReviewDiffPreviewResult,
+  ReviewDiffFileContentsInput,
+  ReviewDiffFileContentsResult,
+} from "@t3tools/contracts/review";
+import {
+  VcsCheckpointStorageError,
+  VcsProcessExitError,
+  VcsRepositoryDetectionError,
+  VcsUnsupportedOperationError,
+  type VcsError,
+} from "@t3tools/contracts/vcs";
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -62,8 +67,10 @@ import {
   indexHasAdditionalEntries,
   indexHasFlaggedEntries,
 } from "./gitIndexStat.ts";
+import { releaseIndexLock } from "./gitIndexLock.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
+import type { PreparedCheckout } from "./worktreeCheckoutCache.ts";
 
 export interface ExecuteGitInput {
   readonly operation: string;
@@ -197,6 +204,8 @@ export interface CreateWorktreeOptions {
   readonly worktreesDirectory?: string;
   /** Clone the checkout from the macOS worktree checkout cache. */
   readonly fastCheckout?: boolean;
+  /** From `prepareWorktreeCheckout`; its scope must stay open until the worktree exists. */
+  readonly preparedCheckout?: PreparedCheckout | undefined;
   /**
    * The caller writes the index right away, so finish the index refresh before returning instead
    * of swapping it in later under index.lock.
@@ -546,6 +555,15 @@ export class GitVcsDriver extends Context.Service<
       options?: CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
     /**
+     * Starts cloning the cached checkout nearest `refName`, so a caller that must first fetch the
+     * worktree's commit has the files by then. Returns at once, and closing the scope deletes a
+     * clone no worktree took. The commit itself is still only read by `createWorktree`.
+     */
+    readonly prepareWorktreeCheckout: (
+      cwd: string,
+      refName: string,
+    ) => Effect.Effect<PreparedCheckout, never, Scope.Scope>;
+    /**
      * Checks out a worktree's submodules as worktree creation does, honoring the same setting.
      * Best effort: a failure is logged and leaves them incomplete.
      */
@@ -613,8 +631,14 @@ export class GitVcsDriver extends Context.Service<
     readonly removeWorktree: (
       input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
     ) => Effect.Effect<void, GitCommandError>;
+    /**
+     * Forgets the worktree at `path` when its folder is missing or empty, and the one on `branch`
+     * when its folder is missing.
+     */
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
+      readonly path: string;
+      readonly branch?: string;
     }) => Effect.Effect<void, GitCommandError>;
     /** `include` skips registrations before their per-worktree Git probe. */
     readonly listWorktreePaths: (
@@ -764,6 +788,7 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
     options?: {
       readonly stdin?: string;
       readonly onSpawn?: () => void;
+      readonly onStdoutChunk?: (chunk: Uint8Array) => void;
       readonly env?: NodeJS.ProcessEnv;
       readonly allowNonZeroExit?: boolean;
       readonly timeoutMs?: number;
@@ -780,6 +805,7 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
       spawnCwd: globalThis.process.cwd(),
       ...(options?.stdin !== undefined ? { stdin: options.stdin } : {}),
       ...(options?.onSpawn !== undefined ? { onSpawn: options.onSpawn } : {}),
+      ...(options?.onStdoutChunk !== undefined ? { onStdoutChunk: options.onStdoutChunk } : {}),
       ...(options?.env !== undefined ? { env: options.env } : {}),
       ...(options?.allowNonZeroExit !== undefined
         ? { allowNonZeroExit: options.allowNonZeroExit }
@@ -855,6 +881,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     gitCommand(vcsProcess, input.operation, input.cwd, input.args, {
       ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
       ...(input.onSpawn !== undefined ? { onSpawn: input.onSpawn } : {}),
+      ...(input.onStdoutChunk !== undefined ? { onStdoutChunk: input.onStdoutChunk } : {}),
       ...(input.env !== undefined ? { env: input.env } : {}),
       ...(input.allowNonZeroExit !== undefined ? { allowNonZeroExit: input.allowNonZeroExit } : {}),
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
@@ -3255,7 +3282,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const putBack = Effect.acquireUseRelease(
           fileSystem.writeFileString(lock, "", { flag: "wx" }),
           () => fileSystem.rename(copy, index),
-          () => fileSystem.remove(lock, { force: true }).pipe(Effect.ignore),
+          () => releaseIndexLock(lock),
         ).pipe(
           Effect.catch((cause) => Effect.logWarning("Could not put staging back", { cwd, cause })),
         );
@@ -3319,6 +3346,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "--no-color",
           "--no-ext-diff",
           "--no-textconv",
+          "--ignore-submodules=none",
           "--submodule=short",
           ...PATCH_RENDER_PREFIX_ARGS,
           ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
@@ -3408,6 +3436,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "--name-only",
             "-z",
             "--no-renames",
+            "--ignore-submodules=none",
             "--no-ext-diff",
           ],
           ...(stdin === undefined ? {} : { stdin }),

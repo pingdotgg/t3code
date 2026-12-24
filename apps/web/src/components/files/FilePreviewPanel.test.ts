@@ -4,7 +4,7 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import {
@@ -47,7 +47,6 @@ describe("file comment annotations", () => {
               startLine: 1,
               endLine: 3,
               text: "First",
-              restored: true,
             },
             {
               id: "single",
@@ -55,7 +54,6 @@ describe("file comment annotations", () => {
               startLine: 3,
               endLine: 3,
               text: "Second",
-              restored: true,
             },
           ],
         },
@@ -2295,7 +2293,7 @@ describe("document preview contents", () => {
       )
       .file(
         "Book/book.opf",
-        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="b" href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id=" b " href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref=" b "/><itemref idref=" a "/></spine></package>',
       )
       .file(
         "Book/one.xhtml",
