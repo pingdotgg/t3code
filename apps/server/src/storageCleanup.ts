@@ -10,7 +10,6 @@ import { GitCommandError } from "@t3tools/contracts/git";
 import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
-  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   StorageCleanupReportEntry,
@@ -185,7 +184,7 @@ type LimitRecoverySettings = Pick<
 >;
 
 export function storageCleanupThreadIdle(
-  thread: OrchestrationV2ThreadShell,
+  thread: ProjectionStore.StorageCleanupThread,
   now: number,
   settings: LimitRecoverySettings,
 ): boolean {
@@ -193,7 +192,7 @@ export function storageCleanupThreadIdle(
 }
 
 function threadIdle(
-  thread: OrchestrationV2ThreadShell,
+  thread: ProjectionStore.StorageCleanupThread,
   now: number,
   settings: LimitRecoverySettings,
 ): boolean {
@@ -215,7 +214,7 @@ function threadIdle(
 // A run held for its usage-limit reset has its work still ahead of it, and a
 // fresh worktree would otherwise look unchanged and be removed before it runs.
 function heldForLimitRecovery(
-  thread: OrchestrationV2ThreadShell,
+  thread: ProjectionStore.StorageCleanupThread,
   now: number,
   settings: LimitRecoverySettings,
 ): boolean {
@@ -253,7 +252,7 @@ function heldForLimitRecovery(
 }
 
 /** PR metadata refreshes must not reset the inactivity clock. */
-function storageCleanupActivityAt(thread: OrchestrationV2ThreadShell): number {
+function storageCleanupActivityAt(thread: ProjectionStore.StorageCleanupThread): number {
   return Math.max(
     ...[
       thread.createdAt,
@@ -266,7 +265,7 @@ function storageCleanupActivityAt(thread: OrchestrationV2ThreadShell): number {
 }
 
 /** Only a complete subagent or side chat chain within this worktree shares ownership. */
-function worktreeOwner<T extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">>(
+function worktreeOwner<T extends Pick<ProjectionStore.StorageCleanupThread, "id" | "lineage">>(
   threads: ReadonlyArray<T>,
 ) {
   if (threads.length === 1) return threads[0];
@@ -295,8 +294,8 @@ function worktreeOwner<T extends Pick<OrchestrationV2ThreadShell, "id" | "lineag
 }
 
 function worktreeSettlementChain(
-  thread: OrchestrationV2ThreadShell,
-  byId: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>,
+  thread: ProjectionStore.StorageCleanupThread,
+  byId: ReadonlyMap<ThreadId, ProjectionStore.StorageCleanupThread>,
   now: number,
   settings: LimitRecoverySettings,
 ) {
@@ -660,45 +659,11 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // Each shell costs several row reads, so only these threads and the parents their settlement
-  // and pull requests can come from are loaded.
-  const readThreads = Effect.fn("StorageCleanup.readThreads")(function* (
-    threadIds: ReadonlyArray<ThreadId>,
-  ) {
-    const threads: OrchestrationV2ThreadShell[] = [];
-    const requested = new Set(threadIds);
-    let pending = threadIds;
-    while (pending.length > 0) {
-      const snapshot = yield* projections.getShellSnapshot({ threadIds: pending });
-      const loaded = [...snapshot.threads, ...snapshot.archivedThreads];
-      const parents: ThreadId[] = [];
-      for (const thread of loaded) {
-        threads.push(thread);
-        const { parentThreadId, relationshipToParent } = thread.lineage;
-        if (
-          relationshipToParent !== "subagent" ||
-          parentThreadId === null ||
-          requested.has(parentThreadId)
-        )
-          continue;
-        requested.add(parentThreadId);
-        parents.push(parentThreadId);
-      }
-      pending = parents;
-    }
+  const readThreads = Effect.fn("StorageCleanup.readThreads")(function* () {
+    const threads = yield* projections.getStorageCleanupThreads();
     const projects = yield* projectStore.listShells();
     return { projects, threads };
   });
-
-  const folderExists = (target: string) =>
-    fs.exists(target).pipe(
-      // A stored path under a regular file cannot exist, but access() fails with ENOTDIR.
-      Effect.catchIf(
-        (error) =>
-          error.cause instanceof Error && "code" in error.cause && error.cause.code === "ENOTDIR",
-        () => Effect.succeed(false),
-      ),
-    );
 
   const containsProjectRoot = Effect.fn("StorageCleanup.containsProjectRoot")(function* (
     worktreePaths: ReadonlyArray<string>,
@@ -1730,40 +1695,7 @@ const make = Effect.gen(function* () {
                 ),
               ),
     );
-    // Most stored paths outlive their folder, and a missing folder needs no decision. A missing path
-    // still counts when it lies inside a folder that exists, which its thread then shares.
-    const bindings = yield* projections.getThreadWorktreePaths({ includeArchived: true });
-    const existingFolders = new Set<string>();
-    for (const stored of new Set(
-      [...bindings, ...deletedThreads].map((thread) => thread.worktreePath!),
-    )) {
-      if (isWslSharePath(stored)) continue;
-      const worktreePath = path.resolve(stored);
-      const key = yield* canonical(worktreePath);
-      yield* Effect.gen(function* () {
-        const folder = (yield* taskFolders.find(worktreePath))?.root ?? worktreePath;
-        if (!(yield* folderExists(folder))) return;
-        existingFolders
-          .add(key)
-          .add(pathKey(folder))
-          .add(yield* canonical(folder));
-        // A folder that cannot be checked still gets its entry in the report below.
-      }).pipe(Effect.catch(() => Effect.sync(() => existingFolders.add(key))));
-    }
-    const inExistingFolder = (key: string) => {
-      let current = key;
-      while (!existingFolders.has(current)) {
-        const parent = path.dirname(current);
-        if (parent === current) return false;
-        current = parent;
-      }
-      return true;
-    };
-    const snapshot = yield* readThreads(
-      yield* Effect.filter(bindings, (binding) =>
-        Effect.map(canonical(binding.worktreePath), inExistingFolder),
-      ).pipe(Effect.map((existing) => existing.map((binding) => binding.threadId))),
-    );
+    const snapshot = yield* readThreads();
     const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
     const projectsById = new Map(snapshot.projects.map((entry) => [entry.id, entry]));
     // Failures are cached too, so one broken repository costs one fetch per sweep.
@@ -1918,7 +1850,16 @@ const make = Effect.gen(function* () {
         const guardedPath = taskFolder?.root ?? worktreePath;
         const guardedPaths =
           taskFolder === null ? worktreePaths : [guardedPath, yield* canonical(guardedPath)];
-        const exists = yield* folderExists(guardedPath);
+        const exists = yield* fs.exists(guardedPath).pipe(
+          // A stored path under a regular file cannot exist, but access() fails with ENOTDIR.
+          Effect.catchIf(
+            (error) =>
+              error.cause instanceof Error &&
+              "code" in error.cause &&
+              error.cause.code === "ENOTDIR",
+            () => Effect.succeed(false),
+          ),
+        );
         // Threads bound to another checkout or a subdirectory inside the removed folder share it.
         const threadsElsewhereInFolder = (keys: ReadonlyArray<string>) =>
           Effect.filter(keys, (key) =>
@@ -2468,7 +2409,7 @@ const make = Effect.gen(function* () {
           // its work counts as shipped when a parent's merged pull request head contains it.
           if (!eligible && !detached && subagentFinished && remote !== null) {
             const seen = new Set<string>([thread.id]);
-            let child: Pick<OrchestrationV2ThreadShell, "lineage"> = thread;
+            let child: Pick<ProjectionStore.StorageCleanupThread, "lineage"> = thread;
             while (!eligible && child.lineage.relationshipToParent === "subagent") {
               const parent = threadsById.get(child.lineage.parentThreadId!);
               if (parent === undefined || seen.has(parent.id)) break;

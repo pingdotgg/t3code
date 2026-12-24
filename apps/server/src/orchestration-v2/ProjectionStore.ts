@@ -73,6 +73,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  OrchestrationV2LinkOrigin,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ShellThreadStatus,
   type OrchestrationV2ThreadShell,
@@ -854,6 +855,40 @@ export interface ActiveShellIndexEntry extends Pick<
   readonly hasRemoteTasks: boolean;
 }
 
+/** What storage cleanup decides on. */
+export type StorageCleanupThread = Pick<
+  OrchestrationV2ThreadShell,
+  | "id"
+  | "projectId"
+  | "title"
+  | "branch"
+  | "worktreePath"
+  | "linkOrigin"
+  | "lineage"
+  | "createdAt"
+  | "updatedAt"
+  | "archivedAt"
+  | "settledOverride"
+  | "settledAt"
+  | "pinnedAt"
+  | "status"
+  | "activeRunId"
+  | "latestRunId"
+  | "latestRunRequestedAt"
+  | "latestRunStartedAt"
+  | "latestRunCompletedAt"
+  | "latestUserMessageAt"
+  | "pendingRuntimeRequest"
+  | "pendingBackgroundTasks"
+> &
+  /** Always set on a failed thread. */
+  Partial<
+    Pick<
+      OrchestrationV2ThreadShell,
+      "lastErrorClass" | "usageLimitResetAt" | "limitRecovery" | "snoozedUntil"
+    >
+  >;
+
 /** What thread listings filter and order an active thread by, without building its shell. */
 export type ActiveThreadListEntry = Pick<
   OrchestrationV2ThreadShell,
@@ -1011,6 +1046,11 @@ export interface ProjectionStoreV2Shape {
   readonly getShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, ProjectionStoreV2Error>;
+  /** Every thread that is not deleted, in shell order, active threads first. */
+  readonly getStorageCleanupThreads: () => Effect.Effect<
+    ReadonlyArray<StorageCleanupThread>,
+    ProjectionStoreV2Error
+  >;
   readonly getPendingHandoffSnapshot: () => Effect.Effect<
     { readonly threadIds: ReadonlyArray<ThreadId>; readonly snapshotSequence: number },
     ProjectionStoreV2Error
@@ -1917,6 +1957,31 @@ type ShellForkRunRow = {
   readonly item_count: number;
 };
 
+type StorageCleanupThreadRow = Parameters<typeof shellIndexLineage>[0] &
+  Pick<
+    ShellThreadRow,
+    | "thread_id"
+    | "updated_at"
+    | "worktree_path"
+    | "latest_run_id"
+    | "latest_run_status"
+    | "latest_run_requested_at"
+    | "latest_run_started_at"
+    | "latest_run_completed_at"
+    | "latest_user_message_at"
+  > & {
+    readonly project_id: string;
+    readonly title: string;
+    readonly branch: string | null;
+    readonly link_origin_json: string | null;
+    readonly created_at: string;
+    readonly archived_at: string | null;
+    readonly settled_override: OrchestrationV2ThreadShell["settledOverride"];
+    readonly settled_at: string | null;
+    readonly pinned_at: string | null;
+    readonly needs_shell: number;
+  };
+
 type SettlementThreadRow = Pick<
   ShellThreadRow,
   | "thread_id"
@@ -1971,6 +2036,10 @@ const shellIndexLineage = (row: {
   ...(row.side_chat === null ? {} : { sideChat: row.side_chat === 1 }),
   ...(row.workflow_step === null ? {} : { workflowStep: row.workflow_step === 1 }),
 });
+
+const decodeLinkOrigin = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2LinkOrigin),
+);
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeRowIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.Number)));
@@ -14572,6 +14641,110 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .withTransaction(readShellSnapshotRows(options))
         .pipe(Effect.mapError(shellSnapshotReadError), Effect.flatMap(decodeShellSnapshot));
 
+    const readStorageCleanupRows = Effect.fn("ProjectionStore.readStorageCleanupRows")(
+      function* () {
+        const rows = yield* sql<StorageCleanupThreadRow>`
+          SELECT
+            t.thread_id,
+            t.project_id,
+            t.updated_at,
+            json_extract(t.payload_json, '$.title') AS title,
+            json_extract(t.payload_json, '$.branch') AS branch,
+            json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
+            json_extract(t.payload_json, '$.linkOrigin') AS link_origin_json,
+            json_extract(t.payload_json, '$.createdAt') AS created_at,
+            json_extract(t.payload_json, '$.archivedAt') AS archived_at,
+            json_extract(t.payload_json, '$.settledOverride') AS settled_override,
+            json_extract(t.payload_json, '$.settledAt') AS settled_at,
+            json_extract(t.payload_json, '$.pinnedAt') AS pinned_at,
+            json_extract(t.payload_json, '$.lineage.relationshipToParent') AS relationship_to_parent,
+            json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
+            json_extract(t.payload_json, '$.lineage.rootThreadId') AS root_thread_id,
+            json_extract(t.payload_json, '$.lineage.sideChat') AS side_chat,
+            json_extract(t.payload_json, '$.lineage.workflowStep') AS workflow_step,
+            presented.run_id AS latest_run_id,
+            presented.status AS latest_run_status,
+            presented.requested_at AS latest_run_requested_at,
+            json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
+            presented.completed_at AS latest_run_completed_at,
+            ${latestUserMessageAt} AS latest_user_message_at,
+            (
+              ${mayBeLiveSql}
+              -- The watch index above leaves out archived threads.
+              OR (t.archived_at IS NOT NULL AND (
+                instr(t.payload_json, '"watch"') > 0
+                OR instr(t.payload_json, char(92) || 'u00') > 0
+              ))
+              -- A failed run can hold the thread for its usage limit, even from behind a newer run.
+              OR EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs failed
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                WHERE failed.thread_id = t.thread_id AND failed.status = 'failed'
+              )
+            ) AS needs_shell
+          FROM orchestration_v2_projection_threads t
+          LEFT JOIN orchestration_v2_projection_runs presented
+            ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
+          WHERE t.deleted_at IS NULL
+          ORDER BY t.archived_at IS NOT NULL, t.updated_at ASC, t.thread_id ASC
+        `;
+        const threadIds = rows.flatMap((row) =>
+          row.needs_shell === 1 ? [ThreadId.make(row.thread_id)] : [],
+        );
+        const shellRows = yield* readShellRows(
+          threadIds.length === 0 ? [] : yield* selectShellThreadRows(undefined, { threadIds }),
+        );
+        return { rows, shellRows };
+      },
+    );
+
+    // Most threads finished long ago, so only one whose state takes more than its latest run
+    // to tell gets a shell.
+    const getStorageCleanupThreads = Effect.fn("ProjectionStore.getStorageCleanupThreads")(
+      function* () {
+        const { rows, shellRows } = yield* sql.withTransaction(readStorageCleanupRows());
+        const shells = new Map((yield* decodeShells(shellRows)).map((shell) => [shell.id, shell]));
+        const date = (value: string | null) => (value === null ? null : DateTime.makeUnsafe(value));
+        const threads: Array<StorageCleanupThread> = [];
+        for (const row of rows) {
+          const id = ThreadId.make(row.thread_id);
+          const shell = shells.get(id);
+          if (shell !== undefined) {
+            threads.push(shell);
+            continue;
+          }
+          threads.push({
+            id,
+            projectId: ProjectId.make(row.project_id),
+            title: row.title,
+            branch: row.branch,
+            worktreePath: row.worktree_path,
+            ...(row.link_origin_json === null
+              ? {}
+              : { linkOrigin: yield* decodeLinkOrigin(row.link_origin_json) }),
+            lineage: shellIndexLineage(row),
+            createdAt: DateTime.makeUnsafe(row.created_at),
+            updatedAt: DateTime.makeUnsafe(row.updated_at),
+            archivedAt: date(row.archived_at),
+            settledOverride: row.settled_override,
+            settledAt: date(row.settled_at),
+            pinnedAt: date(row.pinned_at),
+            status: shellStatusFromStoredRunStatus(row.latest_run_status),
+            activeRunId: null,
+            latestRunId: row.latest_run_id === null ? null : RunId.make(row.latest_run_id),
+            latestRunRequestedAt: date(row.latest_run_requested_at),
+            latestRunStartedAt: date(row.latest_run_started_at),
+            latestRunCompletedAt: date(row.latest_run_completed_at),
+            latestUserMessageAt: date(row.latest_user_message_at),
+            pendingRuntimeRequest: null,
+            pendingBackgroundTasks: [],
+          });
+        }
+        return threads;
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
+
     const getPendingHandoffSnapshot = Effect.fn("ProjectionStore.getPendingHandoffSnapshot")(
       function* () {
         const rows = yield* sql<{ readonly thread_id: string }>`
@@ -15039,6 +15212,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getShellSnapshot: readOnReader(getShellSnapshot),
       getLiveSessionCwds: readOnReader(getLiveSessionCwds),
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
+      getStorageCleanupThreads: readOnReader(getStorageCleanupThreads),
       getPendingHandoffSnapshot: readOnReader(getPendingHandoffSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),

@@ -203,6 +203,48 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   shells.forEach((shell, position) => {
     if (isLiveSubagentShell(shell)) assert.isTrue(index[position]?.mayBeLive, shell.id);
   });
+  yield* assertStorageCleanupThreadsMatchShells();
+});
+
+const assertStorageCleanupThreadsMatchShells = Effect.fnUntraced(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const snapshot = yield* store.getShellSnapshot();
+  const fields = (thread: ProjectionStore.StorageCleanupThread) => ({
+    id: thread.id,
+    projectId: thread.projectId,
+    title: thread.title,
+    branch: thread.branch,
+    worktreePath: thread.worktreePath,
+    linkOrigin: thread.linkOrigin,
+    lineage: thread.lineage,
+    createdAt: thread.createdAt,
+    updatedAt: thread.updatedAt,
+    archivedAt: thread.archivedAt,
+    settledOverride: thread.settledOverride,
+    settledAt: thread.settledAt,
+    pinnedAt: thread.pinnedAt ?? null,
+    status: thread.status,
+    activeRunId: thread.activeRunId,
+    latestRunId: thread.latestRunId,
+    latestRunRequestedAt: thread.latestRunRequestedAt,
+    latestRunStartedAt: thread.latestRunStartedAt,
+    latestRunCompletedAt: thread.latestRunCompletedAt,
+    latestUserMessageAt: thread.latestUserMessageAt,
+    pendingRuntimeRequest: thread.pendingRuntimeRequest,
+    pendingBackgroundTasks: thread.pendingBackgroundTasks,
+    ...(thread.status === "failed"
+      ? {
+          lastErrorClass: thread.lastErrorClass,
+          usageLimitResetAt: thread.usageLimitResetAt,
+          limitRecovery: thread.limitRecovery,
+          snoozedUntil: thread.snoozedUntil,
+        }
+      : {}),
+  });
+  assert.deepEqual(
+    (yield* store.getStorageCleanupThreads()).map(fields),
+    [...snapshot.threads, ...snapshot.archivedThreads].map(fields),
+  );
 });
 
 const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate")(function* (
@@ -2342,6 +2384,78 @@ const guestShareLookupUsesAnIndex = Effect.gen(function* () {
   assert.notInclude(plan, "SCAN orchestration_v2_projection_threads");
   assert.include(plan, "USING INDEX");
 });
+
+const storageCleanupThreadsReadFinishedThreadsNarrowly = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const now = yield* DateTime.now;
+  const nowIso = DateTime.formatIso(now);
+  const linkOrigin = { sessionId: "session-1", label: "Laptop", access: "full-access" as const };
+  const create = (id: string, input: Parameters<typeof makeThread>[2]) => {
+    const threadId = ThreadId.make(id);
+    return store.apply(
+      threadCreatedEvent(
+        `event:${id}:created`,
+        makeThread(threadId, now, {
+          projectId: ProjectId.make("project:storage-cleanup"),
+          title: id,
+          worktreePath: `/worktrees/${id}`,
+          ...input,
+        }),
+      ),
+    );
+  };
+  yield* create("thread:cleanup:linked", { linkOrigin, archivedAt: now });
+  yield* create("thread:cleanup:active", {});
+  const finished = traceSqlStatements();
+  const threads = yield* store.getStorageCleanupThreads().pipe(Effect.withTracer(finished.tracer));
+  assert.deepEqual(
+    threads.find((thread) => thread.id === "thread:cleanup:linked")?.linkOrigin,
+    linkOrigin,
+  );
+  assert.isFalse(
+    finished.statements.some((statement) => statement.includes("item_counts")),
+    "finished threads get no shell",
+  );
+  yield* assertStorageCleanupThreadsMatchShells();
+
+  // Archiving leaves a pull request watch in place, and it still counts as pending work.
+  yield* create("thread:cleanup:watching", {
+    archivedAt: now,
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "acme/web",
+        number: 1,
+        source: "manual",
+        url: "https://github.com/acme/web/pull/1",
+        linkedAt: nowIso,
+        snapshot: null,
+        stack: null,
+        watch: {
+          startedAt: nowIso,
+          headSha: null,
+          failedChecks: [],
+          passed: false,
+          passedChecks: [],
+          remarksThrough: nowIso,
+          remarkIds: [],
+          conflicting: false,
+          wakes: 0,
+        },
+      },
+    ],
+  });
+  yield* assertStorageCleanupThreadsMatchShells();
+  const watching = (yield* store.getStorageCleanupThreads()).find(
+    (thread) => thread.id === "thread:cleanup:watching",
+  );
+  assert.lengthOf(watching?.pendingBackgroundTasks ?? [], 1);
+});
+
+it.effect(
+  "storage cleanup reads finished threads without their shells and matches every shell",
+  () => storageCleanupThreadsReadFinishedThreadsNarrowly.pipe(Effect.provide(layerTest)),
+);
 
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -9226,6 +9340,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           );
         }
         assert.isNull(shells.threads.find((row) => row.id === otherThreadId)!.lastErrorClass);
+        yield* assertStorageCleanupThreadsMatchShells();
         const candidates = yield* store.getLimitRecoveryCandidates({
           now,
           autoResume: true,

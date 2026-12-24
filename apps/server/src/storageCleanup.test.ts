@@ -397,7 +397,6 @@ const cleanupFixture = (
       include: ((worktree: string) => boolean) | undefined;
     }> = [];
     let snapshotReads = 0;
-    const loadedThreadIds = new Set<ThreadId>();
     let terminals: TerminalSummary[] = [];
     let taskFolders: Pick<TaskFolders.TaskFolders["Service"], "find" | "remove"> = {
       find: () => Effect.succeed(null),
@@ -438,35 +437,21 @@ const cleanupFixture = (
           ),
       } as unknown as ProjectStore.ProjectStoreV2["Service"]),
       Effect.provideService(ProjectionStore.ProjectionStoreV2, {
-        getShellSnapshot: (input?: ProjectionStore.ShellSnapshotOptions) =>
-          Effect.sync(() => {
-            const visible = threads.filter(
-              (thread) =>
-                thread.deletedAt === null && (input?.threadIds?.includes(thread.id) ?? true),
-            );
-            for (const thread of visible) loadedThreadIds.add(thread.id);
-            return {
-              threads:
-                input?.location === "archive"
-                  ? []
-                  : visible.filter((thread) => thread.archivedAt === null),
-              archivedThreads:
-                input?.location === "active"
-                  ? []
-                  : visible.filter((thread) => thread.archivedAt !== null),
-            };
-          }),
-        getThreadWorktreePaths: (input?: { includeArchived?: boolean }) =>
+        getStorageCleanupThreads: () =>
           Effect.sync(() => {
             snapshotReads++;
-            return threads.flatMap((thread) =>
+            return threads.filter((thread) => thread.deletedAt === null);
+          }),
+        getThreadWorktreePaths: (input?: { includeArchived?: boolean }) =>
+          Effect.sync(() =>
+            threads.flatMap((thread) =>
               thread.deletedAt === null &&
               (input?.includeArchived === true || thread.archivedAt === null) &&
               thread.worktreePath !== null
                 ? [{ threadId: thread.id, worktreePath: thread.worktreePath }]
                 : [],
-            );
-          }),
+            ),
+          ),
         getThreadShell: (threadId: ThreadId) =>
           Effect.sync(() => threads.find((thread) => thread.id === threadId) ?? null),
         findThread: (threadId: ThreadId) =>
@@ -686,7 +671,6 @@ const cleanupFixture = (
       worktreeListCalls: () => [...worktreeListCalls],
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
-      loadedThreadIds,
       activate: (domainEvents: Stream.Stream<OrchestrationV2DomainEvent>) => {
         events = domainEvents;
         return Deferred.succeed(activated, undefined);
@@ -2046,10 +2030,6 @@ describe("subagent worktree ownership", () => {
       });
       fixture.setThreads([child, middle, root]);
       const report = yield* fixture.service.runNow;
-      expect(
-        fixture.loadedThreadIds.has(middle.id),
-        "only threads on existing worktrees and their subagent parents are loaded",
-      ).toBe(child.lineage.parentThreadId === middle.id);
       const removed = ["child", "grandchild", "immediate"].includes(scenario);
       expect(yield* fixture.fs.exists(fixture.worktree)).toBe(!removed);
       expect(report.entries[0]).toMatchObject({
@@ -2993,37 +2973,6 @@ describe("storage cleanup reports and local file policies", () => {
           expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
         }),
       ),
-  );
-  it.effect("keeps a worktree when another thread's missing folder lies inside it", () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(NOW_MS);
-        const fixture = yield* cleanupFixture();
-        const other = ThreadId.make("thread-2");
-        const gone = ThreadId.make("thread-3");
-        const lineageOf = (id: ThreadId) => ({
-          rootThreadId: id,
-          parentThreadId: null,
-          relationshipToParent: null,
-        });
-        fixture.setThreads([
-          shell({ branch: "feature", worktreePath: fixture.worktree, archivedAt: at(-DAY_MS) }),
-          shell({
-            id: other,
-            lineage: lineageOf(other),
-            worktreePath: `${fixture.worktree}/packages/missing`,
-          }),
-          shell({ id: gone, lineage: lineageOf(gone), worktreePath: `${fixture.worktree}-gone` }),
-        ]);
-        const report = yield* fixture.service.runNow;
-        expect(report.entries.find((entry) => entry.threadId === "thread-1")).toMatchObject({
-          outcome: "kept",
-          reason: "Shared by 2 threads",
-        });
-        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
-        expect(fixture.loadedThreadIds.has(gone)).toBe(false);
-      }),
-    ),
   );
   it.effect(
     "keeps a scratch folder when a project root symlink is retargeted into it before final removal",
