@@ -344,6 +344,7 @@ function withChangedSubmodules(
     },
   };
 }
+
 function fingerprintStatusPart(status: unknown): string {
   return JSON.stringify(status);
 }

@@ -1,6 +1,7 @@
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
@@ -19,9 +20,10 @@ test(
     const title = "Dirty worktree thread";
     const git = async (cwd: string, ...args: string[]) =>
       (await runPromise(run("git", args, { cwd }))).stdout.trim();
-    const start = (model: string) =>
-      runPromise(
-        makeState(T3_HOME).cli([
+    // Until its first ACP probe finishes, the replay provider advertises only a placeholder model.
+    const started = await runPromise(
+      makeState(T3_HOME)
+        .cli([
           "thread",
           "start",
           project,
@@ -33,17 +35,18 @@ test(
           "--provider",
           "devReplay",
           "--model",
-          model,
+          "showcase",
           "--wait",
           "--json",
-        ]),
-      );
-    const started = await start("default").catch((error: unknown) => {
-      if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
-        throw error;
-      }
-      return start("showcase");
-    });
+        ])
+        .pipe(
+          Effect.retry({
+            schedule: Schedule.spaced("250 millis"),
+            times: 40,
+            while: (error) => error.message.includes("is not advertised by provider devReplay"),
+          }),
+        ),
+    );
     const worktree = (await git(project, "worktree", "list", "--porcelain"))
       .split("\n")
       .filter((line) => line.startsWith("worktree "))[1]

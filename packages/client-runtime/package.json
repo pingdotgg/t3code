@@ -229,6 +229,7 @@
     "./state/triage-target": "./src/state/triageTarget.ts",
     "./state/turn-item-presentation": "./src/state/turnItemPresentation.ts",
     "./state/vcs": "./src/state/vcs.ts",
+    "./state/worktree-local-changes": "./src/state/worktreeLocalChanges.ts",
     "./work-log/user-input": "./src/work-log/userInput.ts",
     "./work-log/item-detail": "./src/work-log/itemDetail.ts",
     "./work-log/thread-feed": "./src/work-log/threadFeed.ts",

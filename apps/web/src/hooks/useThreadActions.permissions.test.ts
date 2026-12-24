@@ -637,14 +637,16 @@ describe("thread action permissions", () => {
       },
     });
 
-    // A status read that fails never reads as clean.
-    state.archivedThreads = [archivedShell(target.threadId, "/worktrees/dirty-thread")];
-    state.worktreeStatus = "fail";
-    state.confirm.mockClear();
-    await useThreadActions().deleteThread(target);
-    expect(state.confirm.mock.calls[0]![0]).toContain(
-      "Could not check it for uncommitted changes.",
-    );
+    // A read that fails or finds no repository never reads as clean.
+    for (const unknown of ["fail", { ...cleanWorktreeStatus, isRepo: false }]) {
+      state.archivedThreads = [archivedShell(target.threadId, "/worktrees/dirty-thread")];
+      state.worktreeStatus = unknown;
+      state.confirm.mockClear();
+      await useThreadActions().deleteThread(target);
+      expect(state.confirm.mock.calls[0]![0]).toContain(
+        "Could not check it for uncommitted changes.",
+      );
+    }
   });
 
   it("keeps an archived thread's worktree when another thread or project uses it", async () => {
