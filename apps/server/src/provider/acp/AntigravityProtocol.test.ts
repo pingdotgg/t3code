@@ -766,6 +766,94 @@ describe("Antigravity tool results", () => {
     expect(acpToolCallDiffPatch(rewritten.data.content)).toBeUndefined();
   });
 
+  it("previews an edit announced with only its target and replacement", () => {
+    const path = "/workspace/big.ts";
+    const lines = Array.from({ length: 900 }, (_, i) => `const line${i + 1} = ${i + 1};`);
+    lines[200] = "const target = 10;";
+    const oldText = `${lines.join("\n")}\n`;
+    const newText = oldText.replace("const target = 10;", "const target = 100;");
+    const rawInput = {
+      Path: path,
+      Target: "const target = 10;",
+      Replacement: "const target = 100;",
+    };
+    const located = `--- ${path}\n+++ ${path}\n@@ -201,1 +201,1 @@\n-const target = 10;\n+const target = 100;\n`;
+    const frame = (update: Omit<EffectAcpSchema.ToolCallUpdate, "toolCallId">) =>
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "edit-1",
+          kind: "edit",
+          ...update,
+        },
+      }).toolCall;
+    const reads: string[] = [];
+    const readFile = (text: string) => (read: string) => {
+      reads.push(read);
+      return text;
+    };
+    // agy 1.6 asks for approval: running, pending, running again, then the whole file.
+    let toolCall = normalizeAntigravityToolCall(
+      frame({ status: "in_progress", locations: [{ path }], rawInput }),
+      readFile(oldText),
+    );
+    expect(reads).toEqual([]);
+    expect(toolCall.data.content).toMatchObject([
+      {
+        path,
+        oldText: rawInput.Target,
+        newText: rawInput.Replacement,
+        patch: { format: "snippet" },
+      },
+    ]);
+    toolCall = normalizeAntigravityToolCall(
+      mergeToolCallState(toolCall, frame({ status: "pending", rawInput })),
+      readFile(oldText),
+    );
+    expect(acpToolCallDiffPatch(toolCall.data.content)).toBe(located);
+    toolCall = normalizeAntigravityToolCall(
+      mergeToolCallState(toolCall, frame({ status: "in_progress", rawInput })),
+      readFile(newText),
+    );
+    expect(reads).toEqual([path]);
+    expect(acpToolCallDiffPatch(toolCall.data.content)).toBe(located);
+    const failed = normalizeAntigravityToolCall(
+      mergeToolCallState(toolCall, frame({ status: "failed", rawOutput: "target not found" })),
+    );
+    expect(failed.data.content).toEqual([]);
+    toolCall = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        toolCall,
+        frame({
+          status: "completed",
+          rawInput,
+          content: [{ type: "diff", path, oldText, newText }],
+        }),
+      ),
+    );
+    expect(acpToolCallDiffPatch(toolCall.data.content)).toContain("@@ -198,7 +198,7 @@");
+    // A completion that resends a small file whole is shown from those texts, not as a snippet.
+    const small = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        normalizeAntigravityToolCall(frame({ status: "in_progress", rawInput })),
+        frame({
+          status: "completed",
+          rawInput,
+          content: [
+            {
+              type: "diff",
+              path,
+              oldText: "a\nconst target = 10;\n",
+              newText: "a\nconst target = 100;\n",
+            },
+          ],
+        }),
+      ),
+    );
+    expect(acpToolCallDiffPatch(small.data.content)).toContain("@@ -1,2 +1,2 @@");
+  });
+
   it.each([{ command: "pwd", cwd: "/one" }])(
     "handles native command input aliases: %j",
     (rawInput) => {

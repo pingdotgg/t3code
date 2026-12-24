@@ -1019,6 +1019,19 @@ function localImagePath(imagePath: string | undefined): string | undefined {
   return /^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path) ? undefined : path;
 }
 
+const decodeAnnouncedEdit = Schema.decodeUnknownOption(
+  Schema.Struct({ Target: Schema.String, Replacement: Schema.String }),
+);
+
+/** agy 1.5 and later announce an edit as its bare arguments, with no diff content. */
+function announcedEdit(rawInput: unknown) {
+  const path = firstNonBlankString(rawInput, ANTIGRAVITY_EDIT_PATH_KEYS);
+  const edit = Option.getOrUndefined(decodeAnnouncedEdit(rawInput));
+  return path === undefined || edit === undefined
+    ? undefined
+    : { path, oldText: edit.Target, newText: edit.Replacement };
+}
+
 function hasTruncatedText(value: unknown): boolean {
   if (typeof value === "string") return value.startsWith(TOOL_TEXT_TRUNCATED);
   return Predicate.isObject(value) && Object.values(value).some(hasTruncatedText);
@@ -1212,27 +1225,63 @@ export function normalizeAntigravityToolCall(
   if (imagePath !== undefined) data.imagePath = imagePath;
   if (kind === "edit") {
     const failed = toolCall.status === "failed";
-    // A failed edit changed nothing, and an omitted marker (possibly merged from an earlier
-    // frame) would hide its error text.
-    const content = (Array.isArray(data.content) ? data.content : []).filter(
+    const pending = toolCall.status === "pending";
+    const announced = announcedEdit(data.rawInput);
+    const isPreview = (entry: unknown) =>
+      announced !== undefined &&
+      Predicate.isObject(entry) &&
+      entry.path === announced.path &&
+      entry.oldText === announced.oldText &&
+      entry.newText === announced.newText;
+    const merged = Array.isArray(data.content) ? data.content : [];
+    const preview: unknown = merged.find(isPreview);
+    // A failed edit changed nothing, and its preview or an omitted marker (possibly merged from
+    // an earlier frame) would hide its error text.
+    const content = merged.filter(
       (entry) =>
-        !failed ||
-        !(
-          Predicate.isObject(entry) &&
-          Predicate.isObject(entry.patch) &&
-          entry.patch.format === "omitted"
-        ),
+        !isPreview(entry) &&
+        (!failed ||
+          !(
+            Predicate.isObject(entry) &&
+            Predicate.isObject(entry.patch) &&
+            entry.patch.format === "omitted"
+          )),
     );
+    // The file still holds the old text while approval is pending, so a preview without a line
+    // is placed then; otherwise the first one is kept.
+    const keepPreview =
+      Predicate.isObject(preview) &&
+      !(pending && Predicate.isObject(preview.patch) && preview.patch.format === "snippet");
     // Full-access edits report only a path; without a hunk the checkpoint diff is the review.
     data.content = content.some((entry) => Predicate.isObject(entry) && entry.type === "diff")
-      ? withAntigravityEditPatches(
-          content,
-          data,
-          toolCall.status === "pending" ? readPreEditFile : undefined,
-        )
+      ? withAntigravityEditPatches(content, data, pending ? readPreEditFile : undefined)
       : failed
         ? content
-        : [...content, { type: "diff", patch: { format: "omitted" } }];
+        : announced === undefined
+          ? [...content, { type: "diff", patch: { format: "omitted" } }]
+          : [
+              ...content,
+              ...(keepPreview
+                ? [preview]
+                : pending
+                  ? withAntigravityEditPatches(
+                      [{ type: "diff", ...announced }],
+                      {
+                        ...data,
+                        rawInput: {
+                          TargetContent: announced.oldText,
+                          ReplacementContent: announced.newText,
+                        },
+                      },
+                      readPreEditFile,
+                    )
+                  : [
+                      // A snippet is shown from its two texts alone, so nothing is diffed here.
+                      hasTruncatedText(announced)
+                        ? { type: "diff", path: announced.path, patch: { format: "omitted" } }
+                        : { type: "diff", ...announced, patch: { format: "snippet", text: "" } },
+                    ]),
+            ];
   }
   if (kind === "execute") {
     data.item = {
