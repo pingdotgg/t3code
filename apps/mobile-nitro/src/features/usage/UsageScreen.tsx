@@ -15,6 +15,7 @@ import {
   type UsagePagePreferences,
   type UsagePageWindowDays,
 } from "@t3tools/client-runtime/usage-preferences";
+import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { withProviderUsageAccess } from "@t3tools/contracts/providerInstance";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
@@ -54,10 +55,11 @@ import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-r
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { useUsage } from "../../state/usage.ts";
+import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -68,6 +70,7 @@ import {
   useRefreshLimits,
   useUsageLimitBlocks,
 } from "./UsageLimits.tsx";
+import { UsageAccessCard } from "./UsageAccessCard.tsx";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
@@ -144,11 +147,13 @@ export function UsageScreen() {
   const view: UsageView = savedUsagePreferences.metric;
   const savedWindowDays = savedUsagePreferences.windowDays;
   const showingLimits = view === "limits";
-  // The limits view needs no window, so one is only made once another view shows.
+  const accessPending = useAtomValue(usageAccessPendingAtom);
+  const loadsUsage = !showingLimits || accessPending;
+  // Limits needs no window, so one is only made once usage loads.
   const [windowSelection, setWindowSelection] = useState(() =>
-    showingLimits ? null : makeUsageWindowSelection(savedWindowDays),
+    loadsUsage ? makeUsageWindowSelection(savedWindowDays) : null,
   );
-  if (!showingLimits && (windowSelection === null || windowSelection.days !== savedWindowDays)) {
+  if (loadsUsage && (windowSelection === null || windowSelection.days !== savedWindowDays)) {
     setWindowSelection(makeUsageWindowSelection(savedWindowDays));
   }
   const windowDays = windowSelection?.days ?? savedWindowDays;
@@ -178,12 +183,14 @@ export function UsageScreen() {
     window,
     selectedEnvironmentIds,
     hiddenProviders,
-    !showingLimits,
+    loadsUsage,
   );
-  const accessPrompts = selectedEnvironments.flatMap((environment) =>
-    environment.accessRequests.map((request) => ({
-      ...request,
+  const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
+    environment.accessRequests.map(({ instanceId, driver }) => ({
       environmentId: environment.environmentId,
+      environmentLabel: environment.label,
+      instanceId,
+      driver,
     })),
   );
   const effectiveUsageAccessDefaults = useMemo(
@@ -196,7 +203,7 @@ export function UsageScreen() {
   );
   const inFlightAccessRef = useRef(new Set<string>());
   const [skippedAccessKeys, setSkippedAccessKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const { autoApply: autoApplyAccess } = partitionUsageAccessPrompts(
+  const { autoApply: autoApplyAccess, manual: manualAccessPrompts } = partitionUsageAccessPrompts(
     accessPrompts,
     effectiveUsageAccessDefaults,
     skippedAccessKeys,
@@ -338,6 +345,7 @@ export function UsageScreen() {
             ),
     }));
 
+  const symbolOf = useEnvironmentSymbol();
   const environmentFilter = {
     items: [
       {
@@ -349,6 +357,7 @@ export function UsageScreen() {
       ...environments.map((environment) => ({
         id: `environment:${environment.environmentId}`,
         title: environment.label,
+        systemImage: symbolOf(environment.environmentId),
         group: m(msg("Environments")),
         on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
       })),
@@ -426,7 +435,13 @@ export function UsageScreen() {
 
   add("view", viewBlock);
 
-  if (showingLimits) {
+  if (manualAccessPrompts.length > 0) {
+    add(
+      "access",
+      <UsageAccessCard prompts={manualAccessPrompts} />,
+      JSON.stringify(manualAccessPrompts),
+    );
+  } else if (showingLimits) {
     for (const block of limitBlocks) blocks.push(block);
   } else if (window !== null) {
     add(

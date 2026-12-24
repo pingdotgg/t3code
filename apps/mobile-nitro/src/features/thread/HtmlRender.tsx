@@ -1,8 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  HTML_RENDER_CITE_HEIGHT,
+  htmlRenderCitation,
+  htmlRenderCiteTop,
+} from "@t3tools/client-runtime/html-render-citation";
 import { EMPTY_HTML_RENDER_DOCUMENT_ATOM } from "@t3tools/client-runtime/state/assets";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   applyHtmlRenderTheme,
+  HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  readHtmlRenderSelection,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
@@ -14,15 +23,17 @@ import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, useRootContext, View, type ViewRef } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { currentFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { htmlRenderDocumentAtom, refreshAssetUrl, useNewSession } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
@@ -41,13 +52,17 @@ type Overflow = { readonly x: boolean; readonly y: boolean };
 
 const NO_OVERFLOW: Overflow = { x: false, y: false };
 
-function readOverflowMessage(data: string): Overflow | null {
+function parseMessage(data: string): unknown {
   let message: unknown;
   try {
     message = JSON.parse(data);
   } catch {
     return null;
   }
+  return message;
+}
+
+function readOverflowMessage(message: unknown): Overflow | null {
   return typeof message === "object" &&
     message !== null &&
     "type" in message &&
@@ -79,11 +94,19 @@ function HtmlRenderFrame(
     | { readonly uri: string; readonly html?: undefined }
     | { readonly html: string; readonly uri?: undefined }
   ) & {
+    readonly onCite?: ((text: string) => boolean) | undefined;
     readonly nested: boolean;
     readonly onLoad: () => void;
     readonly onLoadError?: () => void;
   },
 ) {
+  const m = useMessages();
+  const colors = useTheme();
+  const [selected, setSelected] = useState("");
+  const { top } = useSafeArea("top");
+  const [citeTop, setCiteTop] = useState(8);
+  const container = useRef<ViewRef>(null);
+  const root = useRootContext();
   const theme = useHtmlRenderTheme();
   const [initialTheme] = useState(theme);
   const [initialHtml] = useState(() =>
@@ -110,6 +133,7 @@ function HtmlRenderFrame(
       props.onLoadError?.();
       return;
     }
+    setSelected("");
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
@@ -117,6 +141,7 @@ function HtmlRenderFrame(
   };
   return (
     <View
+      ref={container}
       layout={
         props.nested
           ? { flex: 1 }
@@ -132,7 +157,7 @@ function HtmlRenderFrame(
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT } : {})}
+        injectedScript={(props.nested ? OVERFLOW_SCRIPT : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT}
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -148,10 +173,53 @@ function HtmlRenderFrame(
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
-          const next = props.nested ? readOverflowMessage(data) : null;
+          const message = parseMessage(data);
+          const selection = readHtmlRenderSelection(message);
+          if (selection !== undefined) setSelected(selection?.text ?? "");
+          if (selection && props.nested && container.current) {
+            const frame = container.current.getFrameInWindow();
+            const screen = root.view.getFrameInWindow();
+            setCiteTop(
+              htmlRenderCiteTop({
+                selection,
+                frame: { top: frame.y, height: frame.height },
+                screen: { top: screen.y, height: screen.height },
+              }),
+            );
+          }
+          const next = props.nested ? readOverflowMessage(message) : null;
           if (next !== null) setOverflow(next);
         }}
       />
+      {props.onCite && selected ? (
+        <Pressable
+          layout={{
+            position: "absolute",
+            top: props.nested ? citeTop : top + 8,
+            right: 12,
+            padding: 10,
+            minHeight: HTML_RENDER_CITE_HEIGHT,
+            justifyContent: "center",
+          }}
+          style={{ background: colors.card, cornerRadius: 10 }}
+          onPress={() => {
+            if (selected.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+              alert(
+                m(msg("Quote is too long")),
+                m(
+                  msg`Select up to ${{ max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(currentFormattingLocale()) }} characters to cite.`,
+                ),
+              );
+              return;
+            }
+            if (props.onCite?.(selected)) setSelected("");
+          }}
+        >
+          <Text color={colors.foreground}>
+            {m(msg({ context: "verb, quote selected text" })`Cite`)}
+          </Text>
+        </Pressable>
+      ) : null}
       {loaded ? null : (
         <View
           layout={{
@@ -263,6 +331,8 @@ function PageUnavailable(props: { readonly onReload: () => void }) {
 
 /** apps/mobile's ThreadHtmlRender: the page at its measured height, with a full-screen button. */
 export function TimelineHtmlRender(props: {
+  readonly citeItemId: TurnItemId | undefined;
+  readonly canQuote: boolean;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
@@ -290,6 +360,7 @@ export function TimelineHtmlRender(props: {
               navigation.navigate("HtmlRender", {
                 environmentId: props.environmentId,
                 threadId: props.threadId,
+                ...(props.citeItemId ? { citeItemId: props.citeItemId } : {}),
                 attachmentId,
                 title,
               })
@@ -319,6 +390,15 @@ export function TimelineHtmlRender(props: {
             {...(page.document.kind === "html"
               ? { html: page.document.html }
               : { uri: page.document.uri })}
+            onCite={
+              props.citeItemId && props.canQuote
+                ? (text) =>
+                    insertComposerCitation(
+                      props,
+                      htmlRenderCitation(props, props.citeItemId!, text),
+                    )
+                : undefined
+            }
             nested
             onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}
@@ -343,8 +423,10 @@ export function TimelineHtmlRender(props: {
 
 /** A render full screen, as apps/mobile's attachment screen shows one. */
 export function HtmlRenderScreen() {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const theme = useTheme();
   const params = useRoute().params as DetailRoutes["HtmlRender"];
+  const locked = useComposerQuoteLocked(params);
   const page = useHtmlRenderPage(params.environmentId, params.attachmentId, params.title);
   // Android sets no time limit, so a load over a connection that went silent never fails.
   useNewSession(params.environmentId, page.handleNewSession);
@@ -356,6 +438,18 @@ export function HtmlRenderScreen() {
           {...(page.document.kind === "html"
             ? { html: page.document.html }
             : { uri: page.document.uri })}
+          onCite={
+            params.citeItemId && !locked
+              ? (text) => {
+                  const inserted = insertComposerCitation(
+                    params,
+                    htmlRenderCitation(params, params.citeItemId!, text),
+                  );
+                  if (inserted) navigation.goBack();
+                  return inserted;
+                }
+              : undefined
+          }
           nested={false}
           onLoad={page.handleLoad}
           onLoadError={page.handleLoadError}

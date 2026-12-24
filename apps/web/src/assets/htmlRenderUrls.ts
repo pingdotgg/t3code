@@ -1,6 +1,9 @@
 import { createHtmlRenderDocumentAtomFamily } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { HTML_RENDER_ESCAPE_SCRIPT } from "@t3tools/shared/htmlRender";
+import {
+  HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_SELECTION_SCRIPT,
+} from "@t3tools/shared/htmlRender";
 import * as Atom from "effect/reactivity/Atom";
 
 import { environmentSession } from "~/state/session";
@@ -22,7 +25,7 @@ const htmlRenderBlobUrlFamily = Atom.family((key: string) => {
   return Atom.make((get): string | null => {
     const doc = get(htmlRenderDocumentAtom({ environmentId, attachmentId, title }));
     if (doc._tag !== "Cached") return null;
-    const body = fullscreen ? `${doc.html}${HTML_RENDER_ESCAPE_SCRIPT}` : doc.html;
+    const body = `${doc.html}${fullscreen ? HTML_RENDER_ESCAPE_SCRIPT : ""}${HTML_RENDER_SELECTION_SCRIPT}`;
     const url = URL.createObjectURL(new Blob([body], { type: "text/html;charset=utf-8" }));
     get.addFinalizer(() => URL.revokeObjectURL(url));
     return url;
