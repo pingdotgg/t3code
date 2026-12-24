@@ -91,37 +91,45 @@ const make = Effect.gen(function* () {
   const threadLock = yield* KeyedLock.make<ThreadId>();
   // A reconnecting client opens many threads at once, and each history read holds a SQLite reader.
   const historyReads = yield* Semaphore.make(1);
-  // Only opening a thread trusts this: a publish or removal always checks the stored history.
-  const openedWithoutArtifacts = new Set<ThreadId>();
+  // Only opening or forking a thread trusts this: a publish or removal always checks the history.
+  const withoutArtifacts = new Set<ThreadId>();
+
+  const recordScan = (threadId: ThreadId, artifacts: ReadonlyArray<ThreadArtifact>) =>
+    orchestrator.dispatch({
+      type: "thread.artifacts.record",
+      commandId: CommandId.make(`server:artifact-scan:${threadId}`),
+      threadId,
+      artifacts,
+      scanned: true,
+    });
 
   /** The thread's artifacts, reading its history first if needed. The caller holds its lock. */
   const scannedArtifacts = Effect.fn("ThreadArtifactService.scannedArtifacts")(function* (
     thread: OrchestrationV2AppThread,
+    trustMemory: boolean,
   ): Effect.fn.Return<ReadonlyArray<ThreadArtifact>, ThreadArtifactError> {
     if (thread.artifactsScannedAt !== undefined) return thread.artifacts ?? [];
-    const inherited = yield* sourceArtifacts(thread);
+    if (trustMemory && withoutArtifacts.has(thread.id)) return [];
+    const inherited = yield* sourceArtifacts(thread, trustMemory);
     const items = yield* historyReads.withPermit(projections.getArtifactToolItems(thread.id));
     const artifacts = replayArtifacts(inherited, items);
     // Most threads never publish: an event for each would reach every client that opens one.
-    if (artifacts.length === 0 || thread.deletedAt !== null) return artifacts;
-    yield* orchestrator.dispatch({
-      type: "thread.artifacts.record",
-      commandId: CommandId.make(`server:artifact-scan:${thread.id}`),
-      threadId: thread.id,
-      artifacts,
-      scanned: true,
-    });
+    if (artifacts.length === 0) withoutArtifacts.add(thread.id);
+    else if (thread.deletedAt === null) yield* recordScan(thread.id, artifacts);
     return artifacts;
   });
 
   /** What a fork copied, or would have if its source had been scanned by then. */
   const sourceArtifacts = Effect.fn("ThreadArtifactService.sourceArtifacts")(function* (
     thread: OrchestrationV2AppThread,
+    trustMemory: boolean,
   ): Effect.fn.Return<ReadonlyArray<ThreadArtifact>, ThreadArtifactError> {
     const { parentThreadId, relationshipToParent } = thread.lineage;
     if (relationshipToParent !== "fork" || parentThreadId === null) return [];
     const forkedAt = DateTime.formatIso(thread.createdAt);
-    const artifacts = yield* withThread(parentThreadId, scannedArtifacts);
+    const artifacts = yield* withThread(parentThreadId, (source) =>
+      scannedArtifacts(source, trustMemory),
+    );
     return (artifacts ?? []).filter(({ publishedAt }) => publishedAt <= forkedAt);
   });
 
@@ -143,13 +151,7 @@ const make = Effect.gen(function* () {
 
   const scan: ThreadArtifactService["Service"]["scan"] = Effect.fn("ThreadArtifactService.scan")(
     function* (threadId) {
-      yield* withThread(threadId, (thread) =>
-        openedWithoutArtifacts.has(threadId)
-          ? Effect.void
-          : Effect.map(scannedArtifacts(thread), (artifacts) => {
-              if (artifacts.length === 0) openedWithoutArtifacts.add(threadId);
-            }),
-      );
+      yield* withThread(threadId, (thread) => scannedArtifacts(thread, true));
     },
     (effect, threadId) =>
       Effect.catchCause(effect, logFailure("reading a thread's artifacts failed", threadId)),
@@ -161,8 +163,18 @@ const make = Effect.gen(function* () {
     artifactId: string,
     commandId: string,
   ) {
-    const artifacts = yield* scannedArtifacts(thread);
-    if (!artifacts.some((artifact) => artifact.artifactId === artifactId)) return false;
+    const artifacts = yield* scannedArtifacts(thread, false);
+    if (!artifacts.some((artifact) => artifact.artifactId === artifactId)) {
+      // Unmarked, every later removal here would read the whole history again.
+      if (
+        artifacts.length === 0 &&
+        thread.artifactsScannedAt === undefined &&
+        thread.deletedAt === null
+      ) {
+        yield* recordScan(thread.id, []);
+      }
+      return false;
+    }
     yield* orchestrator.dispatch({
       type: "thread.artifact.remove",
       commandId: CommandId.make(commandId),
@@ -193,7 +205,7 @@ const make = Effect.gen(function* () {
         );
         return;
       }
-      yield* scannedArtifacts(thread);
+      yield* scannedArtifacts(thread, false);
       // Sent even when the scan listed this publish: its receipt keeps a redelivered item from
       // restoring a row removed since. It also marks the scan done, which a scan that found
       // nothing (the artifact is already deleted) leaves to it.
@@ -239,6 +251,8 @@ const make = Effect.gen(function* () {
         const item = event.payload;
         const change = artifactChangeOf(item);
         if (change === null) return Effect.void;
+        // A fork made before this change is recorded must read the history, not the old answer.
+        withoutArtifacts.delete(item.threadId);
         return threadChanges.run(
           item.threadId,
           applyChange(item, change).pipe(

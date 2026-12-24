@@ -70,7 +70,7 @@ const deletion = (thread: string, item: string, minute: number, artifact: string
 const makeHarness = Effect.fn("makeThreadArtifactHarness")(function* () {
   const commands = yield* Queue.unbounded<OrchestrationV2ServerCommand>();
   let cursor = 0;
-  let historyReads = 0;
+  const historyReads: Array<string> = [];
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-artifacts" },
     ProviderAdapterRegistry.layerFromAdapters([]),
@@ -96,7 +96,7 @@ const makeHarness = Effect.fn("makeThreadArtifactHarness")(function* () {
         ...real,
         getArtifactToolItems: (threadId) =>
           Effect.suspend(() => {
-            historyReads++;
+            historyReads.push(threadId);
             return real.getArtifactToolItems(threadId);
           }),
       }),
@@ -142,7 +142,7 @@ const makeHarness = Effect.fn("makeThreadArtifactHarness")(function* () {
         Effect.map((taken) => taken.map(({ commandId }) => String(commandId))),
       ),
     pendingCommands: Queue.size(commands),
-    historyReads: Effect.sync(() => historyReads),
+    historyReads: Effect.sync(() => [...historyReads]),
     read: (id: string) => projections.getThread(ThreadId.make(id)),
   };
 });
@@ -257,10 +257,19 @@ describe("ThreadArtifactService", () => {
         yield* harness.listen;
 
         yield* harness.artifacts.scan(ThreadId.make("missing"));
+        // Creating a fork scans it too, whichever of the two comes first.
+        for (const [fork, source] of [
+          ["fork", "top"],
+          ["fork-of-fork", "fork"],
+          ["side-chat", "top"],
+        ] as const) {
+          yield* harness.child(fork, source, "fork");
+          yield* harness.artifacts.scan(ThreadId.make(fork));
+        }
         yield* harness.artifacts.scan(threadId);
         yield* harness.artifacts.scan(threadId);
         assert.equal(yield* harness.pendingCommands, 0);
-        assert.equal(yield* harness.historyReads, 1);
+        assert.deepEqual(yield* harness.historyReads, ["top", "fork", "fork-of-fork", "side-chat"]);
 
         // Both are stored before the publish is handled, so its scan finds nothing to list.
         yield* harness.items(
@@ -278,6 +287,42 @@ describe("ThreadArtifactService", () => {
         const thread = yield* harness.read("top");
         assert.deepEqual(thread.artifacts, [row("A2", 4)]);
         assert.isDefined(thread.artifactsScannedAt);
+
+        yield* harness.child("late-fork", "top", "fork");
+        yield* harness.items(publish("late-fork", "own", 31, "A3"));
+        yield* harness.commandIds(2);
+        assert.deepEqual((yield* harness.read("late-fork")).artifacts, [
+          row("A2", 4),
+          row("A3", 31),
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("marks a thread scanned when a removal finds nothing listed", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.thread("asked");
+        yield* harness.thread("deleted");
+        yield* harness.listen;
+
+        const threadId = ThreadId.make("asked");
+        const remove = harness.artifacts.remove({ threadId, artifactId: "A1" });
+        yield* harness.artifacts.scan(threadId);
+        assert.deepEqual(yield* remove, { wasListed: false });
+        assert.deepEqual(yield* remove, { wasListed: false });
+        yield* harness.items(deletion("deleted", "unlisted", 1, "A1"));
+        assert.deepEqual(yield* harness.commandIds(2), [
+          "server:artifact-scan:asked",
+          "server:artifact-scan:deleted",
+        ]);
+        assert.deepEqual(yield* harness.historyReads, ["asked", "asked", "deleted"]);
+        for (const id of ["asked", "deleted"]) {
+          const thread = yield* harness.read(id);
+          assert.deepEqual(thread.artifacts, []);
+          assert.isDefined(thread.artifactsScannedAt);
+        }
       }),
     ),
   );
