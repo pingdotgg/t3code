@@ -287,16 +287,21 @@ function onlyOpenStatsChanged(
   );
 }
 
+function withoutRetained(value: EnvironmentThreadState): EnvironmentThreadState {
+  if (value.retained !== true) return value;
+  const { retained: _, ...confirmed } = value;
+  return confirmed;
+}
+
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
+  const live = value.status === "live" && Option.isSome(value.data);
   return {
-    ...value,
+    ...withoutRetained(value),
     data: Option.map(value.data, restoreCachedProjectionVisibility),
-    status:
-      value.status === "deleted" || (value.status === "live" && Option.isSome(value.data))
-        ? value.status
-        : statusWithoutLiveData(value.data),
+    status: value.status === "deleted" || live ? value.status : statusWithoutLiveData(value.data),
     error: Option.none(),
     history: { ...value.history, loading: false, error: null },
+    ...(live ? { retained: true as const } : {}),
   };
 }
 
@@ -1033,7 +1038,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               history: current.history,
             },
             {
-              ...current,
+              // The batch that completes a catch-up confirms the data, in the same change.
+              ...(completeCatchUp ? withoutRetained(current) : current),
               status: liveAfterBatch ? ("live" as const) : ("synchronizing" as const),
               sequence: committedSequence,
             },
@@ -1120,14 +1126,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   ) {
     if (item.kind === "synchronized") {
       yield* Ref.set(awaitingCompletion, false);
-      yield* SubscriptionRef.updateSome(state, (current) =>
-        Option.isSome(current.data) &&
-        current.status !== "deleted" &&
-        current.status !== "live" &&
-        Option.isNone(current.error)
-          ? Option.some({ ...current, status: "live" as const })
-          : Option.none(),
-      );
+      yield* SubscriptionRef.updateSome(state, (current) => {
+        const becomesLive =
+          Option.isSome(current.data) &&
+          current.status !== "deleted" &&
+          current.status !== "live" &&
+          Option.isNone(current.error);
+        if (!becomesLive && current.retained !== true) return Option.none();
+        const confirmed = withoutRetained(current);
+        return Option.some(becomesLive ? { ...confirmed, status: "live" as const } : confirmed);
+      });
       return;
     }
 

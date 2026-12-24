@@ -9,7 +9,7 @@ import { memo, type MouseEvent } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useChatThreadIssueLinks } from "./unlistedThread";
+import { useChatThreadIssueLinks } from "./archivedThread";
 import { useLinkedIssueDetail } from "~/state/issues";
 import { environmentPresentations } from "~/state/presentation";
 import { textDirection } from "~/textDirection";

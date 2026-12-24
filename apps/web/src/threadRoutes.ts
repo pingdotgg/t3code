@@ -45,7 +45,13 @@ export function resolveThreadArchiveEvidence(input: {
   }
   // Lists leave some active threads out, so a live conversation counts as much as a live row.
   const thread = Option.getOrUndefined(input.unlistedThreadDetail.data)?.thread;
-  if (input.unlistedThreadDetail.status !== "live" || thread == null || thread.deletedAt !== null) {
+  if (
+    input.unlistedThreadDetail.status !== "live" ||
+    // A reopened conversation is what this client last saw until its subscription catches up.
+    input.unlistedThreadDetail.retained === true ||
+    thread == null ||
+    thread.deletedAt !== null
+  ) {
     return "unknown";
   }
   return thread.archivedAt === null ? "active" : "archived";

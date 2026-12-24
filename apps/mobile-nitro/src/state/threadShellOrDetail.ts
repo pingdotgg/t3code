@@ -4,16 +4,19 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useOptionalAtomValue } from "./optionalAtom.ts";
 import { environmentThreadDetails } from "./threads.ts";
 
+// Null until the thread is archived, so a thread that is only missing its row re-renders nothing.
 const selectCheckoutAndLinks = (structure: ThreadStructure | null) =>
-  structure && {
-    projectId: structure.thread.projectId,
-    branch: structure.thread.branch,
-    pullRequests: structure.thread.pullRequests,
-  };
+  structure === null || structure.thread.archivedAt === null
+    ? null
+    : {
+        projectId: structure.thread.projectId,
+        branch: structure.thread.branch,
+        pullRequests: structure.thread.pullRequests,
+      };
 
 /**
- * The thread's shell row, or the project, branch and links from the loaded conversation when the
- * lists leave the thread out, as they do an archived one.
+ * The thread's shell row, or the project, branch and links from the loaded conversation of an
+ * archived thread, which the lists leave out.
  */
 export function useThreadShellOrDetail(
   threadRef: ScopedThreadRef,

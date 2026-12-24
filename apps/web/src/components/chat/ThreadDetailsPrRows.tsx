@@ -20,7 +20,7 @@ import {
 
 import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useProjects } from "~/state/entities";
-import { useChatThreadShell } from "./unlistedThread";
+import { useChatThreadShell } from "./archivedThread";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";

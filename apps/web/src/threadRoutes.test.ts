@@ -274,6 +274,11 @@ describe("threadRoutes", () => {
     expect(evidence("live", null, { status: "synchronizing", data: Option.some(archived) })).toBe(
       "unknown",
     );
+    // Reopened within the retention window: the remembered conversation is still marked live
+    // while the archive that happened in between is replayed, so only the confirmed state counts.
+    const reopened = { status: "live", retained: true } as const;
+    expect(evidence("live", null, { ...reopened, data: Option.some(active) })).toBe("unknown");
+    expect(evidence("live", null, { ...reopened, data: Option.some(archived) })).toBe("unknown");
     expect(evidence("live", null)).toBe("unknown");
   });
 

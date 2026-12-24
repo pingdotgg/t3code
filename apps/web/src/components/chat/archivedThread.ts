@@ -5,25 +5,25 @@ import { createContext, use } from "react";
 import { useQuietThreadShell, useThreadIssueLinks } from "../../state/entities";
 
 /**
- * The chat's thread, built from its loaded conversation, when the lists leave it out, as they do an
- * archived one. Null for a listed thread and for a draft.
+ * The chat's archived thread, built from its loaded conversation: the lists leave an archived
+ * thread out for good. Null for any other thread, so nothing re-renders its readers while it runs.
  */
-export const UnlistedThreadContext = createContext<EnvironmentThreadShell | null>(null);
+export const ArchivedThreadContext = createContext<EnvironmentThreadShell | null>(null);
 
-function useUnlistedThread(ref: ScopedThreadRef): EnvironmentThreadShell | null {
-  const thread = use(UnlistedThreadContext);
+function useArchivedThread(ref: ScopedThreadRef): EnvironmentThreadShell | null {
+  const thread = use(ArchivedThreadContext);
   return thread?.id === ref.threadId && thread.environmentId === ref.environmentId ? thread : null;
 }
 
-/** The thread's shell row, or the chat's own copy when the lists leave the thread out. */
+/** The thread's shell row, or the chat's own copy of an archived thread. */
 export function useChatThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
   const shell = useQuietThreadShell(ref);
-  const unlisted = useUnlistedThread(ref);
-  return shell ?? unlisted;
+  const archived = useArchivedThread(ref);
+  return shell ?? archived;
 }
 
 /** The thread's linked issues, read as `useChatThreadShell` reads the thread. */
 export function useChatThreadIssueLinks(ref: ScopedThreadRef) {
   const links = useThreadIssueLinks(ref);
-  return useUnlistedThread(ref)?.issues ?? links;
+  return useArchivedThread(ref)?.issues ?? links;
 }

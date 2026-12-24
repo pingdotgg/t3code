@@ -55,6 +55,12 @@ export interface EnvironmentThreadState {
   readonly history: ThreadHistoryMeta;
   /** The last server sequence `data` reflects, so readers can tell a write has landed without searching paged-out history. */
   readonly sequence: number;
+  /**
+   * A reopened thread keeps its in-memory snapshot and its "live" status while the new
+   * subscription replays what it missed. Set until that subscription synchronizes, so a reader
+   * can tell what the snapshot remembers from what the server has confirmed.
+   */
+  readonly retained?: true;
 }
 
 export const EMPTY_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {

@@ -192,7 +192,7 @@ import {
   useState,
 } from "react";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
-import { UnlistedThreadContext } from "./chat/unlistedThread";
+import { ArchivedThreadContext } from "./chat/archivedThread";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   assistantCitationFromLocation,
@@ -5036,9 +5036,11 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      <UnlistedThreadContext value={serverThreadShell === null ? serverThread : null}>
+      <ArchivedThreadContext
+        value={serverThreadShell === null && serverThread?.archivedAt != null ? serverThread : null}
+      >
         {content}
-      </UnlistedThreadContext>
+      </ArchivedThreadContext>
     </FileMetadataThreadProvider>
   );
 }

@@ -767,6 +767,39 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
+  it.effect("marks a reopened live snapshot as retained until its subscription synchronizes", () =>
+    Effect.gen(function* () {
+      const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+        snapshot: undefined,
+        owner: undefined,
+      };
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const first = yield* makeHarness({ resumeCache, cached: BASE_PROJECTION });
+          yield* awaitThreadState(first.observed, (value) => value.status === "live");
+        }),
+      );
+      const harness = yield* makeHarness({ resumeCache, completionMarker: true });
+      const titleOf = (value: EnvironmentThreadState) => Option.getOrThrow(value.data).thread.title;
+
+      // What this client last saw stays marked while the event it missed waits for the marker.
+      expect((yield* Queue.take(harness.observed)).retained).toBe(true);
+      yield* Queue.offer(harness.inputs, titleUpdated("Changed while closed", 200));
+      yield* Queue.offer(harness.inputs, synchronized());
+
+      const seen: EnvironmentThreadState[] = [];
+      const confirmed = yield* awaitThreadState(harness.observed, (value) => {
+        seen.push(value);
+        return value.retained === undefined;
+      });
+      // The replayed change is never shown as live and unconfirmed.
+      expect(seen.filter((value) => titleOf(value) === "Changed while closed")).toEqual([
+        confirmed,
+      ]);
+      expect(confirmed.status).toBe("live");
+    }),
+  );
+
   it.effect("resumes a warm cache via afterSequence without an HTTP fetch", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ cached: BASE_PROJECTION });

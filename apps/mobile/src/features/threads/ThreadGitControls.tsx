@@ -50,7 +50,10 @@ export type ThreadGitMenuProps = {
   readonly threadId: ThreadId | string;
   readonly currentBranch: string | null;
   /** From `useThreadSelection`: the lists leave an archived thread out, and this still has its links. */
-  readonly selectedThread: Pick<EnvironmentThreadShell, "projectId" | "pullRequests"> | null;
+  readonly selectedThread: Pick<
+    EnvironmentThreadShell,
+    "projectId" | "pullRequests" | "archivedAt"
+  > | null;
   readonly hasThread?: boolean;
   /** The project tracks repositories besides its folder, which then need not be one itself. */
   readonly tracksRepositories?: boolean;
@@ -90,7 +93,8 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       ? { environmentId: resolvedEnvironmentId, threadId: ThreadId.make(String(threadId)) }
       : null;
   const thread = useThreadShell(threadRef);
-  const linkedThread = thread ?? props.selectedThread;
+  const linkedThread =
+    thread ?? (props.selectedThread?.archivedAt != null ? props.selectedThread : null);
   const runtime = useRemoteEnvironmentRuntime(resolvedEnvironmentId);
   const supportsPullRequestLinks = (runtime?.serverConfig ?? null) !== null;
   const reconciledPullRequests = useReconciledThreadPullRequests(
