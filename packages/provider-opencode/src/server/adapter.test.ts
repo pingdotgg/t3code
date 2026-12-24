@@ -3149,7 +3149,8 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         sourceProviderThread: thread.currentProviderThread(),
         targetThreadId: ThreadId.make("child-thread"),
       });
-      const rewind = (nativeId: string | null) =>
+      const dropped = { ...pTurn("dropped-turn", 1, "never-sent"), promptDropped: true as const };
+      const rewind = (...turns: ReadonlyArray<OrchestrationV2ProviderTurn>) =>
         session.rollbackThread({
           providerThread,
           target: {
@@ -3157,18 +3158,23 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             checkpointId: CheckpointId.make("child-start"),
             appRunOrdinal: 0,
           },
-          providerThreadTurns: [
-            { ...pTurn("child-turn", 1, nativeId), providerThreadId: providerThread.id },
-          ],
+          providerThreadTurns: turns.map((turn) => ({
+            ...turn,
+            providerThreadId: providerThread.id,
+          })),
         });
-      const result = yield* rewind("child");
+      const result = yield* rewind(dropped, pTurn("child-turn", 2, "child"));
       assert.deepEqual(
         result.messages.map((message) => message.text),
         ["remember this", "remembered"],
       );
       assert.equal(
-        (yield* rewind(null).pipe(Effect.flip))._tag,
+        (yield* rewind(pTurn("child-turn", 1, null)).pipe(Effect.flip))._tag,
         "ProviderAdapterRollbackThreadError",
+      );
+      assert.equal(
+        (yield* rewind(dropped)).providerThread.nativeThreadRef?.nativeId,
+        providerThread.nativeThreadRef?.nativeId,
       );
     }),
   );
