@@ -100,8 +100,17 @@ const acpRegistryIconSourceAtom = Atom.family((iconUrl: string) =>
   }).pipe(Atom.withLabel(`acp-registry-icon:${iconUrl}`)),
 );
 
-/** Keeps the icon loaded for the life of the page. */
+const whenIdle = () =>
+  new Promise<unknown>((resolve) =>
+    // Safari has no requestIdleCallback.
+    typeof requestIdleCallback === "function"
+      ? requestIdleCallback(resolve, { timeout: 3_000 })
+      : setTimeout(resolve, 1_000),
+  );
+
+/** Loads the icon once the page is idle and keeps it for the life of the page. */
 export async function preloadAcpRegistryIcon(iconUrl: string): Promise<void> {
+  await whenIdle();
   const atom = acpRegistryIconSourceAtom(iconUrl);
   const release = appAtomRegistry.mount(atom);
   const source = await Effect.runPromise(AtomRegistry.getResult(appAtomRegistry, atom));

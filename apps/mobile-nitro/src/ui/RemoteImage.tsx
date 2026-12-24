@@ -75,14 +75,16 @@ async function fetchSvg(url: string): Promise<string> {
   return response.text();
 }
 
-/** Draws the saved copy at once and refreshes it for the next launch: these URLs are mutable. */
+const SAVED_SVG_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Draws the saved copy at once. The URLs are mutable, so an old copy is replaced for the next launch. */
 async function rasterizeSavedSvg(url: string, pixelSize: number): Promise<ArrayBuffer> {
   const path = `svg-icons/${url.replace(/[^a-zA-Z0-9.-]/g, "_")}`;
   // Rasterized before it is saved, so a broken response never replaces a good copy.
   const save = async (svg: string) => {
     const png = await rasterizeSvg(svg, pixelSize);
     void t3Platform()
-      .writeCacheFile(path, svg)
+      .writeCacheFile(path, `${Date.now()}\n${svg}`)
       .catch(() => undefined);
     return png;
   };
@@ -91,10 +93,13 @@ async function rasterizeSavedSvg(url: string, pixelSize: number): Promise<ArrayB
     .catch(() => undefined);
   if (saved !== undefined) {
     try {
-      const png = await rasterizeSvg(saved, pixelSize);
-      void fetchSvg(url)
-        .then((svg) => (svg === saved ? undefined : save(svg)))
-        .catch(() => undefined);
+      const lineEnd = saved.indexOf("\n");
+      const png = await rasterizeSvg(saved.slice(lineEnd + 1), pixelSize);
+      if (Date.now() - Number(saved.slice(0, lineEnd)) > SAVED_SVG_MAX_AGE_MS) {
+        void fetchSvg(url)
+          .then(save)
+          .catch(() => undefined);
+      }
       return png;
     } catch {
       // An unreadable copy is downloaded again.
