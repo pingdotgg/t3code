@@ -21,6 +21,7 @@ import {
   type OrchestrationV2ProviderGoal,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
@@ -843,6 +844,31 @@ export function presentRunStop(
     runId: run.id,
     requestedAt: DateTime.formatIso(request.startedAt ?? request.updatedAt),
     background: active === null,
+  };
+}
+
+/** What to tell the user after a Force stop, or null when it did exactly that. */
+export function forceStopNotice(
+  result: OrchestrationV2ForceStopThreadResult,
+  m: M = mSource,
+): { readonly title: string; readonly detail: string | null } | null {
+  if (result.outcome === "releasing") {
+    return { title: m(msg("Turn stopped; the agent is still shutting down")), detail: null };
+  }
+  if (result.outcome !== "shared") return null;
+  const others = result.sharedWithThreadIds.length;
+  return {
+    title: m(msg("Turn stopped; the agent process kept running")),
+    detail: m(
+      msg`${plural(
+        { others },
+        {
+          "=0": "It is shared with other working threads. Stop those to free it.",
+          one: part`It is shared with ${{ others }} working thread. Stop that thread to free it.`,
+          other: part`It is shared with ${{ others }} working threads. Stop those to free it.`,
+        },
+      )}`,
+    ),
   };
 }
 
