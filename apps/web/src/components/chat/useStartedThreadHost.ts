@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 
 import { followAutoThreads } from "../../lib/autoPlacementMigration";

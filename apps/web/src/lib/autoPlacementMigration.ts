@@ -16,7 +16,7 @@ import type { ThreadHandoffOption } from "@t3tools/contracts/rpc";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import { getMessages, mSource, msg, part, plural } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
