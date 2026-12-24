@@ -652,5 +652,5 @@ export function readHtmlRenderSelection(data: unknown) {
     !Number.isFinite(y)
   )
     return undefined;
-  return text.trim() ? { text: text.trim(), x, y } : null;
+  return text.trim() ? { text, x, y } : null;
 }

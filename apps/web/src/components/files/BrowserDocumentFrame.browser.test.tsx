@@ -64,7 +64,13 @@ describe("HtmlRenderDocument", () => {
     const cite = screen.getByRole("button", { name: "Cite selection in composer" });
     await expect.element(cite).toBeVisible();
     expect(onCite).not.toHaveBeenCalled();
-    await cite.click();
+    screen
+      .getByTitle("Chart")
+      .element()
+      .dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: cite.element() }));
+    await userEvent.keyboard("{Tab}");
+    await expect.element(cite).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     expect(onCite).toHaveBeenCalledWith("Revenue");
     await expect.element(cite).not.toBeInTheDocument();
   });

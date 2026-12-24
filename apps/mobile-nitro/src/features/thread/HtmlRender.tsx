@@ -83,7 +83,7 @@ function htmlRenderResource(attachmentId: string, title: string) {
  */
 function HtmlRenderFrame(props: {
   readonly uri: string;
-  readonly onCite?: ((text: string) => void) | undefined;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
@@ -160,8 +160,7 @@ function HtmlRenderFrame(props: {
           layout={{ position: "absolute", top: 8, right: 12, padding: 10 }}
           style={{ background: colors.card, cornerRadius: 10 }}
           onPress={() => {
-            props.onCite?.(selected);
-            setSelected("");
+            if (props.onCite?.(selected)) setSelected("");
           }}
         >
           <Text color={colors.foreground}>
@@ -371,11 +370,12 @@ export function HtmlRenderScreen() {
           onCite={
             params.citeItemId && !locked
               ? (text) => {
-                  insertComposerCitation(
+                  const inserted = insertComposerCitation(
                     params,
                     htmlRenderCitation(params, params.citeItemId!, text),
                   );
-                  navigation.goBack();
+                  if (inserted) navigation.goBack();
+                  return inserted;
                 }
               : undefined
           }

@@ -388,6 +388,7 @@ export function HtmlRenderDocument(props: {
   const gt = useGT();
   const [selection, setSelection] = useState<ReturnType<typeof readHtmlRenderSelection>>(null);
   const tooLong = selection && selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+  const citeButtonRef = useRef<HTMLButtonElement>(null);
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
   const frameRef = props.frameRef ?? internalFrameRef;
   const [src] = useState(
@@ -564,7 +565,10 @@ export function HtmlRenderDocument(props: {
         sandbox="allow-scripts allow-forms"
         // Lets a page's video or image viewer take the screen.
         allow="fullscreen"
-        onBlur={() => setSelection(null)}
+        onBlur={(event) => {
+          if (!citeButtonRef.current || event.relatedTarget !== citeButtonRef.current)
+            setSelection(null);
+        }}
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);
@@ -588,7 +592,11 @@ export function HtmlRenderDocument(props: {
       />
       {props.onCite && selection ? (
         <Button
+          ref={citeButtonRef}
           className="absolute z-10"
+          onBlur={(event) => {
+            if (event.relatedTarget !== frameRef.current) setSelection(null);
+          }}
           style={{
             left: `clamp(0px, ${selection.x}px, 100% - 6rem)`,
             top: `clamp(0px, ${selection.y + 4}px, 100% - 2rem)`,
