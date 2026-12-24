@@ -1885,4 +1885,7 @@ it("forks the last completed reply, loading history first where it may be missin
     cursor: "gap:seam",
     gapSeamItemId: "seam",
   });
+  // A newer run still working has no reply of its own yet, so nothing forks.
+  const working = { ...latest, runs: [run("run-next", 4, "running", "msg-next")] };
+  assert.strictEqual(latestForkTarget(working, [], false), null);
 });

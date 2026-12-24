@@ -46,8 +46,10 @@ import {
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
 import {
+  canForkFromRun,
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
+  resolveActiveThreadRun,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -4237,6 +4239,8 @@ export function latestForkTarget(
   gaps: ReadonlyArray<ThreadHistoryGapSeam>,
   hasEarlier: boolean,
 ): ThreadMeta["forkTarget"] {
+  const activeRun = resolveActiveThreadRun(projection);
+  if (activeRun && !canForkFromRun(activeRun)) return null;
   const projectedItem = projection.visibleTurnItems.findLast(
     ({ item }) => item.type === "assistant_message" && item.status === "completed",
   );
