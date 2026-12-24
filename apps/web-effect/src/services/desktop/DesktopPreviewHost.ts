@@ -12,6 +12,7 @@ import {
   type PreviewAnnotationSubmissionResult,
 } from "@t3tools/contracts/ipc";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import {
   FILL_PREVIEW_VIEWPORT,
   type PreviewSessionSnapshot,
@@ -248,10 +249,13 @@ export class DesktopPreviewHost extends Context.Service<
       tabId: string,
       action: BrowserAction,
     ) => Effect.Effect<void, DesktopPreviewError>;
+    /** Opens the tab's DevTools until its thread or panel closes, or closes them when open. */
     readonly openDevTools: (
       threadId: string,
       tabId: string,
     ) => Effect.Effect<void, DesktopPreviewError>;
+    /** Closes the DevTools opened for the thread's tabs, as its panel closes. */
+    readonly closeThreadDevTools: (threadId: string) => Effect.Effect<void>;
     /**
      * apps/web's annotation mode: the page draws the picker, and the result is the annotation
      * with the user's attach or send choice, or null when cancelled. Interrupting cancels it.
@@ -390,6 +394,7 @@ const disabled = DesktopPreviewHost.of({
   present: Effect.fn("DesktopPreviewHost.present")(function* () {}),
   run: Effect.fn("DesktopPreviewHost.run")(function* () {}),
   openDevTools: Effect.fn("DesktopPreviewHost.openDevTools")(function* () {}),
+  closeThreadDevTools: Effect.fn("DesktopPreviewHost.closeThreadDevTools")(function* () {}),
   pickElement: Effect.fn("DesktopPreviewHost.pickElement")(function* () {
     return yield* Effect.succeed(null);
   }),
@@ -423,6 +428,9 @@ const make = Effect.gen(function* () {
   const preview = yield* PreviewApi.PreviewApi;
   const rpc = yield* T3Rpc.T3Rpc;
   const tabs = new Map<string, HostedTab>();
+  const shells = yield* Effect.serviceOption(EnvironmentShells.EnvironmentShells);
+  /** Tabs whose DevTools were opened here, with what stops watching their thread; the user may have closed that window since. */
+  const devTools = new Map<string, () => void>();
   // Webview event handlers start their delayed work here, so it stops with the host.
   const runInLayer = yield* FiberSet.makeRuntime<never, void, never>();
 
@@ -795,6 +803,7 @@ const make = Effect.gen(function* () {
     const tab = tabs.get(key);
     if (!tab) return;
     tabs.delete(key);
+    forgetDevTools(key);
     publishPictureInPicture();
     for (const dispose of tab.dispose) dispose();
     tab.wrapper.remove();
@@ -955,6 +964,41 @@ const make = Effect.gen(function* () {
           );
     });
 
+  const forgetDevTools = (key: string) => {
+    devTools.get(key)?.();
+    devTools.delete(key);
+  };
+  const closeDevTools = (key: string) => {
+    forgetDevTools(key);
+    const tab = tabs.get(key);
+    if (tab) void enqueue(tab, () => bridge.closeDevTools(tab.runtimeTabId)).catch(() => undefined);
+  };
+  // A missing row alone proves nothing: idle subagents are listed only while something reads them.
+  const threadClosed = (state: EnvironmentShells.EnvironmentShellState, threadId: string) => {
+    const shell = Option.getOrUndefined(state.snapshot)?.threads.find(
+      (thread) => thread.id === threadId,
+    );
+    return shell === undefined
+      ? state.removedAt.has(ThreadId.make(threadId))
+      : shell.archivedAt !== null || shell.settledOverride === "settled";
+  };
+  const watchDevTools = Effect.fn("DesktopPreviewHost.watchDevTools")(function* (
+    threadId: string,
+    tabId: string,
+  ) {
+    const key = keyOf(threadId, tabId);
+    if (devTools.has(key) || Option.isNone(shells)) return;
+    const environmentId = yield* rpc.environmentId;
+    const fiber = runInLayer(
+      shells.value.changes(environmentId).pipe(
+        Stream.filter((state) => threadClosed(state, threadId)),
+        Stream.take(1),
+        Stream.runForEach(() => Effect.sync(() => closeDevTools(key))),
+      ),
+    );
+    devTools.set(key, () => fiber.interruptUnsafe());
+  });
+
   const run = (threadId: string, tabId: string, action: BrowserAction) => {
     switch (action._tag) {
       // Only loading an address or reloading replaces a guest the desktop lost.
@@ -1041,7 +1085,15 @@ const make = Effect.gen(function* () {
     present,
     run,
     openDevTools: Effect.fn("DesktopPreviewHost.openDevTools")(function* (threadId, tabId) {
+      yield* watchDevTools(threadId, tabId);
       yield* call("openDevTools", threadId, tabId, (id) => bridge.openDevTools(id));
+    }),
+    closeThreadDevTools: Effect.fn("DesktopPreviewHost.closeThreadDevTools")(function* (threadId) {
+      yield* Effect.sync(() => {
+        for (const key of devTools.keys()) {
+          if (tabs.get(key)?.threadId === threadId) closeDevTools(key);
+        }
+      });
     }),
     pickElement: Effect.fn("DesktopPreviewHost.pickElement")(
       function* (threadId, tabId, sendEnabled, voice) {

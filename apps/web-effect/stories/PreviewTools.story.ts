@@ -179,6 +179,26 @@ it.effect(
     }).pipe(Effect.provide(previewApp(desktopHost("send")))),
 );
 
+it.effect("closing the browser panel closes the DevTools its tabs opened", () => {
+  const closed: Array<string> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.expect(HtmlLocator.role("button", { name: "Refresh" })).toExist();
+    assert.deepStrictEqual(closed, []);
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.expect(HtmlLocator.role("button", { name: "Refresh" })).toBeAbsent();
+    assert.deepStrictEqual(closed, ["thread-1"]);
+  }).pipe(
+    Effect.provide(
+      previewApp({
+        ...desktopHost("attach"),
+        closeThreadDevTools: (threadId) => Effect.sync(() => void closed.push(threadId)),
+      }),
+    ),
+  );
+});
+
 it.effect(
   "beside a headless tab, the desktop's own tab says its profile lives in the desktop app, and the headless one says the server's",
   () =>
