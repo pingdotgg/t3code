@@ -136,68 +136,50 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
   });
 
-  it("opens a file under a folder literally named ~ as a workspace-relative path", async () => {
-    using _listing = withDirectoryListing([
-      { path: "~", kind: "directory" },
-      { path: "~/notes.txt", kind: "file" },
-    ]);
-    const onOpenFile = vi.fn();
-    await using _screen = await render(
-      <FileBrowserPanel
-        environmentId={EnvironmentId.make("env-files-tilde")}
-        cwd="/repo-tilde"
-        projectName="repo"
-        selectedPath={null}
-        selectedPathRevealId={0}
-        onOpenFile={onOpenFile}
-        workspaceMutationId={null}
-      />,
-    );
-    const search = page.getByRole("searchbox", { name: "Search repo files" });
-    await userEvent.type(search, "notes");
-    await vi.waitFor(() => expect(findTreeRow("~/notes.txt")).not.toBeNull());
-    findTreeRow("~/notes.txt")!.click();
-
-    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("./~/notes.txt", "preview"));
-  });
-
-  it("keeps mentions of files inside a literal ~ folder relative to the project", async () => {
+  it("opens and mentions a file under a folder literally named ~ as a workspace-relative path", async () => {
     using _listing = withDirectoryListing([
       { path: "~", kind: "directory" },
       { path: "~/notes.txt", kind: "file" },
     ]);
     using _choice = chooseContextMenuItem("add-to-chat");
+    const onOpenFile = vi.fn();
     const insertTextAtEnd = vi.fn<ChatComposerHandle["insertTextAtEnd"]>(() => true);
     await using _screen = await render(
       <ComposerHandleContext.Provider
-        value={{ current: { insertTextAtEnd } as unknown as ChatComposerHandle }}
+        value={{
+          current: { insertTextAtEnd } as Partial<ChatComposerHandle> as ChatComposerHandle,
+        }}
       >
         <FileBrowserPanel
-          environmentId={EnvironmentId.make("env-files-tilde-mention")}
+          environmentId={EnvironmentId.make("env-files-tilde")}
           cwd="/repo-tilde"
           projectName="repo"
           selectedPath={null}
           selectedPathRevealId={0}
-          onOpenFile={() => {}}
+          onOpenFile={onOpenFile}
           workspaceMutationId={null}
         />
       </ComposerHandleContext.Provider>,
     );
-    await userEvent.type(page.getByRole("searchbox", { name: "Search repo files" }), "notes");
+    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    await userEvent.type(search, "notes");
     await vi.waitFor(() => expect(findTreeRow("~/notes.txt")).not.toBeNull());
     const row = findTreeRow("~/notes.txt")!;
+    row.click();
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("./~/notes.txt", "preview"));
+
     openContextMenu(row);
     await vi.waitFor(() =>
       expect(insertTextAtEnd).toHaveBeenCalledWith("[notes.txt](./~/notes.txt) ", {
         ensureLeadingBoundary: true,
       }),
     );
+
     const dataTransfer = new DataTransfer();
     row.dispatchEvent(
       new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
     );
     expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toBe("[notes.txt](./~/notes.txt)");
-    row.dispatchEvent(new DragEvent("dragend", { bubbles: true, composed: true, dataTransfer }));
   });
 
   it("Cmd/Ctrl+F focuses the file search on a non-Latin keyboard layout", async () => {
