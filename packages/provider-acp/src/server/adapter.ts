@@ -3113,6 +3113,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           rootForegroundWork = undefined;
           agentRequests.clear();
           nativeChildren.clear();
+          if ((yield* Ref.get(activeSessionSetup))?.sessionId !== setup.sessionId) {
+            permissionToolCallIds.clear();
+            editApproval = undefined;
+          }
           yield* Ref.set(activeSessionSetup, setup);
           yield* resetPublishedCatalogKey;
         });
@@ -6516,7 +6520,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const observeEditApproval = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           toolCall: AcpToolCallState,
-          status: ProjectedToolStatus,
         ) {
           const { runtimePolicy } = context.input;
           if (
@@ -6535,7 +6538,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           if (
             editApproval === "skipped" ||
-            status !== "completed" ||
+            toolCall.status !== "completed" ||
             runtimePolicy.interactionMode === "plan" ||
             !acpPolicyRequiresApproval(runtimePolicy)
           ) {
@@ -6632,7 +6635,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? stoppedToolStatus(context, toolCall)
               : undefined) ??
             toolStatus(toolCall.status);
-          yield* observeEditApproval(context, toolCall, status);
+          yield* observeEditApproval(context, toolCall);
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
@@ -9726,7 +9729,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
-            permissionToolCallIds.clear();
             yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
             yield* setActiveSessionSetup(candidate);
             yield* Ref.set(activeSelection, null);

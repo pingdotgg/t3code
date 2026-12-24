@@ -488,7 +488,7 @@ describe("AcpRegistryAdapter", () => {
 
   it.effect("says when an agent edits without asking, until it asks", () =>
     Effect.gen(function* () {
-      const edit = (id: string, asks: boolean) =>
+      const edit = (id: string, asks: boolean, status = "completed") =>
         Effect.fnUntraced(function* (ctrl: FakeAcpRuntimeController) {
           const call = { toolCallId: id, title: "Edit a.ts", kind: "edit" as const };
           if (asks) {
@@ -498,9 +498,10 @@ describe("AcpRegistryAdapter", () => {
               options: [{ optionId: "always", name: "Always", kind: "allow_always" }],
             });
           }
-          yield* emit(ctrl, u.tool(id, { ...call, status: "completed" }));
+          yield* emit(ctrl, u.tool(id, { ...call, status }));
         });
       const turns = [
+        [edit("announced", false, "pending")],
         [edit("silent-1", false), edit("silent-2", false)],
         [edit("asked", true), edit("allowed-by-session", false)],
         [edit("asked-again", true)],
@@ -520,6 +521,9 @@ describe("AcpRegistryAdapter", () => {
         reg.harness
           .turnItems()
           .flatMap((item) => (item.type === "system_notice" ? [[item.level, item.title]] : []));
+
+      assert.equal((yield* reg.thread.turn("plan an edit")).terminal.status, "completed");
+      assert.deepEqual(notices(), [], "an edit the agent never finished is not an unasked edit");
 
       assert.equal((yield* reg.thread.turn("edit")).terminal.status, "completed");
       assert.deepEqual(notices(), [["warning", "This agent changed files without asking"]]);
@@ -560,6 +564,12 @@ describe("AcpRegistryAdapter", () => {
       rollback: true,
       warnings: 1,
     },
+    {
+      name: "a request for an edit in the native session before",
+      toolCall: { toolCallId: "earlier-edit", title: "Edit a.ts", kind: "edit" as const },
+      rollback: true,
+      warnings: 1,
+    },
   ])("counts unasked edits after $name", ({ toolCall, rollback, warnings }) =>
     Effect.gen(function* () {
       const edits = (ctrl: FakeAcpRuntimeController) =>
@@ -574,6 +584,7 @@ describe("AcpRegistryAdapter", () => {
         settings: { source: "local", commandPath: "/opt/bin/some-agent", commandArgs: ["acp"] },
         runtime: {
           initializeResult: defaultAcpInitializeResult(),
+          onNewSession: () => Effect.succeed(startResult("next-session")),
           onPrompt: (_p, _o, ctrl) =>
             Effect.gen(function* () {
               if (prompt++ === 0) {
