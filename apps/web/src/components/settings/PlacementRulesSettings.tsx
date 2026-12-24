@@ -49,7 +49,7 @@ export function PlacementRulesSettings() {
   const gt = useGT();
   const m = useMessages();
   const searchableSetting = useSearchableSetting();
-  const { target, connectedEnvironments } = useSettingsScope();
+  const { target, targets, connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(RULE_KEYS);
@@ -75,7 +75,13 @@ export function PlacementRulesSettings() {
         <AddAccountMenu
           accounts={accounts}
           disabled={lock.reason !== undefined}
-          onAdd={(account) => updateSettings(placementRulePatch(account, {}))}
+          onAdd={(account) => {
+            // The change goes to every selected environment, so it keeps a rule one of them has.
+            const rule = targets
+              .map(({ settings }) => settings.placementRules[account.key])
+              .find((candidate) => candidate !== undefined);
+            updateSettings(placementRulePatch({ key: account.key, rule: rule ?? null }, {}));
+          }}
         />
       }
       description={

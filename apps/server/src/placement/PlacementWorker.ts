@@ -809,6 +809,11 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
 
   const { pendingResets, nextResetWait } = book;
 
+  /** The banked resets that expire: each stays until a reading that tells no longer lists it. */
+  const expiringResets = new Map<
+    string,
+    PlacementExpiringReset & { readonly holder: string; readonly account: string }
+  >();
   /** When each banked reset about to expire is tried again; never once the provider answered. */
   const expiringResetTries = new Map<string, number>();
   let nextExpiringResetAt = Infinity;
@@ -963,24 +968,31 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     providers: ReadonlyArray<ServerProvider>,
     nowMs: number,
   ) {
-    const scheduled = new Map<string, PlacementExpiringReset & { readonly account: string }>();
+    const ruled = new Set<string>();
     for (const selection of selections) {
       const account = placementAccountKey(selection);
       if (settings.placementRules[account]?.useBankedResets !== true) continue;
-      for (const reset of placementExpiringResets(selection, providers, book.sources, nowMs)) {
-        const { input } = reset;
-        const holder =
-          "sourceId" in input ? `${input.sourceId}\n${input.accountId}` : input.instanceId;
-        scheduled.set(`${holder}\n${input.creditId}`, { ...reset, account });
+      ruled.add(account);
+      const read = placementExpiringResets(selection, providers, book.sources, nowMs);
+      for (const { holder, resets } of read) {
+        for (const [key, known] of expiringResets) {
+          if (known.holder === holder) expiringResets.delete(key);
+        }
+        for (const reset of resets) {
+          expiringResets.set(`${holder}\n${reset.input.creditId}`, { ...reset, holder, account });
+        }
       }
     }
+    for (const [key, { account, expiresAt }] of expiringResets) {
+      if (!ruled.has(account) || expiresAt <= nowMs) expiringResets.delete(key);
+    }
     for (const key of expiringResetTries.keys()) {
-      if (!scheduled.has(key)) expiringResetTries.delete(key);
+      if (!expiringResets.has(key)) expiringResetTries.delete(key);
     }
     const dueAt = (key: string, expiresAt: number) =>
       Math.max(expiresAt - BANKED_RESET_EXPIRY_LEAD_MS, expiringResetTries.get(key) ?? 0);
     let used = false;
-    for (const [key, { account, input, expiresAt }] of scheduled) {
+    for (const [key, { account, input, expiresAt }] of expiringResets) {
       if (nowMs < dueAt(key, expiresAt)) continue;
       const outcome = yield* redeemForRule(account, input);
       used ||= outcome !== null;
@@ -990,7 +1002,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       );
     }
     nextExpiringResetAt = Math.min(
-      ...[...scheduled].map(([key, { expiresAt }]) => dueAt(key, expiresAt)),
+      ...[...expiringResets].map(([key, { expiresAt }]) => dueAt(key, expiresAt)),
     );
     if (!used) return providers;
     book.sources = yield* usageSources.current;
@@ -1035,19 +1047,22 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     };
     const start = Effect.fnUntraced(function* (
       { instanceId, model }: ModelSelection,
-      fromHub: boolean,
+      known: PlacementReading,
     ) {
-      const refresh = fromHub
+      const refresh = known.fromHub
         ? usageSources.refresh
         : registry.refreshUsageLimits(instanceId, { fresh: true });
       yield* refresh;
       book.sources = yield* usageSources.current;
       const selection = { instanceId, model };
       const account = placementAccountKey(selection);
-      if (idleReading(selection, yield* registry.getProviders, yield* currentTime) === null) {
+      const reading = idleReading(selection, yield* registry.getProviders, yield* currentTime);
+      if (reading === null) {
         sessionStartRetries.delete(account);
         return;
       }
+      // A failed refresh leaves the old reading, which can't tell whether the next window runs.
+      if (!(reading.checkedAt > known.checkedAt)) return;
       const instance = yield* instances.getInstance(instanceId);
       if (instance?.enabled !== true) return;
       yield* instance.textGeneration.generateThreadTitle({
@@ -1059,17 +1074,14 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       yield* Effect.logInfo("placement.session-started", { account });
       yield* refresh;
     });
-    const seen = new Set<string>();
     for (const selection of selections) {
       const account = placementAccountKey(selection);
-      if (seen.has(account) || settings.placementRules[account]?.autoStartSession !== true)
-        continue;
-      seen.add(account);
+      if (settings.placementRules[account]?.autoStartSession !== true) continue;
       if (nowMs < (sessionStartRetries.get(account) ?? 0)) continue;
       const reading = idleReading(selection, loadedProviders, nowMs);
       if (reading === null) continue;
       sessionStartRetries.set(account, nowMs + SESSION_START_RETRY_MS);
-      yield* start(selection, reading.fromHub).pipe(
+      yield* start(selection, reading).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("placement.session-start-failed", { account, cause }),
         ),

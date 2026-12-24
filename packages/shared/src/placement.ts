@@ -375,6 +375,8 @@ export interface PlacementReading {
   /** The windows that limit the selection's model. */
   readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
   readonly checkedAt: number;
+  /** Names the account that was read, the same in each of its readings. */
+  readonly holder: string;
   /** Whether a usage hub reported it, rather than the provider instance itself. */
   readonly fromHub: boolean;
   readonly resetCredits: ServerProviderResetCredits | undefined;
@@ -403,6 +405,7 @@ function placementReadings(
         model,
       ),
       checkedAt: Date.parse(account.usageLimits.checkedAt),
+      holder: `${source.id}\n${account.id}`,
       fromHub: true,
       resetCredits: account.usageLimits.resetCredits,
       resetInput: (creditId) =>
@@ -417,6 +420,7 @@ function placementReadings(
     {
       windows: modelUsageWindows(provider, selection.model),
       checkedAt: Date.parse(provider.usageLimits.checkedAt),
+      holder: provider.instanceId,
       fromHub: false,
       resetCredits: provider.usageLimits.resetCredits,
       resetInput: (creditId) => ({
@@ -567,19 +571,23 @@ export interface PlacementExpiringReset {
 }
 
 /**
- * The banked resets of the selection's accounts that expire, whatever usage is left. One without an
- * id is left out: redeeming it could spend a later one once it is gone.
+ * The banked resets that expire on each of the selection's accounts, whatever usage is left. An
+ * account whose reading does not tell what is banked is left out, and so is a reset without an id:
+ * redeeming it could spend a later one once it is gone.
  */
 export function placementExpiringResets(
   selection: ModelSelection,
   providers: ReadonlyArray<ServerProvider>,
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   now: number,
-): ReadonlyArray<PlacementExpiringReset> {
+): ReadonlyArray<{
+  readonly holder: string;
+  readonly resets: ReadonlyArray<PlacementExpiringReset>;
+}> {
   const hubs = redeemableHubs(selection, providers, sources);
   return placementReadings(selection, providers, hubs, now).flatMap((reading) => {
     const credits = reading.resetCredits;
-    if (!credits || credits.availableCount < 1) return [];
+    if (credits === undefined) return [];
     const banked = credits.options ?? [
       {
         creditId: credits.nextCreditId,
@@ -587,13 +595,14 @@ export function placementExpiringResets(
         availableCount: credits.availableCount,
       },
     ];
-    return banked.flatMap(({ creditId, expiresAt, availableCount }) => {
+    const resets = banked.flatMap(({ creditId, expiresAt, availableCount }) => {
       const input = creditId === undefined ? null : reading.resetInput(creditId);
       const expiry = Date.parse(expiresAt ?? "");
       return input !== null && availableCount > 0 && expiry > now
         ? [{ input, expiresAt: expiry }]
         : [];
     });
+    return [{ holder: reading.holder, resets }];
   });
 }
 
