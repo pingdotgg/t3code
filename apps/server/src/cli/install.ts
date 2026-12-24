@@ -13,8 +13,19 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { generatedWindowsShimTarget, isVersionExecutable, readPosixLauncherTarget, recordPinnedRuntimeLauncher, writePosixLauncher } from "../cloud/pinnedRuntime.ts";
-import { detectCliRunner, hostShellWord, resolveCliCommand, resolveEntryPath } from "./invocation.ts";
+import {
+  generatedWindowsShimTarget,
+  isVersionExecutable,
+  readPosixLauncherTarget,
+  recordPinnedRuntimeLauncher,
+  writePosixLauncher,
+} from "../cloud/pinnedRuntime.ts";
+import {
+  detectCliRunner,
+  hostShellWord,
+  resolveCliCommand,
+  resolveEntryPath,
+} from "./invocation.ts";
 
 export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliInstallError", {
   reason: Schema.String,

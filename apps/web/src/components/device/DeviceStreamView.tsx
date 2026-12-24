@@ -21,7 +21,11 @@ import { DeviceLoadingView } from "./DeviceLoadingView";
 import type { DeviceAxElement } from "./deviceHubApi";
 import { androidFoldViewAtom, deviceAxElementsAtom } from "./deviceHubAtoms";
 import { deviceScreenKey } from "./deviceStreamScreen";
-import { deviceStreamSessionAtom, type DeviceStreamSession, IDLE_DEVICE_STREAM_STATE } from "./deviceStreamSession";
+import {
+  deviceStreamSessionAtom,
+  type DeviceStreamSession,
+  IDLE_DEVICE_STREAM_STATE,
+} from "./deviceStreamSession";
 import type { DeviceHardwareButton, DeviceScreenSize } from "@t2code/client-runtime/device/stream";
 import { observeResize } from "~/lib/observeResize";
 import { isPressMove } from "~/lib/pressPointer";

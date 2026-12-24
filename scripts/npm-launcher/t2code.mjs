@@ -78,7 +78,7 @@ async function download(url, file) {
   return hash.digest("hex");
 }
 
-const executable = (dir) => path.join(dir, process.platform === "win32" ? "t3.exe" : "t3");
+const executable = (dir) => path.join(dir, process.platform === "win32" ? "t2.exe" : "t2");
 
 async function install(dir, key) {
   const archive = `t2-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;

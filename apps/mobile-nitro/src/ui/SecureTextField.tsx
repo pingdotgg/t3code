@@ -1,4 +1,4 @@
-import { SecureTextFieldView } from "app-t3uikit";
+import { SecureTextFieldView } from "app-t2uikit";
 import { msg } from "gt-i18n";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";

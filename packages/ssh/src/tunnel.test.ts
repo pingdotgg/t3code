@@ -1626,8 +1626,6 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
 // whose server writes the default runtime file the way `t2 serve` does.
 describe("archive launch script", () => {
   const windowsHost = HostProcess.Platform.defaultValue() === "win32";
-  const launchScript = (archiveVersion: string) =>
-    SshTunnel.buildRemoteLaunchScript({ archiveVersion, releaseBaseUrl: "http://127.0.0.1:9" });
   const FAKE_T2 = `const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
@@ -1680,7 +1678,7 @@ const canBind = (port) =>
   } else if (helper === "wait-ready") {
     const timeout = path.join(process.env.HOME, "migration-timeouts");
     if (fs.existsSync(timeout)) {
-      const log = path.join(process.env.HOME, ".t3/ssh-launch/test-state/server.log");
+      const log = path.join(process.env.HOME, ".t2/ssh-launch/test-state/server.log");
       fs.appendFileSync(log, "${DATABASE_MIGRATION_PROGRESS_MESSAGE} (4 of 14, long step)\\n");
       const remaining = Number(fs.readFileSync(timeout, "utf8")) - 1;
       if (remaining > 0) fs.writeFileSync(timeout, String(remaining));

@@ -136,7 +136,7 @@ describe("incoming native shares", () => {
   });
 
   it("attaches a shared image labelled image/jpg as an image/jpeg image", async () => {
-    const persistedUri = "file:///documents/t3-composer-attachments/photo.jpg";
+    const persistedUri = "file:///documents/t2-composer-attachments/photo.jpg";
 
     const draft = await buildIncomingShareDraft({
       id: "share-jpg",

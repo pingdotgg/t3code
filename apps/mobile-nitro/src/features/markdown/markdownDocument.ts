@@ -1,8 +1,22 @@
 import { fileLinkLabel } from "@t2code/shared/fileLinks";
 import { markdownMathRanges, mayContainMath } from "@t2code/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t2code/shared/markdownFileIcon";
-import { extractInlineCodeSpans, extractMarkdownLinkHrefs, INLINE_CODE_FILE_LINK_REGEX, normalizeMarkdownLinkDestination, parseMarkdownFileLink, decodeMarkdownString, maskMultilineCodeSpans, visitMarkdownLines, inlineCodeFileLinkRegexFor, isInlineCodeFileLink } from "@t2code/shared/markdownLinks";
-import { markdownWithNativeAutolinks as wrapNativeAutolinks, mayShareUnfinishedHtmlTag } from "@t2code/shared/markdownNativeAutolinks";
+import {
+  decodeMarkdownString,
+  extractInlineCodeSpans,
+  extractMarkdownLinkHrefs,
+  INLINE_CODE_FILE_LINK_REGEX,
+  inlineCodeFileLinkRegexFor,
+  isInlineCodeFileLink,
+  maskMultilineCodeSpans,
+  normalizeMarkdownLinkDestination,
+  parseMarkdownFileLink,
+  visitMarkdownLines,
+} from "@t2code/shared/markdownLinks";
+import {
+  markdownWithNativeAutolinks as wrapNativeAutolinks,
+  mayShareUnfinishedHtmlTag,
+} from "@t2code/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t2code/shared/markdownStreamBlocks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
@@ -1033,7 +1047,7 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
     if (shared || targets.has(encoded)) {
       let suffix = 0;
       do {
-        destination = `${encoded}#t3-video-${suffix++}`;
+        destination = `${encoded}#t2-video-${suffix++}`;
       } while (rendered.includes(destination) || targets.has(destination));
     }
     if (destination !== href) aliases.push(destination);

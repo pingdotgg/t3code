@@ -37,7 +37,10 @@ import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLa
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 import * as ModelManifest from "../ModelManifest.ts";
-import { createProviderVersionAdvisory, resolveLatestProviderVersion } from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  createProviderVersionAdvisory,
+  resolveLatestProviderVersion,
+} from "@t2code/provider-core/server/maintenanceResolver";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import { CodexDriver, CodexHomeParentWatcher } from "./CodexDriver.ts";
 import * as CodexAdapterSupport from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -930,7 +933,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
   it.effect("stops the warm app-server helper on beforeUpdate and invalidateCaches", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-helper-update-" });
+      const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t2-codex-helper-update-" });
       const skillHelpers: Array<{ closed: boolean }> = [];
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {

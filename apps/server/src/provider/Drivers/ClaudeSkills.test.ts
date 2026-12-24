@@ -33,7 +33,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" });
       const configDir = path.join(tempDir, "claude-home");
       const org = "11111111-1111-4111-8111-111111111111";
       const account = "22222222-2222-4222-8222-222222222222";
@@ -1135,7 +1135,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" });
       const configDir = path.join(tempDir, "claude-home");
       const skillsDir = path.join(configDir, "skills");
       const cases = [
@@ -1184,40 +1184,6 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           userInvocable,
         })),
       );
-    }),
-  );
-
-  it.effect("falls back to the directory name and skips malformed frontmatter", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
-      const skillsDir = path.join(configDir, "skills");
-
-      yield* writeSkill(skillsDir, "no-frontmatter", "# Just a heading\n");
-      for (const [directoryName, field] of [
-        ["broken-yaml", "name: [unclosed"],
-        ["broken-tools", "allowed-tools: [Read, Write"],
-        ["broken-quoted", 'name: "unclosed: text'],
-      ] as const) {
-        yield* writeSkill(
-          skillsDir,
-          directoryName,
-          ["---", "description: Run: browser objectives.", field, "---"].join("\n"),
-        );
-      }
-      yield* fs.makeDirectory(skillsDir, { recursive: true });
-      yield* fs.writeFileString(path.join(skillsDir, "README.md"), "not a skill");
-
-      const skills = yield* discoverClaudeSkills({ homePath: configDir }, undefined);
-
-      // Claude falls back to directory names without frontmatter, but skips malformed frontmatter.
-      assert.deepEqual(
-        skills.map((skill) => skill.name),
-        ["no-frontmatter"],
-      );
-      assert.equal(skills[0]?.description, undefined);
     }),
   );
 

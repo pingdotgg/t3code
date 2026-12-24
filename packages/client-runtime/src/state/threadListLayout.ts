@@ -11,12 +11,13 @@ import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
-import { resolveThreadProviderStack, type EnvironmentThreadShell, threadRuntimeCanArchive } from "./models.ts";
+import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
-import { createMemoizedSectionThreadSorters, createMemoizedSettledThreadSorter, deriveThreadListShelves, filterVisibleThreadListThreads, partitionThreadList, resolveThreadListSection, searchThreadList, type ThreadListMessageMatches, type ThreadListSection } from "./threadList.ts";
+import { createMemoizedSectionThreadSorters, type ThreadListMessageMatches } from "./threadList.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
 import { threadHandoffClosesComposer } from "./peerLinks.ts";
+import { createMemoizedSettledThreadSorter, deriveThreadListShelves, filterVisibleThreadListThreads, partitionThreadList, resolveThreadListSection, searchThreadList, type ThreadListSection } from "./threadList.ts";
 import { applyPendingThreadOrder, reconcilePendingThreadOrder, type PendingThreadOrder, type ThreadMoveAvailability } from "./threadOrder.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
 import { filterSearchableThreads, threadSearchMatchKey } from "./threadSearch.ts";
@@ -92,45 +93,6 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
   if (snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now))) return null;
   return {
     pin: thread.pinnedAt == null ? "pinThread" : "unpinThread",
-    primary: snoozed
-      ? "unsnoozeThread"
-      : thread.settledOverride === "settled"
-        ? "unsettleThread"
-        : "settleThread",
-    snooze: !snoozed && canSnooze(thread, { now }),
-  } as const;
-}
-
-export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
-  const shown = resolveSnoozePresets(now, { presets }, resolve);
-  return shown.map(({ id, label, whenLabel }) => ({
-    id,
-    title: label,
-    subtitle: whenLabel,
-    pick: () => pickSnoozePreset({ id, shown, now: new Date(), presets, resolve })?.snoozedUntil,
-  }));
-}
-
-export function threadTitleDeadline(thread: EnvironmentThreadShell | null) {
-  if (!thread) return null;
-  const grace = resolveThreadListSnoozeGateExpiryMs(thread, {
-    now: thread.latestUserMessageAt ?? "",
-  });
-  return grace === null ? null : grace + 1;
-}
-
-export function threadTitleActions(thread: EnvironmentThreadShell, now: string) {
-  if (
-    thread.archivedAt !== null ||
-    !isListedThreadLineage(thread.lineage) ||
-    isProviderNativeSubagentThread(thread.source) ||
-    threadHandoffClosesComposer(thread.handoff)
-  )
-    return null;
-
-  const snoozed = effectiveSnoozed(thread, { now });
-  if (snoozed && threadLimitRecoveryOwnsSnooze(thread)) return null;
-  return {
     primary: snoozed
       ? "unsnoozeThread"
       : thread.settledOverride === "settled"

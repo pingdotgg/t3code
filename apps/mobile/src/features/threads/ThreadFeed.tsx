@@ -2033,6 +2033,13 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
+          <SpacesSaveToPageButton
+            environmentId={props.environmentId}
+            markdown={renderedText}
+            iconColor={iconSubtleColor}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+          />
           {message.projectedItem ? (
             <AssistantForkButton
               environmentId={props.environmentId}
@@ -2050,7 +2057,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             iconSize={props.replyActionSize.icon}
             windowsDrivePaths={props.markdownLinkHandlers.windowsDrivePaths}
           />
-          <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+          <Text className="font-t2-medium text-xs tabular-nums text-foreground-secondary">
             {props.formatMessageTime(message.updatedAt)}
           </Text>
         </View>

@@ -10,7 +10,7 @@ import { CHATGPT_USAGE_URL } from "@t2code/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t2code/shared/usageLimitsCopy";
 import { isModelCostUnknown, splitOutputTokens, type DailyTotals, type MergedUsage } from "@t2code/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore, useCallback, useMemo } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 

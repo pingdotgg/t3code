@@ -4,7 +4,7 @@ import { ProjectId, type ThreadPullRequestLink, type ThreadPullRequestSnapshot }
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { threadSearchPullRequests } from "@t2code/shared/threadPullRequests";
 
-import { isBranchPullRequestLinkedElsewhere, legacyThreadPullRequestKey, pullRequestListLines, threadPullRequestSearchTerms, resolveThreadCurrentPullRequest, resolveThreadPullRequestChains, resolveThreadPullRequestBadge, threadPullRequestKeysEqual, applyThreadPullRequestLinkUpdate, linkedPullRequestMenuIcon, linkedPullRequestMenuTitle, openFirstPullRequestListLines, selectInlineLinkedPullRequests, truncateEnd } from "./threadPullRequests.ts";
+import { applyThreadPullRequestLinkUpdate, isBranchPullRequestLinkedElsewhere, legacyThreadPullRequestKey, linkedPullRequestMenuIcon, linkedPullRequestMenuTitle, openFirstPullRequestListLines, pullRequestListLines, selectInlineLinkedPullRequests, threadPullRequestSearchTerms, resolveThreadCurrentPullRequest, resolveThreadPullRequestChains, resolveThreadPullRequestBadge, threadPullRequestKeysEqual, truncateEnd } from "./threadPullRequests.ts";
 
 // Remove ES2023 array methods to match Hermes on mobile.
 beforeEach(() => {
@@ -276,7 +276,7 @@ describe("isBranchPullRequestLinkedElsewhere", () => {
     ...others: ReadonlyArray<ReturnType<typeof thread>>
   ) =>
     isBranchPullRequestLinkedElsewhere([target, ...others], target, {
-      url: "https://github.com/pingdotgg/t3code/pull/42",
+      url: "https://github.com/ashutoshpw/t2code/pull/42",
       number: 42,
     });
 

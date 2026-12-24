@@ -1815,7 +1815,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (threadRef: ScopedThreadRef) =>
       planForwardNavigation(scopedThreadKey(threadRef), undefined, false) ?? (() => {}),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's list order in the module-level advanceToNextThread registry
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- registers this sidebar's list order in the module-level advanceToNextThread registry
   useEffect(() => registerAdvanceToNextThread(planNextThreadStable), [planNextThreadStable]);
   const settleThreads = (threadKeys: readonly string[]) => {
     const coSettlingKeys = new Set(threadKeys);

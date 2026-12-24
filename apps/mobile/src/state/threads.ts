@@ -1,5 +1,5 @@
 import { useAtomMount } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { createChildThreadApprovalsAtom } from "@t2code/client-runtime/state/thread-requests";
 import { createEnvironmentThreadDetailAtoms, createEnvironmentThreadShellAtoms, createEnvironmentThreadStateAtoms, startIdleThreadPageSaver, EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState, createOlderSettledThreadAtoms, createThreadEnvironmentAtoms, createThreadFamilyAtoms } from "@t2code/client-runtime/state/threads";
@@ -11,7 +11,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { pendingThreadCreationOutcomesAtom, selectThreadCreationDetail } from "./pending-thread-creation";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";

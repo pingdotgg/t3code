@@ -1,12 +1,12 @@
-import { T, useGT, useMessages } from "gt-react-native";
 import { backgroundCompactionDescription } from "@t2code/client-runtime/contract-labels";
+import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
 import { type ServerSettingsPatch, DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import { AuthSettingsWriteScope, isManagedSettingPath, type ServerSettingsPatch } from "@t2code/contracts";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AuthSettingsWriteScope, isManagedSettingPath, type ServerSettingsPatch } from "@t2code/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -101,6 +101,7 @@ export function SettingsLabsRouteScreen() {
           setting="fastWorktreeCheckout"
           description={gt`On a Mac, clone new worktrees from a checkout cached in the T2 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
         />
+        <LegacySettingsSection />
         <MachineBetaSection
           title={gt`Delete old tool calls`}
           icon="trash"

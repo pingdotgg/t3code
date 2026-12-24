@@ -9,17 +9,17 @@ import { type ChatAttachment, type ComposerContextClipboardFragment, ComposerCon
 
 import type { RefObject } from "react";
 import type { ChatComposerProps } from "./ChatComposer";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { type ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
-import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { type ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import type { ComposerContextRecord } from "@t2code/contracts/composerContext";
+import type { ComposerContextClipboardFragment } from "@t2code/contracts/composerContextClipboard";
 import { type ComposerFileAttachment, type ComposerImageAttachment, type DraftId, composerFileDedupKey, composerFileMatchesReattachMarker, composerFileNeedsReattach, terminalContextDedupKey, useComposerDraftStore } from "../../composerDraftStore";
 import { type PendingUserInput } from "../../session-logic";
 import { asKnownContextRecord, composerContextImportLookupIds, isSameComposerContextPayload, previewAnnotationContextId, previewAnnotationContextRecord, previewAnnotationFromRecord, reviewCommentContextId, reviewCommentContextRecord, reviewCommentFromRecord, terminalContextDraftFromRecord, terminalContextRecord, terminalContextReference } from "~/lib/composerContextRecords";
 import { assetEnvironment } from "~/state/assets";
 import { copiedComposerAttachmentFile } from "~/lib/copiedComposerAttachments";
 import { countQuestionAttachments, holdQuestionAttachmentPreparation, questionAttachmentDraftId } from "../../questionAttachments";
-import { collectInlineContextIds, formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { collectInlineContextIds, formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { elementContextToPreviewAnnotation } from "../../lib/elementContext";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { pendingDraftWork } from "./pendingDraftWork";

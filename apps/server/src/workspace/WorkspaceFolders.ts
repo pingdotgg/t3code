@@ -213,7 +213,7 @@ const folderProbes = Effect.fnUntraced(function* (declaredSubmodules?: DeclaredS
   const stat = (target: string) =>
     probe(fileSystem.stat(target)).pipe(Effect.orElseSucceed(() => undefined));
   const gitEntry = (folder: string) => stat(path.join(folder, ".git"));
-  // A T3 project can start below a Git root, where its own scan cannot see the .gitmodules file.
+  // A T2 project can start below a Git root, where its own scan cannot see the .gitmodules file.
   const isDeclaredSubmodule = Effect.fnUntraced(function* (folder: string) {
     for (let parent = path.dirname(folder); ; parent = path.dirname(parent)) {
       if ((yield* gitEntry(parent)) !== undefined) {

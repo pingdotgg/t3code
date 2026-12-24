@@ -108,11 +108,36 @@ export class DesktopBrowserChannel extends Context.Service<
     ) => Effect.Effect<DesktopBrowserHostSession, DesktopBrowserHostUnavailableError, Scope.Scope>;
   }
 >()("t2/preview/DesktopBrowserChannel") {}
+/**
+ * The channel whose bundled host is an injected byte stream. Used by tests, and by
+ * `make` for the bootstrap-fd transport; a bundled host refuses remote ones.
+ */
+export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(function* <E = never>(
+  input: Stream.Stream<Uint8Array, Error>,
+  writeLine: (line: string) => Effect.Effect<void, E>,
+) {
+  const writeLock = yield* Semaphore.make(1);
+  const bundled: DesktopBrowserTransport = {
+    events: decodeEvents(input),
+    send: (message) =>
+      writeLock.withPermits(1)(
+        encodeCommand(message).pipe(
+          Effect.flatMap((line) => writeLine(`${line}\n`)),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("desktop browser command failed", { cause }),
+          ),
+        ),
+      ),
+    close: Effect.void,
+  };
+  return yield* makeChannel({ bundled, refusesRemoteHost: true });
+});
 
-const make = Effect.gen(function* () {
-  const config = yield* ServerConfig.ServerConfig;
-  const inputFd = config.desktopBrowserFd;
-  const controlFd = config.desktopBrowserControlFd;
+const makeChannel = Effect.fn("DesktopBrowserChannel.makeChannel")(function* (options: {
+  readonly bundled: DesktopBrowserTransport | null;
+  /** A server with its own desktop browser refuses remote hosts even if its fds degrade. */
+  readonly refusesRemoteHost: boolean;
+}) {
   const changes = yield* PubSub.unbounded<{ key: DesktopTabKey; attached: boolean }>();
   const attachedTabs = new Map<string, DesktopTabKey>();
   // Missing reports protect desktop tabs until the renderer explicitly marks them hidden.

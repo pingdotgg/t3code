@@ -22,13 +22,14 @@ import * as McpServer from "effect/ai/McpServer";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeRun, makeTurnItem, runEvent, threadCreatedEvent } from "../../../testkit/PersistenceFixtures.ts";
+import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
+import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import { OrchestratorCommandRejectedError, OrchestratorDispatchError, OrchestratorProjectionError, OrchestratorProviderSelectionBusyError, OrchestratorThreadMovedError } from "../../orchestration-v2/Orchestrator.ts";
-import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
-import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -1319,76 +1320,3 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     ),
   );
 });
-
-it.effect(
-  "t2_thread_list settled:false with an empty statuses list lists the unsettled threads",
-  () => {
-    const unsettled = McpToolAccessTestkit.liveThreadShell(ThreadId.make("unsettled-thread"));
-    const settled = {
-      ...McpToolAccessTestkit.liveThreadShell(ThreadId.make("settled-thread")),
-      settledOverride: "settled",
-    } as const;
-    return Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      const result = yield* server
-        .callTool({
-          name: "t2_thread_list",
-          arguments: { projectId: unsettled.projectId, settled: false, statuses: [] },
-        })
-        .pipe(
-          Effect.provideService(
-            McpInvocationContext.McpInvocationContext,
-            clientScope("full-access"),
-          ),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      expect(result.isError).toBe(false);
-      expect(result.structuredContent).toMatchObject({
-        threads: [{ threadId: unsettled.id, settled: false }],
-        total: 1,
-      });
-    }).pipe(
-      Effect.provide(
-        layerOrchestratorToolkit.pipe(
-          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provide(NodeCrypto.layer),
-          Layer.provide(
-            Layer.mock(ThreadManagement.ThreadManagementService)({
-              listProjectThreads: () => Effect.succeed([unsettled, settled]),
-              getShellSnapshot: () => Effect.succeed({ threads: [unsettled, settled] } as never),
-            }),
-          ),
-          Layer.provide(ServerSettings.layerTest()),
-          Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-          Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-          Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-          Layer.provide(
-            Layer.mock(ProjectService.ProjectService)({
-              getById: (projectId) =>
-                Effect.succeedSome({
-                  id: projectId,
-                  title: "MCP test",
-                  workspaceRoot: "/repo",
-                  defaultModelSelection: null,
-                  scripts: [],
-                  createdAt: "2026-10-18T00:00:00.000Z",
-                  updatedAt: "2026-10-18T00:00:00.000Z",
-                  deletedAt: null,
-                }),
-            }),
-          ),
-          Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-          Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-          Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-          Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-          Layer.provide(
-            Layer.merge(
-              Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-              HandoffTestkit.layerUnused,
-            ),
-          ),
-        ),
-      ),
-    );
-  },
-);

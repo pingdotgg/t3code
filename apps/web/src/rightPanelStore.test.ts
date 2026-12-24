@@ -5,8 +5,9 @@ import { spacePageSurfaceId } from "@t2code/client-runtime/spaces";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
-import { hostRightPanel, isPreviewFileSurface, migratePersistedRightPanelState, openPanelInPlace, pullRequestSurface, pullRequestSurfaceId, withPullRequestUrlHost, selectActiveRightPanel, selectActiveRightPanelSurface, selectThreadPanelOpen, selectThreadRightPanelState, showPanelOnPage, startPanelOpen, useRightPanelStore } from "./rightPanelStore";
+import { openPanelInPlace, showPanelOnPage, startPanelOpen } from "./rightPanelStore";
 import { reopenClosedView } from "./reopenClosedView";
+import { hostRightPanel, isPreviewFileSurface, migratePersistedRightPanelState, pullRequestSurface, pullRequestSurfaceId, withPullRequestUrlHost, selectActiveRightPanel, selectActiveRightPanelSurface, selectThreadPanelOpen, selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const refB = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-B"));
@@ -500,7 +501,7 @@ describe("rightPanelStore", () => {
       projectId: "project-a",
       repository: "pingdotgg/t3code",
       number: 49038,
-      url: "https://source.tanstack.com/@ashutoshpw/t2code/pull/49038",
+      url: "https://source.tanstack.com/@pingdotgg/t3code/pull/49038",
     };
     const hosted = pullRequestSurface({ ...sourcePullRequest, host: "source.tanstack.com" });
     expect(withPullRequestUrlHost(sourcePullRequest)).toEqual({
@@ -1397,6 +1398,327 @@ describe("rightPanelStore", () => {
       "file:src/next.ts",
     ]);
   });
+});
+
+it("takes a host-less pull request's host from its URL", () => {
+  const sourcePullRequest = {
+    projectId: "project-a",
+    repository: "pingdotgg/t3code",
+    number: 49038,
+    url: "https://source.tanstack.com/@pingdotgg/t3code/pull/49038",
+  };
+  const hosted = pullRequestSurface({ ...sourcePullRequest, host: "source.tanstack.com" });
+  expect(withPullRequestUrlHost(sourcePullRequest)).toEqual({
+    ...sourcePullRequest,
+    host: "source.tanstack.com",
+  });
+  expect(withPullRequestUrlHost({ ...sourcePullRequest, host: "github.com" }).host).toBe(
+    "github.com",
+  );
+
+  const hostless = { ...sourcePullRequest, id: pullRequestSurfaceId(sourcePullRequest) };
+  const migrated = migratePersistedRightPanelState({
+    byThreadKey: {
+      "env-1:thread-A": {
+        isOpen: true,
+        activeSurfaceId: hostless.id,
+        surfaces: [{ ...hostless, kind: "pull-request" }],
+      },
+    },
+  });
+  const panel = selectThreadRightPanelState(migrated.byThreadKey, refA);
+  expect(panel.surfaces).toEqual([hosted]);
+  expect(panel.activeSurfaceId).toBe(hosted.id);
+
+  // Saved beside the hosted tab of the same PR, the two become one, keeping the active tab.
+  const both = migratePersistedRightPanelState({
+    byThreadKey: {
+      "env-1:thread-A": {
+        isOpen: true,
+        activeSurfaceId: hostless.id,
+        surfaces: [
+          { ...hosted, detailTab: "summary" },
+          { ...hostless, kind: "pull-request", detailTab: "code" },
+        ],
+      },
+    },
+  });
+  const merged = selectThreadRightPanelState(both.byThreadKey, refA);
+  expect(merged.surfaces).toEqual([{ ...hosted, detailTab: "code" }]);
+  expect(merged.activeSurfaceId).toBe(hosted.id);
+});
+
+it("keeps one pull request read from two servers as two tabs", () => {
+  const local = {
+    environmentId: "local",
+    projectId: "project-a",
+    repository: "pingdotgg/t3code",
+    number: 4909,
+  };
+  const remote = { ...local, environmentId: "remote" };
+
+  useRightPanelStore.getState().openPullRequest(refA, local);
+  useRightPanelStore.getState().openPullRequest(refA, remote);
+
+  const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+  expect(state.surfaces.map((surface) => surface.id)).toEqual([
+    pullRequestSurfaceId(local),
+    pullRequestSurfaceId(remote),
+  ]);
+});
+
+it("reuses a file preview while preserving files opened permanently", () => {
+  const store = useRightPanelStore.getState();
+  const state = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+  store.open(refA, "files");
+  store.openFile(refA, "src/index.ts", undefined, "preview");
+  store.openFile(refA, "README.md", undefined, "preview");
+  expect(state().surfaces.map((surface) => surface.id)).toEqual(["file:README.md"]);
+
+  store.openFile(refA, "README.md");
+  store.openFile(refA, "src/app.ts", undefined, "preview");
+  store.openFile(refA, "README.md", undefined, "preview");
+  store.openFile(refA, "package.json", undefined, "preview");
+  expect(state().surfaces.map((surface) => surface.id)).toEqual([
+    "file:README.md",
+    "file:package.json",
+  ]);
+  expect(state().activeSurfaceId).toBe("file:package.json");
+  store.keepFile(refA, "package.json");
+  expect(state().surfaces.find((surface) => surface.id === "file:package.json")).not.toHaveProperty(
+    "tabMode",
+  );
+  store.openFile(refA, "src/other.ts", undefined, "preview");
+  expect(state().surfaces.map((surface) => surface.id)).toEqual([
+    "file:README.md",
+    "file:package.json",
+    "file:src/other.ts",
+  ]);
+  expect(useClosedViewStore.getState().entries).toEqual([]);
+});
+
+it("keeps hosted and trailing-slash file previews consistently with openFile", () => {
+  const store = useRightPanelStore.getState();
+  const unhost = hostRightPanel(refB, refA);
+  try {
+    store.openFile(refB, "src/hosted.ts/", undefined, "preview");
+    const preview = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA);
+    expect(preview).toBeDefined();
+    expect(isPreviewFileSurface(preview!)).toBe(true);
+
+    store.keepFile(refB, "src/hosted.ts/");
+    const kept = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA);
+    expect(kept).toBeDefined();
+    expect(kept).not.toHaveProperty("tabMode");
+    expect(isPreviewFileSurface(kept!)).toBe(false);
+  } finally {
+    unhost();
+  }
+});
+
+it("validates persisted file tabMode values and caps preview tabs to one per thread", () => {
+  const migrated = migratePersistedRightPanelState({
+    byThreadKey: {
+      "env-1:thread-A": {
+        isOpen: true,
+        activeSurfaceId: "file:src/second.ts",
+        surfaces: [
+          {
+            id: "attachment:att-1",
+            kind: "file",
+            relativePath: "README.md",
+            revealLine: null,
+            revealRequestId: 0,
+            tabMode: "preview",
+            attachment: {
+              type: "file",
+              id: "att-1",
+              name: "README.md",
+              mimeType: "text/markdown",
+              sizeBytes: 12,
+            },
+          },
+          {
+            id: 123,
+            kind: "file",
+            relativePath: "src/malformed.ts",
+            revealLine: null,
+            revealRequestId: 0,
+            tabMode: "preview",
+          },
+          {
+            id: "file:src/kept.ts",
+            kind: "file",
+            relativePath: "src/kept.ts",
+            revealLine: null,
+            revealRequestId: 1,
+            tabMode: "kept",
+          },
+          {
+            id: "file:src/invalid.ts",
+            kind: "file",
+            relativePath: "src/invalid.ts",
+            revealLine: null,
+            revealRequestId: 2,
+            tabMode: "bogus",
+          },
+          {
+            id: "file:src/first.ts",
+            kind: "file",
+            relativePath: "src/first.ts",
+            revealLine: null,
+            revealRequestId: 3,
+            tabMode: "preview",
+          },
+          {
+            id: "file:src/second.ts",
+            kind: "file",
+            relativePath: "src/second.ts",
+            revealLine: null,
+            revealRequestId: 4,
+            tabMode: "preview",
+          },
+        ],
+      },
+    },
+  });
+  const surfaces = migrated.byThreadKey["env-1:thread-A"]?.surfaces ?? [];
+  expect(surfaces.filter(isPreviewFileSurface).map((surface) => surface.id)).toEqual([
+    "file:src/second.ts",
+  ]);
+  for (const surface of surfaces) {
+    if (surface.id === "file:src/second.ts") {
+      expect(surface).toMatchObject({ tabMode: "preview" });
+    } else {
+      expect(surface).not.toHaveProperty("tabMode");
+    }
+  }
+});
+
+it("keeps a workspace file preview when an attachment shares its name", () => {
+  const store = useRightPanelStore.getState();
+  const state = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+  store.openAttachment(refA, {
+    type: "file",
+    id: "att-readme",
+    name: "README.md",
+    mimeType: "text/markdown",
+    sizeBytes: 12,
+  });
+  store.openFile(refA, "README.md", undefined, "preview");
+  store.keepFile(refA, "README.md");
+  store.openFile(refA, "src/other.ts", undefined, "preview");
+  expect(state().surfaces.map((surface) => surface.id)).toEqual([
+    "attachment:att-readme",
+    "file:README.md",
+    "file:src/other.ts",
+  ]);
+});
+
+it("skips the store write when browser reconciliation changes nothing", () => {
+  const store = useRightPanelStore.getState();
+  store.openBrowser(refA, "tab-a");
+  let writes = 0;
+  const unsubscribe = useRightPanelStore.subscribe(() => {
+    writes += 1;
+  });
+  store.reconcileBrowserSurfaces(refA, ["tab-a"]);
+  store.reconcileBrowserSurfaces(refA, ["tab-a", "tab-hidden"], new Set(["tab-hidden"]));
+  store.reconcileBrowserSurfaces(refB, []);
+  unsubscribe();
+  expect(writes).toBe(0);
+});
+
+it("drops panel terminals the server stopped listing, even behind another tab", () => {
+  const store = useRightPanelStore.getState();
+  store.openTerminal(refA, "term-1");
+  store.splitTerminal(refA, "terminal:term-1", "term-2");
+  store.openTerminal(refA, "term-3");
+  store.openTerminal(refA, "term-4");
+  store.open(refA, "diff");
+  store.openTerminal(refB, "term-1");
+  const revision = store.getUserActionRevision(refA);
+  const state = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+  const surfaceIds = () => state().surfaces.map((surface) => surface.id);
+
+  // The first listing is a baseline; term-4 is not listed yet, as right after this client opens it.
+  store.reconcileTerminalSurfaces(refA, ["term-1", "term-2", "term-3"], "manager-1");
+  expect(surfaceIds()).toEqual(["terminal:term-1", "terminal:term-3", "terminal:term-4", "diff"]);
+
+  // An unchanged listing, such as a summary update, writes nothing.
+  const unchanged = useRightPanelStore.getState();
+  store.reconcileTerminalSurfaces(refA, ["term-3", "term-2", "term-1", "other"], "manager-1");
+  expect(useRightPanelStore.getState()).toBe(unchanged);
+
+  // Another thread's listing, as while the user is away from this one, leaves it alone.
+  store.reconcileTerminalSurfaces(refB, [], "manager-1");
+  store.reconcileTerminalSurfaces(refA, ["term-1", "term-4"], "manager-1");
+  expect(state()).toMatchObject({
+    isOpen: true,
+    activeSurfaceId: "diff",
+    surfaces: [
+      { id: "terminal:term-1", terminalIds: ["term-1"], activeTerminalId: "term-1" },
+      { id: "terminal:term-4" },
+      { id: "diff" },
+    ],
+  });
+
+  // A different manager can list nothing before old sessions reattach.
+  store.reconcileTerminalSurfaces(refA, [], "manager-2");
+  expect(surfaceIds()).toEqual(["terminal:term-1", "terminal:term-4", "diff"]);
+  store.reconcileTerminalSurfaces(refA, ["term-1", "term-4"], "manager-2");
+  store.reconcileTerminalSurfaces(refA, [], "manager-2");
+  expect(state()).toMatchObject({
+    isOpen: true,
+    activeSurfaceId: "diff",
+    surfaces: [{ id: "diff" }],
+  });
+  expect(store.getUserActionRevision(refA)).toBe(revision);
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB).surfaces,
+  ).toMatchObject([{ id: "terminal:term-1" }]);
+});
+
+it("promotes a moved preview file tab without altering unmoved previews", () => {
+  const store = useRightPanelStore.getState();
+  const state = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+  store.open(refA, "diff");
+  store.openFile(refA, "README.md");
+  store.openFile(refA, "src/preview.ts", undefined, "preview");
+
+  store.moveSurfaces(refA, ["diff"], "file:README.md");
+  expect(state().surfaces.map((surface) => surface.id)).toEqual([
+    "file:README.md",
+    "diff",
+    "file:src/preview.ts",
+  ]);
+  const stillPreview = state().surfaces.find((surface) => surface.id === "file:src/preview.ts");
+  expect(stillPreview).toBeDefined();
+  expect(isPreviewFileSurface(stillPreview!)).toBe(true);
+
+  store.moveSurfaces(refA, ["file:src/preview.ts"], "file:src/preview.ts");
+  const afterNoop = state().surfaces.find((surface) => surface.id === "file:src/preview.ts");
+  expect(afterNoop).toBeDefined();
+  expect(isPreviewFileSurface(afterNoop!)).toBe(true);
+
+  store.moveSurfaces(refA, ["file:src/preview.ts"], "file:README.md");
+  expect(state().surfaces.map((surface) => surface.id)).toEqual([
+    "file:src/preview.ts",
+    "file:README.md",
+    "diff",
+  ]);
+  const promoted = state().surfaces.find((surface) => surface.id === "file:src/preview.ts");
+  expect(promoted).toBeDefined();
+  expect(promoted).not.toHaveProperty("tabMode");
+  expect(isPreviewFileSurface(promoted!)).toBe(false);
+
+  store.openFile(refA, "src/next.ts", undefined, "preview");
+  expect(state().surfaces.map((surface) => surface.id)).toEqual([
+    "file:src/preview.ts",
+    "file:README.md",
+    "diff",
+    "file:src/next.ts",
+  ]);
 });
 
 describe("Spaces panel lifecycle", () => {

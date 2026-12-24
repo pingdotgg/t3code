@@ -794,13 +794,13 @@ static void T2UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 }
 
-static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> delegate)
+static void T2VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> delegate)
 {
   for (UIView *view in views) {
     if ([view isKindOfClass:[EnrichedMarkdownInternalText class]]) {
       ((EnrichedMarkdownInternalText *)view).textView.delegate = delegate;
     } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
-      T3VisitQuoteText(((ENRMBlockquoteContainerView *)view).segmentViews, delegate);
+      T2VisitQuoteText(((ENRMBlockquoteContainerView *)view).segmentViews, delegate);
     }
   }
 }
@@ -842,7 +842,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
       quote.config = _config;
     }
     quote.accessibilityLabels = T2MarkdownAccessibilityLabels();
-    T3VisitQuoteText(quote.segmentViews, self);
+    T2VisitQuoteText(quote.segmentViews, self);
     quote.dynamicProps = _dynamicBlockProps;
     quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
@@ -890,7 +890,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
     codeBlock.onCopyPress = nil;
   } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
     ENRMBlockquoteContainerView *quote = (ENRMBlockquoteContainerView *)view;
-    T3VisitQuoteText(quote.segmentViews, nil);
+    T2VisitQuoteText(quote.segmentViews, nil);
     quote.onLinkPress = nil;
     quote.onImagePress = nil;
     quote.onCopyPress = nil;
@@ -1101,7 +1101,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
                             }
                             [view applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
                                       taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
-                            T3VisitQuoteText(view.segmentViews, strongSelf);
+                            T2VisitQuoteText(view.segmentViews, strongSelf);
                             [strongSelf animateBlockViewIfNeeded:view];
                             return view;
                           }
@@ -1113,7 +1113,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
                             }
                             [quote applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
                                        taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
-                            T3VisitQuoteText(quote.segmentViews, strongSelf);
+                            T2VisitQuoteText(quote.segmentViews, strongSelf);
                           }]];
 
   [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindBlockSlot
@@ -1378,11 +1378,11 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
   return _linkMenus;
 }
 
-static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text, UITextView *selected, NSRange *selection)
+static void T2AppendCitationText(NSArray<UIView *> *views, NSMutableString *text, UITextView *selected, NSRange *selection)
 {
   for (UIView *view in views) {
     if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
-      T3AppendCitationText(((ENRMBlockquoteContainerView *)view).segmentViews, text, selected, selection);
+      T2AppendCitationText(((ENRMBlockquoteContainerView *)view).segmentViews, text, selected, selection);
       continue;
     }
     UITextView *leaf = [view isKindOfClass:[EnrichedMarkdownInternalText class]]
@@ -1404,7 +1404,7 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
 - (NSString *)citationText
 {
   NSMutableString *text = [NSMutableString string];
-  T3AppendCitationText(_segmentViews, text, nil, NULL);
+  T2AppendCitationText(_segmentViews, text, nil, NULL);
   return text;
 }
 
@@ -1441,7 +1441,7 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
       if (!owner.onCite || !leaf || !NSEqualRanges(leaf.selectedRange, range)) return;
       NSMutableString *text = [NSMutableString string];
       NSRange selection = NSMakeRange(NSNotFound, 0);
-      T3AppendCitationText(owner->_segmentViews, text, leaf, &selection);
+      T2AppendCitationText(owner->_segmentViews, text, leaf, &selection);
       if (selection.length > 0) owner.onCite(text, selection.location, NSMaxRange(selection));
     }];
     // Enriched Markdown puts Copy in the standard edit group, or first at the root without that group.

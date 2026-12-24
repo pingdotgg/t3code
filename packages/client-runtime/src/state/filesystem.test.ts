@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
 
-import { createBrowseNavigationCoordinator, filterFilesystemBrowseEntries, getFilesystemBrowsePath, getFilesystemBrowseTabCompletion, resolveFilesystemReadAccess } from "./filesystem.ts";
+import {
+  createBrowseNavigationCoordinator,
+  filterFilesystemBrowseEntries,
+  getFilesystemBrowsePath,
+  getFilesystemBrowseTabCompletion,
+  resolveFilesystemReadAccess,
+} from "./filesystem.ts";
 
 const SPLIT_SCOPES_SERVER = { serverUpdateScope: "environment:maintain" } as const;
 

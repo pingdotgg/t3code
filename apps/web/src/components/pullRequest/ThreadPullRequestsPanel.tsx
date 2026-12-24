@@ -33,19 +33,7 @@ import { LinkRow } from "./ThreadPullRequestLinkRow";
 import type { PullRequestFilterOption } from "./PullRequestListFilters";
 import { resolveFilterOptions, SORT_OPTIONS } from "./pullRequestListOptions";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { linkedPullRequestRowDetails, pullRequestQuickActions } from "./pullRequestList.logic";
-import { PullRequestSpeedActions, PullRequestSpeedModeContext, usePullRequestSpeedMode } from "./PullRequestSpeedActions";
-
-import { changeRequestTermKind } from "./changeRequestTerm";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string | Msg> = {
-  manual: msg("Linked by you"),
-  created: msg("Created from this thread"),
-  agent: msg("Linked by the agent"),
-  stack: msg("Found in the stack"),
-  "stack-dismissed": msg({ context: "pull request link source" })`Dismissed`,
-};
+import { PullRequestSpeedModeContext, usePullRequestSpeedMode } from "./PullRequestSpeedActions";
 
 const SORT_STORAGE_KEY = "t3code.linkedPullRequestsSort";
 const SortSchema = Schema.Literals(LINKED_PULL_REQUEST_SORTS);

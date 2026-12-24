@@ -65,7 +65,7 @@ describe("theme import text", () => {
     expect(asHex(theme.colors.canvas)).toBe("#002b36");
   });
 
-  it("preserves native T3 theme parsing and strict JSON syntax", () => {
+  it("preserves native T2 theme parsing and strict JSON syntax", () => {
     const nativeTheme = {
       version: THEME_FILE_VERSION,
       name: "Native theme",

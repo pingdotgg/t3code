@@ -1,8 +1,9 @@
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render, stubGlobal } from "../../test/render";
 import "~/index.css";
+
+import { act, render, stubGlobal } from "../../test/render";
 import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 

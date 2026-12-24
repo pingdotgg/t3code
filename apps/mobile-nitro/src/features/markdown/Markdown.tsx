@@ -1,8 +1,8 @@
 import { msg } from "gt-i18n";
-import { memo, type ReactNode, useCallback, useLayoutEffect, useState, useContext } from "react";
-import { Platform } from "nitro-ui-core";
-import { registerView, type SharedViewProps, View, viewPropsSetters, RootLayoutContext } from "nitro-ui-renderer";
 import { T2MarkdownView } from "app-t2markdown";
+import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
+import { Platform } from "nitro-ui-core";
+import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";

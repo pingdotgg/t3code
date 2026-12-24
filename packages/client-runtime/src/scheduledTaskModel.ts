@@ -1,17 +1,11 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  isManagedDriverAllowed,
-  type ManagedPolicySummary,
-} from "@t3tools/contracts/managedPolicy";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
-import { normalizeSelectionOptions } from "@t3tools/shared/model";
-import {
-  resolveProjectSettings,
-  type LegacyProjectSettingsFields,
-} from "@t3tools/shared/projectSettings";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import { isManagedDriverAllowed, type ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { isProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { resolveReportedProviderEnabled, type ServerSettings } from "@t2code/contracts/settings";
+import { normalizeSelectionOptions } from "@t2code/shared/model";
+import { resolveProjectSettings, type LegacyProjectSettingsFields } from "@t2code/shared/projectSettings";
 
 export type ScheduledTaskModelSource = {
   readonly settings: ServerSettings;

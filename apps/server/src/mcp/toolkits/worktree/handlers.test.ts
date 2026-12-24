@@ -390,7 +390,7 @@ it.live("t2_worktree_handoff neither runs nor approves a layout command nobody a
 );
 
 it.live(
-  "t3_worktree_handoff in a plain folder with more than 8 repositories checks out all of them",
+  "t2_worktree_handoff in a plain folder with more than 8 repositories checks out all of them",
   () =>
     handoffFrom(
       fullAccess,

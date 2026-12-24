@@ -18,7 +18,10 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";
 import { decodeJsonResult } from "@t2code/shared/schemaJson";
 import { parseGitRemoteHost } from "@t2code/source-control-core/shared/definition";
-import { CURSOR_ORIGIN_GIT_HOST, CURSOR_ORIGIN_REPOSITORY_PAGE_PATH } from "../shared/definition.ts";
+import {
+  CURSOR_ORIGIN_GIT_HOST,
+  CURSOR_ORIGIN_REPOSITORY_PAGE_PATH,
+} from "../shared/definition.ts";
 import { retryAtFromHeader } from "@t2code/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@t2code/source-control-core/server/SourceControlProvider";

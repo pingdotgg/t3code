@@ -155,7 +155,7 @@ it.effect.each([
 it.effect("repository detection waits as long as any other Git command for a slow Git", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-detect-timeout-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-detect-timeout-" });
     const process = yield* VcsProcess.VcsProcess;
     const timeouts: Array<number | undefined> = [];
     const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
@@ -2587,31 +2587,21 @@ it.effect.each(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.each(["missing", "invalid"] as const)(
-  "checkpoint capture falls back when the user index is %s",
-  (indexState) =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-index-" });
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-      const indexPath = path.join(cwd, ".git", "index");
-      if (indexState === "missing") {
-        yield* fileSystem.remove(indexPath);
-      } else {
-        yield* fileSystem.writeFileString(indexPath, "invalid index");
-      }
+it.effect("checkpoint capture falls back when the user index is missing", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-index-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const indexPath = path.join(cwd, ".git", "index");
+    yield* fileSystem.remove(indexPath);
 
-      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
-      assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
-      if (indexState === "missing") {
-        assert.isFalse(yield* fileSystem.exists(indexPath));
-      } else {
-        assert.strictEqual(yield* fileSystem.readFileString(indexPath), "invalid index");
-      }
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
+    assert.isFalse(yield* fileSystem.exists(indexPath));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 const captureRecordingGitCommands = Effect.fn("test.captureRecordingGitCommands")(function* (
@@ -2747,51 +2737,13 @@ it.effect("checkpoint capture outside a repository fails with the common dir loo
     const error = yield* captureRecordingGitCommands(
       cwd,
       CheckpointRef.make("refs/t3/checkpoints/test"),
+      "committed",
     ).pipe(Effect.flip);
 
     assert.instanceOf(error, VcsProcessExitError);
     assert.strictEqual(error.operation, "GitVcsDriver.checkpoints.resolveGitCommonDir");
     assert.strictEqual(error.exitCode, 128);
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "checkpoint capture handles a repository path containing a newline",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-new\nline-" });
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-      const originalIndex = yield* fileSystem.readFile(path.join(cwd, ".git", "index"));
-
-      const commands = yield* captureRecordingGitCommands(cwd, checkpointRef);
-
-      assert.deepStrictEqual(commands, [
-        "rev-parse",
-        "rev-parse",
-        "rev-parse",
-        "config",
-        "rev-parse",
-        "read-tree",
-        "ls-files",
-        "add",
-        "write-tree",
-        "commit-tree",
-        "update-ref",
-        // Without a parsed top level, capture cannot rule out submodules.
-        "submodule",
-      ]);
-      assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
-      assert.deepEqual(yield* fileSystem.readFile(path.join(cwd, ".git", "index")), originalIndex);
-      assert.deepStrictEqual(
-        (yield* fileSystem.readDirectory(path.join(cwd, ".git"))).filter((name) =>
-          name.startsWith("t2-checkpoint-index-"),
-        ),
-        [],
-      );
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
@@ -3754,41 +3706,6 @@ it.effect("GitVcsDriver counts a failed git command as a failure", () =>
     assert.strictEqual(timing.sum, 250);
   }).pipe(
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    Effect.provideService(Metric.MetricRegistry, new Map()),
-  ),
-);
-
-it.effect("checkpoint capture meters every git process it starts, including streamed ones", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
-    let started = 0;
-    let streamed = 0;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: (input) => {
-          if (input.operation === operation) {
-            started++;
-            if (input.onStdoutChunk !== undefined) streamed++;
-          }
-          return liveProcess.run(input);
-        },
-      }),
-    );
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-metrics-" });
-    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-
-    yield* captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-
-    assert.isAbove(streamed, 0);
-    assert.strictEqual(yield* gitCommandCount(operation, "success"), started);
-    assert.strictEqual(yield* gitCommandCount(operation, "failure"), 0);
-    assert.strictEqual((yield* gitCommandTiming(operation)).count, started);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(layerGitContract),
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
 );

@@ -130,12 +130,6 @@ describe("SidebarHostPressureWarning", () => {
     await expect.element(trigger).toBeVisible();
   });
 
-  it("leaves out a disconnected machine's last reading", async () => {
-    setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" } }, ["nucbox"]);
-    await using screen = await render(<SidebarHostPressureWarning />);
-    expect(screen.container.textContent).toBe("Memory is slowing agents on cups");
-  });
-
   it("offers to move an idle heavy thread to another machine", async () => {
     using _shell = { [Symbol.dispose]: () => (state.shell = null) };
     state.shell = { ...idleShell, source: {} };

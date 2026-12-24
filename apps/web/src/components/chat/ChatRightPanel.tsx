@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { useThreadPreviewState } from "../../previewStateStore";

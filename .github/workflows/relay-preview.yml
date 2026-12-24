@@ -22,10 +22,6 @@ jobs:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(github.event.pull_request.labels.*.name, 'relay:preview')
-    permissions:
-      contents: read
-      pull-requests: read
-      id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
@@ -48,6 +44,10 @@ jobs:
     needs: check_secrets
     if: needs.check_secrets.outputs.present == 'true'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
     timeout-minutes: 20
     environment:
       name: relay-preview

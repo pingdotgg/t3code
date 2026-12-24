@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 
-import type { ThreadSyncPhase } from "@t3tools/client-runtime/state/threads";
+import type { ThreadSyncPhase } from "@t2code/client-runtime/state/threads";
 
 import { observeResize } from "~/lib/observeResize";
 import { threadSyncLabel } from "../../threadSync";

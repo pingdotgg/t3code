@@ -1,6 +1,6 @@
-import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
-import { allowedPullRequestMergeMethods, type PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
-import type { PullRequestActivity, PullRequestCheck, PullRequestDetail, PullRequestListEntry, PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
+import { pullRequestReviewerEntries } from "@t2code/client-runtime/pull-request-reviewers";
+import { allowedPullRequestMergeMethods, type PullRequestActionSubject } from "@t2code/client-runtime/pull-request-actions";
+import type { PullRequestActivity, PullRequestCheck, PullRequestDetail, PullRequestListEntry, PullRequestMergeMethod } from "@t2code/contracts/pullRequest";
 import type { PullRequestActivity, PullRequestCheck, PullRequestComment, PullRequestDetail, PullRequestListEntry, PullRequestMergeMethod } from "@t2code/contracts";
 import { msg, plural, part, select } from "gt-i18n";
 

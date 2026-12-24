@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 
 import { restoreSubagentBodies } from "@t2code/shared/orchestrationV2DedupedBodies";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
-import { capProjectionCheckpointFilesForWire, makeLiveBodyDeduper, projectTurnItemForWire, projectTurnItemForDetail, projectDomainEventForWire, compactHistoryPageForWire, compactThreadStreamItemForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
+import { compactHistoryPageForWire, capProjectionCheckpointFilesForWire, compactThreadStreamItemForWire, makeLiveBodyDeduper, projectTurnItemForWire, projectTurnItemForDetail, projectDomainEventForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
 
 const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
@@ -244,7 +244,7 @@ describe("orchestration V2 wire projection", () => {
   });
 
   it("never hands an MCP app a truncated string in place of its large tool result", () => {
-    const t3McpApp = {
+    const t2McpApp = {
       attachmentId: "app-html",
       server: "repro",
       tool: "tasks",
@@ -261,11 +261,11 @@ describe("orchestration V2 wire projection", () => {
       type: "dynamic_tool" as const,
       toolName: "repro.tasks",
       input: {},
-      output: { t3McpApp, result },
+      output: { t2McpApp, result },
     });
     const output = detail.type === "dynamic_tool" ? detail.output : undefined;
 
-    expect(output).toMatchObject({ t3McpApp });
+    expect(output).toMatchObject({ t2McpApp });
     expect(typeof (output as { result?: unknown } | undefined)?.result).toBe("object");
     expect(output).toMatchObject({
       result: { structuredContent: result.structuredContent, _meta: result._meta },
@@ -280,7 +280,7 @@ describe("orchestration V2 wire projection", () => {
       toolName: "repro.tasks",
       input: {},
       output: {
-        t3McpApp,
+        t2McpApp,
         result: { ...result, content: [{ type: "text", text: "\u0001".repeat(200_000) }] },
       },
     });

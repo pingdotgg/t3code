@@ -34,7 +34,6 @@ import { buildDocJson, ComposerBlockExtensions, ComposerCodeBlockExtension, Comp
 import { convertCodeFenceOnEnter, exitCodeBlockOnClosingFence, exitCodeBlockOnTrailingBlankLines, indentCodeBlock, indentedNewlineInCodeBlock, selectionInOneCodeBlock } from "@t2code/client-runtime/composer-editor/code-block";
 import { COMPOSER_UNDO_GROUP_DELAY, type ComposerChangeKind, groupUndoByChangeKind, markAsClipboardEdit, markAsCompositionReplace } from "@t2code/client-runtime/composer-editor/undo-grouping";
 import { collectInlineContextIds } from "@t2code/client-runtime/composer-editor/inline-context-references";
-import { renumberFollowingItems } from "~/composer-rich-text-doc";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isRichTextFormattingShortcut } from "~/keybindings";
@@ -53,8 +52,6 @@ import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationComm
 import { HiddenThreadContext } from "./chat/backgroundThread";
 import { restoreComposerDraftEditorState, saveComposerDraftEditorState } from "@t2code/client-runtime/composer-editor/draft-history";
 import type { ComposerEditorMode } from "@t2code/client-runtime/composer-editor/draft-history-cache";
-import { restoreComposerDraftEditorState, saveComposerDraftEditorState } from "./chat/composerDraftHistory";
-import type { ComposerEditorMode } from "./chat/composerDraftHistoryCache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey, isTimelineScrollKey, type TimelineScrollKey } from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";

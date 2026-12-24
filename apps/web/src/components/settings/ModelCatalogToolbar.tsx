@@ -1,4 +1,4 @@
-import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
+import { speechLanguageLabel } from "@t2code/client-runtime/speech-model-search";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { foldSearchText } from "@t2code/shared/path";
 import { ArrowDownUpIcon, LanguagesIcon, SearchIcon } from "lucide-react";

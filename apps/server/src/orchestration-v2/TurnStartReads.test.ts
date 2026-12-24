@@ -1,14 +1,14 @@
 import { assert, it } from "@effect/vitest";
-import { CheckpointScopeId, NodeId, EventId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2AppThread, OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CheckpointScopeId, NodeId, EventId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2AppThread, OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { CheckpointScopeId, NodeId, EventId, MessageId, ProjectId, ProviderInstanceId, RunId, RuntimeRequestId, ThreadId, TurnItemId, type OrchestrationV2AppThread, type OrchestrationV2Run } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
+import { limitCommandOutput } from "@t2code/provider-core/server/handoffBudget";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -518,7 +518,7 @@ it.effect.each(["sqlite"] as const)(
       assert.isBelow(largeInput.input.length, 10_000);
       const tool = switchItems.find((entry) => entry.id === "attachment:recording");
       assert.ok(tool && "type" in tool && tool.type === "dynamic_tool");
-      assert.equal(tool.toolName, "mcp__t3-code__preview_recording_stop");
+      assert.equal(tool.toolName, "mcp__t2-code__preview_recording_stop");
       assert.isUndefined(tool.output);
       const fetch = switchItems.find((entry) => entry.id === "attachment:fetch");
       assert.ok(fetch && "type" in fetch && fetch.type === "web_search");

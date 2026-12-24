@@ -201,7 +201,7 @@ export function useBroadcastModeEnabled() {
 
 export function useBroadcastMode(view: Window) {
   const enabled = useBroadcastModeEnabled();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register highlights in each window before it paints
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- register highlights in each window before it paints
   useLayoutEffect(() => (enabled ? maskBroadcastText(view.document) : undefined), [enabled, view]);
   return enabled;
 }

@@ -42,7 +42,7 @@ export const PosixShellProbe = Context.Reference<PosixProbe>("t3/os-jank/PosixSh
 });
 
 export const PosixAccountShell = Context.Reference<() => string | undefined>(
-  "t3/os-jank/PosixAccountShell",
+  "t2/os-jank/PosixAccountShell",
   { defaultValue: () => readUserLoginShell },
 );
 

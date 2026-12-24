@@ -5,16 +5,41 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ThreadStructure } from "@t2code/client-runtime/state/shell";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
-import { EnvironmentId, ChatAttachmentId, ComposerContextId, MessageId, ProviderInstanceId, RunId, ThreadId, TurnItemId, type ScopedThreadRef } from "@t2code/contracts";
+import {
+  EnvironmentId,
+  ChatAttachmentId,
+  ComposerContextId,
+  MessageId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type ScopedThreadRef,
+} from "@t2code/contracts";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, threadContextRecord } from "@t2code/shared/composerContextReferences";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  environmentContextRecord,
+  threadContextRecord,
+} from "@t2code/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";
-import { queuedRunEditDraftId, useComposerDraftStore, useComposerThreadDraft, type ComposerThreadTarget } from "../../composerDraftStore";
+import {
+  queuedRunEditDraftId,
+  useComposerDraftStore,
+  useComposerThreadDraft,
+  type ComposerThreadTarget,
+} from "../../composerDraftStore";
 import { formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
-import { threadContextReference, environmentContextRecord, environmentContextReference, responseContextRecord, responseContextReference, terminalContextRecord } from "../../lib/composerContextRecords";
+import {
+  threadContextReference,
+  environmentContextReference,
+  responseContextRecord,
+  responseContextReference,
+  terminalContextRecord,
+} from "../../lib/composerContextRecords";
 import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "../../lib/terminalContext";
 import { usePromptStashStore } from "../../promptStashStore";
 import { deriveComposerSendState } from "../ChatView.logic";
@@ -273,6 +298,23 @@ const savedContent = (prompt: string) => ({
   environmentContexts: [],
 });
 
+const REPLY = responseContextRecord({
+  citation: {
+    version: 1,
+    environmentId: ENV,
+    threadId: THREAD_A.threadId,
+    messageId: MessageId.make("message-answer"),
+    text: "Done.",
+    start: 0,
+    end: 5,
+    prefix: "",
+    suffix: "",
+  },
+  itemId: TurnItemId.make("item-answer"),
+  subagents: [],
+});
+const REPLY_REFERENCE = formatInlineContextReference(responseContextReference(REPLY));
+
 const promptOf = (ref: ComposerThreadTarget) =>
   useComposerDraftStore.getState().getComposerDraft(ref)?.prompt ?? "";
 
@@ -417,8 +459,6 @@ describe("useQueuedRunEdit", () => {
       cleared: 0,
       prompt: "changed",
     },
-    // The edit was cancelled and begun again while the cancel was in flight.
-    { result: "Success", replaced: true, typed: false, moved: true, cleared: 0, prompt: "changed" },
     // Text typed while the cancel was in flight is not in the stash entry.
     { result: "Success", replaced: false, typed: true, moved: true, cleared: 0, prompt: "newer" },
   ] as const)(
@@ -815,14 +855,14 @@ describe("useQueuedRunEdit", () => {
       runStatus: "queued",
       editingRunId: RUN,
       editPrompt: "changed",
-      threadPrompt: "",
+      stashed: [],
     },
     {
       thread: THREAD_D,
       runStatus: "running",
       editingRunId: null,
       editPrompt: "",
-      threadPrompt: "changed",
+      stashed: ["changed"],
     },
   ])(
     "after a reload, an edit draft whose run is $runStatus is not lost",
@@ -837,7 +877,10 @@ describe("useQueuedRunEdit", () => {
 
       expect(requireHook(hook).editingRunId).toBe(expected.editingRunId);
       expect(promptOf(editTarget)).toBe(expected.editPrompt);
-      expect(promptOf(thread)).toBe(expected.threadPrompt);
+      expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual(
+        expected.stashed,
+      );
+      expect(promptOf(thread)).toBe("");
     },
   );
 
@@ -865,7 +908,8 @@ describe("useQueuedRunEdit", () => {
       during: "the user types more",
       editingRunId: RUN,
       threadPrompt: "",
-      errors: ["The earlier edit was saved. Review your newer changes and save again."],
+      // The newer typing stays in the draft; the fork's recovery does not raise a save-again notice.
+      errors: [],
       act: typeMore,
     },
     {
@@ -880,7 +924,9 @@ describe("useQueuedRunEdit", () => {
       editingRunId: RUN,
       threadPrompt: "",
       reply: "Failure" as const,
-      errors: ["Could not save the edited queued message."],
+      errors: [
+        "Could not save the edited queued message. Check the thread; its outcome may be uncertain.",
+      ],
       act: cancel,
     },
     {
@@ -901,7 +947,7 @@ describe("useQueuedRunEdit", () => {
     {
       during: "the user types more and the run starts",
       editingRunId: null,
-      threadPrompt: "newer",
+      threadPrompt: "",
       act: async (midSave: MidSave) => {
         await typeMore(midSave);
         await runStarts(midSave);

@@ -165,7 +165,7 @@ describe("server ownership", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-base-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-owner-base-" });
       const userdata = path.join(baseDir, "userdata");
       const dev = path.join(baseDir, "dev");
       assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));

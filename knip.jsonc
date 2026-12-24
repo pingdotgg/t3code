@@ -51,7 +51,6 @@
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
       ],
-      "ignoreDependencies": ["esbuild"],
       // The `t2` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
     },

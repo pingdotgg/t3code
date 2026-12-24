@@ -119,7 +119,7 @@ const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 
 // interception (Fetch.enable can reply before the test frame's requests pass through it).
 function pendingResponsePlugin(): Plugin {
   return {
-    name: "t3code:test-pending-response",
+    name: "t2code:test-pending-response",
     configureServer(server) {
       server.middlewares.use("/__test-pending/", () => {});
     },

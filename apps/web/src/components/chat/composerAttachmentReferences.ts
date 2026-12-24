@@ -6,7 +6,7 @@ import {
 import {
   type ComposerContextReference,
   ensureInlineContextReferences,
-} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+} from "@t2code/client-runtime/composer-editor/inline-context-references";
 
 export function insertAttachmentReferencesForDraft(input: {
   target: ComposerThreadTarget;

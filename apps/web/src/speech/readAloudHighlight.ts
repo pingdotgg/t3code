@@ -1,6 +1,12 @@
 import type { ReadAloudHighlight } from "@t2code/client-runtime/read-aloud";
 import { fileLinkLabelParts } from "@t2code/shared/fileLinks";
-import { readAloudFileParts, readAloudShownText, readAloudSourceAtShown, spokenWordAt, type ReadAloudCue } from "@t2code/shared/read-aloud";
+import {
+  readAloudFileParts,
+  readAloudShownText,
+  readAloudSourceAtShown,
+  spokenWordAt,
+  type ReadAloudCue,
+} from "@t2code/shared/read-aloud";
 import { isElementOfAnyWindow } from "../lib/ownerWindow";
 import { readAloudController } from "./readAloud";
 

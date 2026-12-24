@@ -1,6 +1,6 @@
 # Client parity
 
-T3 Code is one product on every client. The most common defect in this repo is a change that reaches one client and leaves the others behind: a feature built on web that mobile never gets, or a bug fixed in one client's copy of some logic while the other copies keep it. This page is what authors and reviewers (AGENTS.md, the `Surface Parity` check, CodeRabbit) hold changes to.
+T2 Code is one product on every client. The most common defect in this repo is a change that reaches one client and leaves the others behind: a feature built on web that mobile never gets, or a bug fixed in one client's copy of some logic while the other copies keep it. This page is what authors and reviewers (AGENTS.md, the `Surface Parity` check, CodeRabbit) hold changes to.
 
 ## Clients
 

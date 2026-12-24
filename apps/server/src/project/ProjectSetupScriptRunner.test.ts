@@ -560,7 +560,7 @@ describe("ProjectSetupScriptRunner", () => {
       if (run1.status !== "started" || !run1.completion) return yield* Effect.die("no run1");
       yield* harness.emitOutput("% \x1b[?2004h");
       const sentinel = (yield* Queue.take(harness.writes)).match(
-        /__T3_SETUP_DONE___[a-f0-9]+:/,
+        /__T2_SETUP_DONE___[a-f0-9]+:/,
       )?.[0];
       yield* harness.emitOutput(`${sentinel}0\r\n% `);
       yield* harness.start;

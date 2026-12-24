@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import { resolveEventKeys } from "@t2code/shared/keybindingMatching";
 import { observeResize } from "~/lib/observeResize";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";

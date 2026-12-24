@@ -3,7 +3,12 @@ import * as HostProcess from "@t2code/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t2code/shared/keybindings";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
-import { accessibleWindowElementTree, findAccessibleWindow, isWaylandSession, toElectronAccelerator } from "./snapShot.ts";
+import {
+  accessibleWindowElementTree,
+  findAccessibleWindow,
+  isWaylandSession,
+  toElectronAccelerator,
+} from "./snapShot.ts";
 
 describe("accessibleWindowElementTree", () => {
   it("reports truncated roles, action names and action lists", async () => {

@@ -11,7 +11,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
-import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
+import { canPerformPullRequestAction } from "@t2code/client-runtime/pull-request-actions";
 import { changeRequestTermKind } from "./pullRequestPresentation.ts";
 
 export { changeRequestTermKind };

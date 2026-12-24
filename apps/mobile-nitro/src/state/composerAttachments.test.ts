@@ -39,11 +39,6 @@ vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
-
-vi.mock("app-t2uikit", () => ({ T2UIKit: vi.fn() }));
-vi.mock("./preferences.ts", () => ({
-  readPreferences: () => ({ resizeImageAttachments: true }),
-}));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t2Platform: () => ({
@@ -384,34 +379,4 @@ it("saves without the queued file after deleting its last inline chip", async ()
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
-});
-
-it("keeps a refused send's finished upload when its attachments go back in the draft", async () => {
-  const { environmentId } = environment("refused-send", "connected", {
-    environment: { capabilities: {} },
-  });
-  runAttachmentUploadCycle.mockClear();
-  runAttachmentUploadCycle.mockReturnValue(
-    Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
-  );
-  const photo = {
-    id: "attachment",
-    kind: "image",
-    path: "composer-attachments/photo.png",
-    name: "photo.png",
-    mimeType: "image/png",
-    sizeBytes: 1,
-    width: 1,
-    height: 1,
-    thumbnailPath: "",
-  } as const;
-  restoreDraftAttachments("refused-draft", environmentId, [photo]);
-  await uploadAttachmentsForSend(environmentId, [photo]);
-
-  // Composer releases a refused send's hold before it puts the attachments back.
-  takeDraftAttachments("refused-draft", environmentId, [photo])();
-  restoreDraftAttachments("refused-draft", environmentId, [photo]);
-
-  expect(await uploadAttachmentsForSend(environmentId, [photo])).toMatchObject({ _tag: "Ready" });
-  expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
 });

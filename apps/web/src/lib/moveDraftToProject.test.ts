@@ -1,4 +1,8 @@
-import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
 import { pastedSecretReference } from "@t2code/client-runtime/secret-request";
 import { deriveLogicalProjectKeyFromSettings, selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";

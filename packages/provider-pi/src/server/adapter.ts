@@ -14,7 +14,7 @@ import type { OrchestrationV2ExecutionNode, OrchestrationV2ProviderFailure, Orch
 import { ProviderDriverKind, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t2code/contracts/providerPolicy";
 import type { TurnTokenUsage } from "@t2code/contracts/providerRuntime";
-import { isDelegatedAppThread, type TurnTokenUsage } from "@t2code/contracts";
+import { type TurnTokenUsage } from "@t2code/contracts";
 import type { PiSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -34,7 +34,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
-import { canSuggestPrompt, promptSuggestionSource, makeLatestPromptSampler, offerablePromptSuggestion, PROMPT_SUGGESTION_INSTRUCTION } from "@t2code/provider-core/server/promptSuggestion";
+import { canSuggestPrompt, makeLatestPromptSampler, offerablePromptSuggestion, promptSuggestionSource, PROMPT_SUGGESTION_INSTRUCTION } from "@t2code/provider-core/server/promptSuggestion";
 import { providerMessageTextWithAttachmentPaths } from "@t2code/provider-core/server/attachmentPrompt";
 import { extractStreamedToolField, mcpToolPresentation, STREAMED_TOOL_JSON_SCAN_LIMIT } from "@t2code/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";

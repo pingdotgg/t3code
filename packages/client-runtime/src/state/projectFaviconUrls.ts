@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -93,7 +93,7 @@ export class ProjectFaviconUrls extends Context.Service<
     /** Mints the icon's URL again if anything is following it; the next reader mints anyway. */
     readonly refresh: (target: ProjectFaviconTarget) => Effect.Effect<void>;
   }
->()("@t3tools/client-runtime/state/projectFaviconUrls") {}
+>()("@t2code/client-runtime/state/projectFaviconUrls") {}
 
 const make = Effect.gen(function* () {
   const entries = yield* RcMap.make({

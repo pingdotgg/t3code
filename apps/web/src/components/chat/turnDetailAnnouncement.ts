@@ -8,7 +8,11 @@ import { searchToolLabelParts } from "@t2code/shared/toolActivity";
 import { type M, mSource, msg } from "gt-react";
 
 import type { TimelineEntry, WorkLogEntry } from "../../session-logic";
-import { liveWorkEntryLabel, timelineEntryRunId, timelineEntryStartsResponse } from "./MessagesTimeline.logic";
+import {
+  liveWorkEntryLabel,
+  timelineEntryRunId,
+  timelineEntryStartsResponse,
+} from "./MessagesTimeline.logic";
 import { markdownPlainText } from "./timelineMinimapItems";
 
 export interface TurnMessage {

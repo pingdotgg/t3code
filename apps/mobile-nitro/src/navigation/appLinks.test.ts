@@ -63,11 +63,11 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "NavigationTabs" },
     });
-    expect(parseAppLink("t3code://settings/navigation-tabs")).toEqual({
+    expect(parseAppLink("t2code://settings/navigation-tabs")).toEqual({
       kind: "settings",
       screen: { name: "NavigationTabs" },
     });
-    expect(parseAppLink("t3code://settings/organization")).toEqual({
+    expect(parseAppLink("t2code://settings/organization")).toEqual({
       kind: "settings",
       screen: { name: "General" },
     });

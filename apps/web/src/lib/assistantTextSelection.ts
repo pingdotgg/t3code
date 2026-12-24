@@ -1,7 +1,7 @@
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { type AssistantCitation } from "@t2code/contracts";
 
-import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "@t3tools/shared/markdownClipboard";
+import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "@t2code/shared/markdownClipboard";
 
 export { createAssistantTextSelector, findAssistantCitationText } from "@t2code/shared/assistantCitations";
 import { createAssistantTextSelector, findAssistantCitationText, splitsSurrogatePair, type AssistantTextSelector } from "@t2code/shared/assistantCitations";

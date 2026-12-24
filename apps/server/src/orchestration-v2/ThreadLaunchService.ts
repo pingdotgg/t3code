@@ -751,30 +751,23 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          return yield* textGeneration
-            .generateBranchName({
-              naming: {
-                mode: settings.branchNamingMode,
-                prefix:
-                  settings.branchNamePrefix === WORKTREE_BRANCH_PREFIX
-                    ? settings.worktreeBranchPrefix
-                    : settings.branchNamePrefix,
-                instructions: settings.branchNameInstructions,
-              },
-              cwd,
-              message: message.text,
-              attachments: message.attachments,
-              ...(message.context ? { context: message.context } : {}),
-              modelSelection,
-              projectId: input.projectId,
-              responseTimeout: BRANCH_NAME_TIMEOUT,
-            })
-            .pipe(
-              Effect.map((result) => ({
-                branch: result.branch,
-                exactName: settings.branchNamingMode === "custom",
-              })),
-            );
+          return yield* textGeneration.generateBranchName({
+            naming: {
+              mode: settings.branchNamingMode,
+              prefix:
+                settings.branchNamePrefix === WORKTREE_BRANCH_PREFIX
+                  ? settings.worktreeBranchPrefix
+                  : settings.branchNamePrefix,
+              instructions: settings.branchNameInstructions,
+            },
+            cwd,
+            message: message.text,
+            attachments: message.attachments,
+            ...(message.context ? { context: message.context } : {}),
+            modelSelection,
+            projectId: input.projectId,
+            responseTimeout: BRANCH_NAME_TIMEOUT,
+          });
         },
       );
 

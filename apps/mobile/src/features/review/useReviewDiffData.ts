@@ -9,14 +9,14 @@ import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
 import { getCachedReviewParsedDiff } from "./reviewState";
 import { applyReviewDiffMetadata, buildReviewParsedDiff, filterReviewParsedDiffToFolder, type ReviewParsedDiff, type ReviewRenderableFile, type ReviewSectionItem } from "./reviewModel";
 
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import { REVIEW_FILE_GROUP_LIMIT, type ReviewDiffFileStat, type ReviewDiffPreviewSource } from "@t3tools/contracts/review";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import { REVIEW_FILE_GROUP_LIMIT, type ReviewDiffFileStat, type ReviewDiffPreviewSource } from "@t2code/contracts/review";
 import type { EnvironmentId, OrchestrationMessageContext, ReviewDiffFileStat, ReviewDiffPreviewSource } from "@t2code/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { reviewFileGroupSize, reviewFilePatchQueries } from "@t3tools/client-runtime/state/review";
+import { reviewFileGroupSize, reviewFilePatchQueries } from "@t2code/client-runtime/state/review";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { reviewEnvironment } from "../../state/review";
 import type { MessageResolver } from "../../i18n/messages";

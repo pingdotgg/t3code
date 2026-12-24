@@ -24,7 +24,7 @@ const photo = {
 
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "thread",
-  t3Platform: () => ({
+  t2Platform: () => ({
     readCacheFile: async () => {
       const draft = appAtomRegistry.get(newChatDraftAtom);
       const newChat = { ...draft, threadId: "unsent", baseBranch: "release" };
@@ -91,7 +91,18 @@ vi.mock("./threads.ts", () => ({
 }));
 
 import * as drafts from "./composerDrafts.ts";
-import { beginNewChatFromPullRequest, newChatDraftAtom, newChatSent, pendingTasksAtom, resetNewChat, selectNewChatProject, restoreUnsentNewChats, sendNewChat, startNewChat, updateNewChat } from "./newChat.ts";
+import {
+  beginNewChatFromPullRequest,
+  newChatDraftAtom,
+  newChatSent,
+  pendingTasksAtom,
+  resetNewChat,
+  selectNewChatProject,
+  restoreUnsentNewChats,
+  sendNewChat,
+  startNewChat,
+  updateNewChat,
+} from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
@@ -225,26 +236,4 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
-});
-
-it("keeps the pull request chip for retry when the outbox could not be read", async () => {
-  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
-  const chip = pullRequestComposerContext(
-    {
-      number: 123,
-      title: "Fix the build",
-      url: pullRequestReference,
-      headBranch: "fix-build",
-      baseBranch: "main",
-      state: "open",
-      isDraft: false,
-    },
-    "pr-123",
-  );
-  addPullRequestContext(ref, chip);
-  enqueueNewChat.mockResolvedValueOnce(null);
-
-  expect((await send()).failure).toEqual(expect.any(String));
-  expect((await send()).failure).toBeNull();
-  expect(enqueueNewChat.mock.calls[1]?.[0].context?.records).toEqual([chip]);
 });

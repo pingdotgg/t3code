@@ -72,7 +72,7 @@ export const BackgroundGitWork = Context.Reference<boolean>("@t2code/cli/vcs/Bac
 });
 
 /** CheckpointStore admits one preparation at a time and its Git commands run serially. */
-export const CheckpointPreparation = Context.Reference<boolean>("t3/vcs/CheckpointPreparation", {
+export const CheckpointPreparation = Context.Reference<boolean>("t2/vcs/CheckpointPreparation", {
   defaultValue: () => false,
 });
 

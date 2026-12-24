@@ -1,4 +1,4 @@
-import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import { resolveEventKeys } from "@t2code/shared/keybindingMatching";
 
 /**
  * What a new version of the file on disk means for an editor holding `baseline`. A change that

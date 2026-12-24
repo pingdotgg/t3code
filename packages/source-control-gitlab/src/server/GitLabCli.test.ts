@@ -43,7 +43,7 @@ layer("GitLabCli.layer", (it) => {
             JSON.stringify({
               iid: 42,
               title: "Add MR thread creation",
-              web_url: "https://gitlab.com/pingdotgg/t2code/-/merge_requests/42",
+              web_url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42",
               target_branch: "main\u00a0",
               source_branch: "feature/mr-threads\u00a0",
               sha: "a".repeat(40),
@@ -68,7 +68,7 @@ layer("GitLabCli.layer", (it) => {
       assert.deepStrictEqual(result, {
         number: 42,
         title: "Add MR thread creation",
-        url: "https://gitlab.com/pingdotgg/t2code/-/merge_requests/42",
+        url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42",
         baseRefName: "main\u00a0",
         headRefName: "feature/mr-threads\u00a0",
         headSha: "a".repeat(40),

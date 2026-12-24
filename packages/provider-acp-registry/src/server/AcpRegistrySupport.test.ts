@@ -674,7 +674,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-prune-npm-",
+        prefix: "t2-acp-registry-prune-npm-",
       });
       const toolchain = yield* makeFakeNpmToolchain(cacheDir);
       yield* fileSystem.remove(`${cacheDir}/tools/example-agent`, { recursive: true });
@@ -1184,7 +1184,7 @@ describe("AcpRegistrySupport", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-advance-",
+        prefix: "t2-acp-registry-advance-",
       });
       const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
         cacheDir,

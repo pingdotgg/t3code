@@ -5,9 +5,12 @@ import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { environmentContextRecord, threadContextRecord } from "@t2code/shared/composerContextReferences";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { DraftId, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment } from "../../composerDraftStore";
-import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
+import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { responseContextRecord } from "../../lib/composerContextRecords";
-import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";
+import { prepareQueuedEditAttachments, recoverQueuedMessageEdit, stashExitedQueuedMessageEdit } from "./queuedMessageEdit";
+
+const reserveComposerSendRecovery = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../../lib/composerSendRecovery", () => ({ reserveComposerSendRecovery }));
 
 const environmentId = EnvironmentId.make("remote-environment");
 const threadTarget = scopeThreadRef(environmentId, ThreadId.make("thread:edit"));

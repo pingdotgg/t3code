@@ -27,7 +27,7 @@ describe("Muse model catalog", () => {
     expect(resolveMuseStartupTimeoutMs("win32", {})).toBe(20_000);
     expect(resolveMuseProbeTimeoutMs(4_000, "linux", {})).toBe(4_000);
     expect(resolveMuseProbeTimeoutMs(4_000, "win32", {})).toBe(16_000);
-    const override = { T3CODE_MUSE_PROBE_TIMEOUT_MS: "10000" };
+    const override = { T2CODE_MUSE_PROBE_TIMEOUT_MS: "10000" };
     expect(resolveMuseStartupTimeoutMs("linux", override)).toBe(10_000);
     expect(resolveMuseStartupTimeoutMs("win32", override)).toBe(20_000);
   });

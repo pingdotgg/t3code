@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t3tools/contracts/pullRequest";
+import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t2code/contracts/pullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t2code/contracts";
@@ -18,7 +18,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { CommentComposer, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
-import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { formatCompactRelativeTime } from "@t2code/client-runtime/relative-time";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";

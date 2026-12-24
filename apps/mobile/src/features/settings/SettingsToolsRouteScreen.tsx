@@ -1,13 +1,5 @@
-import {
-  ADDED_SIGN_IN_LIMIT_MS,
-  addedServerReport,
-  gatewayOffNote,
-  toolAddLock,
-  toolRowNote,
-  toolsLoading,
-  type ToolsEnvironment,
-} from "@t3tools/client-runtime/tools-matrix";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ADDED_SIGN_IN_LIMIT_MS, addedServerReport, gatewayOffNote, toolAddLock, toolRowNote, toolsLoading, type ToolsEnvironment } from "@t2code/client-runtime/tools-matrix";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";

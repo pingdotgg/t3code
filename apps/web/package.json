@@ -41,7 +41,7 @@
     "@t2code/secret-provider-definitions": "workspace:*",
     "@t2code/secret-provider-onepassword": "workspace:*",
     "@t2code/shared": "workspace:*",
-    "@t3tools/terminal-ghostty": "workspace:*",
+    "@t2code/terminal-ghostty": "workspace:*",
     "@tanstack/react-pacer": "^0.19.4",
     "@tanstack/react-router": "^1.160.2",
     "@tiptap/core": "^3.31.3",

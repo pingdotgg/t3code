@@ -24,7 +24,10 @@ import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as RelayConfiguration from "./Config.ts";
 import * as DatabaseHealth from "./databaseHealth.ts";
 import * as RelayDb from "./db.ts";
-import { MANAGED_ENDPOINT_ZONE_OWNER_STAGE, RELAY_WORKER_OBSERVABILITY } from "./deploymentConfig.ts";
+import {
+  MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
+  RELAY_WORKER_OBSERVABILITY,
+} from "./deploymentConfig.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReleaseQueue from "./environments/ManagedEndpointReleaseQueue.ts";
@@ -35,7 +38,14 @@ import * as HookInboxObject from "./hooks/HookInboxObject.ts";
 import * as MobileTelemetry from "./mobileTelemetry/MobileTelemetry.ts";
 import * as Observability from "./observability.ts";
 import { RelayObservability } from "./observability.ts";
-import { RelayApnsDeliveryDeadLetterQueue, RelayApnsDeliveryQueue, RelayFcmDeliveryDeadLetterQueue, RelayFcmDeliveryQueue, RelayTunnelReleaseDeadLetterQueue, RelayTunnelReleaseQueue } from "./queues.ts";
+import {
+  RelayApnsDeliveryDeadLetterQueue,
+  RelayApnsDeliveryQueue,
+  RelayFcmDeliveryDeadLetterQueue,
+  RelayFcmDeliveryQueue,
+  RelayTunnelReleaseDeadLetterQueue,
+  RelayTunnelReleaseQueue,
+} from "./queues.ts";
 import * as RelayRuntime from "./runtime.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./zone.ts";
 
@@ -500,25 +510,15 @@ export const layer = Api.make(
         [
           RelayRuntime.runRelayCronPrune,
           RelayRuntime.runRelayCronAccountDeletions,
-          Effect.gen(function* () {
-            const planetscale =
-              Option.isSome(planetscaleMetricsTokenId) && Option.isSome(planetscaleMetricsToken)
-                ? {
-                    organization: yield* planetscaleOrganization,
-                    database: yield* planetscaleDatabaseName,
-                    branch: yield* planetscaleBranchName,
-                    tokenId: planetscaleMetricsTokenId.value,
-                    token: planetscaleMetricsToken.value,
-                  }
-                : undefined;
-            yield* DatabaseHealth.sample({
-              planetscale,
-              hyperdrive: Effect.all({
-                accountId: analyticsAccountId,
-                apiToken: analyticsTokenValue,
-                configId: hyperdriveId,
-              }),
-            });
+          RelayRuntime.runRelayCronTunnelReaper,
+          DatabaseHealth.sample({
+            // The relay's database is Neon, which has no Planetscale CPU reading.
+            planetscale: undefined,
+            hyperdrive: Effect.all({
+              accountId: analyticsAccountId,
+              apiToken: analyticsTokenValue,
+              configId: hyperdriveId,
+            }),
           }).pipe(Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext)),
           RelayRuntime.runRelayCronIdleLiveActivities,
         ],

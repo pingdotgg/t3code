@@ -2,7 +2,11 @@ import { mSource as m, msg, useMessages } from "gt-react-native";
 
 import type { MessageResolver } from "../i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
-import { connectionCatalogDisplayUrl, hasRelayRoute, type EnvironmentPresentation as BaseEnvironmentPresentation } from "@t2code/client-runtime/connection";
+import {
+  connectionCatalogDisplayUrl,
+  hasRelayRoute,
+  type EnvironmentPresentation as BaseEnvironmentPresentation,
+} from "@t2code/client-runtime/connection";
 import type { ComposerEnvironmentCandidate } from "@t2code/client-runtime/composerThreadItems";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
@@ -39,6 +43,7 @@ export function projectEnvironmentPresentation(
 }
 
 export function useEnvironments() {
+  const resolve = useMessages();
   const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
 

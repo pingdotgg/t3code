@@ -1,6 +1,6 @@
 import * as NodeNet from "node:net";
 
-import { isWildcardHost } from "@t3tools/shared/hostClassification";
+import { isWildcardHost } from "@t2code/shared/hostClassification";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

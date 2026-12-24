@@ -751,7 +751,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
   it.effect("binds, selects a port for and announces 127.0.0.1 when the host is localhost", () =>
     Effect.gen(function* () {
       const baseDir = yield* FileSystem.FileSystem.pipe(
-        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-localhost-host-" })),
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t2-cli-localhost-host-" })),
       );
       const selected: Array<string | undefined> = [];
       const config = yield* resolveServerConfig(
@@ -779,7 +779,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
   it.effect("binds, selects a port for and announces an unwrapped bracketed IPv6 host", () =>
     Effect.gen(function* () {
       const baseDir = yield* FileSystem.FileSystem.pipe(
-        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-ipv6-host-" })),
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t2-cli-ipv6-host-" })),
       );
       const cases: ReadonlyArray<readonly [string, string]> = [
         ["[::1]", "::1"],
@@ -814,7 +814,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
   it.effect("reads env log levels in the spellings --log-level accepts", () =>
     Effect.gen(function* () {
       const baseDir = yield* FileSystem.FileSystem.pipe(
-        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-log-level-" })),
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t2-cli-log-level-" })),
       );
       const resolveLevels = (env: Record<string, string>) =>
         resolveServerConfig(minimalWebFlags(baseDir), Option.none()).pipe(
@@ -832,11 +832,11 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         [" trace ", "Trace"],
       ] as const) {
         expect(
-          yield* resolveLevels({ T3CODE_LOG_LEVEL: value, T3CODE_TRACE_MIN_LEVEL: value }),
+          yield* resolveLevels({ T2CODE_LOG_LEVEL: value, T2CODE_TRACE_MIN_LEVEL: value }),
         ).toEqual([level, level]);
       }
 
-      const error = yield* resolveLevels({ T3CODE_LOG_LEVEL: "bogus" }).pipe(Effect.flip);
+      const error = yield* resolveLevels({ T2CODE_LOG_LEVEL: "bogus" }).pipe(Effect.flip);
       expect(String(error)).toContain("Invalid log level. Use one of:");
     }),
   );

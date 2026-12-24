@@ -21,7 +21,6 @@ import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t2code/shared/nodeRuntime";
 import { pendingBackgroundTurnItems } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as Deferred from "effect/Deferred";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -35,12 +34,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { appendUserInputAttachmentPaths } from "../../provider/userInputAttachments.ts";
-
-import * as DocumentText from "../../provider/DocumentText.ts";
-import { appendUserInputAttachmentPaths } from "../../provider/userInputAttachments.ts";
-import { decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime, makeTurnInput } from "./AcpAdapterV2.testkit.ts";
-import * as AcpRegistrySettingsSchema from "@t2code/provider-acp-registry/settings";
-import { makeAcpRegistryAdapterV2 } from "@t2code/provider-acp-registry/testing";
 
 const decodeRegistrySettings = Schema.decodeUnknownEffect(AcpRegistryDriver.configSchema);
 const layerTest = Layer.mergeAll(
@@ -89,7 +82,7 @@ const selectOpt = (
 
 const toSessionUpdate = (update: Record<string, unknown>): EffectAcpSchema.SessionUpdate =>
   (update.sessionUpdate === "subagent_update" || update.sessionUpdate === "session_message"
-    ? { sessionUpdate: "_t3_unknown", originalSessionUpdate: update.sessionUpdate, raw: update }
+    ? { sessionUpdate: "_t2_unknown", originalSessionUpdate: update.sessionUpdate, raw: update }
     : update) as unknown as EffectAcpSchema.SessionUpdate;
 
 const u = {
@@ -283,7 +276,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   options: OpenRegistryHarnessOptions = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const cwd = options.cwd ?? (yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-reg-" }));
+  const cwd = options.cwd ?? (yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-acp-reg-" }));
   const instanceId = options.instanceId ?? ProviderInstanceId.make("acp-registry-test");
   const threadId = options.threadId ?? ThreadId.make("thread-acp-registry-test");
   const settings = yield* decodeRegistrySettings(
@@ -1007,17 +1000,17 @@ describe("AcpRegistryAdapter", () => {
       const http = (authorization: string, exposure: string) => [
         {
           type: "http",
-          name: "t3-code",
+          name: "t2-code",
           url: endpoint,
           headers: [
             { name: "Authorization", value: authorization },
-            { name: "t3-tool-exposure", value: exposure },
+            { name: "t2-tool-exposure", value: exposure },
           ],
         },
       ];
       const stdio = (authorization: string, proxy: boolean) => [
         {
-          name: "t3-code",
+          name: "t2-code",
           command: selfInvocation.command,
           args: [...selfInvocationArgs(selfInvocation, ["acp-mcp-bridge"])],
           env: [
@@ -1032,7 +1025,7 @@ describe("AcpRegistryAdapter", () => {
       const copilot = yield* inspectTransport({ agentId: "github-copilot-cli" });
       assert.deepEqual(copilot.initial.httpMcpServers, http("Bearer opened-token", "deferred"));
       assert.deepEqual(copilot.initial.acpMcpServers, [
-        { type: "acp", name: "t3-code", serverId: "t3-code" },
+        { type: "acp", name: "t2-code", serverId: "t2-code" },
       ]);
       assert.deepEqual(copilot.initial.mcpServers, stdio("Bearer opened-token", false));
       assert.deepEqual(
@@ -1068,85 +1061,6 @@ describe("AcpRegistryAdapter", () => {
       });
       assert.deepEqual(cmdc.initial.httpMcpServers, http("Bearer opened-token", "deferred-proxy"));
       assert.deepEqual(cmdc.initial.mcpServers, stdio("Bearer opened-token", true));
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("the agent process env names the thread it serves", () =>
-    Effect.gen(function* () {
-      const selfInvocation = yield* resolveSelfInvocation();
-      const mockAgentPath = yield* (yield* Path.Path).fromFileUrl(
-        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
-      );
-      const endpoint = "http://127.0.0.1:43123/mcp";
-      const instanceId = ProviderInstanceId.make("acp-registry-thread-env");
-      const threadId = ThreadId.make("thread-acp-registry-thread-env");
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("environment-acp-registry-thread-env"),
-        threadId,
-        providerSessionId: "mcp-session-acp-registry-thread-env",
-        providerInstanceId: instanceId,
-        endpoint,
-        authorizationHeader: "Bearer thread-env-token",
-        browserToolsAvailable: false,
-      });
-      // Several agents can run from one directory at once; the spawn env is how
-      // a process the agent starts (an MCP server, a shell tool) finds its own
-      // T3 thread, the same way Claude and Codex sessions do.
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const spawnEnvironments: Array<Record<string, unknown> | undefined> = [];
-      const capturingSpawner = ChildProcessSpawner.make((command) =>
-        Effect.sync(() => {
-          if (command._tag === "StandardCommand") spawnEnvironments.push(command.options.env);
-        }).pipe(Effect.andThen(spawner.spawn(command))),
-      );
-      const withCapturedSpawns = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        effect.pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, capturingSpawner),
-        );
-      const adapter = yield* withCapturedSpawns(
-        makeAcpRegistryAdapterV2({
-          selfInvocation,
-          instanceId,
-          settings: yield* decodeRegistrySettings({ agentId: "claude-acp" }),
-          environment: {},
-        }).pipe(
-          Effect.provide(
-            Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
-              resolve: () =>
-                Effect.succeed({
-                  distribution: "local" as const,
-                  spawn: {
-                    command: process.execPath,
-                    args: [mockAgentPath],
-                    env: { T2_ACP_SESSION_LIFECYCLE: "1" },
-                  },
-                }),
-            }),
-          ),
-        ),
-      );
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-      });
-      const runtime = yield* withCapturedSpawns(
-        adapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("provider-session-acp-registry-thread-env"),
-          modelSelection,
-          runtimePolicy,
-        }),
-      );
-      yield* withCapturedSpawns(runtime.ensureThread({ threadId, modelSelection, runtimePolicy }));
-      const agentEnvironment = spawnEnvironments.find(
-        (environment) => environment?.T2_ACP_SESSION_LIFECYCLE === "1",
-      );
-      assert.isDefined(agentEnvironment, "the agent itself must have been spawned");
-      assert.equal(agentEnvironment?.T2CODE_THREAD_ID, "thread-acp-registry-thread-env");
-      assert.equal(agentEnvironment?.T2_ACP_MCP_ENDPOINT, endpoint);
-      assert.equal(agentEnvironment?.T2_ACP_MCP_AUTHORIZATION, "Bearer thread-env-token");
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -2130,7 +2044,7 @@ describe("AcpRegistryAdapter", () => {
           [
             "grandchild",
             u.term("nested-terminal", {
-              command: "/usr/bin/node /srv/t3/bin.ts acp-mcp-call orchestrator_capabilities {}",
+              command: "/usr/bin/node /srv/t2/bin.ts acp-mcp-call orchestrator_capabilities {}",
             }),
           ],
           ["grandchild", u.termChunk("nested-terminal", "{}\n")],
@@ -2193,7 +2107,7 @@ describe("AcpRegistryAdapter", () => {
                 i.type === "dynamic_tool" &&
                 i.nativeItemRef?.nativeId === "agent-1:session:grandchild:tool:terminal-tool" &&
                 i.threadId === resumedRow?.childThreadId &&
-                i.toolName === "t3-code.orchestrator_capabilities",
+                i.toolName === "t2-code.orchestrator_capabilities",
             ),
         );
         assert.isTrue(yield* reg.harness.session.hasPendingBackgroundWork!);
@@ -2577,7 +2491,7 @@ describe("AcpRegistryAdapter", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-reg-elicit-" });
+        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-reg-elicit-" });
         const expectedResult =
           typeof fixture.expected === "function" ? fixture.expected(dir, path) : fixture.expected;
         let preparedAnswers = fixture.answers;

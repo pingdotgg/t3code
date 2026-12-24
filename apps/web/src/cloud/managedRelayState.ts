@@ -1,5 +1,5 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { createManagedRelayQueryManager, deregisterManagedRelayEnvironment, HOST_REQUEST_MUTE_MS, hostRequestNotice, hostRequestPollMs, type HostRequestNoticeState, ManagedRelay, managedRelaySessionAtom, readManagedRelaySnapshotState, createManagedRelayT2ChatLinkRequest, unlinkManagedRelayT2Chat } from "@t2code/client-runtime/relay";
+import { createManagedRelayQueryManager, createManagedRelayT2ChatLinkRequest, deregisterManagedRelayEnvironment, HOST_REQUEST_MUTE_MS, hostRequestNotice, hostRequestPollMs, type HostRequestNoticeState, ManagedRelay, managedRelaySessionAtom, readManagedRelaySnapshotState, unlinkManagedRelayT2Chat } from "@t2code/client-runtime/relay";
 import { createAtomCommandScheduler, createRuntimeCommand, revalidateOnMount, runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { DEFAULT_MANAGED_TUNNEL_LIMIT, type RelayClientDeviceRecord, type RelayClientEnvironmentRecord, type RelayHostRequest, T3CHAT_PLAN_TUNNEL_LIMITS, type RelayT2ChatLinkResponse } from "@t2code/contracts/relay";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
@@ -58,7 +58,7 @@ const accountSerial = {
 export const createManagedRelayT2ChatLinkRequestCommand = createRuntimeCommand(
   managedRelayAtomRuntime,
   {
-    label: "web:managed-relay:create-t3chat-link-request",
+    label: "web:managed-relay:create-t2chat-link-request",
     scheduler: managedRelayMutationScheduler,
     concurrency: accountSerial,
     execute: (input: { readonly accountId: string }, registry) =>
@@ -67,14 +67,14 @@ export const createManagedRelayT2ChatLinkRequestCommand = createRuntimeCommand(
 );
 
 export const unlinkManagedRelayT2ChatCommand = createRuntimeCommand(managedRelayAtomRuntime, {
-  label: "web:managed-relay:unlink-t3chat",
+  label: "web:managed-relay:unlink-t2chat",
   scheduler: managedRelayMutationScheduler,
   concurrency: accountSerial,
   execute: (input: { readonly accountId: string }, registry) =>
     unlinkManagedRelayT2Chat(registry, input),
 });
 
-const muteKey = (accountId: string) => `t3code:host-request-mute-until:${accountId}`;
+const muteKey = (accountId: string) => `t2code:host-request-mute-until:${accountId}`;
 const noticeState = Atom.family((accountId: string) =>
   Atom.make<HostRequestNoticeState>({
     mutedUntil: readLocalStorageValue(muteKey(accountId), 0, Schema.Finite),

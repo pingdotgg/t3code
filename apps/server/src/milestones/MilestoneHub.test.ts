@@ -3,6 +3,7 @@ import { ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { type MilestoneEvent, MilestoneId } from "@t2code/contracts/milestones";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as MilestoneHub from "./MilestoneHub.ts";
 

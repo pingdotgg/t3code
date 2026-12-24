@@ -14,7 +14,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
+import {
+  decodeAcpReplayTranscript,
+  makeAcpReplayCompletenessAssertion,
+  makeAcpReplayRuntime,
+} from "./AcpAdapter.testkit.ts";
 
 const testLayer = AdapterHarness.testLayer();
 
@@ -245,7 +249,7 @@ describe("FxAdapter", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const replayDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: `t3-fx-${scenario}-`,
+        prefix: `t2-fx-${scenario}-`,
       });
       const statusPath = path.join(replayDir, "status.json");
       const sent =

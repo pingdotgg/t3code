@@ -233,7 +233,7 @@ describe("HostResources.layer", () => {
           Layer.provide(
             Layer.succeed(AgentScope.AgentScope, {
               ...AgentScope.AgentScope.defaultValue(),
-              controlGroups: Effect.succeed({ slice: "/t3-agents.slice", scopes: [] }),
+              controlGroups: Effect.succeed({ slice: "/t2-agents.slice", scopes: [] }),
             }),
           ),
         ),
@@ -251,7 +251,7 @@ describe("HostResources.layer", () => {
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup, makeHostProbes({ busy: 0.25 })))),
   );
 
-  it.effect("reports deduplicated local storage disks sorted with symlinked T3 storage first", () =>
+  it.effect("reports deduplicated local storage disks sorted with symlinked T2 storage first", () =>
     Effect.gen(function* () {
       const config = yield* Config.ServerConfig;
       const workDisk = { bavail: 750 * 1024 * 1024, blocks: 1500 * 1024 * 1024, bsize: 1024 };
@@ -324,7 +324,7 @@ describe("HostResources.layer", () => {
     );
   });
 
-  it.effect("keeps T3 pressure readable while discovery mounts are pending or stalled", () =>
+  it.effect("keeps T2 pressure readable while discovery mounts are pending or stalled", () =>
     Effect.gen(function* () {
       const rootStarted = yield* Deferred.make<void>();
       const stalledStarted = yield* Deferred.make<void>();
@@ -1274,7 +1274,7 @@ describe("HostResources pressure on Linux", () => {
   );
 
   // WSL2 without systemd: no agents slice, the server in the root cgroup, and host PSI rising
-  // for a job outside T3 while most memory is available.
+  // for a job outside T2 while most memory is available.
   it.effect("does not report low memory from host PSI while most memory is available", () =>
     Effect.gen(function* () {
       expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("none");

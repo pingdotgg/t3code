@@ -225,9 +225,9 @@ it.layer(NodeServices.layer)("antigravitySessionBelongsToOtherWorkspace", (it) =
   it.effect("is true only when cwd is none of the session's recorded workspaces", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const checkout = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-checkout-" });
-      const worktree = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-worktree-" });
-      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-attachments-" });
+      const checkout = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-checkout-" });
+      const worktree = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-worktree-" });
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-attachments-" });
       const fixture = yield* makeNativeSessionFixture({
         workspacePaths: [checkout, attachmentsDir],
       });

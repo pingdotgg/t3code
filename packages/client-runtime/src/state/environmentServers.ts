@@ -1,18 +1,9 @@
-import { type EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import {
-  isProviderWorkspaceSnapshotPending,
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-  type ServerLifecycleLegacyThreadMigrationPayload,
-  type ServerLifecycleReadyPayload,
-  type ServerLifecycleWelcomePayload,
-  type ServerSelfUpdateOutcome,
-  type ServerProviderWorkspaceSnapshot,
-} from "@t3tools/contracts/server";
-import { SERVER_SETTINGS_DEFAULTS_DIGEST } from "@t3tools/contracts/settings";
-import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
+import { type EnvironmentId, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import { isProviderWorkspaceSnapshotPending, type ServerConfig, type ServerConfigStreamEvent, type ServerLifecycleLegacyThreadMigrationPayload, type ServerLifecycleReadyPayload, type ServerLifecycleWelcomePayload, type ServerSelfUpdateOutcome, type ServerProviderWorkspaceSnapshot } from "@t2code/contracts/server";
+import { SERVER_SETTINGS_DEFAULTS_DIGEST } from "@t2code/contracts/settings";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t2code/shared/keybindings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -39,12 +30,7 @@ import { runCachePersistence } from "./cachePersistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import { followStreamInEnvironment, removedEnvironmentIds } from "./environmentStreams.ts";
 import { persistQuery } from "./queryPersistence.ts";
-import {
-  applyServerConfigProjection,
-  reuseUnchanged,
-  type ServerConfigProjection,
-  withoutEnvironmentThemes,
-} from "./serverConfigProjection.ts";
+import { applyServerConfigProjection, reuseUnchanged, type ServerConfigProjection, withoutEnvironmentThemes } from "./serverConfigProjection.ts";
 
 const cachedConfigSnapshotEvent = (config: ServerConfig): ServerConfigStreamEvent => ({
   version: 1,
@@ -677,7 +663,7 @@ export class EnvironmentServers extends Context.Service<
       reply: ProviderRefreshReply,
     ) => Effect.Effect<void>;
   }
->()("@t3tools/client-runtime/state/environmentServers") {}
+>()("@t2code/client-runtime/state/environmentServers") {}
 
 // Matches the idle TTL the config and welcome atoms had.
 const IDLE_TIME_TO_LIVE = "5 minutes";

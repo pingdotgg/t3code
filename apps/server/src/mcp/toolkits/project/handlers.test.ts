@@ -8,7 +8,21 @@ import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { ServerProvider } from "@t2code/contracts/server";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, EventId, GitCommandError, ProjectId, ProviderDriverKind, ProviderInstanceId, RunId, ThreadId, type ModelSelection, type OrchestrationV2ThreadShell, type ProjectScript, type RuntimeMode, type ServerProvider } from "@t2code/contracts";
+import {
+  EnvironmentId,
+  EventId,
+  GitCommandError,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type ModelSelection,
+  type OrchestrationV2ThreadShell,
+  type ProjectScript,
+  type RuntimeMode,
+  type ServerProvider,
+} from "@t2code/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -532,7 +546,7 @@ it.effect("launches a review only with PR access and a recognized URL", () =>
           pullRequests,
         });
         const launch = (reviewPullRequest: string) =>
-          call("t3_thread_launch", {
+          call("t2_thread_launch", {
             projectId,
             modelSelection,
             title: "Review",

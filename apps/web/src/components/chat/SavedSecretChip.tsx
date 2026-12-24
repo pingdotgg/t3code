@@ -1,4 +1,4 @@
-import { secretRequestPrivacyNote } from "@t3tools/client-runtime/secret-request";
+import { secretRequestPrivacyNote } from "@t2code/client-runtime/secret-request";
 import { useMessages } from "gt-react";
 import { LockIcon } from "lucide-react";
 import { ContextChip, ContextChipLabel } from "../ContextChip";

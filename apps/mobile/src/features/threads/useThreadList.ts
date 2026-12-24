@@ -1,6 +1,6 @@
-import { foldSearchText } from "@t3tools/shared/path";
-import { buildThreadListItems, buildThreadListRowItems, getThreadListOrderedSection, threadListInboxReturns, threadListLayoutTime, threadListMinute, type ThreadListItem, type ThreadListMessageMatches } from "@t3tools/client-runtime/state/thread-list";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { foldSearchText } from "@t2code/shared/path";
+import { buildThreadListItems, buildThreadListRowItems, getThreadListOrderedSection, threadListInboxReturns, threadListLayoutTime, threadListMinute, type ThreadListItem, type ThreadListMessageMatches } from "@t2code/client-runtime/state/thread-list";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { buildBoringProjectFolderScopes, resolveProjectFolderNewThreadProject, toProjectFolderGroups, type HomeProjectScope } from "@t2code/client-runtime/state/home-project-scopes";
 import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import { resolveOlderSettledScopes, type ThreadListProjectFolders } from "@t2code/client-runtime/state/thread-list";

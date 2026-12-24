@@ -781,7 +781,7 @@ describe("mobile composer drafts", () => {
     const insertion = captureComposerDraftInsertion(key, { start: 2, end: 2 });
     appendComposerDraftAttachments(key, [file], { appendReference: true, insertion });
     expect(getComposerDraftSnapshot(key).text).toBe(
-      "**[notes.txt](t3-context://v1/file/bold) bold**",
+      "**[notes.txt](t2-context://v1/file/bold) bold**",
     );
   });
 

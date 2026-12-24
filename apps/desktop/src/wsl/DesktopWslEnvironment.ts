@@ -278,7 +278,7 @@ const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")
 const WSL_RUNTIME_READY_MARKER = ".t2code-wsl-runtime-ready";
 const WSL_RUNTIME_SELECTED_MARKER = ".t2code-wsl-runtime-selected";
 const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
-/** Under the runtime parent: a link to the runtime the backend last started, for the t3 command. */
+/** Under the runtime parent: a link to the runtime the backend last started, for the t2code command. */
 export const WSL_RUNTIME_CURRENT_LINK = "current";
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
@@ -317,7 +317,7 @@ export const buildWslRuntimeInstallScript = (
     "}",
     "select_runtime() {",
     `  touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
-    // A failed link only leaves the t3 command on the runtime before; startup goes on.
+    // A failed link only leaves the t2code command on the runtime before; startup goes on.
     `  ln -sfn ${shellQuote(safeRuntimeId)} "$runtime_parent/.current.tmp.$$" &&`,
     `    mv -Tf "$runtime_parent/.current.tmp.$$" "$runtime_parent/${WSL_RUNTIME_CURRENT_LINK}" || true`,
     "}",
@@ -1215,7 +1215,7 @@ export function makeWslServiceRegistryReader(
 
 /** Reads the WSL service keys in-process; desktop main provides the koffi reader. */
 export const WslServiceRegistry = Context.Reference<WslServiceRegistryReader | undefined>(
-  "@t3tools/desktop/wsl/DesktopWslEnvironment/WslServiceRegistry",
+  "@t2code/desktop/wsl/DesktopWslEnvironment/WslServiceRegistry",
   { defaultValue: () => undefined },
 );
 

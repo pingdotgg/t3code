@@ -851,7 +851,7 @@ function codexTurnTrigger(
   if (createdBy === "agent" && (senderThreadId !== undefined || creationSource === "mcp")) {
     return "agent";
   }
-  // T3's own notifications, such as pull request watch updates and delegated task results.
+  // T2's own notifications, such as pull request watch updates and delegated task results.
   if (createdBy === "agent" && creationSource === "server") return "automation";
   if (createdBy === "user" && (creationSource === "web" || creationSource === "mobile")) {
     return "user";
@@ -8403,24 +8403,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             turnItem: artifacts.turnItem,
           });
           state.saved.clear();
-        });
-
-        const interruptStalledRetry = Effect.fn("CodexAdapter.interruptStalledRetry")(function* (
-          nativeThreadId: string,
-          nativeTurnId: string,
-        ) {
-          yield* client
-            .request("turn/interrupt", { threadId: nativeThreadId, turnId: nativeTurnId })
-            .pipe(
-              Effect.timeout("10 seconds"),
-              Effect.catch((cause) =>
-                Effect.logWarning("orchestration-v2.codex-stalled-retry-interrupt-failed", {
-                  nativeThreadId,
-                  nativeTurnId,
-                  cause,
-                }),
-              ),
-            );
         });
 
         const interruptStalledRetry = Effect.fn("CodexAdapter.interruptStalledRetry")(function* (

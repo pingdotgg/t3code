@@ -57,7 +57,11 @@ import { useVisibleThreadShells } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
-import { composerContextImportsAtom, getComposerDraftSnapshot, setComposerContextImporting } from "../../state/use-composer-drafts";
+import {
+  composerContextImportsAtom,
+  getComposerDraftSnapshot,
+  setComposerContextImporting,
+} from "../../state/use-composer-drafts";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 
 it.each([":", "$", ":range", ":timeout"])(

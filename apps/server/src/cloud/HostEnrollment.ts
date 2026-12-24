@@ -1,6 +1,11 @@
 import * as NodeOS from "node:os";
 
-import { RelayHostRequestHostView, RelayHostRequestStatus, RelayProtectedError, type RelayHostRequestReported } from "@t2code/contracts/relay";
+import {
+  RelayHostRequestHostView,
+  RelayHostRequestStatus,
+  RelayProtectedError,
+  type RelayHostRequestReported,
+} from "@t2code/contracts/relay";
 import { hostKeyThumbprint, maskHostRequestAddress } from "@t2code/shared/hostRequest";
 import { normalizeRelayIssuer, RELAY_HOST_REQUEST_TYP } from "@t2code/shared/relayJwt";
 import { withRelayClientTracing } from "@t2code/shared/relayTracing";

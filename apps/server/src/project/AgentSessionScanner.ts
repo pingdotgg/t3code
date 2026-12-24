@@ -599,11 +599,6 @@ const CLAUDE_TITLE_PREAMBLE =
 const PI_SKILL_BLOCK =
   /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
 
-// Pi stores `/skill:name request` as the skill file in a `<skill>` block, then the request.
-// Same pattern as Pi's own parseSkillBlock.
-const PI_SKILL_BLOCK =
-  /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
-
 // Pi expands `@file` arguments ahead of the request: text as `<file name="/abs">\n…\n</file>\n`,
 // images with an empty body or `[Image …]` hints. Contents are unescaped, so a text file
 // ends at its first line that is exactly `</file>`.
@@ -623,15 +618,6 @@ function piRequestText(text: string): string {
   const request = text.slice(piFilesEnd(text));
   const skill = PI_SKILL_BLOCK.exec(request);
   return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : request;
-}
-
-// Codex records each `!` shell run as a whole user message in this envelope, and
-// recognizes it by the opening tag alone: the output may contain the closing one.
-const CODEX_SHELL_COMMAND = /^\s*<user_shell_command>/;
-
-function piRequestText(text: string): string {
-  const skill = PI_SKILL_BLOCK.exec(text);
-  return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : text;
 }
 
 // Codex records each `!` shell run as a whole user message in this envelope, and

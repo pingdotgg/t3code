@@ -186,9 +186,9 @@ it.effect("reads each enabled provider instance's own home, not the default one"
       path.join(home, ".codex", "config.toml"),
       '[mcp_servers.codex-default]\ncommand = "echo"\n',
     );
-    yield* fs.makeDirectory(path.join(home, ".codex-t3-native"));
+    yield* fs.makeDirectory(path.join(home, ".codex-t2-native"));
     yield* fs.writeFileString(
-      path.join(home, ".codex-t3-native", "config.toml"),
+      path.join(home, ".codex-t2-native", "config.toml"),
       '[mcp_servers.codex-native]\ncommand = "echo"\n',
     );
     const agentServers = yield* AgentMcpServers.AgentMcpServers;
@@ -217,7 +217,7 @@ it.effect("reads each enabled provider instance's own home, not the default one"
               },
               [ProviderInstanceId.make("codex")]: {
                 driver: ProviderDriverKind.make("codex"),
-                config: { homePath: "~/.codex-t3-native" },
+                config: { homePath: "~/.codex-t2-native" },
               },
             },
           }),

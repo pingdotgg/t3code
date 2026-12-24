@@ -359,7 +359,7 @@ function ThreadListSection(props: {
     >
       <Text
         className={cn(
-          "text-xs font-t3-medium",
+          "text-xs font-t2-medium",
           sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-tertiary",
         )}
       >
@@ -451,7 +451,7 @@ function ThreadListShelfHeader(
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       <Text
-        className={cn("min-w-0 flex-1 text-xs font-t3-medium", textToneClassName)}
+        className={cn("min-w-0 flex-1 text-xs font-t2-medium", textToneClassName)}
         numberOfLines={1}
       >
         {m(copy.label)}
@@ -544,7 +544,7 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
         />
         <Text
           className={cn(
-            "min-w-0 flex-1 text-base font-t3-medium",
+            "min-w-0 flex-1 text-base font-t2-medium",
             sidebarPane ? "text-drawer-foreground" : "text-foreground",
           )}
           numberOfLines={1}

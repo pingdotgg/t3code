@@ -495,6 +495,8 @@ jobs:
         run: |
           set -euo pipefail
           output="$(npx alchemy state read T2CodeRelay/prod/PublishClientConfig --backend cloudflare --log-level error --no-input | sed -n '/^{/,$p')"
+          # jq 1.6 exits 0 on empty input, so guard the empty case before parsing.
+          test -n "$output" || { echo "Relay client config is missing" >&2; exit 1; }
           field() {
             jq -er --arg key "$1" '.input[$key] | select(type == "string" and . != "")' <<<"$output" \
               || { echo "Relay client config is missing $1" >&2; exit 1; }

@@ -13,7 +13,18 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { applyAntigravityAcpModelSelection, antigravityAuthMethodId, antigravityPermissionDisposition, antigravityProfileMcpPollSchedule, antigravityServesT2Code, antigravitySessionMeta, antigravitySessionMode, buildAntigravityPrompt, makeAntigravityAcpRuntime, readAntigravityProfileMcpNames } from "./AntigravityAcpSupport.ts";
+import {
+  applyAntigravityAcpModelSelection,
+  antigravityAuthMethodId,
+  antigravityPermissionDisposition,
+  antigravityProfileMcpPollSchedule,
+  antigravityServesT2Code,
+  antigravitySessionMeta,
+  antigravitySessionMode,
+  buildAntigravityPrompt,
+  makeAntigravityAcpRuntime,
+  readAntigravityProfileMcpNames,
+} from "./AntigravityAcpSupport.ts";
 
 const modelConfig = {
   id: "model",

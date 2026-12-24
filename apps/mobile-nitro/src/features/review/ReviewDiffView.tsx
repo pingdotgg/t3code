@@ -5,7 +5,13 @@ import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-r
 import { resolveCodeSurfaceMetrics } from "../../state/preferences.logic.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { createNativeReviewDiffStyle, createNativeReviewDiffTheme, NATIVE_REVIEW_DIFF_CONTENT_WIDTH, NATIVE_REVIEW_DIFF_ROW_HEIGHT, type NativeReviewDiffData } from "./nativeReviewDiffAdapter.ts";
+import {
+  createNativeReviewDiffStyle,
+  createNativeReviewDiffTheme,
+  NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
+  NATIVE_REVIEW_DIFF_ROW_HEIGHT,
+  type NativeReviewDiffData,
+} from "./nativeReviewDiffAdapter.ts";
 import { useNativeReviewDiffHighlighting } from "./useNativeReviewDiffHighlighting.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";

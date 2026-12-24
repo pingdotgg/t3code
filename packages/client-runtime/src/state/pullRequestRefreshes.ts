@@ -1,21 +1,13 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  PullRequestRefreshEvent,
-  PullRequestRefreshScope,
-  PullRequestRefreshSignal,
-} from "@t3tools/contracts/pullRequest";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestRefreshEvent, PullRequestRefreshScope, PullRequestRefreshSignal } from "@t2code/contracts/pullRequest";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import {
-  type EnvironmentRpcStreamFailure,
-  subscribe,
-  subscribeDynamicWithSession,
-} from "../rpc/client.ts";
+import { type EnvironmentRpcStreamFailure, subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as SharedSubscriptions from "./sharedSubscriptions.ts";
@@ -175,7 +167,7 @@ export class PullRequestRefreshes extends Context.Service<
       environmentId: EnvironmentId,
     ) => Stream.Stream<string, LinkedThreadRefreshError>;
   }
->()("@t3tools/client-runtime/state/pullRequestRefreshes") {}
+>()("@t2code/client-runtime/state/pullRequestRefreshes") {}
 
 // Matches the atom TTL these subscriptions had before they were shared.
 const IDLE_TIME_TO_LIVE = "5 minutes";

@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { findSearchTokenRanges, foldSearchQuery, rankMessageMatches, rankSearchGroups, rankSearchItems, recordThreadOpen, messageMatcher, scoreSearchTerms, splitSearchText, scoreThreadSearch, SEARCH_RECENCY_HALF_LIFE_MS, type ThreadSearchSubject, projectSearchPathTerm } from "./paletteSearch.ts";
+import {
+  findSearchTokenRanges,
+  foldSearchQuery,
+  projectSearchPathTerm,
+  rankMessageMatches,
+  rankSearchGroups,
+  rankSearchItems,
+  recordThreadOpen,
+  messageMatcher,
+  scoreSearchTerms,
+  splitSearchText,
+  scoreThreadSearch,
+  SEARCH_RECENCY_HALF_LIFE_MS,
+  type ThreadSearchSubject,
+} from "./paletteSearch.ts";
 
 const NOW = Date.UTC(2026, 9, 23);
 const scoreMessageMatch = (text: string, query: string) => messageMatcher(query)(text);

@@ -40,7 +40,7 @@
     "reason": "Recorded provider transcript; 3773 is part of a UUID, not the upstream port."
   },
   {
-    "file": "apps/web/deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz",
+    "file": "apps/web/deps/pierre-words-0.2.2-t3.9-95a24f16.tgz",
     "line": "",
     "reason": "Vendored dependency archive. The filename retains its upstream build version."
   },

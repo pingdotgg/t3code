@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { connectionCatalogDisplayUrl, hasRelayRoute, type EnvironmentPresentation as BaseEnvironmentPresentation } from "@t2code/client-runtime/connection";
+import {
+  connectionCatalogDisplayUrl,
+  hasRelayRoute,
+  type EnvironmentPresentation as BaseEnvironmentPresentation,
+} from "@t2code/client-runtime/connection";
 import { Discovery } from "@t2code/client-runtime/relay";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
@@ -9,10 +13,17 @@ import { useState } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentPresentations, environmentSummaries, useEnvironmentPresentation } from "./presentation";
+import {
+  environmentPresentations,
+  environmentSummaries,
+  useEnvironmentPresentation,
+} from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
-import { providerUpdateCandidatesByEnvironmentAtom, providersByEnvironmentIgnoringCheckedAtAtom } from "./server";
+import {
+  providerUpdateCandidatesByEnvironmentAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+} from "./server";
 import { usePreparedConnection } from "./session";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
@@ -201,6 +212,10 @@ export function useEnvironmentMachine(environmentId: EnvironmentId | null) {
   return useAtomValue(environmentSummaries.machineByIdAtom, (machines) =>
     environmentId === null ? "server" : (machines.get(environmentId) ?? "server"),
   );
+}
+
+export function useEnvironmentIds() {
+  return useAtomValue(environmentSummaries.environmentIdsAtom);
 }
 
 export function useConnectedEnvironmentIds() {

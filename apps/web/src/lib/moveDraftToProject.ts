@@ -1,12 +1,20 @@
 import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
 import { scopeProjectRef } from "@t2code/client-runtime/environment";
-import { deriveLogicalProjectKeyFromSettings, selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  selectProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 
 import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
-import { composerDraftHasUserContent, composerTargetKey, type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  composerTargetKey,
+  type DraftId,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
 import { hasActiveVoiceInput } from "../speech/voiceInputSession";
 import { trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";

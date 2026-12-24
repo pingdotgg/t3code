@@ -91,6 +91,8 @@ function menu() {
     sideChatAvailable: false,
     sideChatDisabledReason: null,
     freshSessionAvailable: false,
+    forkAvailable: false,
+    secretAvailable: false,
     workspaceSkillsScanning: false,
     questionAttachmentTarget: null,
   });

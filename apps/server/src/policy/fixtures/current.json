@@ -50,6 +50,7 @@
     "enablePreviewTunnel": { "value": false, "locked": true },
     "enableProviderUpdateChecks": { "value": true, "locked": true },
     "environmentIcon": { "value": null, "locked": true },
+    "environmentLabel": { "value": "", "locked": true },
     "environmentName": { "value": "", "locked": true },
     "fallbackModelSelection": { "value": null, "locked": true },
     "deleteOldToolCalls": { "value": false, "locked": true },
@@ -105,6 +106,8 @@
       },
       "locked": true
     },
+    "spacesEnabled": { "value": false, "locked": true },
+    "spacesPageSharingEnabled": { "value": false, "locked": true },
     "speechAcceleration": { "value": "auto", "locked": true },
     "speechModelId": { "value": "handy-computer/parakeet-unified-en-0.6b-gguf", "locked": true },
     "speechModelUnloadTimeout": { "value": "min_15", "locked": true },
@@ -144,6 +147,7 @@
     "usagePriceOverrides": { "value": {}, "locked": true },
     "workflowSkippedRunsKept": { "value": 500, "locked": true },
     "workflowsEnabled": { "value": false, "locked": true },
+    "worktreeBranchPrefix": { "value": "t2", "locked": true },
     "worktreeCleanup": { "value": { "mode": "off" }, "locked": true },
     "worktreeSubmodules": { "value": "recursive", "locked": true },
     "worktreesDirectory": { "value": "", "locked": true }

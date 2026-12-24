@@ -42,7 +42,7 @@ export function useBarOverlap(): number {
 export function usePreventHeaderMinimization() {
   const setOptions = useScreenOptionsWriter();
   const duo = isDuoDevice(useDeviceType());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the native bar expanded until the scrolling overlay unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- keep the native bar expanded until the scrolling overlay unmounts
   useLayoutEffect(() => {
     if (!duo || !setOptions) return;
     setOptions({ headerMinimizationDisabled: true });

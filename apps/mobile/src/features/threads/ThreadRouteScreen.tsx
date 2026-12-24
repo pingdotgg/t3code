@@ -461,8 +461,8 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     selectedThread === null
       ? null
       : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
-  const detailStatus = useSelectedThreadDetailStatus();
   useThreadPromptLink(params, routeThreadKey);
+  const detailStatus = useSelectedThreadDetailStatus();
   const detailError = useSelectedThreadDetailError();
   const [errorBeforeConnected, setErrorBeforeConnected] = useState(() =>
     routeConnectionState === "connected" ? Option.none<ThreadSyncError>() : detailError,

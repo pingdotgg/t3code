@@ -4,7 +4,7 @@ import { pullRequestChecksRefreshIntervalMs, resolvePullRequestDetailChecks } fr
 import { maintainerEditsChoiceInForce, type MaintainerEditsChoice } from "@t2code/client-runtime/pull-request-editing";
 import { reviewGuideState, stopFilePaths } from "@t2code/client-runtime/review-guide-tour";
 import { pullRequestReferenceHostTarget } from "@t2code/client-runtime/change-request-links";
-import { sourceControlClients, pullRequestAuthenticationSettingsProvider } from "@t2code/client-runtime/source-control-clients";
+import { pullRequestAuthenticationSettingsProvider, sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { pullRequestArtifactPage, type PullRequestArtifactPage, type PullRequestArtifactSelection } from "@t2code/client-runtime/state/pull-requests";
 import { executeAtomQuery, runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { workflowRunsAboutPullRequest } from "@t2code/client-runtime/workflows";

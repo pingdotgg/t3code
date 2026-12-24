@@ -1,25 +1,12 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  configuredSecretSources,
-  detectPastedSecret,
-  pastedSecretNameProblem,
-  pastedSecretReference,
-  secretRequestFailureMessage,
-  secretRequestPrivacyNote,
-  secretRequestReference,
-  type SecretRequestSource,
-} from "@t3tools/client-runtime/secret-request";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { type SecureTextFieldView, T3UIKit } from "app-t3uikit";
+import { configuredSecretSources, detectPastedSecret, pastedSecretNameProblem, pastedSecretReference, secretRequestFailureMessage, secretRequestPrivacyNote, secretRequestReference, type SecretRequestSource } from "@t2code/client-runtime/secret-request";
+import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
+import { AuthProvidersManageScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { SecretProviderId } from "@t2code/contracts/secretReference";
+import type { ServerSettings } from "@t2code/contracts/settings";
+import { type SecureTextFieldView, T2UIKit } from "app-t2uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -50,9 +37,9 @@ interface SheetTarget {
 
 const sheetTargetAtom = Atom.make<SheetTarget | null>(null).pipe(Atom.keepAlive);
 let sheet: ViewController | undefined;
-let native: T3UIKit | undefined;
+let native: T2UIKit | undefined;
 let sessions = 0;
-const uikit = () => (native ??= new T3UIKit());
+const uikit = () => (native ??= new T2UIKit());
 
 /** apps/mobile's ComposerAddSecretSheet; resolves nothing, `onAdded` gets the reference. */
 export function openComposerSecretSheet(input: Omit<SheetTarget, "session">): void {

@@ -114,6 +114,7 @@ import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as PreviewManager from "../src/preview/Manager.ts";
 import * as PortScanner from "../src/preview/PortScanner.ts";
+import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerBrowser from "../src/preview/ServerBrowser.ts";
 import * as ExternalLauncher from "../src/process/externalLauncher.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
@@ -1392,7 +1393,9 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(Orchestrator.OrchestratorV2)({}),
         Layer.mock(PullRequestService.PullRequestService)({
           diff: () => Effect.succeed(prDiffFixture),
+          pollsChecks: () => false,
         }),
+        Layer.mock(CheckpointStore.CheckpointStore)({}),
         Layer.mock(ServerBrowser.ServerBrowser)({
           profileReporter: Effect.succeed(() => Effect.void),
         }),

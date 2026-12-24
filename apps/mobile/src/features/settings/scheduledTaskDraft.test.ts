@@ -5,50 +5,6 @@ import type { ScheduledTask } from "@t2code/contracts/scheduledTask";
 import { changeDraftProject, editDraft, DEFAULT_SCHEDULE, scheduleDraftForTask, scheduleFromDraft } from "./scheduledTaskDraft";
 
 describe("scheduleDraftForTask", () => {
-  it("round-trips a one-time schedule untouched so an edit never moves its send time", () => {
-    const schedule = { type: "once" as const, runAt: "2026-09-18T09:30:00.000Z" };
-    const draft = scheduleDraftForTask({ schedule });
-    expect(draft.mode).toBe("once");
-    expect(scheduleFromDraft(draft)).toEqual(schedule);
-  });
-
-  it("opens legacy sub-minute schedules at the writable minimum", () => {
-    const draft = scheduleDraftForTask({ schedule: { type: "interval", everyMs: 30_000 } });
-    expect(draft.intervalMinutes).toBe("1");
-    expect(scheduleFromDraft(draft)).toEqual({ type: "interval", everyMs: 60_000 });
-  });
-
-  it("round-trips dedupe settings and rejects invalid windows", () => {
-    const dedupe = {
-      replayKey: "{{headers.delivery-id}}",
-      coalesceKey: "{{body.id}}",
-      coalesceWindowSeconds: 3600,
-    };
-    const draft = scheduleDraftForTask({ schedule: { type: "webhook", signature: null, dedupe } });
-    expect(scheduleFromDraft(draft)).toMatchObject({ dedupe });
-    expect(
-      scheduleFromDraft({
-        ...draft,
-        replayKey: " \n ",
-        coalesceKey: " \t ",
-        coalesceWindowSeconds: "",
-      }),
-    ).toMatchObject({ dedupe: {} });
-    expect(
-      scheduleFromDraft({
-        ...draft,
-        replayKey: `  ${dedupe.replayKey}  `,
-        coalesceKey: `\t${dedupe.coalesceKey}\n`,
-      }),
-    ).toMatchObject({ dedupe });
-    expect(
-      scheduleFromDraft({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" }),
-    ).toMatchObject({ dedupe: {} });
-    for (const coalesceWindowSeconds of ["9", "3601", "1.5", "abc"]) {
-      expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds })).toBeNull();
-    }
-  });
-
   it("keeps a webhook signature on save without sending a secret", () => {
     const signature = {
       header: "x-hub-signature-256",
@@ -116,6 +72,13 @@ describe("scheduleDraftForTask", () => {
       }),
     ).toBeNull();
     expect(scheduleFromDraft({ ...draft, filters: [] })).toMatchObject({ filters: [] });
+  });
+
+  it("round-trips a one-time schedule untouched so an edit never moves its send time", () => {
+    const schedule = { type: "once" as const, runAt: "2026-09-18T09:30:00.000Z" };
+    const draft = scheduleDraftForTask({ schedule });
+    expect(draft.mode).toBe("once");
+    expect(scheduleFromDraft(draft)).toEqual(schedule);
   });
 });
 

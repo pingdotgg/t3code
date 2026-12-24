@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { createContext, use } from "react";
 
 export const ActiveNewTaskContext = createContext<{ readonly pendingKey: string | null } | null>(

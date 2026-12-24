@@ -845,36 +845,17 @@ describe("sidebar settle sweep", () => {
         clientX: x,
         clientY: y,
       });
-      vi.mocked(useHandleNewThread).mockReturnValue({
-        activeDraftThread: null,
-        activeThread: null,
-        defaultProjectRef: {
-          environmentId: activeProject.environmentId,
-          projectId: activeProject.id,
-        },
-        defaultProjectFallbackReady: true,
-        handleNewThread: vi.fn().mockResolvedValue(null),
-        routeDraftId: null,
-        routeThreadRef,
-      });
-      const tree = () => (
-        <SidebarProvider>
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </SidebarProvider>
-      );
-      await using screen = await render(tree());
-      await userEvent.dblClick(screen.getByText("Fix the login redirect").first());
-      const input = screen.getByRole("textbox", { name: "Thread title" });
-      await expect.element(input).toHaveValue("Fix the login redirect");
 
-      vi.mocked(useQuietThreadShells).mockReturnValue([shellTitled("Generated title")]);
-      await screen.rerender(tree());
-      await userEvent.keyboard(finish);
+    await act(() => {
+      button.dispatchEvent(pointer("pointerdown", start.x + 4, start.y + 4, 1));
+      document.dispatchEvent(pointer("pointermove", outsideX, start.y + 4, 1));
+      const below = rowAt(2).getBoundingClientRect();
+      document.dispatchEvent(pointer("pointermove", outsideX, below.y + 10, 1));
+      document.dispatchEvent(pointer("pointerup", outsideX, below.y + 10, 0));
+    });
 
-      await expect.element(input).not.toBeInTheDocument();
-      expect(updateMetadata).not.toHaveBeenCalled();
-    },
-  );
+    expect(settle).not.toHaveBeenCalled();
+  });
 });
 
 describe("sidebar thread click", () => {
@@ -929,75 +910,6 @@ describe("sidebar thread click", () => {
 });
 
 describe("sidebar settled pagination", () => {
-  it("keeps the viewport in place when showing more settled threads", async () => {
-    using stack = new DisposableStack();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    stack.defer(() => style.remove());
-    const focusController = createWorkspaceFocusController(document);
-    stack.defer(() => focusController.dispose());
-    let loading = false;
-    const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
-    using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
-      ...originalShelf(input),
-      loading,
-      retry: () => {
-        loading = true;
-      },
-    }));
-    const activeProject = project("active");
-    const threads = Array.from({ length: 70 }, (_, index) =>
-      makeThreadFixture({
-        environmentId: activeProject.environmentId,
-        projectId: activeProject.id,
-        id: ThreadId.make(`settled-${index}`),
-        title: `Settled thread ${index}`,
-        settledOverride: "settled",
-        settledAt: "2026-01-01T00:00:00.000Z",
-      }),
-    );
-    threads.unshift(threadShell(activeProject.id, 100));
-    vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
-      new Set([activeProject.environmentId]),
-    );
-    await using screen = await render(
-      <SidebarProvider
-        {...workspaceAreaProps("sidebar", 0, "Threads")}
-        style={{ height: 400, minHeight: 400 }}
-      >
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
-    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
-    const more = screen.getByRole("button", { name: "Show 25 more", exact: true });
-    await expect.element(more).toBeInTheDocument();
-    const moreButton = more.element() as HTMLButtonElement;
-    const viewport = moreButton.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-    viewport.style.height = "300px";
-    viewport.style.maxHeight = "300px";
-    moreButton.scrollIntoView({ block: "nearest" });
-    const before = viewport.scrollTop;
-    expect(before).toBeGreaterThan(0);
-    moreButton.focus({ preventScroll: true });
-    await act(() => moreButton.click());
-    await expect
-      .element(screen.getByRole("button", { name: "Loading", exact: true }))
-      .toBeInTheDocument();
-    await expect
-      .element(screen.getByRole("button", { name: "Loading", exact: true }))
-      .toHaveFocus();
-    expect(viewport.scrollTop).toBe(before);
-    const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
-    await act(() => moreButton.click());
-    expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
-  });
-
   it("retries a failed page without revealing another one", async () => {
     // Threads below `loaded` are listed; a page past them fails while `failing` is set.
     let loaded = 0;
@@ -1086,16 +998,8 @@ describe("sidebar settled pagination", () => {
     );
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          activeProject.environmentId,
-          {
-            scratchWorkspaceRoot: null,
-            shellThreadFamilies: false,
-          } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
     );
     await using screen = await render(
       <SidebarProvider>

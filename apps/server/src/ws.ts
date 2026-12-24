@@ -169,7 +169,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SpacesService from "./spaces/SpacesService.ts";
-import * as SpacePageShareService from "./spaces/PageShareService.ts";
+import * as SpaceFormLinkService from "./spaces/FormLinkService.ts";
 import * as SpacePageShareService from "./spaces/PageShareService.ts";
 import * as SpacesRpc from "./spaces/Rpc.ts";
 import * as CommentDispatchService from "./spaces/CommentDispatchService.ts";
@@ -1287,13 +1287,14 @@ const isRemainingWsRpc = (rpc: ServerWsRpc): rpc is RemainingWsRpc =>
   !EXTRACTED_WS_RPC_TAGS.has(rpc._tag);
 const isSplitWsRpc = (rpc: NonSpacesWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (
-  rpc: RemainingWsRpc,
-): rpc is Exclude<RemainingWsRpc, SplitWsRpc | SpacesWsRpc> => !isSplitWsRpc(rpc) && !isSpacesWsRpc(rpc);
+const isOtherWsRpc = (rpc: NonSpacesWsRpc): rpc is Exclude<NonSpacesWsRpc, SplitWsRpc> =>
+  !isSplitWsRpc(rpc);
 const remainingWsRpcs = serverWsRpcs.filter(isRemainingWsRpc);
-const SpacesWsRpcGroup = RpcGroup.make(...remainingWsRpcs.filter(isSpacesWsRpc));
-const SplitWsRpcGroup = RpcGroup.make(...remainingWsRpcs.filter(isSplitWsRpc));
-const OtherWsRpcGroup = RpcGroup.make(...remainingWsRpcs.filter(isOtherWsRpc));
+const spacesWsRpcs = serverWsRpcs.filter(isSpacesWsRpc);
+const nonSpacesWsRpcs = remainingWsRpcs.filter((rpc): rpc is NonSpacesWsRpc => !isSpacesWsRpc(rpc));
+const SpacesWsRpcGroup = RpcGroup.make(...spacesWsRpcs);
+const SplitWsRpcGroup = RpcGroup.make(...nonSpacesWsRpcs.filter(isSplitWsRpc));
+const OtherWsRpcGroup = RpcGroup.make(...nonSpacesWsRpcs.filter(isOtherWsRpc));
 const RemainingWsRpcGroup = RpcGroup.make(...remainingWsRpcs);
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -2272,6 +2273,7 @@ export const layerServerConfigWsRpc = (options: {
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+      const environmentDescriptor = yield* serverEnvironment.getDescriptor;
       const spacesService = yield* SpacesService.SpacesService;
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
@@ -3435,7 +3437,10 @@ export const layerWsRpc = (
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const guestShares = yield* GuestShareService.GuestShareService;
         const pageShares = yield* SpacePageShareService.SpacePageShareService;
+        const formLinks = yield* SpaceFormLinkService.SpaceFormLinkService;
         const commentDispatch = yield* CommentDispatchService.CommentDispatchService;
+        const spaceAgent = yield* SpaceAgentService.SpaceAgentService;
+        const spaceBookmarks = yield* SpaceBookmarkService.SpaceBookmarkService;
         const pullRequests = yield* PullRequestService.PullRequestService;
         const issues = yield* IssueService.IssueService;
         const threadIssues = yield* ThreadIssueService.ThreadIssueService;
@@ -3687,7 +3692,6 @@ export const layerWsRpc = (
           [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
           ...spacesHandlers,
-
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
@@ -4049,7 +4053,13 @@ export const layerWsRpc = (
           [WS_METHODS.spacesSharesStop]: (input) => pageShares.stop(input).pipe(Effect.as({})),
           [WS_METHODS.spacesSharesGet]: (input) => pageShares.get(input),
           [WS_METHODS.spacesSharesSetResponses]: (input) => pageShares.setResponses(input),
+          [WS_METHODS.spacesFormLinksCreate]: (input) => formLinks.create(input),
+          [WS_METHODS.spacesFormLinksStop]: (input) => formLinks.stop(input).pipe(Effect.as({})),
+          [WS_METHODS.spacesFormLinksGet]: (input) => formLinks.get(input),
           [WS_METHODS.spacesCommentsDispatch]: (input) => commentDispatch.dispatch(input),
+          [WS_METHODS.spacesAgentAsk]: (input) => spaceAgent.ask(input),
+          [WS_METHODS.spacesAgentRunRow]: (input) => spaceAgent.runRow(input),
+          [WS_METHODS.spacesBookmarksPreview]: (input) => spaceBookmarks.preview(input),
           [WS_METHODS.guestShareCreate]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(guestShares.create(input)),
@@ -5094,10 +5104,8 @@ export const layerWsRpc = (
         });
         const registeredSpacesHandlers: Pick<typeof handlers, SpacesWsRpc["_tag"]> = handlers;
         const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-        const otherHandlers: Pick<
-          typeof handlers,
-          Exclude<RemainingWsRpc, SplitWsRpc | SpacesWsRpc>["_tag"]
-        > = handlers;
+        const otherHandlers: Pick<typeof handlers, Exclude<NonSpacesWsRpc, SplitWsRpc>["_tag"]> =
+          handlers;
         const spaces = yield* SpacesWsRpcGroup.toHandlers(registeredSpacesHandlers);
         const split = yield* SplitWsRpcGroup.toHandlers(splitHandlers);
         const other = yield* OtherWsRpcGroup.toHandlers(otherHandlers);

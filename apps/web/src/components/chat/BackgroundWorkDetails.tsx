@@ -5,27 +5,32 @@ import type { EnvironmentId, ThreadId, TurnItemId } from "@t2code/contracts/base
 import type { OrchestrationV2PendingBackgroundTask } from "@t2code/contracts/orchestrationV2";
 import { commandDisplayText } from "@t2code/client-runtime/work-log/command-label";
 import { formatSubagentDisplayTitle } from "@t2code/client-runtime/state/subagent-display";
-import { type EnvironmentId, type OrchestrationV2PendingBackgroundTask, type ThreadId, type TurnItemId } from "@t2code/contracts";
-import { backgroundWorkHoldsCompletion, isPullRequestWatchTask } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import {
+  type EnvironmentId,
+  type OrchestrationV2PendingBackgroundTask,
+  type ThreadId,
+  type TurnItemId,
+} from "@t2code/contracts";
+import {
+  backgroundWorkHoldsCompletion,
+  isPullRequestWatchTask,
+} from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
-import { T, useGT, useMessages, msg } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useId, useState, type ComponentProps } from "react";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import { observeResize } from "../../lib/observeResize";
 import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { InlineButton } from "../ui/button";
-import { ScrollArea } from "../ui/scroll-area";
-import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { BackgroundWorkStatus } from "./AgentElapsed";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
 import { ShellCommandBlock } from "./ShellCommandBlock";
-import { useThreadNowDisclosure } from "./ThreadNow";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { useThreadNowDisclosure } from "./ThreadNow";
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { SubagentTurnItemLink } from "./V2LifecycleRow";
 import { WatchedPullRequests } from "./WatchedPullRequests";

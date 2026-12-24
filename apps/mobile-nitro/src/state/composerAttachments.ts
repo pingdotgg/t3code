@@ -742,28 +742,6 @@ async function importPastedImages(
   if (kept.length > 0) {
     setDraft(input.key, input.environmentId, [...current, ...kept]);
   }
-  const problems = [
-    ...(input.fileURLs.length > remaining ? [mNow(ATTACHMENT_LIMIT_MESSAGE)] : []),
-    ...(result.failedNames.length > 0 ? [mNow(msg("Some images could not be read."))] : []),
-  ];
-  for (const picked of result.attachments) {
-    const kind = picked.kind === "image" ? "image" : "file";
-    if (kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-      rejected.push(picked);
-      const problem = fileAttachmentTooLargeMessage(
-        picked.name,
-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-        mNow,
-      );
-      if (!problems.includes(problem)) problems.push(problem);
-      continue;
-    }
-    accepted.push({ ...picked, kind, id: randomUUID() });
-  }
-  discardAttachmentFiles(rejected.map((picked) => ({ ...picked, id: "", kind: "file" })));
-  if (accepted.length > 0) {
-    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
-  }
   if (problems.length > 0) fail(problems.join("\n\n"));
 }
 

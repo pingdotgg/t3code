@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { normalizeSearchText } from "@t3tools/shared/searchRanking";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { normalizeSearchText } from "@t2code/shared/searchRanking";
 
 /** Matches a thread link picker's query in the reader's locale, or with accents folded away. */
 export function threadLinkMatcher(query: string, locale?: string) {

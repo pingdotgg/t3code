@@ -73,7 +73,7 @@ function listenForLinks(inertLinks) {
       window.parent.postMessage(
         {
           jsonrpc: "2.0",
-          id: "t3-link-" + ++nextId,
+          id: "t2-link-" + ++nextId,
           method: OPEN_LINK_METHOD,
           params: { url: url.href, metaKey: event.metaKey, ctrlKey: event.ctrlKey },
         },
@@ -118,7 +118,7 @@ function reportSize() {
   });
 }
 
-const sheet = document.getElementById("t3-theme");
+const sheet = document.getElementById("t2-theme");
 if (sheet) {
   const containScroll = new RegExp(`[#&]${CONTAIN_SCROLL_FRAGMENT_KEY}(?:&|$)`).test(location.hash);
   const inertLinks = new RegExp(`[#&]${INERT_LINKS_FRAGMENT_KEY}(?:&|$)`).test(location.hash);

@@ -3,7 +3,13 @@ import type * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
-import { formatHostForUrl, isBenchmarkingAddressHost, isPrivateNetworkHost, isSharedAddressSpaceHost, isWildcardHost } from "@t2code/shared/hostClassification";
+import {
+  formatHostForUrl,
+  isBenchmarkingAddressHost,
+  isPrivateNetworkHost,
+  isSharedAddressSpaceHost,
+  isWildcardHost,
+} from "@t2code/shared/hostClassification";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { QrCode } from "@t2code/shared/qrCode";
 import { buildPairingAppLink } from "@t2code/shared/remote";
@@ -355,8 +361,8 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const pairCommand =
     baseDir === (yield* resolveBaseDir(undefined))
-      ? "t3 pair"
-      : `t3 pair --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`;
+      ? "t2 pair"
+      : `t2 pair --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`;
   return [
     "T2 Code server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,

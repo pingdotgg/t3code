@@ -760,28 +760,6 @@ function openingEnvelopeEnd(steps: ReadonlyArray<TranscriptStep>, launchPrompt: 
 }
 
 /**
- * Index of the last step of the runtime's opening system messages that end with the launch prompt
- * the view already shows, or -1. A swarm worker's prompt arrives after a board-wake notice, and the
- * runtime orders its task and brief differently from the launch text, so each part must appear.
- */
-function openingEnvelopeEnd(steps: ReadonlyArray<TranscriptStep>, launchPrompt: string): number {
-  if (steps[0]?.step_index !== 0) return -1;
-  if (launchPrompt === "") return steps[0].type === "SYSTEM_MESSAGE" ? 0 : -1;
-  const parts = launchPrompt
-    .split("\n\n")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-  for (let index = 0; index < steps.length; index += 1) {
-    const step = steps[index]!;
-    if (step.type === "CHECKPOINT") continue;
-    if (step.type !== "SYSTEM_MESSAGE") return -1;
-    const content = step.content ?? "";
-    if (parts.every((part) => content.includes(part))) return index;
-  }
-  return -1;
-}
-
-/**
  * Projects an Antigravity child conversation's `transcript.jsonl` into standard ACP subagent
  * timeline entries (thinking, typed tool calls paired with their results, follow-up user messages,
  * assistant messages, and errors).

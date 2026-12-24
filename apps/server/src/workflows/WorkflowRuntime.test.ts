@@ -213,7 +213,7 @@ it.effect(
         assert.include(late.problems[0]?.message ?? "", "24-hour time");
         const weekday = yield* definitions.save(
           "weekday.ts",
-          'T3.workflow("weekday", { version: 1, payload: T3.Tick, triggers: [T3.daily("09:00", 1)] }, () => Effect.void);\n',
+          'T2.workflow("weekday", { version: 1, payload: T2.Tick, triggers: [T2.daily("09:00", 1)] }, () => Effect.void);\n',
         );
         assert.include(weekday.problems[0]?.message ?? "", "options must be an object");
         const banana = yield* definitions.save(

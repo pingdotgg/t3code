@@ -8,7 +8,7 @@ import {
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
   type OpenVsxThemeSort,
-} from "@t3tools/shared/openVsxThemes";
+} from "@t2code/shared/openVsxThemes";
 import {
   getCustomThemes,
   getStoredCustomThemeCollection,

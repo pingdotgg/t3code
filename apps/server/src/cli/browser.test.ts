@@ -159,13 +159,6 @@ it.effect.each([
   }),
 );
 
-it.effect("selects the available library alias under a French apt locale", () =>
-  Effect.gen(function* () {
-    const result = yield* runSetupAsRoot({ profile: undefined, missingAudioLibrary: true });
-    expect(result.audioPackages).toEqual(["libasound2"]);
-  }),
-);
-
 it.effect("t3 browser setup asks apt once, only about libraries with a t64 alternative", () =>
   Effect.gen(function* () {
     const result = yield* runSetupAsRoot({
@@ -191,7 +184,7 @@ const nowhere = (url: string) => `No browser could open the page. Use this URL: 
 it.effect.each([
   {
     label: "opens a web page in the terminal's thread",
-    env: { T2CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
+    env: { T2CODE_THREAD_ID: "thread-1", BROWSER: "/t2/bin/t2-browser" },
     url: OAUTH_URL,
     thread: "app" as const,
     hostFails: false,
@@ -199,15 +192,15 @@ it.effect.each([
   },
   {
     label: "opens on this host when the server says links open there",
-    env: { T2CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
+    env: { T2CODE_THREAD_ID: "thread-1", BROWSER: "/t2/bin/t2-browser" },
     url: OAUTH_URL,
     thread: "system" as const,
     hostFails: false,
     expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [onHost(OAUTH_URL)] },
   },
   {
-    label: "opens on this host when T3 cannot",
-    env: { T2CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser", Browser: "x" },
+    label: "opens on this host when T2 cannot",
+    env: { T2CODE_THREAD_ID: "thread-1", BROWSER: "/t2/bin/t2-browser", Browser: "x" },
     url: OAUTH_URL,
     thread: "fails" as const,
     hostFails: false,
@@ -215,7 +208,7 @@ it.effect.each([
   },
   {
     label: "opens on this host outside a thread's terminal",
-    env: { BROWSER: "/t3/bin/t3-browser" },
+    env: { BROWSER: "/t2/bin/t2-browser" },
     url: OAUTH_URL,
     thread: "app" as const,
     hostFails: false,

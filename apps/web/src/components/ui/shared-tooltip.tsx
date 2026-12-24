@@ -1,10 +1,35 @@
 // Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
 
-import { cloneElement, isValidElement, createContext, use, useEffect, useId, useRef, useState, type ComponentProps, type FocusEvent, type PointerEvent, type ReactElement, type ReactNode } from "react";
+import {
+  cloneElement,
+  isValidElement,
+  createContext,
+  use,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+  type FocusEvent,
+  type PointerEvent,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { cn } from "~/lib/utils";
-import { trackSafePolygon, type SafePolygonLeaveEvent, type SafePolygonSide } from "~/lib/safePolygon";
-import { Tooltip, TooltipPopup, TooltipTrigger, type TooltipVariant, useTooltipHoldPositionOnExit, useTooltipScrollTracker } from "./tooltip";
+import {
+  trackSafePolygon,
+  type SafePolygonLeaveEvent,
+  type SafePolygonSide,
+} from "~/lib/safePolygon";
+import {
+  Tooltip,
+  TooltipPopup,
+  TooltipTrigger,
+  type TooltipVariant,
+  useTooltipHoldPositionOnExit,
+  useTooltipScrollTracker,
+} from "./tooltip";
 
 const OPEN_DELAY_MS = 600;
 const REOPEN_WINDOW_MS = 400;
@@ -426,7 +451,7 @@ export function useSharedTooltip(
   // A trigger that appears under a resting pointer (Save in a popover that opens beneath it) gets
   // pointerenter without any pointermove; it opens only once the pointer moves over it.
   const awaitingPointerMove = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, closes it when the trigger is disabled, and opens it when a hovered trigger is enabled
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, closes it when the trigger is disabled, and opens it when a hovered trigger is enabled
   useEffect(() => {
     const anchor = anchorRef.current;
     if (!api || !anchor) return;

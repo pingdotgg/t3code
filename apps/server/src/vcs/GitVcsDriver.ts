@@ -1490,7 +1490,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         // TMPDIR can be inside the project and get staged by a concurrent capture.
         directory: gitCommonDir,
-        prefix: "t3-checkpoint-prep-",
+        prefix: "t2-checkpoint-prep-",
       });
       const workTree = path.join(directory, "worktree");
       yield* fileSystem.makeDirectory(workTree);

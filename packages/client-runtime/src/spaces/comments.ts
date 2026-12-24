@@ -15,6 +15,7 @@ import {
   type ComposerThreadCandidate,
   type ComposerThreadItem,
 } from "../composerThreadItems.ts";
+import { appThreadOpens } from "../state/threadSearch.ts";
 
 const RECENT_THREAD_CHOICES = 5;
 
@@ -82,6 +83,7 @@ export function spaceCommentThreadChoices(
       excludeThreadId: null,
       query: input.query,
       now: input.now,
+      threadOpens: appThreadOpens,
     });
   return [...input.shells]
     .filter(

@@ -6,12 +6,25 @@ import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
 import { voiceMessageDuration } from "@t2code/shared/speech";
 import { msg, useMessages } from "gt-react";
 import { fileDisplayName } from "@t2code/shared/path";
-import { CircleDashedIcon, FileTextIcon, ImageIcon, MessageCircleIcon, MessagesSquareIcon, MonitorIcon, MousePointerClickIcon, QuoteIcon, TerminalIcon } from "lucide-react";
+import {
+  CircleDashedIcon,
+  FileTextIcon,
+  ImageIcon,
+  MessageCircleIcon,
+  MessagesSquareIcon,
+  MonitorIcon,
+  MousePointerClickIcon,
+  QuoteIcon,
+  TerminalIcon,
+} from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 
 import { splitPromptIntoComposerSegments } from "@t2code/client-runtime/composer-editor/mentions";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
-import type { ComposerDraftContextRecord, ComposerDraftContextRecords } from "../composerContextPresentation";
+import type {
+  ComposerDraftContextRecord,
+  ComposerDraftContextRecords,
+} from "../composerContextPresentation";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
 import { PierreEntryIcon } from "./PierreEntryIcon";

@@ -1,10 +1,6 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2ShellSnapshot, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -21,19 +17,11 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import { settleThread, snoozeThread, withCommandDispatch } from "../operations/commands.ts";
-import type {
-  PendingThreadTriage,
-  PendingThreadTriages,
-  ThreadTriageOutboxStorageError,
-} from "../platform/threadTriageOutboxStore.ts";
+import type { PendingThreadTriage, PendingThreadTriages, ThreadTriageOutboxStorageError } from "../platform/threadTriageOutboxStore.ts";
 import { request } from "../rpc/client.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { type ShellCommandDispatch, shellCommandHistoryInvalidated } from "./environmentShells.ts";
-import {
-  applyQueuedTriages,
-  type CANCELLED_ON_DEVICE,
-  makeThreadTriageOutbox,
-} from "./threadTriageOutbox.ts";
+import { applyQueuedTriages, type CANCELLED_ON_DEVICE, makeThreadTriageOutbox } from "./threadTriageOutbox.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 
 /** What a command does to its thread's row; `accepted` once the server has taken it. */
@@ -136,7 +124,7 @@ export class ThreadCommandQueue extends Context.Service<
       environmentId: EnvironmentId,
     ) => Stream.Stream<Option.Option<OrchestrationV2ShellSnapshot>>;
   }
->()("@t3tools/client-runtime/state/threadCommandQueue") {}
+>()("@t2code/client-runtime/state/threadCommandQueue") {}
 
 const make = Effect.gen(function* () {
   const shells = yield* EnvironmentShells.EnvironmentShells;

@@ -6,8 +6,17 @@ import { memo } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 
-import { PULL_REQUEST_PAGE_ROW_CLASS, PULL_REQUEST_ROW_CLASS, PULL_REQUEST_ROW_NUMBER_CLASS, PullRequestRowAuthor, PullRequestRowLines } from "../pullRequest/PullRequestListRow";
-import { PullRequestLabelChip, PullRequestActorAvatar } from "../pullRequest/pullRequestPresentation";
+import {
+  PULL_REQUEST_PAGE_ROW_CLASS,
+  PULL_REQUEST_ROW_CLASS,
+  PULL_REQUEST_ROW_NUMBER_CLASS,
+  PullRequestRowAuthor,
+  PullRequestRowLines,
+} from "../pullRequest/PullRequestListRow";
+import {
+  PullRequestLabelChip,
+  PullRequestActorAvatar,
+} from "../pullRequest/pullRequestPresentation";
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 
 export type IssueRowTarget = Pick<

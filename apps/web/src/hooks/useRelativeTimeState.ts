@@ -6,7 +6,7 @@ import {
   msUntilRelativeTimeChange,
   relativeTimeElapsedMs,
   type RelativeTimeParts,
-} from "@t3tools/client-runtime/relative-time";
+} from "@t2code/client-runtime/relative-time";
 
 export type RelativeTimeState =
   | { status: "missing" }

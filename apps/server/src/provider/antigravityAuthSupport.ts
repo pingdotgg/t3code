@@ -466,7 +466,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
           Effect.gen(function* () {
             const tempPath = yield* fs.makeTempFileScoped({
               directory: path.dirname(profileSkillsJson),
-              prefix: "t3-skills-",
+              prefix: "t2-skills-",
             });
             yield* fs.writeFileString(tempPath, desired);
             yield* fs.rename(tempPath, profileSkillsJson);

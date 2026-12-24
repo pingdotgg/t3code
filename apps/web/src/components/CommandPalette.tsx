@@ -69,7 +69,7 @@ import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { readEnvironmentProviders, useEnvironmentProviders, useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
-import { readVisibleThreadShells, useAnyEnvironmentHiding, useHiddenThreadKeys, useEnvironmentThreadRefs, useProjects, useServerConfigs, useThreadHasSubagents, waitForProject, useDelegatedUnderParent } from "../state/entities";
+import { readVisibleThreadShells, useAnyEnvironmentHiding, useHiddenThreadKeys, useEnvironmentThreadRefs, useProjects, useServerConfigs, useThreadHasSubagents, waitForProject, readDelegatedUnderParent } from "../state/entities";
 import { visibleLinkedThreads, isShownUnderParent } from "@t2code/client-runtime/state/threads";
 import { filterSearchableThreads } from "@t2code/client-runtime/state/thread-search";
 import { resolveThreadActionProjectRef, startNewThreadFromContext, threadHasStarted } from "../lib/chatThreadActions";
@@ -135,6 +135,19 @@ const NEW_THREAD_IN_GROUP = "projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
+/** Searchable threads that open on their own, without the tasks listed under a parent. */
+function readTopLevelThreadShells() {
+  const delegatedUnderParent = readDelegatedUnderParent();
+  return filterSearchableThreads(readVisibleThreadShells()).filter(
+    (thread) =>
+      !isShownUnderParent(
+        { environmentId: thread.environmentId, threadId: thread.id },
+        thread.lineage,
+        delegatedUnderParent,
+      ),
+  );
+}
+
 function openIntentView(
   intent: CommandPaletteOpenIntent | null,
   resolve: MessageResolver,
@@ -924,7 +937,7 @@ function OpenCommandPaletteDialog(props: {
       : null;
     const now = new Date().toISOString();
     // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
-    const openableThreads = filterSearchableThreads(readVisibleThreadShells()).filter(
+    const openableThreads = readTopLevelThreadShells().filter(
       (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
     );
     const latestThread = groupedProjectKeys
@@ -2413,7 +2426,7 @@ function OpenCommandPaletteDialog(props: {
         return;
       }
       const latestThread = getLatestThreadForProject(
-        filterSearchableThreads(readVisibleThreadShells()).filter(
+        readTopLevelThreadShells().filter(
           (thread) => thread.environmentId === existing.environmentId,
         ),
         existing.id,

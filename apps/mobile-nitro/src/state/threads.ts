@@ -4,7 +4,7 @@ import { parseScopedThreadKey, scopedThreadKey } from "@t2code/client-runtime/en
 import { createEnvironmentProjectAtoms } from "@t2code/client-runtime/state/projects";
 import { createSteadyShellAtoms, type EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t2code/client-runtime/state/thread-requests";
-import { createEnvironmentThreadDetailAtoms, createEnvironmentThreadShellAtoms, createEnvironmentThreadStateAtoms, startIdleThreadPageSaver, createThreadEnvironmentAtoms, createThreadFamilyAtoms, resolveListedAncestorThreadRef, createOlderSettledThreadAtoms, unloadedOlderSettledCount } from "@t2code/client-runtime/state/threads";
+import { createEnvironmentThreadDetailAtoms, createEnvironmentThreadShellAtoms, createEnvironmentThreadStateAtoms, startIdleThreadPageSaver, createOlderSettledThreadAtoms, createThreadEnvironmentAtoms, createThreadFamilyAtoms, resolveListedAncestorThreadRef, unloadedOlderSettledCount } from "@t2code/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { type EnvironmentId, type ProjectId, type ThreadId, MessageId } from "@t2code/contracts/baseSchemas";

@@ -6,7 +6,7 @@ import type { ComposerContextClipboardFragment, ComposerContextRecord, ScopedThr
 import { COMPOSER_CONTEXT_CLIPBOARD_MIME, decodeComposerContextFragment, decodeComposerContextClipboardHtml } from "@t2code/shared/composerContextClipboard";
 import { collectComposerContextReferences, formatComposerContextReference, replaceComposerContextReferences, threadLinkContextReferences } from "@t2code/shared/composerContextReferences";
 
-import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
+import { restorePastedMarkdownLinks } from "@t2code/shared/markdownClipboard";
 import { readThreadShell } from "~/state/entities";
 
 const threadTitle = (ref: ScopedThreadRef) => readThreadShell(ref)?.title;

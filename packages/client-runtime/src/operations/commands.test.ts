@@ -28,7 +28,7 @@ import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
-import { confirmSideChatTurn, forkSideChat, interruptThreadTurn, promoteQueuedRun, revertThreadCheckpoint, resumeThreadQueue, startThreadTurn, editQueuedRun, stopThreadSession } from "./commands.ts";
+import { confirmSideChatTurn, forkSideChat, interruptThreadTurn, promoteQueuedRun, revertThreadCheckpoint, resumeThreadQueue, startThreadTurn, stopThreadSession, editQueuedRun } from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
   SecureRandom.SecureRandom,

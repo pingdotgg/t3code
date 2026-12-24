@@ -28,7 +28,11 @@ vi.mock("@react-navigation/native", async () => {
   };
 });
 
-import { fileReturnToThread, useOpenThreadInspector, useReturnToThread, fileReturnToThreadAction } from "./thread-inspector-navigation";
+import {
+  fileReturnToThread,
+  useOpenThreadInspector,
+  useReturnToThread,
+} from "./thread-inspector-navigation";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const requireNavigation = NodeModule.createRequire(

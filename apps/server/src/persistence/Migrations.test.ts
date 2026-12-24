@@ -14,9 +14,8 @@ import type { DatabaseMigrationProgress as Progress } from "@t2code/contracts/se
 import { databaseMigrationProgress, DATABASE_MIGRATION_PROGRESS_MESSAGE } from "@t2code/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
-import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import { forkMigrationManifest } from "./forkMigrations.ts";
-import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
+import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
@@ -126,6 +125,163 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("drops the unused correlation index and keeps correlation values", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 54 });
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, causation_event_id, correlation_id, actor_kind, payload_json, metadata_json
+        )
+        VALUES (
+          'event-1', 'thread', 'thread-1', 0, 'thread.created', '2026-01-01T00:00:00.000Z',
+          'command-1', NULL, 'correlation-1', 'client', '{}', '{}'
+        )
+      `;
+
+      yield* runMigrations();
+
+      const indexes = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'index' AND tbl_name = 'orchestration_events' AND sql IS NOT NULL
+      `;
+      const indexNames = indexes.map((row) => row.name);
+      assert.notInclude(indexNames, "idx_orch_events_correlation_id");
+      for (const kept of [
+        "idx_orch_events_stream_version",
+        "idx_orch_events_stream_sequence",
+        "idx_orch_events_command_id",
+        "idx_orchestration_events_agent_stream_sequence",
+      ]) {
+        assert.include(indexNames, kept);
+      }
+      const events = yield* sql<{ readonly correlation_id: string | null }>`
+        SELECT correlation_id FROM orchestration_events WHERE event_id = 'event-1'
+      `;
+      assert.deepStrictEqual(events, [{ correlation_id: "correlation-1" }]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect.each([
+    { state: "a fresh database", through: undefined },
+    { state: "an upstream-numbered database at 73", through: 73 },
+    { state: "an upstream-numbered database at 80", through: 80 },
+  ])("runs only the missing migrations on $state", ({ through }) =>
+    Effect.gen(function* () {
+      if (through !== undefined) yield* runMigrations({ toMigrationInclusive: through });
+
+      assert.deepStrictEqual(
+        yield* runMigrations(),
+        migrationManifest.filter(([id]) => through === undefined || id > through),
+      );
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(yield* forkHistory, forkMigrationManifest);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("upgrades a database written by v0.1.1 without rerunning the id-63 rewrite", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 62 });
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name)
+        VALUES (63, 'LegacyMcpIdentityRewrite')
+      `;
+
+      assert.deepStrictEqual(
+        yield* runMigrations(),
+        migrationManifest.filter(([id]) => id >= 63),
+      );
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(yield* forkHistory, forkMigrationManifest);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect.each([76, 80])(
+    "renumbers a fork database whose upstream migrations are recorded through %s",
+    (through) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: through });
+        yield* shiftLedgerUp(through);
+        yield* sql`
+          INSERT INTO effect_sql_migrations (migration_id, name)
+          VALUES (74, 'LegacyMcpIdentityRewrite')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type,
+            occurred_at, actor_kind, payload_json, metadata_json
+          ) VALUES (
+            'stale', 'thread', 'thread-1', 1, 'item.updated', '2026-01-01T00:00:00.000Z', 'agent',
+            '{"toolName":"t3_thread_send"}', '{}'
+          )
+        `;
+
+        // A rerun of the shifted ScheduledTaskThreadMode would fail on its duplicate column.
+        assert.deepStrictEqual(
+          yield* runMigrations(),
+          migrationManifest.filter(([id]) => id > through),
+        );
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        assert.deepStrictEqual(yield* forkHistory, forkMigrationManifest);
+        const [event] = yield* sql<{ readonly payload: string }>`
+          SELECT payload_json AS payload FROM orchestration_events WHERE event_id = 'stale'
+        `;
+        assert.strictEqual(event?.payload, '{"toolName":"t3_thread_send"}');
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("still refuses a reconciled database whose recorded names do not match", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`UPDATE effect_sql_migrations SET name = 'Foreign' WHERE migration_id = 75`;
+
+      const exit = yield* Effect.exit(runMigrations());
+
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(String(exit), "75_SubagentDeliveryState (recorded: Foreign)");
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect.each([30, 54])("still starts with a site-local migration at id %s", (id) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 54 });
+      yield* sql`
+        UPDATE effect_sql_migrations SET name = 'SiteLocalMigration' WHERE migration_id = ${id}
+      `;
+
+      assert.deepStrictEqual(yield* runMigrations(), v2Migrations);
+      assert.isAbove(yield* v2TableCount, 0);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("only checks V2 migrations within the requested limit", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 55 });
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name)
+        VALUES (56, 'SiteLocalMigration'), (57, 'LaterSiteLocalMigration')
+      `;
+      const before = yield* history;
+
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 55 }), []);
+      const exit = yield* Effect.exit(runMigrations({ toMigrationInclusive: 56 }));
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(
+        String(exit),
+        "56_RemoveRedundantProjectionIndexes (recorded: SiteLocalMigration)",
+      );
+      assert.notInclude(String(exit), "57_ScheduledTaskWebhooks");
+      assert.deepStrictEqual(yield* history, before);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("keeps the migrations that finished before a later one failed", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -148,10 +304,11 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("still starts after a newer build recorded a later V2 migration", () =>
+  it.effect("rejects unknown migrations but permits a lower partial target", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 55 }), []);
       yield* sql`
         INSERT INTO effect_sql_migrations (migration_id, name)
         VALUES (${newerMigrationId}, 'NewerV2Migration')
@@ -272,6 +429,43 @@ describe("runMigrations", () => {
       `;
       assert.deepStrictEqual(JSON.parse(event!.payload_json), JSON.parse(row!.payload_json));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+});
+
+// Databases record migrations by id, and the migrator skips every id below the highest recorded.
+// Renumbering a shipped migration strands those databases (v0.1.1 id 63). Append each release's
+// new ids here; to change an id on purpose, add a reconcile step like reconcileV2PreviewMigration.
+const shippedV2Migrations: ReadonlyArray<readonly [number, string]> = [
+  [55, "OrchestrationV2"],
+  [56, "RemoveRedundantProjectionIndexes"],
+  [57, "ScheduledTaskWebhooks"],
+  [58, "WebhookRelayDeliveries"],
+  [59, "McpAppModelContext"],
+  [60, "ThreadSnapshotWindowIndexes"],
+  [61, "PullRequestReviewGuides"],
+  [62, "ThreadFailureLookupIndex"],
+  [63, "DropUnusedV1Projections"],
+  [64, "CanonicalizeThreadPullRequestLinks"],
+  [65, "CodexUsageNativeTurnIndex"],
+  [66, "RepairClientSettlementTimestamps"],
+  [67, "WebhookDedupe"],
+  [68, "ShellStopRequestIndex"],
+  [69, "ThreadMessageSearch"],
+  [70, "PeerLinks"],
+  [71, "PeerLinkFence"],
+  [72, "WaitingLinkRequestIndex"],
+  [73, "ActiveTurnItemIndexes"],
+  [74, "ExcludeAttachmentPlaceholdersFromSearch"],
+];
+
+it("keeps the id of every shipped V2 migration", () => {
+  const label = ([id, name]: readonly [number, string]) => `${id}_${name}`;
+  assert.deepStrictEqual(
+    migrationManifest
+      .filter(([id]) => id >= 55)
+      .slice(0, shippedV2Migrations.length)
+      .map(label),
+    shippedV2Migrations.map(label),
   );
 });
 

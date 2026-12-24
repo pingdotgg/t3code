@@ -4,7 +4,13 @@ import { formatInlineContextReference } from "@t2code/client-runtime/composer-ed
 import { threadContextReference } from "./lib/composerContextRecords";
 import { threadContextRecord } from "@t2code/shared/composerContextReferences";
 
-import { answerContextRecords, carryDisplacedCustomAnswerIntoPrompt, derivePendingUserInputProgress, projectPendingUserInputAnswer, withdrawDisplacedCustomAnswerFromPrompt } from "./pendingUserInput";
+import {
+  answerContextRecords,
+  carryDisplacedCustomAnswerIntoPrompt,
+  derivePendingUserInputProgress,
+  projectPendingUserInputAnswer,
+  withdrawDisplacedCustomAnswerFromPrompt,
+} from "./pendingUserInput";
 
 describe("projectPendingUserInputAnswer", () => {
   const record = threadContextRecord(

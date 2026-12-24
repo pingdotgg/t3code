@@ -10,7 +10,11 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t2code/shared/HostProcess";
 
-import { makeAcpClientTerminals, resolveEmbeddedTerminalContent, type AcpClientTerminals } from "./clientTerminals.ts";
+import {
+  makeAcpClientTerminals,
+  resolveEmbeddedTerminalContent,
+  type AcpClientTerminals,
+} from "./clientTerminals.ts";
 
 const withTerminals = <A, E>(use: (terminals: AcpClientTerminals) => Effect.Effect<A, E>) =>
   Effect.gen(function* () {

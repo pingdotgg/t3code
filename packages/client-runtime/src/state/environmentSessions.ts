@@ -1,11 +1,7 @@
-import {
-  type AuthSessionState,
-  type EnvironmentAuthorizationError,
-  sessionGrantsScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
-import type { ServerConfig } from "@t3tools/contracts/server";
+import { type AuthSessionState, type EnvironmentAuthorizationError, sessionGrantsScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { clientRpcRequiredScopes } from "@t2code/contracts/clientRpcPermissions";
+import type { ServerConfig } from "@t2code/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -226,7 +222,7 @@ export class EnvironmentSessions extends Context.Service<
       input?: unknown,
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
   }
->()("@t3tools/client-runtime/state/environmentSessions") {}
+>()("@t2code/client-runtime/state/environmentSessions") {}
 
 const IDLE_TIME_TO_LIVE = "30 seconds";
 

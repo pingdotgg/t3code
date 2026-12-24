@@ -7,7 +7,28 @@ import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
 
-import { buildDocJson, buildTiptapContent, caretTakesMarksBefore, ComposerBlockExtensions, ComposerCodeBlockExtension, ComposerListExtensions, ComposerBoldExtension, ComposerCodeExtension, ComposerItalicExtension, ComposerStrikeExtension, ComposerTaskItemExtension, flatToMarkdown, flatToPm, markdownToFlat, pmToFlat, serializeEditorDoc, serializeSelection, skillChipReplacements, stepCaretAcrossStyledEdge, surroundSelectionWithMark } from "@t2code/client-runtime/composer-editor/rich-text-doc";
+import {
+  buildDocJson,
+  buildTiptapContent,
+  caretTakesMarksBefore,
+  ComposerBlockExtensions,
+  ComposerCodeBlockExtension,
+  ComposerListExtensions,
+  ComposerBoldExtension,
+  ComposerCodeExtension,
+  ComposerItalicExtension,
+  ComposerStrikeExtension,
+  ComposerTaskItemExtension,
+  flatToMarkdown,
+  flatToPm,
+  markdownToFlat,
+  pmToFlat,
+  serializeEditorDoc,
+  serializeSelection,
+  skillChipReplacements,
+  stepCaretAcrossStyledEdge,
+  surroundSelectionWithMark,
+} from "@t2code/client-runtime/composer-editor/rich-text-doc";
 
 function stubAtom(name: string, attrs: Record<string, { default: unknown }>) {
   return Node.create({
@@ -169,7 +190,7 @@ describe("literal editor answers", () => {
 
 describe("composer rich text document model", () => {
   it("maps cursors from the serialized doc's own context references", () => {
-    const chip = (id: string) => `[${id}](t3-context://v1/thread/${id})`;
+    const chip = (id: string) => `[${id}](t2-context://v1/thread/${id})`;
     const source = [
       `Intro ${chip("a")} @src/a.ts $skill`,
       "```ts",

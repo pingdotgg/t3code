@@ -1,8 +1,24 @@
 import { hmac } from "@noble/hashes/hmac";
 import { sha256 } from "@noble/hashes/sha2";
-import { type RelayEnvironmentLinkResponse, type RelayHostRequest, RelayHostRequestActionProofPayload, RelayHostRequestCreateProofPayload, type RelayHostRequestHostView, RelayHostRequestInvalidReason, type RelayHostRequestObserved, RelayHostRequestStatus, RelayEnvironmentLinkProofPayload } from "@t2code/contracts/relay";
+import {
+  type RelayEnvironmentLinkResponse,
+  type RelayHostRequest,
+  RelayHostRequestActionProofPayload,
+  RelayHostRequestCreateProofPayload,
+  type RelayHostRequestHostView,
+  RelayHostRequestInvalidReason,
+  type RelayHostRequestObserved,
+  RelayHostRequestStatus,
+  RelayEnvironmentLinkProofPayload,
+} from "@t2code/contracts/relay";
 import { hostKeyThumbprint, hostRequestAddressDigest } from "@t2code/shared/hostRequest";
-import { decodeRelayJwt, normalizeRelayIssuer, RELAY_HOST_REQUEST_TYP, RELAY_LINK_PROOF_TYP, verifyRelayJwt } from "@t2code/shared/relayJwt";
+import {
+  decodeRelayJwt,
+  normalizeRelayIssuer,
+  RELAY_HOST_REQUEST_TYP,
+  RELAY_LINK_PROOF_TYP,
+  verifyRelayJwt,
+} from "@t2code/shared/relayJwt";
 import { and, eq, gt, inArray, lt, lte, notInArray, or, sql } from "drizzle-orm";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -631,7 +647,7 @@ const make = Effect.gen(function* () {
           sha256,
           encoder.encode(Redacted.value(config.apnsDeliveryJobSigningSecret)),
           encoder.encode(
-            `t3-host-request-network-v1:${addressDigest}:${requestNetwork(input.clientIp)}`,
+            `t2-host-request-network-v1:${addressDigest}:${requestNetwork(input.clientIp)}`,
           ),
         ),
       );

@@ -79,7 +79,7 @@ const request = JSON.stringify({
   uncached: values.uncached.map((file) => NodePath.relative(root, NodePath.resolve(file))),
 });
 function runCachedTests(requestFile: string) {
-  const env = { ...process.env, T3_CACHED_TESTS_FILE: requestFile };
+  const env = { ...process.env, T2_CACHED_TESTS_FILE: requestFile };
   const started = performance.now();
   const result = NodeChildProcess.spawnSync(
     NodePath.join(root, "node_modules/.bin/vp"),
@@ -153,7 +153,7 @@ await Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const requestFile = path.join(
-    yield* fs.makeTempDirectoryScoped({ prefix: "t3-cached-tests-" }),
+    yield* fs.makeTempDirectoryScoped({ prefix: "t2-cached-tests-" }),
     "request.json",
   );
   yield* fs.writeFileString(requestFile, request);

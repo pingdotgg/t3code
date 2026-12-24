@@ -2,7 +2,6 @@ import { EnvironmentScopeRequiredError } from "@t2code/contracts/environmentConn
 import { EnvironmentAuthInvalidError, EnvironmentInternalError } from "@t2code/contracts/environmentHttp";
 import { RelayEnvironmentEndpointUnavailableError, type RelayProtectedError } from "@t2code/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
-
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import { mapManagedRelayError, mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
 import { AVAILABLE_CONNECTION_STATE, type ConnectionAttemptError, type SupervisorConnectionState } from "./model.ts";

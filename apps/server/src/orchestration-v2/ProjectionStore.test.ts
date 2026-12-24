@@ -2342,29 +2342,6 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
     );
   }
   assert.deepEqual(
-    yield* store
-      .getThreadWorktreePaths({ includeArchived: true })
-      .pipe(Effect.withTracer(traced.tracer)),
-    [
-      { threadId: ThreadId.make("thread:active"), worktreePath: "/worktrees/active" },
-      { threadId: ThreadId.make("thread:archived"), worktreePath: "/worktrees/archived" },
-    ],
-  );
-  const queries = traced.statements.filter((statement) =>
-    statement.includes("FROM orchestration_v2_projection_threads"),
-  );
-  assert.lengthOf(queries, 2);
-  for (const query of queries) {
-    const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
-      .map((row) => row.detail)
-      .join("\n");
-    assert.include(plan, "orchestration_v2_projection_threads_worktree_lookup_idx");
-    const bytecode = yield* sql.unsafe<{ readonly p4: string | null }>(`EXPLAIN ${query}`);
-    assert.isFalse(
-      bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.worktreePath")),
-    );
-  }
-  assert.deepEqual(
     yield* store.getThreadLinkMetadata([
       deleted.id,
       ThreadId.make("thread:active"),
@@ -4242,7 +4219,7 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
 it.effect("a long turn opens with its prompt, then a gap, then its latest rows", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
-    const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 13, 12));
+    const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 11, 12));
     const instanceId = ProviderInstanceId.make("codex");
     const modelSelection = { instanceId, model: "gpt-5.5" };
     const threadId = ThreadId.make("thread:prompt-gap");

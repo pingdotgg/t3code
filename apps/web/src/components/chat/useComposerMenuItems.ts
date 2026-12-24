@@ -1,16 +1,16 @@
-import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { projectPanelPath } from "@t2code/client-runtime/project-entry-path";
 import { msg, useGT, useMessages } from "gt-react";
 import { legacyThreadPullRequestKey, threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
 import { matchComposerEnvironmentItems, matchComposerProjectItems, matchComposerThreadItems } from "@t2code/client-runtime/composerThreadItems";
 import { useAtomValue } from "@effect/atom-react";
 import { useSpaceContextSearch } from "../../spaces/useSpaceReferences";
 import { useState } from "react";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { PullRequestListInput } from "@t3tools/contracts/pullRequest";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { PullRequestListInput } from "@t2code/contracts/pullRequest";
+import type { ServerProvider } from "@t2code/contracts/server";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { matchesPullRequestQuery } from "@t2code/shared/pullRequestComposerTrigger";
 import type { EnvironmentId, ProjectId, ProviderDriverKind, ProviderInstanceId, PullRequestListInput, ServerProvider, ThreadId, ThreadPullRequestLink } from "@t2code/contracts";
 import { composerPullRequestsFromLinks, filterComposerPullRequestMatches, withLinkedComposerPullRequestsFirst } from "@t2code/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
@@ -340,6 +340,24 @@ export function useComposerMenuItems({
           label: "/model",
           description: messages(MODEL_COMMAND_DESCRIPTION),
         },
+        ...(planModeUiEnabled
+          ? ([
+              {
+                id: "slash:plan",
+                type: "slash-command",
+                command: "plan",
+                label: "/plan",
+                description: gt`Switch this thread into plan mode`,
+              },
+              {
+                id: "slash:default",
+                type: "slash-command",
+                command: "default",
+                label: "/default",
+                description: gt`Switch this thread back to normal build mode`,
+              },
+            ] as const)
+          : []),
         ...(secretAvailable
           ? ([
               {

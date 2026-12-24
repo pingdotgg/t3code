@@ -14,7 +14,14 @@ import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } f
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 import { Platform, StyleSheet } from "react-native";
 
-import { composerChipSizeSuffix, contextChipIcon, contextChipAccent, contextChipLabel, contextChipPresentation, contextRecordFileName } from "../lib/composerChipPresentation";
+import {
+  composerChipSizeSuffix,
+  contextChipIcon,
+  contextChipAccent,
+  contextChipLabel,
+  contextChipPresentation,
+  contextRecordFileName,
+} from "../lib/composerChipPresentation";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import { contextChipIconUri, modelChipIcon, modelChipIconUri } from "../lib/contextChipIconSource";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
@@ -22,7 +29,14 @@ import { useNativePaste } from "../lib/useNativePaste";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { createNativeComposerTheme } from "../lib/nativeComposerTheme";
-import { acknowledgeComposerNativeEvent, assumeComposerControlledState, isComposerNativeEcho, pruneAcknowledgedComposerNativeEvents, resolveComposerControlledEventCount, type ComposerNativeEventSnapshot } from "./composerEditorRevision";
+import {
+  acknowledgeComposerNativeEvent,
+  assumeComposerControlledState,
+  isComposerNativeEcho,
+  pruneAcknowledgedComposerNativeEvents,
+  resolveComposerControlledEventCount,
+  type ComposerNativeEventSnapshot,
+} from "./composerEditorRevision";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T2ComposerEditor.types";
 
 const NATIVE_MODULE_NAME = "T2ComposerEditor";
@@ -407,4 +421,9 @@ export function ComposerEditor({
   );
 }
 
-export type { ComposerEditorHandle, ComposerEditorProps, ComposerEditorSelection, ComposerTextPaste } from "./T2ComposerEditor.types";
+export type {
+  ComposerEditorHandle,
+  ComposerEditorProps,
+  ComposerEditorSelection,
+  ComposerTextPaste,
+} from "./T2ComposerEditor.types";

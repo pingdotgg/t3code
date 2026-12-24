@@ -20,7 +20,7 @@ import { AttachmentToolkit } from "./tools.ts";
 const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (
   scope: McpInvocationContext.McpInvocationScope,
   threadId: string,
-  input: Tool.Parameters<typeof AttachmentToolkit.tools.t3_thread_send_attachments>,
+  input: Tool.Parameters<typeof AttachmentToolkit.tools.t2_thread_send_attachments>,
 ) {
   if (input.clientRequestId === undefined) {
     const commandId = yield* newCommandId();

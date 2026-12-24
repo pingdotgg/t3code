@@ -2,7 +2,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeOS from "node:os";
 
-import { assert, describe, it } from "vite-plus/test";
+import { assert, it } from "vite-plus/test";
 
 import { devAppPattern } from "./dev-app-cleanup.ts";
 import { makeDevelopmentEnvironmentScript } from "./electron-launcher.mjs";

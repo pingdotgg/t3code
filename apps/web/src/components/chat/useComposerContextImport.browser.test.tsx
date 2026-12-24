@@ -11,7 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { rememberCopiedComposerAttachments } from "../../lib/copiedComposerAttachments";
 import { questionAttachmentDraftId, countQuestionAttachments, useQuestionAttachmentPreparation } from "../../questionAttachments";
 import { appAtomRegistry } from "../../rpc/atomRegistry";

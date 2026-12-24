@@ -34,7 +34,6 @@ import { runOrchestratorV2Scenario } from "../testkit/OrchestratorScenario.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
 import { makeKiroAcpRuntime } from "@t2code/provider-kiro/testing";
-import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
 
 const wallClock = Clock.Clock.defaultValue();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -220,7 +219,7 @@ const T2_INSTRUCTIONS_BODY = /<t2_code_instructions>\n[\s\S]*?\n<\/t2_code_instr
 const PULL_REQUEST_LINKING_BODY = /<pull_request_linking>\n[\s\S]*?\n<\/pull_request_linking>/u;
 
 /** Replaces T2-owned request content so prompt wording changes do not invalidate recordings. */
-function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructions: string) {
+function normalizeOutboundFrame(frame: Record<string, unknown>) {
   const params = isRecord(frame.params) ? frame.params : undefined;
   if (params === undefined) return frame;
   switch (frame.method) {

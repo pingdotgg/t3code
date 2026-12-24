@@ -1,8 +1,8 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
-import { type WorkEntryIconName, toolGroupSummaryIconName, workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
+import { type WorkEntryIconName, toolGroupSummaryIconName, workEntryIconName } from "@t2code/client-runtime/work-log/entry-icon";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
-import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
+import type { ToolActivityIcon } from "@t2code/contracts/providerRuntime";
+import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
 import type { WorktreeSetupSnapshot } from "@t2code/contracts";
 import { type ToolActivityIcon } from "@t2code/contracts";
 import { liveThoughtLine, resolveViewedImageAsset, workEntriesViewedImagePaths } from "@t2code/client-runtime/work-log/presentation";

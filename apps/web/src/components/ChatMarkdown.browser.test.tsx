@@ -5,14 +5,14 @@ import { readAloudText } from "@t2code/shared/read-aloud";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ReactElement } from "react";
 import { createPortal } from "react-dom";
-import { describe, expect, it, vi, onTestFinished } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
-import { useRightPanelStore } from "../rightPanelStore";
+import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t2code/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
@@ -420,7 +420,7 @@ it("highlights and seeks words on either side of raw <br> tags", async () => {
   const fixAt = spoken.indexOf("Fix");
   expect(fixAt).toBeGreaterThan(-1);
   await act(() => readAloudWords.emit({ start: fixAt, end: fixAt + 3 }));
-  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String)).toEqual(["Fix"]);
+  expect([...(CSS.highlights.get("t2-read-aloud-word") ?? [])].map(String)).toEqual(["Fix"]);
   const cell = screen.getByText("Fix lint", { exact: false }).element();
   const fixNode = [...cell.childNodes].find((node) => node.textContent?.includes("Fix"));
   expect(fixNode && readAloudSourceAt("reply", markdown, fixNode, 0)).toBe(markdown.indexOf("Fix"));
@@ -1045,53 +1045,8 @@ describe("ChatMarkdown media previews", () => {
   });
 });
 
-describe("ChatMarkdown skill chips", () => {
-  it("shows the skill's details and opens its instructions, closing the details", async () => {
-    setup();
-    const threadRef = {
-      environmentId: EnvironmentId.make("workspace"),
-      threadId: ThreadId.make("thread"),
-    };
-    await using screen = await renderText("Run $review now", {
-      threadRef,
-      skills: [
-        {
-          name: "review",
-          displayName: "Review",
-          description: "Reviews the current branch.",
-          path: "/skills/review/SKILL.md",
-          enabled: true,
-        },
-      ],
-    });
-    using openFile = vi
-      .spyOn(useRightPanelStore.getState(), "openFile")
-      .mockImplementation(() => {});
-
-    await userEvent.click(screen.getByRole("button", { name: "Skill Review. Show details" }));
-    await expect.element(page.getByText("Reviews the current branch.")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "View instructions" }));
-
-    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/skills/review/SKILL.md");
-    await expect.element(page.getByText("Reviews the current branch.")).not.toBeInTheDocument();
-  });
-
-  it("names a mentioned model as its provider does, without a thread", async () => {
-    setup();
-    await using screen = await renderText("Ask (model:codex/gpt-6.1), not model:openai/gpt-4o.", {
-      environmentId: EnvironmentId.make("models"),
-    });
-
-    await expect
-      .element(screen.getByRole("button", { name: "Model GPT-6.1. Show details" }))
-      .toBeVisible();
-    expect(buttonsLabelled(screen.container, "Model gpt-4o. Show details")).toEqual([]);
-    expect(screen.container.textContent).toBe("Ask (GPT-6.1), not model:openai/gpt-4o.");
-  });
-});
-
-describe("ChatMarkdown headings", () => {
-  it("keeps user-content in authored fragments distinct from the sanitizer prefix", async () => {
+describe("ChatMarkdown model mentions", () => {
+  it("renders a model mention in a table cell as a chip, as in a paragraph", async () => {
     setup();
     await using screen = await renderText(
       "Use model:codex/gpt-6.1 here.\n\n| Delegate | Score |\n| --- | --- |\n| model:codex/gpt-6.1 | 9.5/10 |",

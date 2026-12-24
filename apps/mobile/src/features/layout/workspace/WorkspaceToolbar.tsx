@@ -84,7 +84,7 @@ export function WorkspaceToolbar(props: {
   }, [workspace, selectedTab, props.sidebar, panes.primarySidebarVisible, togglePrimarySidebar]);
   const rememberSearch = useRememberThreadSearch();
   const lastNativeQueryRef = useRef(tab.query);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes externally selected recent searches into the native UISearchBar
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- pushes externally selected recent searches into the native UISearchBar
   useEffect(() => {
     if (selectedTab !== "threads" || tab.query === lastNativeQueryRef.current) return;
     lastNativeQueryRef.current = tab.query;

@@ -16,7 +16,9 @@ export function buildComposerSlashCommandItems(
     readonly offersUsageLimits?: boolean;
     /** T2's `/clear` replaces the provider's, which would clear a session T2 still treats as live. */
     readonly offersFreshSession?: boolean;
+    readonly offersFork?: boolean;
     readonly offersSideChat?: boolean;
+    readonly offersSecret?: boolean;
     readonly allowInteractionMode: boolean;
     readonly selectedProviderStatus: Pick<
       ServerProvider,
@@ -26,6 +28,7 @@ export function buildComposerSlashCommandItems(
   resolve: MessageResolver = m,
 ): ComposerCommandItem[] {
   const query = input.query.toLowerCase();
+  const nfcQuery = query.normalize("NFC");
   const items: ComposerCommandItem[] = "model".includes(query)
     ? [
         {
@@ -37,6 +40,16 @@ export function buildComposerSlashCommandItems(
         },
       ]
     : [];
+
+  if (input.offersSecret && "secret".includes(query)) {
+    items.push({
+      id: "cmd:secret",
+      type: "slash-command",
+      command: "secret",
+      label: "/secret",
+      description: resolve(msg("Add a key or password, kept out of chat")),
+    });
+  }
 
   if (
     input.allowInteractionMode &&
@@ -57,8 +70,7 @@ export function buildComposerSlashCommandItems(
     }
   }
 
-  // Providers expand commands only at the start of a message. T2 commands
-  // change local state and do not have this restriction, except `/clear`.
+  // Only the model picker, mode toggles and /secret work inside a message.
   if (!input.atMessageStart) return items;
   if (input.offersSideChat) {
     for (const [command, description] of [
@@ -75,6 +87,15 @@ export function buildComposerSlashCommandItems(
       });
     }
   }
+  if (input.offersFork && "fork".includes(query)) {
+    items.push({
+      id: "cmd:fork",
+      type: "slash-command",
+      command: "fork",
+      label: "/fork",
+      description: resolve(msg("Fork from the last response")),
+    });
+  }
   if (input.offersFreshSession && "clear".includes(query)) {
     items.push({
       id: "cmd:clear",
@@ -85,7 +106,9 @@ export function buildComposerSlashCommandItems(
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
-    if (!command.name.toLowerCase().includes(query)) continue;
+    const name = command.name.toLowerCase();
+    if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
+    if (name === "fork") continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {

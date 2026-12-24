@@ -13,15 +13,7 @@ import * as OtlpExporter from "effect/observability/OtlpExporter";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
-import {
-  layer,
-  makeConsent,
-  nonInterferingTracer,
-  RelayClientTracer,
-  type RelayTracingConsent,
-  withLocalTracing,
-  withRelayClientTracing,
-} from "./relayTracing.ts";
+import { layer, makeConsent, nonInterferingTracer, RelayClientTracer, type RelayTracingConsent, withLocalTracing, withRelayClientTracing } from "./relayTracing.ts";
 
 function collectingTracer(spans: Array<string>): Tracer.Tracer {
   return Tracer.make({
@@ -104,7 +96,7 @@ describe("nonInterferingTracer", () => {
 const testRelay = (consent?: RelayTracingConsent) =>
   layer(
     { tracesUrl: "https://traces.example.com", tracesDataset: "relay", tracesToken: "token" },
-    { serviceName: "t3code-test", runtime: "node", serviceInstanceId: "id", client: "test" },
+    { serviceName: "t2code-test", runtime: "node", serviceInstanceId: "id", client: "test" },
     consent === undefined ? undefined : { consent },
   );
 

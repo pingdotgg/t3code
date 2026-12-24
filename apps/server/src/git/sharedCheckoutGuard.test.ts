@@ -495,7 +495,7 @@ describe("assertCheckoutIdle", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const tempRoot = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-shared-guard-test-",
+        prefix: "t2-shared-guard-test-",
       });
       const workspace = path.join(tempRoot, "workspace");
       const otherWorkspace = path.join(tempRoot, "other-workspace");
@@ -511,7 +511,7 @@ describe("assertCheckoutIdle", () => {
         yield* fileSystem.makeDirectory(dir, { recursive: true });
       }
       yield* fileSystem.writeFileString(
-        path.join(workspace, "t3.json"),
+        path.join(workspace, "t2.json"),
         JSON.stringify({ ignoreRepositories: ["ignored-repo"] }),
       );
 
@@ -583,7 +583,7 @@ describe("assertCheckoutIdle", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-shared-guard-sub-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-shared-guard-sub-" });
       const repo = path.join(root, "repo");
       const repoSub = path.join(repo, "apps", "web");
       const nestedRepo = path.join(repo, "child");

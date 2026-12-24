@@ -1,12 +1,12 @@
 import { backgroundCompactionDescription } from "@t2code/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
+import type { ServerSettingsPatch } from "@t2code/contracts/settings";
 import type { EnvironmentServerConfig } from "@t2code/client-runtime/connection";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import { type AgentFeedbackMode, AuthSettingsWriteScope, type EnvironmentId, isManagedSettingPath, type ServerSettingsPatch } from "@t2code/contracts";
+import { AuthSettingsWriteScope, type EnvironmentId, isManagedSettingPath, type ServerSettingsPatch } from "@t2code/contracts";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";

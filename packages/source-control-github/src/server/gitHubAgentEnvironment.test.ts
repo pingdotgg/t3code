@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { applyServerSettingsPatch } from "@t2code/shared/serverSettings";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -97,7 +97,7 @@ describe("GitHubAgentEnvironment", () => {
           credential: { ...work, account: "personal" },
         }),
       ).toEqual({});
-      // A saved token outranks the choice for T3 Code and is never handed to an agent.
+      // A saved token outranks the choice for T2 Code and is never handed to an agent.
       expect(
         yield* forCheckout({
           remote: "https://github.com/acme/web.git",

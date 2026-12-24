@@ -7,9 +7,9 @@ through the KMS encryption context. Reading a secret from state then takes `kms:
 and every decrypt is logged in CloudTrail. Values that aren't secrets stay readable, so plans and
 `alchemy state` keep working.
 
-`T3StateKey` provisions:
+`T2StateKey` provisions:
 
-- the KMS key (`alias/t3code-alchemy-state`, yearly rotation, `RemovalPolicy.protect()`),
+- the KMS key (`alias/t2code-alchemy-state`, yearly rotation, `RemovalPolicy.protect()`),
 - the GitHub Actions OIDC provider (adopted if the account already has one),
 - one IAM role per GitHub environment that deploys relay stages. Each role may only open its own
   stages: `production` → `prod`, `relay-staging` → `staging`, `relay-preview` and
@@ -29,7 +29,7 @@ vp exec alchemy deploy --stage prod
 ```
 
 Then set each GitHub environment's `ALCHEMY_STATE_ROLE_ARN` variable to its role from the `roles`
-output (`vp exec alchemy state read T3StateKey/prod/output`).
+output (`vp exec alchemy state read T2StateKey/prod/output`).
 
 Never delete the key: every sealed secret becomes unreadable. To stop encrypting, deploy each stage
 with `AWS.stateEncryption({ disable: true })` first, then remove the layer.

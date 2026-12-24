@@ -1,5 +1,9 @@
 import { assert, it } from "@effect/vitest";
-import { WINDOWS_POLICY_GROUPS, WINDOWS_POLICY_LISTS, WINDOWS_POLICY_VALUES } from "@t2code/shared/managedPolicyFile";
+import {
+  WINDOWS_POLICY_GROUPS,
+  WINDOWS_POLICY_LISTS,
+  WINDOWS_POLICY_VALUES,
+} from "@t2code/shared/managedPolicyFile";
 
 import { windowsAdmx } from "./policyTemplates.ts";
 

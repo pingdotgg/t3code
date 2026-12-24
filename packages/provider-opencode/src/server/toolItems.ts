@@ -3,8 +3,18 @@ import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 import { parseGrepOutput } from "@t2code/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t2code/shared/htmlRender";
 import { resolveT2McpToolId } from "@t2code/shared/t2McpToolPresentation";
-import { commandDescription, formatReadToolLabel, formatSearchToolLabel } from "@t2code/shared/toolActivity";
-import { MAX_TOOL_OUTPUT_IMAGES, readToolOutputImage, SEND_TO_USER_TOOL_NAME, sentMessageFromToolItem, type ToolOutputImage } from "@t2code/shared/toolOutput";
+import {
+  commandDescription,
+  formatReadToolLabel,
+  formatSearchToolLabel,
+} from "@t2code/shared/toolActivity";
+import {
+  MAX_TOOL_OUTPUT_IMAGES,
+  readToolOutputImage,
+  SEND_TO_USER_TOOL_NAME,
+  sentMessageFromToolItem,
+  type ToolOutputImage,
+} from "@t2code/shared/toolOutput";
 
 export function openCodeToolOutput(
   output: string | undefined,

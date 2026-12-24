@@ -5,8 +5,18 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { ProjectReadFileError } from "@t2code/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t2code/shared/delimitedPreview";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t2code/shared/filePreview";
-import { fileBasename, isAbsolutePath, isWindowsAbsolutePath, resolveWorkspaceFilePath } from "@t2code/shared/path";
-import { buildReviewCommentTarget, FILE_COMMENT_SECTION_TITLE, formatReviewSelectedRangeLabel, getSelectedReviewCommentLines } from "@t2code/shared/reviewCommentFormat";
+import {
+  fileBasename,
+  isAbsolutePath,
+  isWindowsAbsolutePath,
+  resolveWorkspaceFilePath,
+} from "@t2code/shared/path";
+import {
+  buildReviewCommentTarget,
+  FILE_COMMENT_SECTION_TITLE,
+  formatReviewSelectedRangeLabel,
+  getSelectedReviewCommentLines,
+} from "@t2code/shared/reviewCommentFormat";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -19,7 +29,12 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { SplitInspector, type SplitInspectorConfig, useCanUseSplitInspector, useOptionalSplitView } from "../../navigation/splitView.ts";
+import {
+  SplitInspector,
+  type SplitInspectorConfig,
+  useCanUseSplitInspector,
+  useOptionalSplitView,
+} from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
@@ -31,14 +46,18 @@ import { addReviewComment } from "../../state/reviewComments.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
-import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import { EMPTY_REVIEW_COMMENT_SELECTION, isSameReviewCommentSelectionScope, reviewCommentSelectionAtom } from "../review/reviewCommentSelection.ts";
+import {
+  EMPTY_REVIEW_COMMENT_SELECTION,
+  isSameReviewCommentSelectionScope,
+  reviewCommentSelectionAtom,
+} from "../review/reviewCommentSelection.ts";
 import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
@@ -47,7 +66,12 @@ import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
-import { buildSourceCommentLines, sourceLineRowId, SourceView, splitSourceFileLines } from "./SourceView.tsx";
+import {
+  buildSourceCommentLines,
+  sourceLineRowId,
+  SourceView,
+  splitSourceFileLines,
+} from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";

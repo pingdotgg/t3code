@@ -9,9 +9,22 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
-import { DATABASE_MIGRATIONS_FINISHED_MESSAGE, DATABASE_MIGRATIONS_STARTED_MESSAGE, formatDatabaseMigrationProgress } from "@t2code/shared/databaseMigrationLog";
-import { hasLegacyForkMigrations, hasPendingForkMigrations, normalizeLegacyForkRecord, reconcileForkMigrations, runForkMigrations } from "./forkMigrations.ts";
-import { reconciledV2PreviewHistory, reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
+import {
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+  DATABASE_MIGRATIONS_STARTED_MESSAGE,
+  formatDatabaseMigrationProgress,
+} from "@t2code/shared/databaseMigrationLog";
+import {
+  hasLegacyForkMigrations,
+  hasPendingForkMigrations,
+  normalizeLegacyForkRecord,
+  reconcileForkMigrations,
+  runForkMigrations,
+} from "./forkMigrations.ts";
+import {
+  reconciledV2PreviewHistory,
+  reconcileV2PreviewMigration,
+} from "./reconcileV2PreviewMigration.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", () => import("./Migrations/001_OrchestrationEvents.ts")],

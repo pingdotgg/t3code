@@ -8,11 +8,25 @@ import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
 import { serverEnvironment } from "../../state/server.ts";
-import { environmentThreadDetails, environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  projectAtomOrNone,
+} from "../../state/threads.ts";
 import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { mentionCandidates, mentionedModelSources, mentionedSkills, mentionLinksJson, type MentionLinkTarget, mentionLinkTarget, type MentionModel, mentionModels, type MentionSkill } from "./mentionLinks.logic.ts";
+import {
+  mentionCandidates,
+  mentionedModelSources,
+  mentionedSkills,
+  mentionLinksJson,
+  type MentionLinkTarget,
+  mentionLinkTarget,
+  type MentionModel,
+  mentionModels,
+  type MentionSkill,
+} from "./mentionLinks.logic.ts";
 import { messageChipColor, messageTextColor } from "./threadLinkChips.logic.ts";
 
 export type { MentionLinkTarget };

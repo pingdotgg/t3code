@@ -456,7 +456,7 @@ ensure_remote_node_path() {
 }
 `;
 
-const REMOTE_LOCK_SCRIPT = `t3_claim_guard() {
+const REMOTE_LOCK_SCRIPT = `t2_claim_guard() {
   if command -v flock >/dev/null 2>&1; then
     flock -n 9
   elif command -v perl >/dev/null 2>&1; then
@@ -471,7 +471,7 @@ const REMOTE_LOCK_SCRIPT = `t3_claim_guard() {
 }
 T2_LOCK_HELD=0
 T2_BREAK_HELD=0
-t3_release_lock() {
+t2_release_lock() {
   if [ "$T2_LOCK_HELD" = 1 ] && [ "$(cat "$1" 2>/dev/null || true)" = "$$" ]; then
     if [ "$T2_GUARDED" = 1 ]; then
       rm -f "$1"
@@ -490,11 +490,11 @@ t3_release_lock() {
   fi
   exec 9>&-
 }
-t3_pid_alive() {
+t2_pid_alive() {
   case "$1" in "" | 0* | *[!0-9]*) return 1 ;; esac
   kill -0 "$1" 2>/dev/null
 }
-t3_acquire_lock() {
+t2_acquire_lock() {
   # Keep the guard inode in place. Even if the shell dies mid-release, its
   # rm inherits fd 9 and excludes the next owner until the unlink completes.
   exec 9>>"$1.guard"
@@ -505,7 +505,7 @@ t3_acquire_lock() {
   T2_WRITE_FAILURES=0
   while true; do
     T2_RC=0
-    t3_claim_guard "$1" || T2_RC=$?
+    t2_claim_guard "$1" || T2_RC=$?
     if [ "$T2_RC" -gt 1 ]; then exit 1; fi
     # Older launchers serialize stale removal only on .break. Claim it
     # before reading the PID, or leave an abandoned marker in place.
@@ -520,7 +520,7 @@ t3_acquire_lock() {
         if [ "$T2_BREAK_UNOWNED" -lt 5 ]; then T2_RC=1; fi
       else
         T2_BREAK_UNOWNED=0
-        if t3_pid_alive "$T2_BREAK_OWNER"; then T2_RC=1; fi
+        if t2_pid_alive "$T2_BREAK_OWNER"; then T2_RC=1; fi
       fi
     fi
     if [ "$T2_RC" = 0 ]; then
@@ -538,7 +538,7 @@ t3_acquire_lock() {
         T2_OWNER=
         T2_STALE=0
         if [ -n "$T2_ENTRY" ] && { [ ! -f "$1/$T2_ENTRY" ] ||
-          ! T2_OWNER="$(cat "$1/$T2_ENTRY" 2>/dev/null)" || t3_pid_alive "$T2_OWNER"; }; then
+          ! T2_OWNER="$(cat "$1/$T2_ENTRY" 2>/dev/null)" || t2_pid_alive "$T2_OWNER"; }; then
           T2_LOCK_UNOWNED=0
         elif [ "$T2_ENTRY" != pid ]; then
           T2_LOCK_UNOWNED=$((T2_LOCK_UNOWNED + 1))
@@ -557,7 +557,7 @@ t3_acquire_lock() {
               cd "$1" 2>/dev/null || exit 0
               if [ "$T2_ENTRY" != pid ] && [ -e pid ]; then exit 0; fi
               if [ -f "$T2_ENTRY" ] && T2_CURRENT_OWNER="$(cat "$T2_ENTRY" 2>/dev/null)" &&
-                [ "$T2_CURRENT_OWNER" = "$T2_OWNER" ] && ! t3_pid_alive "$T2_CURRENT_OWNER"; then
+                [ "$T2_CURRENT_OWNER" = "$T2_OWNER" ] && ! t2_pid_alive "$T2_CURRENT_OWNER"; then
                 rm -f "$T2_ENTRY"
               fi
               if [ . -ef "$1" ]; then rmdir "$1" 2>/dev/null || true; fi
@@ -570,7 +570,7 @@ t3_acquire_lock() {
         else
           T2_LOCK_UNOWNED=0
         fi
-        if { [ -n "$T2_OWNER" ] || [ "$T2_LOCK_UNOWNED" -ge 5 ]; } && ! t3_pid_alive "$T2_OWNER"; then
+        if { [ -n "$T2_OWNER" ] || [ "$T2_LOCK_UNOWNED" -ge 5 ]; } && ! t2_pid_alive "$T2_OWNER"; then
           if [ "$T2_GUARDED" = 0 ] || [ -e "$1.releasing.$T2_OWNER" ]; then T2_UNSAFE=1; fi
           if ! T2_CURRENT_OWNER="$(cat "$1" 2>/dev/null)" || [ "$T2_CURRENT_OWNER" != "$T2_OWNER" ]; then
             T2_UNSAFE=0
@@ -671,13 +671,13 @@ mkdir -p "$HOME/.t2/runtime/versions"
 T2_LOCK="$HOME/.t2/runtime/versions/.$T2_ARCHIVE_VERSION.install.lock"
 T2_STAGING=
 ${REMOTE_LOCK_SCRIPT}
-t3_cleanup_install() {
+t2_cleanup_install() {
   if [ -n "$T2_STAGING" ]; then rm -rf "$T2_STAGING"; fi
-  t3_release_lock "$T2_LOCK"
+  t2_release_lock "$T2_LOCK"
 }
-trap t3_cleanup_install EXIT
+trap t2_cleanup_install EXIT
 trap 'exit 1' HUP INT PIPE TERM
-t3_acquire_lock "$T2_LOCK" @@T2_ARCHIVE_LOCK_WAIT_SECONDS@@ "t2 $T2_ARCHIVE_VERSION" installation
+t2_acquire_lock "$T2_LOCK" @@T2_ARCHIVE_LOCK_WAIT_SECONDS@@ "t2 $T2_ARCHIVE_VERSION" installation
 if ! t2_runtime_ready; then
   # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.
   case "$(uname -s) $(uname -m)" in
@@ -733,7 +733,7 @@ if ! t2_runtime_ready; then
   rm -rf "$T2_RUNTIME_DIR"
   mv "$T2_STAGING" "$T2_RUNTIME_DIR"
 fi
-t3_release_lock "$T2_LOCK"
+t2_release_lock "$T2_LOCK"
 trap - EXIT HUP INT PIPE TERM
 exec "$T2_RUNTIME_DIR/t2" "$@"
 `;
@@ -805,7 +805,7 @@ mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
 cleanup_launch() {
   rm -f "$RUNNER_NEXT"
-  t3_release_lock "$LAUNCH_LOCK"
+  t2_release_lock "$LAUNCH_LOCK"
 }
 trap cleanup_launch EXIT
 # A dropped SSH session signals the launch (PIPE on its next write); exit so
@@ -828,7 +828,7 @@ elif ! ensure_remote_node_path; then
   exit 1
 fi
 # Hold the home lock until the server is recorded and ready for other launches to reuse.
-t3_acquire_lock "$LAUNCH_LOCK" @@T2_LAUNCH_LOCK_WAIT_SECONDS@@ "T2 server" launch
+t2_acquire_lock "$LAUNCH_LOCK" @@T2_LAUNCH_LOCK_WAIT_SECONDS@@ "T2 server" launch
 RUNNER_CHANGED=0
 if [ ! -f "$RUNNER_FILE" ] || ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
   RUNNER_CHANGED=1
@@ -1219,7 +1219,7 @@ while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/de
   REMOTE_MANAGED=""
   OWNER_HOST="$(owner_elsewhere || true)"
   if [ -n "$OWNER_HOST" ]; then
-    printf 'The T3 server that holds %s runs on %s, which shares this home directory, so no server was started here. To use T3 on both machines, stop that server and replace %s with a symlink to a directory on a disk the machines do not share. Each machine then has its own T3 home.\\n' "$DEFAULT_SERVER_HOME" "$OWNER_HOST" "$DEFAULT_SERVER_HOME" >&2
+    printf 'The T2 server that holds %s runs on %s, which shares this home directory, so no server was started here. To use T2 on both machines, stop that server and replace %s with a symlink to a directory on a disk the machines do not share. Each machine then has its own T2 home.\\n' "$DEFAULT_SERVER_HOME" "$OWNER_HOST" "$DEFAULT_SERVER_HOME" >&2
     exit 1
   fi
   if [ "$OWNER_WAITED" -ge @@T2_READY_TIMEOUT_SECONDS@@ ] || [ "$(date +%s)" -ge "$OWNER_DEADLINE" ]; then

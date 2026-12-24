@@ -21,13 +21,24 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as Command from "effect/cli/Command";
 import { CliError } from "effect/cli";
 import { vi } from "vite-plus/test";
-import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
-import { ThreadToolSessionConnector } from "./thread.ts";
-import { vi } from "vite-plus/test";
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
-import { makePersistedServerRuntimeState, persistServerRuntimeState } from "../serverRuntimeState.ts";
-import { latestRunError, launchModelSelection, readLatestMessages, readOutputSchema, resolveProject, threadCommand, ThreadToolSessionConnector, type ThreadTools, titleFromMessage, waitForRun } from "./thread.ts";
+import {
+  makePersistedServerRuntimeState,
+  persistServerRuntimeState,
+} from "../serverRuntimeState.ts";
+import {
+  latestRunError,
+  launchModelSelection,
+  readLatestMessages,
+  readOutputSchema,
+  resolveProject,
+  threadCommand,
+  ThreadToolSessionConnector,
+  type ThreadTools,
+  titleFromMessage,
+  waitForRun,
+} from "./thread.ts";
 
 const provideToolSession = (call: McpToolSession["call"]) =>
   Effect.provideService(ThreadToolSessionConnector, () => Effect.succeed({ call }));
@@ -133,7 +144,7 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-prs-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-thread-list-prs-" });
     yield* persistServerRuntimeState({
       path: path.join(baseDir, "userdata", "server-runtime.json"),
       state: yield* makePersistedServerRuntimeState({
@@ -242,12 +253,12 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-thread-list-" });
     yield* persistServerRuntimeState({
       path: path.join(baseDir, "userdata", "server-runtime.json"),
       state: yield* makePersistedServerRuntimeState({
         config: { host: "127.0.0.1", devUrl: undefined },
-        port: 3_773,
+        port: 3_772,
       }),
     });
     const projectId = ProjectId.make("project-1");
@@ -314,7 +325,7 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3772" } })),
       ),
     ),
   ),
@@ -324,12 +335,12 @@ it.effect("send answers the question a thread waits on instead of queuing behind
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-send-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-thread-send-" });
     yield* persistServerRuntimeState({
       path: path.join(baseDir, "userdata", "server-runtime.json"),
       state: yield* makePersistedServerRuntimeState({
         config: { host: "127.0.0.1", devUrl: undefined },
-        port: 3_773,
+        port: 3_772,
       }),
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
@@ -451,7 +462,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3772" } })),
       ),
     ),
   ),
@@ -461,7 +472,7 @@ it.effect("list resolves external tracked folders without overriding registered 
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-tracked-path-" });
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-thread-tracked-path-" });
     const baseDir = path.join(root, "state");
     const primary = path.join(root, "primary");
     const external = path.join(root, "shared");
@@ -474,7 +485,7 @@ it.effect("list resolves external tracked folders without overriding registered 
       path: path.join(baseDir, "userdata", "server-runtime.json"),
       state: yield* makePersistedServerRuntimeState({
         config: { host: "127.0.0.1", devUrl: undefined },
-        port: 3_773,
+        port: 3_772,
       }),
     });
 
@@ -945,6 +956,75 @@ it.effect("--wait reports its run's result when a later run is the one waiting",
   }),
 );
 
+it.effect("configure sets the model, then prints what the thread now uses", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-thread-configure-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_772,
+      }),
+    });
+    const calls: Array<unknown> = [];
+    let modelSelection: unknown = { instanceId: "codex", model: "gpt-5.4" };
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "configure",
+      threadId,
+      "--provider",
+      "codex",
+      "--model",
+      "gpt-5.5",
+      "--option",
+      "reasoningEffort=high",
+      "--base-dir",
+      baseDir,
+    ]).pipe(
+      provideToolSession((tool, args) => {
+        if (tool !== "t2_thread_configure") return Effect.die(`unexpected ${tool} call`);
+        calls.push(args);
+        const input = args as { readonly modelSelection?: unknown };
+        if (input.modelSelection !== undefined) {
+          modelSelection = input.modelSelection;
+          return Effect.succeed({ structuredContent: { sequence: 3 } });
+        }
+        return Effect.succeed({
+          structuredContent: {
+            threadId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          },
+        });
+      }),
+    );
+    assert.deepStrictEqual(calls, [
+      {
+        threadId,
+        modelSelection: {
+          instanceId: "codex",
+          model: "gpt-5.5",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      },
+      { threadId },
+    ]);
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), "codex/gpt-5.5  reasoningEffort=high");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3772" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect("start sends each --option as a typed model option", () =>
   Effect.gen(function* () {
     const selection = yield* launchModelSelection({
@@ -1091,6 +1171,26 @@ const timelineTools = (types: ReadonlyArray<string>) => {
 };
 
 const tail = (tools: number) => [...Array<string>(tools).fill("tool_call"), "assistant_message"];
+
+it.effect("show counts the replacement reply even when a withdrawn draft sorts last", () =>
+  Effect.gen(function* () {
+    const message = { type: "assistant_message", status: "completed", text: "" };
+    const items = [
+      { ...message, position: 0 },
+      { ...message, position: 1, status: "cancelled", text: "Partial" },
+      { ...message, position: 2, text: "Recovered" },
+      { ...message, position: 3, status: "cancelled" },
+    ];
+    const { tools } = scriptedTools({
+      t2_thread_read: [{ thread: { itemCount: items.length } }, { items, hasMore: false }],
+    });
+    const { messages } = yield* readLatestMessages(tools, threadId, 3);
+    assert.deepStrictEqual(
+      messages.map((item) => item.text),
+      ["", "Partial", "Recovered"],
+    );
+  }),
+);
 
 it.effect("show retains pull request metadata when reading a later message window", () =>
   Effect.gen(function* () {
@@ -1312,16 +1412,16 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     const path = yield* Path.Path;
     const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-thread-worktree-" });
     const repo = path.join(root, "sample");
-    const worktree = path.join(root, "worktrees", "sample", "t3-8ff64c24");
+    const worktree = path.join(root, "worktrees", "sample", "t2-8ff64c24");
     const feature = path.join(root, "wt", "feature");
-    const featureWorktree = path.join(root, "worktrees", "feature", "t3-1a2b3c4d");
+    const featureWorktree = path.join(root, "worktrees", "feature", "t2-1a2b3c4d");
     yield* fileSystem.makeDirectory(path.join(repo, "pkg"), { recursive: true });
     yield* fileSystem.writeFileString(path.join(repo, "pkg", "index.ts"), "export {};\n");
     yield* git(repo, ["init", "--quiet", "-b", "main"]);
     yield* commitAll(repo);
-    yield* git(repo, ["worktree", "add", "--quiet", "-b", "t3/8ff64c24", worktree]);
+    yield* git(repo, ["worktree", "add", "--quiet", "-b", "t2/8ff64c24", worktree]);
     yield* git(repo, ["worktree", "add", "--quiet", "-b", "feature", feature]);
-    yield* git(feature, ["worktree", "add", "--quiet", "-b", "t3/1a2b3c4d", featureWorktree]);
+    yield* git(feature, ["worktree", "add", "--quiet", "-b", "t2/1a2b3c4d", featureWorktree]);
 
     const project = (id: string, workspaceRoot: string) => ({
       id: ProjectId.make(id),

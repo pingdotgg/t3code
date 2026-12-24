@@ -11,7 +11,7 @@ import { translatableMessage } from "@t2code/client-runtime/errors";
 import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
-import { readPreferences, savePreferences, preferencesAtom } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
 import { type MicrophoneEntry, microphoneOrder, preferredMicrophoneInput, rememberMicrophones } from "./microphonePriority.ts";

@@ -6,7 +6,13 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
-import { composerFileNeedsReattach, DraftId, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment } from "../composerDraftStore";
+import {
+  composerFileNeedsReattach,
+  DraftId,
+  useComposerDraftStore,
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+} from "../composerDraftStore";
 
 const mocks = vi.hoisted(() => ({
   checkHttpOrigin: Symbol("check-http-origin"),
@@ -86,7 +92,19 @@ vi.mock("./voiceRecordingStore", () => ({
   readVoiceRecording: mocks.readVoiceRecording,
 }));
 
-import { awaitAttachmentUploads, getUploadedAttachments, readAttachmentUpload, refreshExpiredAttachmentUploads, releaseAttachmentUpload, releaseDraftAttachments, retryAttachmentUpload, startAttachmentUpload, useAttachmentUploadStore } from "./attachmentUploadQueue";
+import {
+  releasePersistedAttachmentUpload,
+  releaseDraftAttachment,
+  awaitAttachmentUploads,
+  getUploadedAttachments,
+  readAttachmentUpload,
+  refreshExpiredAttachmentUploads,
+  releaseAttachmentUpload,
+  releaseDraftAttachments,
+  retryAttachmentUpload,
+  startAttachmentUpload,
+  useAttachmentUploadStore,
+} from "./attachmentUploadQueue";
 
 type ProgressListener = (event: {
   readonly lengthComputable: boolean;

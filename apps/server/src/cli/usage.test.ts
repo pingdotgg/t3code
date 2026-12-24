@@ -1,20 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import { AuthDiagnosticsReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  CLIENT_CAPABILITIES_QUERY_PARAM,
-  HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
-  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-  ORCHESTRATION_PROTOCOL_VERSION,
-} from "@t3tools/contracts/environment";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ServerConfig } from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { UsageDay, UsageTokenTotals, type UsageSummary } from "@t3tools/contracts/usage";
-import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
-import * as NetService from "@t3tools/shared/Net";
+import { AuthDiagnosticsReadScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { CLIENT_CAPABILITIES_QUERY_PARAM, HTTP_USAGE_LIMIT_SOURCES_CAPABILITY, ORCHESTRATION_PROTOCOL_QUERY_PARAM, ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ServerConfig } from "@t2code/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import { UsageDay, UsageTokenTotals, type UsageSummary } from "@t2code/contracts/usage";
+import { UsageLimitSourceId } from "@t2code/contracts/usageLimitSourceId";
+import * as NetService from "@t2code/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -465,7 +460,7 @@ describe("t3 usage", () => {
       const result = yield* Effect.result(runCli(["usage", "limits", "--base-dir", baseDir]));
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure")
-        assert.include(String(result.failure), "running T3 Code server");
+        assert.include(String(result.failure), "running T2 Code server");
       assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata", "statev2.sqlite")));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

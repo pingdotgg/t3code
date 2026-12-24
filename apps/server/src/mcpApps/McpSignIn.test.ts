@@ -206,11 +206,11 @@ const gatewayOffPolicy = {
 const withHarness = <A, E>(
   options: {
     readonly enabled: boolean;
-    /** T3's discovery finds no OAuth sign-in for the server. */
+    /** T2's discovery finds no OAuth sign-in for the server. */
     readonly t3CantSignIn?: boolean;
-    /** T3 refused where the server sends its sign-in. */
+    /** T2 refused where the server sends its sign-in. */
     readonly untrusted?: boolean;
-    /** Fails the second T3 start attempt as untrusted to exercise retry overlap. */
+    /** Fails the second T2 start attempt as untrusted to exercise retry overlap. */
     readonly untrustedAfterFirst?: boolean;
     /** Settings no longer have the server the route was recorded for. */
     readonly removed?: boolean;
@@ -393,7 +393,7 @@ const withHarness = <A, E>(
 
 const callbackUrl = "http://127.0.0.1:4000/callback?code=c";
 
-it.effect("signs a gateway server in through T3, then reopens the idle agent through it", () =>
+it.effect("signs a gateway server in through T2, then reopens the idle agent through it", () =>
   Effect.gen(function* () {
     // Routed when the session started, or added after it and so not routed yet.
     for (const unrouted of [false, true]) {
@@ -412,7 +412,7 @@ it.effect("signs a gateway server in through T3, then reopens the idle agent thr
 );
 
 it.effect(
-  "keeps the agent's own sign-in when the gateway is off or T3 can't sign the server in",
+  "keeps the agent's own sign-in when the gateway is off or T2 can't sign the server in",
   () =>
     Effect.gen(function* () {
       for (const options of [{ enabled: false }, { enabled: true, t3CantSignIn: true }]) {
@@ -431,7 +431,7 @@ it.effect(
 );
 
 it.effect("finishes a sign-in only with the owner that started it", () =>
-  // Without an active start, a pasted address goes to neither T3's OAuth nor the agent.
+  // Without an active start, a pasted address goes to neither T2's OAuth nor the agent.
   withHarness({ enabled: true }, ({ service, calls }) =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(service.complete({ ...input, callbackUrl }));
@@ -442,7 +442,7 @@ it.effect("finishes a sign-in only with the owner that started it", () =>
   ),
 );
 
-it.effect("keeps the active T3 sign-in owner when a second start fails", () =>
+it.effect("keeps the active T2 sign-in owner when a second start fails", () =>
   withHarness({ enabled: true, untrustedAfterFirst: true }, ({ service, calls }) =>
     Effect.gen(function* () {
       yield* service.start(input);
@@ -455,7 +455,7 @@ it.effect("keeps the active T3 sign-in owner when a second start fails", () =>
   ),
 );
 
-it.effect("never falls back to the agent when T3 refused to trust the sign-in server", () =>
+it.effect("never falls back to the agent when T2 refused to trust the sign-in server", () =>
   withHarness({ enabled: true, untrusted: true }, ({ service, calls }) =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(service.start(input));
@@ -467,7 +467,7 @@ it.effect("never falls back to the agent when T3 refused to trust the sign-in se
 
 it.effect("checks the server against current settings, and spares a session already routed", () =>
   Effect.gen(function* () {
-    // Removed since the route was recorded: T3 no longer signs it in; the agent's own card does.
+    // Removed since the route was recorded: T2 no longer signs it in; the agent's own card does.
     yield* withHarness({ enabled: true, removed: true }, ({ service }) =>
       Effect.gen(function* () {
         const started = yield* service.start(input);
@@ -528,7 +528,7 @@ const withToolsHarness = <A, E, R = never>(
     readonly readNotices: Effect.Effect<ReadonlyArray<string>>;
   }) => Effect.Effect<A, E, R>,
 ) => {
-  // `old` is switched off in settings but still holds T3's sign-in.
+  // `old` is switched off in settings but still holds T2's sign-in.
   // Grants by server name and configured client, as the real store matches them.
   const grantOf = (server: ResolvedMcpServer) =>
     `${server.name}\n${server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : ""}`;
@@ -715,7 +715,7 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
   ),
 );
 
-it.effect("signs a server in and out from Settings, and only while T3 can serve it", () =>
+it.effect("signs a server in and out from Settings, and only while T2 can serve it", () =>
   Effect.gen(function* () {
     const logs = { server: McpServerName.make("logs") };
     yield* withToolsHarness(true, {}, ({ service, calls }) =>

@@ -124,7 +124,7 @@ it("finds text an agent sent with send_to_user by its item id", () => {
   const item: OrchestrationV2TurnItem = {
     ...base("sent-draft", "2026-08-29T00:00:00.000Z", 1),
     type: "dynamic_tool",
-    toolName: "mcp__t3-code__send_to_user",
+    toolName: "mcp__t2-code__send_to_user",
     input: {},
     output: { sentMessage: "Draft plan" },
   };

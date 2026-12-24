@@ -10,8 +10,12 @@ import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { FleetDetails } from "./EnvironmentsMapDetails";
-import { buildFleetGraph, type FleetEnvironmentInput, fleetEnvironmentNodeId, fleetStacks } from "@t2code/client-runtime/environments-map";
-import { fleetEnvironmentNodeId } from "./environmentsMap.logic";
+import {
+  buildFleetGraph,
+  type FleetEnvironmentInput,
+  fleetEnvironmentNodeId,
+  fleetStacks,
+} from "@t2code/client-runtime/environments-map";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 // One linked machine on the map, so a search can reach a node that is not this browser.

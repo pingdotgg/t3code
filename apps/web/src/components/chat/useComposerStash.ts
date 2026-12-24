@@ -1,5 +1,4 @@
 import { useMessages, msg, plural, part } from "gt-react";
-
 import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
 import { readLocalApi } from "../../localApi";
 import { isQueuedEditDraftOwned } from "./queuedRunEditState";
@@ -9,10 +8,10 @@ import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SpaceContextSelector } from "@t2code/contracts";
 import type { ChatComposerProps } from "./ChatComposer";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import type { ComposerContextRecord, ThreadContextRecord } from "@t3tools/contracts/composerContext";
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import type { ComposerContextRecord, ThreadContextRecord } from "@t2code/contracts/composerContext";
+import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
 import { type ComposerContextRecord, type EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type PreviewAnnotationPayload, type ThreadContextRecord } from "@t2code/contracts";
 import { type ComposerFileAttachment, type ComposerThreadDraftState, type PersistedComposerFileAttachment, type PersistedComposerImageAttachment, composerFileDedupKey, composerFileMatchesReattachMarker, composerFileNeedsReattach, composerTargetKey, hydrateImagesFromPersisted, useComposerDraftStore } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
@@ -206,7 +205,162 @@ export function useComposerStash(input: {
   });
 
   const currentEnvironment = useStableCallback(() => environmentId);
-  const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
+  const refuseOwnedEditMutation = () => {
+    if (editingQueuedMessage?.canMoveToStash || !isQueuedEditDraftOwned(composerDraftTarget))
+      return false;
+    toastManager.add({
+      type: "info",
+      title: m(msg("Finish the queued edit first")),
+      description: m(
+        msg(
+          "Save the queued message or use Save recovery before stashing or restoring into this edit. You can still delete other stash entries to free space.",
+        ),
+      ),
+    });
+    return true;
+  };
+
+  const restoreStashEntry = async (
+    menuEntry: PromptStashEntry,
+    options?: { fanoutAttemptIds?: ReadonlyArray<string>; allowUncertain?: boolean },
+  ) => {
+    if (refuseOwnedEditMutation()) return;
+    if (menuEntry.recovery) {
+      if (menuEntry.recovery.fanout && !options) {
+        for (const attempt of menuEntry.recovery.fanout.attempts) {
+          const uncertain = attempt.outcome === "uncertain";
+          toastManager.add({
+            type: uncertain || attempt.outcome === "failed" ? "warning" : "info",
+            title: `${attempt.selection.model.slice(0, 160)}: ${attempt.outcome}`,
+            description: m(msg("Saved model options: {options}. {details}"), {
+              options: JSON.stringify(attempt.selection.options ?? []).slice(0, 1000),
+              details: uncertain
+                ? m(
+                    msg(
+                      "The environment may have accepted this send. Check its thread before retrying.",
+                    ),
+                  )
+                : m(msg("Accepted models are excluded from recovery sends.")),
+            }),
+            ...(uncertain
+              ? {
+                  timeout: 0,
+                  data: {
+                    secondaryActionProps: {
+                      children: m(msg("Restore this model anyway")),
+                      onClick: async () => {
+                        const confirmed = await readLocalApi()?.dialogs.confirm(
+                          m(
+                            msg(
+                              "This model's earlier request may already be running. Check its thread first. Restore it for a new send that could create a duplicate thread?",
+                            ),
+                          ),
+                        );
+                        if (confirmed)
+                          await restoreStashEntry(menuEntry, {
+                            fanoutAttemptIds: [attempt.id],
+                            allowUncertain: true,
+                          });
+                      },
+                    },
+                  },
+                }
+              : attempt.outcome === "failed" || attempt.outcome === "not-sent"
+                ? {
+                    data: {
+                      secondaryActionProps: {
+                        children: m(msg("Restore only this model")),
+                        onClick: () =>
+                          restoreStashEntry(menuEntry, { fanoutAttemptIds: [attempt.id] }),
+                      },
+                    },
+                  }
+                : {}),
+            ...(uncertain || attempt.outcome === "accepted"
+              ? {
+                  actionProps: {
+                    children: m(msg("Open thread")),
+                    onClick: () => {
+                      void navigate({
+                        to: "/$environmentId/$threadId",
+                        params: buildThreadRouteParams(
+                          scopeThreadRef(menuEntry.recovery!.environmentId, attempt.threadId),
+                        ),
+                      });
+                    },
+                  },
+                }
+              : {}),
+          });
+        }
+      }
+      try {
+        const restored = await restoreComposerSendRecovery({
+          entryId: menuEntry.id,
+          ...options,
+          environmentId,
+          target: composerDraftTarget,
+          isCurrent: () =>
+            !isRevertingCheckpoint() &&
+            !isQueuedEditDraftOwned(composerDraftTarget) &&
+            isComposerDraftTargetOpen(composerTargetKey(composerDraftTarget)),
+        });
+        promptRef.current = restored.prompt;
+        setComposerCursor(collapseExpandedComposerCursor(restored.prompt, restored.prompt.length));
+        setComposerTrigger(null);
+        closeStashMenu();
+        toastManager.add({
+          type: restored.expiredFiles.length ? "warning" : "info",
+          title: m(msg("Recovery prompt copied to the composer")),
+          description: [
+            m(msg("The recovery copy stays in the stash until you delete it.")),
+            menuEntry.recovery.queuedEdit
+              ? menuEntry.recovery.queuedEdit.saveOutcome === "uncertain"
+                ? m(
+                    msg(
+                      "The earlier queued-edit request may have committed. Check the thread before a new send.",
+                    ),
+                  )
+                : m(msg("The old run left the queue. This is a separate draft for a new send."))
+              : "",
+            restored.fanoutRetry
+              ? restored.fanoutRetry.uncertain
+                ? m(msg("You explicitly selected an uncertain model. A new send may duplicate it."))
+                : m(msg("Only definite failures and unsent models were selected."))
+              : "",
+            restored.expiredFiles.length
+              ? m(msg`Attach expired files again: ${{ files: restored.expiredFiles.join(", ") }}.`)
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+        });
+      } catch (error) {
+        const origin = menuEntry.recovery;
+        toastManager.add({
+          type: "error",
+          title: m(msg("Could not restore the recovery prompt")),
+          description:
+            error instanceof Error ? error.message : m(msg("Could not restore this prompt.")),
+          actionProps: {
+            children: m(msg("Open original composer")),
+            onClick: () => {
+              void navigate(
+                origin.draftId
+                  ? { to: "/draft/$draftId", params: { draftId: origin.draftId } }
+                  : {
+                      to: "/$environmentId/$threadId",
+                      params: buildThreadRouteParams(
+                        scopeThreadRef(origin.environmentId, origin.threadId),
+                      ),
+                    },
+              );
+            },
+          },
+        });
+      }
+      return;
+    }
     const filesToVerify = menuEntry.files ?? [];
     if (
       (menuEntry.secretEnvironmentId !== undefined &&
@@ -620,6 +774,7 @@ export function useComposerStash(input: {
   const deleteStashEntryStable = useStableCallback(deleteStashEntry);
 
   const stashCurrentPrompt = async () => {
+    if (refuseOwnedEditMutation()) return;
     if (input.hasPendingKeys) {
       toastManager.add({
         type: "info",

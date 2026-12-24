@@ -21,7 +21,11 @@ import { pathSetup, readUserLoginShell } from "@t2code/shared/shell";
 
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
-import { buildWslCliCommandScript, parseWslCliCommandReport, type WslCliCommandAction } from "../wsl/wslCliCommand.ts";
+import {
+  buildWslCliCommandScript,
+  parseWslCliCommandReport,
+  type WslCliCommandAction,
+} from "../wsl/wslCliCommand.ts";
 import * as DesktopCliShim from "./DesktopCliShim.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
@@ -224,14 +228,8 @@ export const WindowsUserPathStore = Context.Reference<WindowsUserPathStoreServic
   { defaultValue: () => undefined },
 );
 
-/**
- * Reads, or with `T2_SET` set writes, the user's PATH in the registry, keeping
- * `%VAR%` entries unexpanded. Writes keep REG_EXPAND_SZ (Windows' default for
- * PATH; `SetEnvironmentVariable` would store REG_SZ and break every `%VAR%`
- * entry), then broadcast WM_SETTINGCHANGE so Explorer and the terminals it
- * opens see the change. A failed read exits nonzero rather than reading as
- * empty, so a write never replaces the user's PATH wholesale.
- */
+// Preserve REG_EXPAND_SZ and %VAR% expansion; notify Explorer with WM_SETTINGCHANGE.
+// Failed reads must exit nonzero to prevent replacing PATH wholesale.
 const WINDOWS_USER_PATH_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 if ($env:T2_SET -eq '1') {
@@ -440,7 +438,7 @@ export const make = Effect.gen(function* () {
       pathEntries(env.PATH, ":").some((entry) => entry.replace(/\/+$/, "") === path.dirname(link)),
     );
 
-  // The same check the backend makes: in WSL-only mode `t3` must reach the server in the distro.
+  // The same check the backend makes: in WSL-only mode `t2code` must reach the server in the distro.
   const wslDistro = Effect.gen(function* () {
     if (!windows) return Option.none<string | null>();
     const current = yield* settings.get;

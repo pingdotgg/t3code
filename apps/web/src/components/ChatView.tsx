@@ -108,7 +108,7 @@ import { isAtomCommandInterrupted, mapAtomCommandResult, runAtomCommand, squashA
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
-import { deriveTimelineEntriesFromVisibleTurnItems, derivePhase, deriveActiveWorkStartedAt, deriveCanInterruptRunningThread, findLatestTaskList, findLatestProposedPlan, hasActionableProposedPlan, isLatestRunSettled, type TimelineEntry } from "../session-logic";
+import { deriveTimelineEntriesFromVisibleTurnItems, derivePhase, deriveActiveWorkStartedAt, deriveCanInterruptRunningThread, findLatestTaskList, isLatestRunSettled, type TimelineEntry, findLatestProposedPlan, hasActionableProposedPlan } from "../session-logic";
 import { type LegendListRef } from "@legendapp/list/react";
 import { useThreadChatGitStatus, useWorkspaceVisit } from "../hooks/useWorkspaceRevision";
 import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";

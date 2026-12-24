@@ -195,7 +195,7 @@ export const InternetAddress = Context.Reference<Effect.Effect<string | undefine
 );
 
 export const AvailableMemoryBytes = Context.Reference<() => number>(
-  "@t3tools/shared/HostProcess/AvailableMemoryBytes",
+  "@t2code/shared/HostProcess/AvailableMemoryBytes",
   { defaultValue: () => process.availableMemory },
 );
 

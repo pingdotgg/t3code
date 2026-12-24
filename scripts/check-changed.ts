@@ -691,7 +691,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
-    ...(affected.includes("@t3tools/shared") || files.includes("scripts/generate-html-render.ts")
+    ...(affected.includes("@t2code/shared") || files.includes("scripts/generate-html-render.ts")
       ? [command("HTML preview assets", ["run", "html-render:generate", "--check"])]
       : []),
     ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),

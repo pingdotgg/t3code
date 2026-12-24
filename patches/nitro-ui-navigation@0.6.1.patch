@@ -4286,7 +4286,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
 +    when {
 +      canGoBackState -> {
 +        // The app's Pierre back arrow, when it ships one; Nitro UI's own otherwise.
-+        val backId = context.resources.getIdentifier("ic_t3_arrow_back", "drawable", context.packageName)
++        val backId = context.resources.getIdentifier("ic_t2_arrow_back", "drawable", context.packageName)
 +        toolbar.setNavigationIcon(if (backId != 0) backId else com.margelo.nitroui.runtime.R.drawable.nitro_arrow_back)
 +        toolbar.navigationIcon?.mutate()?.setTint(tint)
 +        toolbar.navigationContentDescription = "Navigate up"
@@ -4355,7 +4355,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
 +    toolbar.setTitleTextColor(fg)
 +    toolbar.setSubtitleTextColor(palette.headerMuted)
 +    toolbar.navigationIcon?.mutate()?.setTint(fg)
-+    val moreId = context.resources.getIdentifier("ic_t3_more", "drawable", context.packageName)
++    val moreId = context.resources.getIdentifier("ic_t2_more", "drawable", context.packageName)
 +    if (moreId != 0) toolbar.overflowIcon = context.getDrawable(moreId)
 +    toolbar.overflowIcon?.mutate()?.setTint(fg)
 +    styleNavigationButton(palette)

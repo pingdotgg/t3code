@@ -1,5 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
 import { threadKey } from "@t2code/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import { threadSearchRecency } from "@t2code/client-runtime/state/thread-search";
@@ -23,20 +27,42 @@ import { registerCommands } from "../../shortcuts/dispatcher";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "../../state/environments";
 import { environmentThreadShells } from "../../state/threads";
-import { buildThreadRouteParams, isThreadRoutePathname, resolveThreadRouteRef } from "../../threadRoutes";
+import {
+  buildThreadRouteParams,
+  isThreadRoutePathname,
+  resolveThreadRouteRef,
+} from "../../threadRoutes";
 import { textDirection } from "~/textDirection";
 import { useUiStateStore } from "../../uiStateStore";
 import { useProjectLookups } from "../CommandPaletteLookups";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { resolveThreadLastVisitedAt, threadShortcutContext } from "../Sidebar.logic";
-import { RelativeTimeLabel, resolveSidebarThreadStatus, SidebarProviderStack, ThreadTopStatusLabel, type SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
+import {
+  RelativeTimeLabel,
+  resolveSidebarThreadStatus,
+  SidebarProviderStack,
+  ThreadTopStatusLabel,
+  type SidebarProviderEntry,
+} from "../sidebar/SidebarThreadRow";
 import { CommandFooter, CommandListHeading, CommandOverlayPopup } from "../ui/command";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { openSwitcher, switcherKeyEvent, tapTarget, updateSwitcher, type SwitcherEvent, type SwitcherOpen, type SwitcherResult } from "./recentThreadSwitcher.logic";
+import {
+  openSwitcher,
+  switcherKeyEvent,
+  tapTarget,
+  updateSwitcher,
+  type SwitcherEvent,
+  type SwitcherOpen,
+  type SwitcherResult,
+} from "./recentThreadSwitcher.logic";
 import { recentThreadList } from "./recentThreadVisits.logic";
-import { readThreadVisits, recordThreadVisit, setRecentThreadSwitcherOpen } from "./recentThreadVisitsStore";
+import {
+  readThreadVisits,
+  recordThreadVisit,
+  setRecentThreadSwitcherOpen,
+} from "./recentThreadVisitsStore";
 
 const SHOW_DELAY_MS = 200;
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();

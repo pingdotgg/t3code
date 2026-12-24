@@ -1,10 +1,11 @@
-import { managedCapabilityDenial, backgroundCompactionDescription } from "@t2code/client-runtime/contract-labels";
 import { Var } from "gt-react";
+import { backgroundCompactionDescription, managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { TriangleAlertIcon, XIcon, FlaskConicalIcon } from "lucide-react";
 import { DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT, MAX_WORKFLOW_SKIPPED_RUNS_KEPT } from "@t2code/contracts/settings";
 import { useState } from "react";
+import { DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT, MAX_WORKFLOW_SKIPPED_RUNS_KEPT } from "@t2code/contracts";
 import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
@@ -524,7 +525,6 @@ function DeleteOldToolCallsRow() {
     />
   );
 }
-
 function PageLinksRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
@@ -560,6 +560,7 @@ function PageLinksRow() {
     />
   );
 }
+
 function SpacesRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();

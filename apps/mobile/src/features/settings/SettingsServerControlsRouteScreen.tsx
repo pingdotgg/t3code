@@ -34,7 +34,7 @@ import { useSettingsWriter } from "./useSettingsWriter";
 import { managedSettingReason, planMobileScopedSettingsClear, planMobileScopedSettingsPatch, resolveMobileSettingsTargets, uniformMobileSetting, type ScopedMobileSettingsTarget } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
-import { T3_TOOLS_TITLE, alwaysAllowedCount, projectToolApprovals, revokeToolApprovalWrites, supportsSharedSettingsSync } from "@t2code/client-runtime/state/shared-settings";
+import { T2_TOOLS_TITLE, alwaysAllowedCount, projectToolApprovals, revokeToolApprovalWrites, supportsSharedSettingsSync } from "@t2code/client-runtime/state/shared-settings";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
@@ -709,7 +709,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly label: string;
   readonly description: string;
 }> = [
-  { mode: "off", label: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
+  { mode: "off", label: msg("Off"), description: msg("Agents send no feedback to the T2 team.") },
   {
     mode: "on-request",
     label: msg("When I ask"),
@@ -718,7 +718,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   {
     mode: "auto",
     label: msg("Automatic"),
-    description: msg("Agents also report T3 Code problems they hit on their own."),
+    description: msg("Agents also report T2 Code problems they hit on their own."),
   },
 ];
 
@@ -779,7 +779,7 @@ function AgentFeedbackSection({
       })}
       <Text className="px-2 text-sm text-foreground-muted">
         <T>
-          Reports go to the T3 team. A report you ask for is shown to you first in a card, with an
+          Reports go to the T2 team. A report you ask for is shown to you first in a card, with an
           outline of recent turns. Turn on Include the conversation there to add the messages of the
           turns the report is about.
         </T>

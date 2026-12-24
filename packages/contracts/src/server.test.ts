@@ -5,10 +5,38 @@ import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "./baseSchemas.ts";
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
-import { applyServerProviderDeltas, expandSnapshotUnchangedConfig, resolveEnvironmentMachineKind, type ServerConfig, ServerConfigProviderStatusDeltasPayload, ServerProvider, serverConfigSnapshotDigest, serverConfigSnapshotUnchangedEvent, serverProviderDeltas, ServerProviders, OtlpEndpointCheckInput, ServerObservability, applyServerProviderCheckStamps, applyUsageLimitSourceCheckStamps, compactProviderModelCapabilities, expandCompactServerConfig, expandProviderModelCapabilities, ServerConfigStreamEvent, serverProviderCheckStamps, usageLimitSourceCheckStamps } from "./server.ts";
-import { ServerSettings, DEFAULT_SERVER_SETTINGS, SERVER_SETTINGS_DEFAULTS_DIGEST, ServerSettingsUpdateResult, applyServerSettingsWirePatch, decodeSparseServerSettings, diffServerSettingsWire, encodeSparseServerSettings } from "./settings.ts";
 import type { ProviderOptionDescriptor } from "./model.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import {
+  applyServerProviderCheckStamps,
+  applyServerProviderDeltas,
+  applyUsageLimitSourceCheckStamps,
+  compactProviderModelCapabilities,
+  expandCompactServerConfig,
+  expandProviderModelCapabilities,
+  expandSnapshotUnchangedConfig,
+  resolveEnvironmentMachineKind,
+  type ServerConfig,
+  ServerConfigProviderStatusDeltasPayload,
+  ServerConfigStreamEvent,
+  ServerProvider,
+  serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
+  serverProviderCheckStamps,
+  serverProviderDeltas,
+  ServerProviders,
+  usageLimitSourceCheckStamps,
+} from "./server.ts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  ServerSettings,
+  ServerSettingsUpdateResult,
+  applyServerSettingsWirePatch,
+  decodeSparseServerSettings,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+} from "./settings.ts";
 import { type UsageLimitSourceSnapshot, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 

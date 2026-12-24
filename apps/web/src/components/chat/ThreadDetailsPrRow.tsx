@@ -7,8 +7,8 @@ import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChange
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestRef } from "@t2code/contracts/pullRequest";
 import { selectEnvironmentQueryData } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId, PullRequestRef } from "@t2code/contracts";
@@ -26,7 +26,7 @@ import { useUiStateStore } from "~/uiStateStore";
 import { useEnvironmentQueryIsNewer, useEnvironmentQueryRefresh, useEnvironmentQuerySelector } from "~/state/query";
 
 import { buildFixFindingsHandoff, buildResolveConflictsPrompt, classifyPullRequestChecks, describePullRequestChecks, isPullRequestConflicting, resolvePullRequestMergeMethod, resolveThreadPanelPullRequestAction } from "../pullRequest/pullRequestDetail.logic";
-import { allowedPullRequestMergeMethods } from "@t3tools/client-runtime/pull-request-actions";
+import { allowedPullRequestMergeMethods } from "@t2code/client-runtime/pull-request-actions";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
 import { pullRequestChecksState, PullRequestCheckStatusIcon, PullRequestDiffStat, resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 import { usePullRequestActionRunner, usePullRequestDefaultMergeMethodResolver, usePullRequestHandoffs, writeHandoffToComposer, type PullRequestThreadTask } from "../pullRequest/usePullRequestActions";

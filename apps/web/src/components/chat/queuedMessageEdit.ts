@@ -3,16 +3,42 @@ import type { ChatAttachment, ChatFileAttachment, ChatImageAttachment } from "@t
 import type { ComposerContextId, ComposerContextRecord, OrchestrationMessageContext, ResponseContextRecord } from "@t2code/contracts/composerContext";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { resolveQueuedEditExit } from "@t2code/client-runtime/queued-run-edit";
-import type { ChatFileAttachment, ChatImageAttachment, ComposerContextId, ComposerContextRecord, ModelSelection, ResponseContextRecord } from "@t2code/contracts";
+import type {
+  ChatFileAttachment,
+  ChatImageAttachment,
+  ComposerContextId,
+  ComposerContextRecord,
+  ModelSelection,
+  ResponseContextRecord,
+} from "@t2code/contracts";
 import * as Equal from "effect/Equal";
-import { composerTargetKey, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget } from "../../composerDraftStore";
-import { AuthOrchestrationOperateScope, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ChatAttachment, type ComposerContextDraft, type EnvironmentId, type MessageId, type OrchestrationMessageContext, type RunId, type ThreadId } from "@t2code/contracts";
-import { composerDraftHasUserContent } from "../../composerDraftStore";
+import {
+  AuthOrchestrationOperateScope,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type ChatAttachment,
+  type ComposerContextDraft,
+  type EnvironmentId,
+  type MessageId,
+  type OrchestrationMessageContext,
+  type RunId,
+  type ThreadId,
+} from "@t2code/contracts";
+import {
+  composerDraftHasUserContent,
+  composerTargetKey,
+  useComposerDraftStore,
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  type ComposerThreadTarget,
+} from "../../composerDraftStore";
 import { getMessages, msg } from "gt-react";
 
 import { movePendingKeys } from "./pendingKeys";
 import { discardComposerDraftContent } from "../../lib/discardComposerDraft";
-import { attachmentContextRecord, isSameComposerContextPayload } from "../../lib/composerContextRecords";
+import {
+  attachmentContextRecord,
+  isSameComposerContextPayload,
+} from "../../lib/composerContextRecords";
 import { removeInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
 
 export function isQueuedImageAttachment(
@@ -77,11 +103,19 @@ export function discardQueuedEditDraft(target: ComposerThreadTarget): void {
   useComposerDraftStore.getState().clearDraftThread(target);
 }
 
-import { MAX_STASH_ENTRIES, MAX_STASH_ENTRY_ATTACHMENT_CHARS, usePromptStashStore } from "../../promptStashStore";
+import {
+  MAX_STASH_ENTRIES,
+  MAX_STASH_ENTRY_ATTACHMENT_CHARS,
+  usePromptStashStore,
+} from "../../promptStashStore";
 import { reserveComposerSendRecovery } from "../../lib/composerSendRecovery";
 import { composerDraftSendGuard } from "../../lib/prepareComposerSendContext";
-import { collectInlineContextIds } from "../../lib/composerContextReferences";
-import { startAttachmentUpload, awaitAttachmentUploads, getUploadedAttachments } from "../../lib/attachmentUploadQueue";
+import { collectInlineContextIds } from "@t2code/client-runtime/composer-editor/inline-context-references";
+import {
+  startAttachmentUpload,
+  awaitAttachmentUploads,
+  getUploadedAttachments,
+} from "../../lib/attachmentUploadQueue";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";

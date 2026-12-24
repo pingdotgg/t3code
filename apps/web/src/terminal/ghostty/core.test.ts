@@ -1,28 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import {
-  applyTerminalAttachStreamEvent,
-  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  INITIAL_TERMINAL_OUTPUT_CURSOR,
-  nextTerminalAttachSeedState,
-  readTerminalOutputUpdate,
-  terminalOutputText,
-  type TerminalBufferState,
-} from "@t2code/client-runtime/state/terminal";
+import { applyTerminalAttachStreamEvent, DEFAULT_MAX_TERMINAL_BUFFER_BYTES, INITIAL_TERMINAL_OUTPUT_CURSOR, nextTerminalAttachSeedState, readTerminalOutputUpdate, terminalOutputText, type TerminalBufferState } from "@t2code/client-runtime/state/terminal";
 
-import {
-  terminalPromptNavigationData,
-  writeTerminalOutputUpdate,
-} from "../../components/ThreadTerminalDrawer";
-import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore } from "@t3tools/terminal-ghostty/core";
-import { GhosttyRuntime } from "@t3tools/terminal-ghostty/runtime";
+import { terminalPromptNavigationData, writeTerminalOutputUpdate } from "../../components/ThreadTerminalDrawer";
+import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore } from "@t2code/terminal-ghostty/core";
+import { GhosttyRuntime } from "@t2code/terminal-ghostty/runtime";
 import { terminalNavigationShortcutData } from "../../keybindings";
-import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
+import { trackKeyboardLayout } from "@t2code/shared/keyboardLayout";
 
-vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
-  default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?inline")).default,
+vi.mock("@t2code/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
+  default: (await import("@t2code/terminal-ghostty/vendor/ghostty-vt.wasm?inline")).default,
 }));
-vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
-  default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?inline")).default,
+vi.mock("@t2code/terminal-ghostty/vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
+  default: (await import("@t2code/terminal-ghostty/vendor/ghostty-write-pty.wasm?inline")).default,
 }));
 
 describe("GhosttyTerminalCore snapshots", () => {

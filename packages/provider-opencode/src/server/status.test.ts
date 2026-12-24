@@ -23,10 +23,22 @@ import { OpenCodeSettings } from "../settings.ts";
 import type { ProviderCompatibilityLookup } from "@t2code/provider-core/server/compatibility";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
-import { checkOpenCodeProviderStatus, makeOpenCode2CatalogWatch, makeOpenCode2ModelLoader, openCode2ProviderModels, type OpenCode2Model, loadOpenCode2Workspace, type OpenCode2Workspace } from "./status.ts";
+import {
+  checkOpenCodeProviderStatus,
+  loadOpenCode2Workspace,
+  makeOpenCode2CatalogWatch,
+  makeOpenCode2ModelLoader,
+  openCode2ProviderModels,
+  type OpenCode2Model,
+  type OpenCode2Workspace,
+} from "./status.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
 import { probeOpenCodeRuntime } from "./versionProbe.ts";
-import { OPENCODE_1_RESPONSES, OPENCODE_2_RESPONSES, replayOpenCodeServer } from "./probeResponses.fixture.ts";
+import {
+  OPENCODE_1_RESPONSES,
+  OPENCODE_2_RESPONSES,
+  replayOpenCodeServer,
+} from "./probeResponses.fixture.ts";
 import { DEFAULT_VARIANT_CHOICE_ID } from "@t2code/shared/model";
 const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 

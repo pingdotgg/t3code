@@ -1264,7 +1264,7 @@ function ScheduledTaskEditor(props: {
             <FormField
               key={base.gateScript}
               label={m(msg("Gate script (optional)"))}
-              // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
+              // oxlint-disable-next-line t2code/no-untranslated-copy -- example shell command
               placeholder='test -n "$(git status --porcelain)"'
               defaultValue={draft.gateScript}
               disabled={disabled}
@@ -1478,7 +1478,7 @@ function WebhookFilterRows(props: {
           {filter.op === "exists" ? null : (
             <FormField
               label={filter.op === "in" ? m(msg("Values, comma-separated")) : m(msg("Value"))}
-              // oxlint-disable-next-line t3code/no-untranslated-copy -- webhook action values
+              // oxlint-disable-next-line t2code/no-untranslated-copy -- webhook action values
               placeholder={filter.op === "in" ? "opened, reopened" : "opened"}
               defaultValue={filter.value}
               disabled={props.disabled}

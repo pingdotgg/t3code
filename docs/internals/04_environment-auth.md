@@ -75,7 +75,7 @@ model.
   client session holding `terminal:operate` approved its exact text for that project.
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) is the only place they run and
   checks the approval, managed policy, and who asked at every run. Recording an approval is a
-  client RPC only: `t3code/no-layout-command-approval-writes` keeps the write side out of every
+  client RPC only: `t2code/no-layout-command-approval-writes` keeps the write side out of every
   other module, MCP tools included. For an agent's own worktree request, a thread below Full access
   gets neither these commands nor the project's setup script, approved or not. The asking thread's
   modes are read when each is about to run, a thread recorded above the administrator's

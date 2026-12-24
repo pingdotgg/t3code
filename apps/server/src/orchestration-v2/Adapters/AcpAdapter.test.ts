@@ -15,7 +15,7 @@ import { AcpProviderCapabilities, type AcpAdapterExtensionContext, type AcpAdapt
 import { acpRequestError, acpTransportError, defaultAcpInitializeResult, makeFakeAcpRuntime, type FakeAcpRuntimeAttachment, type FakeAcpRuntimeController, type FakeAcpRuntimeOptions } from "@t2code/provider-acp/testing";
 import { acpRegistryPromptFailure, extractCopilotSubagentUpdate, extractDevinSubagentUpdate, makeCopilotSubagentRouting, normalizeDevinSessionUpdate, normalizeDevinToolCall, registerMistralVibeAcpExtensions } from "@t2code/provider-acp-registry/testing";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
-import { t3AcpPromptWithInstructions } from "@t2code/provider-core/server/orchestrationInstructions";
+import { t2AcpPromptWithInstructions } from "@t2code/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
@@ -2947,7 +2947,7 @@ describe("AcpAdapter", () => {
       assert.deepEqual(fetchItem?.type === "web_search" ? fetchItem.results : null, [
         { url: "https://t2.codes", snippet: "T2 Code page" },
       ]);
-      assert.equal(fetchItem?.title, "Fetch: https://t3.codes");
+      assert.equal(fetchItem?.title, "Fetch: https://t2.codes");
 
       const completedCompaction = items.find(
         (i) =>
@@ -3030,21 +3030,21 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("strips T3 instructions from a replayed long prompt before the display limit", () =>
+  it.effect("strips T2 instructions from a replayed long prompt before the display limit", () =>
     Effect.gen(function* () {
       const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;
       const acp = yield* openAcpHarness({
         initialNativeThreadId: "persisted-session",
         runtime: {
           sessionId: "persisted-session",
-          // agy 1.6 replays T3's whole prompt envelope as one user_message_chunk on session/load.
+          // agy 1.6 replays T2's whole prompt envelope as one user_message_chunk on session/load.
           onStart: Effect.fn("longReplay.onStart")(function* (ctrl) {
             const target = ctrl.attachedInput().resumeSessionId ?? "fresh";
-            const envelope = t3AcpPromptWithInstructions({
+            const envelope = t2AcpPromptWithInstructions({
               prompt,
               state: {
                 interactionMode: "default",
-                hasT3Mcp: false,
+                hasT2Mcp: false,
                 hasDeviceTools: false,
                 hasBrowserTools: false,
               },
@@ -3066,16 +3066,16 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("unwraps long T3 prompts replayed in chunks and echoed live", () =>
+  it.effect("unwraps long T2 prompts replayed in chunks and echoed live", () =>
     Effect.gen(function* () {
       const state = {
         interactionMode: "default",
-        hasT3Mcp: false,
+        hasT2Mcp: false,
         hasDeviceTools: false,
         hasBrowserTools: false,
       } as const;
       const prompt = `${"x".repeat(79_997)}END`;
-      const envelope = t3AcpPromptWithInstructions({ prompt, state });
+      const envelope = t2AcpPromptWithInstructions({ prompt, state });
       const runtimeBlock = `\n${buildRuntimeInstructions({ harness: "acp", model: "default" })}`;
       const replayed = (chunks: ReadonlyArray<string>) =>
         Effect.gen(function* () {
@@ -5276,7 +5276,7 @@ describe("AcpAdapter", () => {
       assert.equal(lookups, 2);
       assert.deepEqual(
         opened.runtimeInputs[0]?.mcpServers?.flatMap((server) =>
-          "command" in server && server.name !== "t3-code" ? [server.command] : [],
+          "command" in server && server.name !== "t2-code" ? [server.command] : [],
         ),
         ["/resolved/srv1-bin", "missing-bin"],
       );

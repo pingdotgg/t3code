@@ -7,7 +7,13 @@ import { formatHostForUrl, isWildcardHost } from "@t2code/shared/hostClassificat
 import { DEFAULT_SIGNAL_EXPORT } from "@t2code/shared/observability";
 import { buildPairingAppLink } from "@t2code/shared/remote";
 import * as OtelEnvironment from "@t2code/shared/otelEnvironment";
-import { buildTailscaleHttpsBaseUrl, DEFAULT_TAILSCALE_SERVE_PORT, ensureTailscaleServe, readTailscaleServeRootHolder, readTailscaleStatus } from "@t2code/tailscale";
+import {
+  buildTailscaleHttpsBaseUrl,
+  DEFAULT_TAILSCALE_SERVE_PORT,
+  ensureTailscaleServe,
+  readTailscaleServeRootHolder,
+  readTailscaleStatus,
+} from "@t2code/tailscale";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -29,8 +35,17 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
-import { type PersistedServerRuntimeState, isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
-import { buildPairingUrl, isLoopbackHost, renderTerminalQrCode, resolveHeadlessConnectionString } from "../startupAccess.ts";
+import {
+  type PersistedServerRuntimeState,
+  isProcessAlive,
+  readPersistedServerRuntimeState,
+} from "../serverRuntimeState.ts";
+import {
+  buildPairingUrl,
+  isLoopbackHost,
+  renderTerminalQrCode,
+  resolveHeadlessConnectionString,
+} from "../startupAccess.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";

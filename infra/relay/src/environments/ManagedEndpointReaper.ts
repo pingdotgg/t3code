@@ -8,7 +8,10 @@ import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
 import * as RelayConfiguration from "../Config.ts";
-import { MANAGED_ENDPOINT_ZONE_OWNER_STAGE, managedEndpointTunnelNamePrefix } from "../deploymentConfig.ts";
+import {
+  MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
+  managedEndpointTunnelNamePrefix,
+} from "../deploymentConfig.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as ManagedEndpointReleaseQueue from "./ManagedEndpointReleaseQueue.ts";
@@ -17,13 +20,13 @@ import * as ManagedEndpointReleaseQueue from "./ManagedEndpointReleaseQueue.ts";
 // host returns; keep them through a laptop's lunch break or short sleep.
 const MANAGED_ENDPOINT_GRACE_PERIOD_MINUTES = 120;
 // Never-connected tunnels may still be pairing; allow an hour.
-const MANAGED_ENDPOINT_INACTIVE_GRACE_PERIOD_MINUTES = 60;
-const MANAGED_ENDPOINT_SWEEP_PAGE_SIZE = 100;
+export const MANAGED_ENDPOINT_INACTIVE_GRACE_PERIOD_MINUTES = 60;
+export const MANAGED_ENDPOINT_SWEEP_PAGE_SIZE = 100;
 // Sweeps run every minute. Each queues at most this many deletions, about 15k an hour, against
 // 3-5k down tunnels an hour at peak.
 export const MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT = 250;
 const MANAGED_ENDPOINT_SWEEP_INTERVAL_MINUTES = 1;
-const MANAGED_ENDPOINT_SWEEP_LIST_REQUEST_LIMIT = 10;
+export const MANAGED_ENDPOINT_SWEEP_LIST_REQUEST_LIMIT = 10;
 // A Worker opens at most six connections at once and queues the rest, and queued time counts
 // against the list timeout; leave room for the cron's other requests.
 const MANAGED_ENDPOINT_SWEEP_LIST_CONCURRENCY = 4;

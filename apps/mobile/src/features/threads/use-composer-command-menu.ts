@@ -25,7 +25,7 @@ import { foldSearchText } from "@t2code/shared/path";
 import { USAGE_LIMITS_COMMAND } from "@t2code/shared/usageLimits";
 import { detectComposerTrigger, isTriggerAtPromptStart, replaceTextRange, serializeComposerFileLink, type ComposerTrigger } from "@t2code/shared/composerTrigger";
 import { insertRankedSearchResult, normalizeSearchQuery, scoreQueryMatch } from "@t2code/shared/searchRanking";
-import { providerSkillHasFile, providerSkillInstructions, dedupeProviderSkillsByName, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu, isProviderSkillUserInvocable, providerSkillSearchText, resolveProviderSkillsForCwd, resolveProviderSlashCommandsForCwd, dedupeSlashMenuItems } from "@t2code/client-runtime/providerSkills";
+import { providerSkillHasFile, providerSkillInstructions, dedupeProviderSkillsByName, dedupeSlashMenuItems, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu, isProviderSkillUserInvocable, providerSkillSearchText, resolveProviderSkillsForCwd, resolveProviderSlashCommandsForCwd } from "@t2code/client-runtime/providerSkills";
 import { formatComposerModelMention } from "@t2code/client-runtime/composer-model-mentions";
 import { useAtomRefresh } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
@@ -447,6 +447,7 @@ export function useComposerCommandMenu({
           offersFork: onForkLatest !== undefined,
           offersFreshSession: onFreshSession !== undefined,
           offersSideChat,
+          allowInteractionMode: onUpdateInteractionMode !== undefined,
           offersSecret: onAddSecret !== undefined,
           selectedProviderStatus: selectedProviderStatus
             ? {

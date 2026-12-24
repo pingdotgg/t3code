@@ -3,7 +3,10 @@ import { Connection } from "@t2code/client-runtime/connection";
 import { layerRemoteHttpClient } from "@t2code/client-runtime/rpc";
 import { PullRequestDiffLoader } from "@t2code/client-runtime/state/pull-requests";
 import { ShellSnapshotLoader } from "@t2code/client-runtime/state/shell";
-import { BoundedThreadSnapshotLoader, ThreadHistoryController } from "@t2code/client-runtime/state/threads";
+import {
+  BoundedThreadSnapshotLoader,
+  ThreadHistoryController,
+} from "@t2code/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";

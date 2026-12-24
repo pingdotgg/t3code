@@ -1,6 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { stripT2PromptInstructions, T2_CODE_BROWSER_TOOL_INSTRUCTIONS, T2_CODE_DEVICE_TOOL_INSTRUCTIONS, T2_CODE_ORCHESTRATION_INSTRUCTIONS, t2AcpPromptWithInstructions, t2OrchestrationPrompt, t2OrchestrationSystemPrompt } from "./orchestrationInstructions.ts";
+import {
+  stripT2PromptInstructions,
+  T2_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T2_CODE_DEVICE_TOOL_INSTRUCTIONS,
+  T2_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t2AcpPromptWithInstructions,
+  t2OrchestrationPrompt,
+  t2OrchestrationSystemPrompt,
+} from "./orchestrationInstructions.ts";
 import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
 describe("T2 device instructions", () => {

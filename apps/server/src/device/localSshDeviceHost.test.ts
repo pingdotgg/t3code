@@ -1,7 +1,7 @@
 import type * as NodeOS from "node:os";
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { NetworkInterfaces } from "@t3tools/shared/HostProcess";
+import { NetworkInterfaces } from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";

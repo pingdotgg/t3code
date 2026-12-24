@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { projectEntryPath, projectPanelPath } from "@t2code/client-runtime/project-entry-path";
+
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { ContextMenuItem as TreeContextMenuItem, ContextMenuOpenContext as TreeContextMenuOpenContext } from "@pierre/trees";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";

@@ -7,7 +7,16 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type { M } from "gt-i18n";
 
-import { formatThreadLink, guessThreadLinkRef, hostedThreadLink, parseThreadLinkHref, replaceThreadLinks, threadLinkCandidates, threadLinkLabelText, threadLinkRefs } from "./threadLinks.ts";
+import {
+  formatThreadLink,
+  guessThreadLinkRef,
+  hostedThreadLink,
+  parseThreadLinkHref,
+  replaceThreadLinks,
+  threadLinkCandidates,
+  threadLinkLabelText,
+  threadLinkRefs,
+} from "./threadLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
 
@@ -302,9 +311,9 @@ describe("thread links", () => {
       "Intro\n    [New](t2-thread://v2/local/prose)",
     );
     for (const eol of ["\n", "\r\n", "\r"]) {
-      const unclosed = `Open \`tick${eol}${eol}See <t3-thread://v2/local/t1> \``;
+      const unclosed = `Open \`tick${eol}${eol}See <t2-thread://v2/local/t1> \``;
       expect(threadLinkRefs(unclosed, local)).toEqual([ref("local", "t1")]);
-      const closed = `Open \`tick${eol}See <t3-thread://v2/local/t1> \``;
+      const closed = `Open \`tick${eol}See <t2-thread://v2/local/t1> \``;
       expect(threadLinkRefs(closed, local)).toEqual([]);
     }
     // Code spans and autolinks bind tighter than link brackets.
@@ -324,7 +333,7 @@ describe("thread links", () => {
   });
 
   it("reads fences next to lists as Markdown does", () => {
-    const link = (id: string) => `<t3-thread://v2/local/${id}>`;
+    const link = (id: string) => `<t2-thread://v2/local/${id}>`;
     const refs = (lines: string[]) =>
       threadLinkRefs(lines.join("\n"), local).map(({ threadId }) => threadId);
     expect(refs(["- See " + link("item"), "```", link("code"), "```", link("after")])).toEqual([

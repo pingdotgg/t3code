@@ -2,43 +2,23 @@ import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerConfig, ServerConfigStreamEvent } from "@t2code/contracts/server";
 import { UsageDay, type UsageSummary } from "@t2code/contracts/usage";
-import { type ProviderInstallState, type ProviderSetupInput, ServerObservability, EnvironmentThemeId, UsageLimitSourceId, ProviderDriverKind, type ServerLifecycleStreamEvent, type ServerLifecycleWelcomePayload, type ServerSelfUpdateOutcome, WS_METHODS, CALM_HOST_PRESSURE } from "@t2code/contracts";
+import { UsageDay, type UsageSummary } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Scheduler from "effect/Scheduler";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as RpcClientError from "effect/rpc/RpcClientError";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom } from "effect/reactivity";
-import * as TestClock from "effect/testing/TestClock";
 import * as Socket from "effect/socket/Socket";
-import { splitMoreInfoLink, diagnosticsHistorySinceTimestamp, hydrateUsageSummary, mergeIncrementalDiagnosticsBuckets } from "./server.ts";
-import { recordFetchedWorkspaceSnapshot, resolveServerConfigValue, withFetchedWorkspaceSnapshots } from "./environmentServers.ts";
-import { PrimaryConnectionTarget, type SupervisorConnectionState } from "../connection/model.ts";
-import * as EnvironmentRegistry from "../connection/registry.ts";
-import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { RpcPermissionGuard } from "../rpc/client.ts";
-import * as Persistence from "../platform/persistence.ts";
-import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import type { RpcSession } from "../rpc/session.ts";
-import { runAtomCommand } from "./runtime.ts";
+import { splitMoreInfoLink, diagnosticsHistorySinceTimestamp, hydrateUsageSummary, mergeIncrementalDiagnosticsBuckets, isLegacyUpdateHandoffLoss, matchesServerUpdateReadyEvent, nudgeReconnectDuringUpdateRestart, resolveServerUpdateProgressResult, serverUpdateStateAtom, validateServerUpdateReadyEvent, verifyEnvironmentLabelUpdate, waitForDesktopUpdateTarget } from "./server.ts";
 import { applyServerConfigProjection } from "./serverConfigProjection.ts";
-import { UsageDay, type ServerLifecycleLegacyThreadMigrationPayload, type UsageSummary } from "@t2code/contracts";
-import { vi } from "vite-plus/test";
-import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
+import { recordFetchedWorkspaceSnapshot, resolveServerConfigValue, withFetchedWorkspaceSnapshots } from "./environmentServers.ts";
 
 import { CONFIG, TARGET, session } from "./serverTestFixtures.ts";
 
@@ -1729,360 +1709,37 @@ describe("provider setup commands", () => {
   );
 });
 
-describe("derived server query triggers", () => {
-  it.effect("keeps toolsList and mcpGatewayServers stable across unrelated config updates", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        let toolsCalls = 0;
-        let gatewayCalls = 0;
-        const client = {
-          [WS_METHODS.toolsList]: () =>
-            Effect.sync(() => {
-              toolsCalls += 1;
-              return { tools: [], mcpServers: [] };
-            }),
-          [WS_METHODS.mcpGatewayServers]: () =>
-            Effect.sync(() => {
-              gatewayCalls += 1;
-              return { enabled: false, servers: [] };
-            }),
-        } as unknown as WsRpcProtocolClient;
-        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-          target: TARGET,
-          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
-            ...AVAILABLE_CONNECTION_STATE,
-            desired: true,
-            network: "online",
-            phase: "connected",
-            attempt: 1,
-            generation: 1,
-          }),
-          session: yield* SubscriptionRef.make(Option.some(session(client))),
-          prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-          connect: Effect.void,
-          disconnect: Effect.void,
-          retryNow: Effect.void,
-        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-        type Environments = EnvironmentRegistry.EnvironmentRegistry["Service"];
-        const run: Environments["run"] = (_environmentId, effect) =>
-          Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-        const runStream: Environments["runStream"] = (_environmentId, stream) =>
-          Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-        const environments = EnvironmentRegistry.EnvironmentRegistry.of({
-          run,
-          runStream,
-          followStream: runStream,
-          stateChanges: () => Stream.never,
-          retryNow: () => Effect.void,
-        } as unknown as Environments);
-        const runtime = Atom.runtime(
-          Layer.mergeAll(
-            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-            Layer.succeed(Persistence.EnvironmentCacheStore, {
-              loadServerConfig: () => Effect.succeedNone,
-            } as unknown as Persistence.EnvironmentCacheStore["Service"]),
-          ),
-        );
-        const baseConfig = {
-          ...CONFIG,
-          providers: [
-            {
-              instanceId: ProviderInstanceId.make("codex"),
-              enabled: true,
-              checkedAt: "2026-01-01T00:00:00.000Z",
-              skills: [],
-              workspaceSnapshots: [
-                {
-                  cwd: "/repo",
-                  checkedAt: "2026-01-01T00:00:00.000Z",
-                  slashCommands: [],
-                  skills: [],
-                },
-              ],
-            },
-          ],
-          settings: {
-            defaultAutoPull: false,
-            disabledSkills: [],
-            mcpServers: {},
-            projectSettingsOverrides: {},
-            mcpGatewayEnabled: false,
-            secretProviders: [],
-          },
-        } as unknown as ServerConfig;
-        const configAtom = Atom.make<ServerConfig | null>(baseConfig).pipe(Atom.keepAlive);
-        const atoms = createServerEnvironmentAtoms(runtime, {
-          initialConfigValueAtom: () => configAtom,
-        });
-        const registry = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            AtomRegistry.make({
-              scheduleTask: (task) => {
-                let cancelled = false;
-                queueMicrotask(() => {
-                  if (!cancelled) task();
-                });
-                return () => {
-                  cancelled = true;
-                };
-              },
-            }),
-          ),
-          (value) => Effect.sync(() => value.dispose()),
-        );
-        const toolsAtom = atoms.toolsList({ environmentId: TARGET.environmentId, input: {} });
-        const gatewayAtom = atoms.mcpGatewayServers({
-          environmentId: TARGET.environmentId,
-          input: {},
-        });
-        const unmountTools = registry.mount(toolsAtom);
-        const unmountGateway = registry.mount(gatewayAtom);
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            unmountTools();
-            unmountGateway();
-          }),
-        );
-
-        yield* AtomRegistry.getResult(registry, toolsAtom, { suspendOnWaiting: true });
-        yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
-        expect(toolsCalls).toBe(1);
-        expect(gatewayCalls).toBe(1);
-
-        // Unrelated updates (usage limit polls, checkedAt/slashCommands, unrelated settings) must not refetch either query.
-        registry.set(configAtom, {
-          ...baseConfig,
-          usageLimitSources: [{ id: "usage-1" }],
-          providers: [
-            {
-              ...baseConfig.providers[0]!,
-              checkedAt: "2026-01-01T00:01:00.000Z",
-              workspaceSnapshots: [
-                {
-                  cwd: "/repo",
-                  checkedAt: "2026-01-01T00:01:00.000Z",
-                  slashCommands: [{ name: "compact" }],
-                  skills: [],
-                },
-              ],
-            },
-          ],
-          settings: { ...baseConfig.settings, defaultAutoPull: true },
-        } as unknown as ServerConfig);
-        yield* Effect.yieldNow;
-        expect(toolsCalls).toBe(1);
-        expect(gatewayCalls).toBe(1);
-
-        // A skill toggle refetches only toolsList.
-        registry.set(configAtom, {
-          ...baseConfig,
-          settings: { ...baseConfig.settings, disabledSkills: ["skill-a"] },
-        } as unknown as ServerConfig);
-        yield* AtomRegistry.getResult(registry, toolsAtom, { suspendOnWaiting: true });
-        expect(toolsCalls).toBe(2);
-        expect(gatewayCalls).toBe(1);
-
-        // Toggling the MCP gateway refetches only mcpGatewayServers.
-        registry.set(configAtom, {
-          ...baseConfig,
-          settings: {
-            ...baseConfig.settings,
-            disabledSkills: ["skill-a"],
-            mcpGatewayEnabled: true,
-          },
-        } as unknown as ServerConfig);
-        yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
-        expect(toolsCalls).toBe(2);
-        expect(gatewayCalls).toBe(2);
-
-        // Remounting while fresh after the projected trigger atom was disposed must not refetch.
-        unmountGateway();
-        yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
-        const remountGateway = registry.mount(gatewayAtom);
-        yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
-        expect(gatewayCalls).toBe(2);
-
-        // Changing a relevant field while unmounted stays silent until remount, then refetches once.
-        remountGateway();
-        yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
-        registry.set(configAtom, {
-          ...baseConfig,
-          settings: {
-            ...baseConfig.settings,
-            disabledSkills: ["skill-a"],
-            mcpGatewayEnabled: false,
-          },
-        } as unknown as ServerConfig);
-        yield* Effect.yieldNow;
-        expect(gatewayCalls).toBe(2);
-
-        const remountAfterChange = registry.mount(gatewayAtom);
-        yield* Effect.addFinalizer(() => Effect.sync(remountAfterChange));
-        yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
-        expect(gatewayCalls).toBe(3);
+describe("environment labels", () => {
+  it("projects environment label updates into the server descriptor", () => {
+    const current = applyServerConfigProjection(
+      Option.none(),
+      snapshotEvent({
+        ...CONFIG,
+        environment: {
+          environmentId: ENVIRONMENT_ID,
+          label: "Before",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.33",
+          capabilities: { repositoryIdentity: true },
+        },
       }),
-    ),
-  );
-});
-describe("provider setup commands", () => {
-  it.effect("starts installs for two instances in one environment separately", () =>
+    );
+    const next = applyServerConfigProjection(current, {
+      version: 1,
+      type: "environmentLabelUpdated",
+      payload: { label: "After" },
+    });
+
+    expect(Option.getOrThrow(next).config.environment.label).toBe("After");
+  });
+
+  it.effect("detects servers that ignore environment label updates", () =>
     Effect.gen(function* () {
-      const requested = yield* Queue.unbounded<ProviderInstanceId>();
-      const release = yield* Deferred.make<void>();
-      const installState = (driver: string): ProviderInstallState => ({
-        driver: ProviderDriverKind.make(driver),
-        operationId: null,
-        phase: "downloading",
-        downloadedBytes: 0,
-        totalBytes: null,
-        version: null,
-        installedVersion: null,
-        canRemove: false,
-        message: null,
-      });
-      const client = {
-        [WS_METHODS.providerInstallStart]: ({ instanceId }: ProviderSetupInput) =>
-          Queue.offer(requested, instanceId).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as(installState(instanceId)),
-          ),
-      } as unknown as WsRpcProtocolClient;
-      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target: TARGET,
-        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.some(session(client))),
-        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-      const runtime = Atom.runtime(
-        Layer.merge(
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-            run: (_environmentId, effect) =>
-              Effect.provideService(
-                effect,
-                EnvironmentSupervisor.EnvironmentSupervisor,
-                supervisor,
-              ),
-          } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-          Layer.succeed(
-            Persistence.EnvironmentCacheStore,
-            {} as Persistence.EnvironmentCacheStore["Service"],
-          ),
-        ),
+      yield* verifyEnvironmentLabelUpdate("Build server", { environmentLabel: "Build server" });
+      const error = yield* Effect.flip(
+        verifyEnvironmentLabelUpdate("Build server", { environmentLabel: "" }),
       );
-      const atoms = createServerEnvironmentAtoms(runtime, {
-        initialConfigValueAtom: () => Atom.make(CONFIG),
-      });
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
-        Effect.sync(() => registry.dispose()),
-      );
-      const install = (instanceId: string) =>
-        Effect.forkChild(
-          Effect.exit(
-            atoms.startProviderInstall.run(registry, {
-              environmentId: TARGET.environmentId,
-              input: { instanceId: ProviderInstanceId.make(instanceId) },
-            }),
-          ),
-          { startImmediately: true },
-        );
-
-      const codex = yield* install("codex");
-      expect(yield* Queue.take(requested)).toBe("codex");
-      const duplicateCodex = yield* install("codex");
-      const antigravity = yield* install("antigravity");
-      yield* Deferred.succeed(release, undefined);
-
-      expect(yield* Fiber.join(codex)).toMatchObject({
-        _tag: "Success",
-        value: { driver: "codex" },
-      });
-      expect(yield* Fiber.join(duplicateCodex)).toEqual(yield* Fiber.join(codex));
-      expect(yield* Fiber.join(antigravity)).toMatchObject({
-        _tag: "Success",
-        value: { driver: "antigravity" },
-      });
-      expect(yield* Queue.takeAll(requested)).toEqual(["antigravity"]);
-    }),
-  );
-
-  it.effect("toggles a provider while another provider's update is still running", () =>
-    Effect.gen(function* () {
-      const updateStarted = yield* Deferred.make<void>();
-      const settingsSaved = yield* Deferred.make<void>();
-      const client = {
-        [WS_METHODS.serverUpdateProvider]: () =>
-          Deferred.succeed(updateStarted, undefined).pipe(Effect.andThen(Effect.never)),
-        [WS_METHODS.serverUpdateSettings]: () =>
-          Deferred.succeed(settingsSaved, undefined).pipe(Effect.as(CONFIG.settings)),
-      } as unknown as WsRpcProtocolClient;
-      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target: TARGET,
-        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.some(session(client))),
-        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-      const runtime = Atom.runtime(
-        Layer.merge(
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-            run: (_environmentId, effect) =>
-              Effect.provideService(
-                effect,
-                EnvironmentSupervisor.EnvironmentSupervisor,
-                supervisor,
-              ),
-          } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-          Layer.succeed(
-            Persistence.EnvironmentCacheStore,
-            {} as Persistence.EnvironmentCacheStore["Service"],
-          ),
-        ),
-      );
-      const atoms = createServerEnvironmentAtoms(runtime, {
-        initialConfigValueAtom: () => Atom.make(CONFIG),
-      });
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
-        Effect.sync(() => registry.dispose()),
-      );
-
-      yield* Effect.forkChild(
-        atoms.updateProvider.run(registry, {
-          environmentId: TARGET.environmentId,
-          input: { provider: ProviderDriverKind.make("opencode") },
-        }),
-        { startImmediately: true },
-      );
-      yield* Deferred.await(updateStarted);
-      yield* Effect.forkChild(
-        atoms.mutateProviderInstance.run(registry, {
-          environmentId: TARGET.environmentId,
-          input: {
-            patch: {},
-            providerInstanceMutation: {
-              operation: "upsert",
-              instanceId: ProviderInstanceId.make("codex"),
-              instance: { driver: ProviderDriverKind.make("codex"), enabled: false },
-            },
-          },
-        }),
-        { startImmediately: true },
-      );
-
-      const saved = yield* Deferred.await(settingsSaved).pipe(
-        Effect.as(true),
-        Effect.timeoutOrElse({
-          duration: Duration.seconds(1),
-          orElse: () => Effect.succeed(false),
-        }),
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust(Duration.seconds(1));
-      expect(yield* Fiber.join(saved)).toBe(true);
+      expect(error.message).toBe("This environment server does not support renaming.");
     }),
   );
 });

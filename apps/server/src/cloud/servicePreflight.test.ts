@@ -2,8 +2,8 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { updatingTroubleshootingUrl } from "@t3tools/contracts/server";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { updatingTroubleshootingUrl } from "@t2code/contracts/server";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -15,11 +15,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { hostShellWord } from "../cli/invocation.ts";
 import { servicePreflightCommand, trialUnderLauncher } from "../cli/servicePreflight.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
-import {
-  BUILD_MIGRATION_HEAD,
-  LATEST_DEADLINE_BREAKING_MIGRATION_ID,
-  migrationManifest,
-} from "../persistence/Migrations.ts";
+import { BUILD_MIGRATION_HEAD, LATEST_DEADLINE_BREAKING_MIGRATION_ID, migrationManifest } from "../persistence/Migrations.ts";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { runServicePreflight, runStagedServicePreflight } from "./servicePreflight.ts";
@@ -59,7 +55,7 @@ it.each([3, SERVICE_LAUNCHER_PROTOCOL])(
 );
 
 const GiB = 1024 ** 3;
-const noMemory = { cacheBytes: 0, updateCommand: "t3 update --yes" };
+const noMemory = { cacheBytes: 0, updateCommand: "t2 update --yes" };
 const timedOut = {
   id: "update-1",
   fromVersion: "0.1.16",
@@ -105,7 +101,7 @@ it.each([
   });
 
   expect(result.status).toBe(status);
-  if (result.status === "blocked") expect(result.reason).toContain("`t3 update --yes`");
+  if (result.status === "blocked") expect(result.reason).toContain("`t2 update --yes`");
 });
 
 it.each([
@@ -152,7 +148,7 @@ const makeDatabase = Effect.fn("makeDatabase")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const databasePath = path.join(
-    yield* fs.makeTempDirectoryScoped({ prefix: "t3-preflight-" }),
+    yield* fs.makeTempDirectoryScoped({ prefix: "t2-preflight-" }),
     "statev2.sqlite",
   );
   const db = new NodeSqlite.DatabaseSync(databasePath);
@@ -178,7 +174,7 @@ const askPreflight = (
   }).pipe(
     Effect.provideService(HostProcess.Environment, {
       ...env,
-      ...(context === undefined ? {} : { T3_SERVICE_LAUNCHER_CONTEXT: context }),
+      ...(context === undefined ? {} : { T2_SERVICE_LAUNCHER_CONTEXT: context }),
     }),
     Effect.provide(Layer.fresh(TestConsole.layer)),
   );
@@ -201,12 +197,12 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       {},
     ],
     [
-      "`t3 update` in a T3 terminal, after an older launcher timed out",
+      "`t2 update` in a T2 terminal, after an older launcher timed out",
       "ready",
       { ...launcher, update: timedOut },
-      { T3CODE_THREAD_ID: "thread-1" },
+      { T2CODE_THREAD_ID: "thread-1" },
     ],
-    ["`t3 update` in a plain shell", "ready", undefined, {}],
+    ["`t2 update` in a plain shell", "ready", undefined, {}],
   ] as const)("an update of a small database asked for by %s is %s", ([, status, context, env]) =>
     Effect.gen(function* () {
       const databasePath = yield* makeDatabase();
@@ -225,14 +221,14 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const trial = yield* trialUnderLauncher("/missing/statev2.sqlite", SERVICE_LAUNCHER_PROTOCOL);
       expect(trial !== undefined).toBe(expected);
     }).pipe(
-      Effect.provideService(HostProcess.Environment, { T3_SERVICE_LAUNCHER_CONTEXT: context }),
+      Effect.provideService(HostProcess.Environment, { T2_SERVICE_LAUNCHER_CONTEXT: context }),
     ),
   );
 
   // The steps must back up and update the home the service serves, not the shell's default.
   it.effect.each([
-    ["a V1 server in the default home", ".t3", "state.sqlite"],
-    ["a V2 server in another home", "t3-work", "statev2.sqlite"],
+    ["a V1 server in the default home", ".t2", "state.sqlite"],
+    ["a V2 server in another home", "t2-work", "statev2.sqlite"],
   ] as const)("the steps for %s name its database and home", ([, directory, file]) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -246,12 +242,12 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
       const word = hostShellWord(yield* HostProcess.Platform, baseDir);
       expect(reason).toContain(`copy ${databasePath} and any -wal and -shm files`);
-      expect(reason).toContain(`\`t3 update ${version} --yes --base-dir ${word}\``);
+      expect(reason).toContain(`\`t2 update ${version} --yes --base-dir ${word}\``);
     }),
   );
 
   it.effect.each([
-    ["a local update", undefined, { T3_SERVICE_LAUNCHER_CONTEXT: "" }],
+    ["a local update", undefined, { T2_SERVICE_LAUNCHER_CONTEXT: "" }],
     ["the server's request", SERVICE_LAUNCHER_PROTOCOL, undefined],
   ] as const)("the staged preflight of %s gets the right context", ([, protocol, expected]) =>
     Effect.gen(function* () {
@@ -277,7 +273,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
               };
             }),
         }),
-        runtime: { versionDir: "/t3", entryPath: "/t3/t3", sentinelPath: "/t3/.install-complete" },
+        runtime: { versionDir: "/t2", entryPath: "/t2/t2", sentinelPath: "/t2/.install-complete" },
         targetVersion: "9.8.7",
         databasePath: "/missing/statev2.sqlite",
         ...(protocol === undefined ? {} : { launcherProtocol: protocol }),

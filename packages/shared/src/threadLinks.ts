@@ -514,7 +514,7 @@ function listMayAffectCode(markdown: string) {
   // Column-one fences cannot belong to list items. Keep the parser for nested fences,
   // code spans that may cross a list boundary, and HTML blocks that may absorb a fence.
   const rest = markdown.replace(/(^|[\r\n])(?:`{3,}|~{3,})/g, "$1");
-  return /`|~~~|<(?!t3-thread:\/\/|https?:\/\/)/.test(rest);
+  return /`|~~~|<(?!t2-thread:\/\/|https?:\/\/)/.test(rest);
 }
 
 function parsedLinkSource(markdown: string) {

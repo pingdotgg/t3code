@@ -22,7 +22,13 @@ import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { dismissKeyboard } from "../../../ui/uikit.ts";
 import { ChoiceRow, FieldRow } from "../../settings/controls.tsx";
-import { checkoutThreadBranch, createThreadBranch, createThreadWorktree, returnToThread, useThreadGit } from "./threadGit.ts";
+import {
+  checkoutThreadBranch,
+  createThreadBranch,
+  createThreadWorktree,
+  returnToThread,
+  useThreadGit,
+} from "./threadGit.ts";
 
 const PAGE_SIZE = 100;
 const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<unknown, unknown>>>([]);

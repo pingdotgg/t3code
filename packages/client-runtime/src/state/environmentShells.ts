@@ -1,14 +1,9 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
+import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2ShellSnapshot, type OrchestrationV2ShellStreamItem, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -36,21 +31,11 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
-import {
-  type EnvironmentRpcInput,
-  subscribeDynamicWithInput,
-  subscriptionRetryDelay,
-} from "../rpc/client.ts";
+import { type EnvironmentRpcInput, subscribeDynamicWithInput, subscriptionRetryDelay } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
-import {
-  applyShellStreamEventsWithStatus,
-  type ShellStreamEvent,
-  mergeShellSnapshotProjects,
-  reuseUnchangedThreadShells,
-  sameThreadPullRequests,
-} from "./shellReducer.ts";
+import { applyShellStreamEventsWithStatus, type ShellStreamEvent, mergeShellSnapshotProjects, reuseUnchangedThreadShells, sameThreadPullRequests } from "./shellReducer.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 
 export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "live";
@@ -1348,7 +1333,7 @@ export class EnvironmentShells extends Context.Service<
     /** The environment's shell state, then each change, for as long as the stream runs. */
     readonly changes: (environmentId: EnvironmentId) => Stream.Stream<EnvironmentShellState>;
   }
->()("@t3tools/client-runtime/state/environmentShells") {}
+>()("@t2code/client-runtime/state/environmentShells") {}
 
 // A reader that leaves and returns within this time keeps the sync instead of reloading it.
 const IDLE_TIME_TO_LIVE = "30 seconds";

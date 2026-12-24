@@ -75,7 +75,7 @@ describe("makeRunOutcomeRecorder", () => {
         }),
       ]);
       const snapshots = yield* runSnapshots("clock-skew");
-      const counter = snapshots.find((snapshot) => snapshot.id === "t3_runs_total");
+      const counter = snapshots.find((snapshot) => snapshot.id === "t2_runs_total");
       assert.strictEqual(counter?.type === "Counter" ? counter.state.count : undefined, 1);
       assert.isFalse(snapshots.some((snapshot) => snapshot.type === "Histogram"));
     }),

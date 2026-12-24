@@ -5,7 +5,7 @@ import { inlineCodeFilePathCandidate, isRelativeFilePath, normalizeMarkdownLinkD
 import { parseFileUrlHref, splitFilePathPosition } from "@t2code/shared/fileLinks";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
-import { isTerminalLinkActivation } from "@t3tools/terminal-ghostty/links";
+import { isTerminalLinkActivation } from "@t2code/terminal-ghostty/links";
 
 export interface MarkdownFileLinkMeta {
   filePath: string;

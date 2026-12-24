@@ -1,4 +1,4 @@
-import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
+import type { PullRequestActor } from "@t2code/contracts/pullRequest";
 import { pullRequestLabelColor } from "@t2code/client-runtime/pull-request-list";
 import type { PullRequestActor } from "@t2code/contracts";
 import { msg } from "gt-i18n";
@@ -10,7 +10,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
-import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { formatCompactRelativeTime } from "@t2code/client-runtime/relative-time";
 import { TextButton } from "./ForgeUI.tsx";
 
 const ROW_PRESSABLE_LAYOUT = {

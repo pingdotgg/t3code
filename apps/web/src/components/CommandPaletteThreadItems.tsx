@@ -1,8 +1,8 @@
 import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
-import { leadFor } from "@t3tools/client-runtime/state/thread-search";
-import { isMessageWordMatch } from "@t3tools/shared/paletteSearch";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { leadFor } from "@t2code/client-runtime/state/thread-search";
+import { isMessageWordMatch } from "@t2code/shared/paletteSearch";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { nextShownOrder, type EnvironmentThreadSearchMatch, type ShownOrder } from "@t2code/client-runtime/state/thread-search";
 import { foldSearchQuery, PALETTE_MESSAGE_LIMIT, pickedQuery, rankMessageMatches } from "@t2code/shared/paletteSearch";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts";
@@ -14,7 +14,8 @@ import { createContext, use, useState } from "react";
 import { useGT, useMessages } from "gt-react";
 
 import { applyProviderInstanceSettings, deriveProviderInstanceEntries, type ProviderInstanceEntry } from "../providerInstances";
-import { readThreadShell, usePaletteThreadShells } from "../state/entities";
+import { isShownUnderParent } from "@t2code/client-runtime/state/threads";
+import { readThreadShell, useDelegatedUnderParent, usePaletteThreadShells } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -24,7 +25,7 @@ import { threadEnvironment } from "../state/threads";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { formatRelativeTimeLabel } from "@t2code/client-runtime/relative-time";
 import type { SidebarThreadSummary } from "../types";
 import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
@@ -138,7 +139,15 @@ function useThreadActionItems(input: {
   const { activeThread, runThread } = input;
   const messages = useMessages();
   const gt = useGT();
-  const threads = usePaletteThreadShells();
+  const delegatedUnderParent = useDelegatedUnderParent();
+  const threads = usePaletteThreadShells().filter(
+    (thread) =>
+      !isShownUnderParent(
+        { environmentId: thread.environmentId, threadId: thread.id },
+        thread.lineage,
+        delegatedUnderParent,
+      ),
+  );
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useAtomValue(
     providerEntryByEnvironmentAndInstanceIdAtom,

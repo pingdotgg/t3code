@@ -193,7 +193,7 @@ describe("Antigravity usage limits", () => {
         if (yield* HostProcess.isWindows) return;
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const userHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-mise-home-" });
+        const userHome = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-mise-home-" });
         const installed = path.join(userHome, ".local/share/mise/installs/agy/1.5.30/bin/agy");
         yield* fs.makeDirectory(path.dirname(installed), { recursive: true });
         yield* fs.writeFileString(

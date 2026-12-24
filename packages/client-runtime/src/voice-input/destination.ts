@@ -1,8 +1,8 @@
-import { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
+import { VoiceTranscriptionDestination } from "@t2code/contracts/settings";
 import * as Schema from "effect/Schema";
 
 /** Where this device's microphone audio may go: the consent grant every web client stores. */
-export const VOICE_AUDIO_GRANT_STORAGE_KEY = "t3code:voice-audio-grant:v1";
+export const VOICE_AUDIO_GRANT_STORAGE_KEY = "t2code:voice-audio-grant:v1";
 
 /** A pending cloud choice counts once this key, for its grant id, holds `true`. */
 export const voiceAudioGrantSavedKey = (id: string) =>

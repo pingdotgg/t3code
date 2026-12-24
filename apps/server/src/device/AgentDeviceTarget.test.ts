@@ -491,7 +491,7 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-config-cleanup-" });
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-device-config-cleanup-" });
       const file = yield* agentDeviceConfigPath(stateDir, "mini", path);
       const entries = fs.readDirectory(path.dirname(file));
       const endpoint = (port: number) => ({ baseUrl: `http://127.0.0.1:${port}`, token: "t" });

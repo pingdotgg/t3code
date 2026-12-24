@@ -4,7 +4,7 @@ import { createKeybindingShortcutMatcher, duplicateSymbolLetterKey, EVENT_CODE_S
 import { isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";
-import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
+import { getKeyboardLayoutMap } from "@t2code/shared/keyboardLayout";
 
 export type { ShortcutModifierStateLike } from "@t2code/shared/keybindings";
 export function shortcutKeyFromEvent(

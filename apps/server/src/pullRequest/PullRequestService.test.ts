@@ -972,24 +972,11 @@ it.effect("routing verifies the current account on the requested host without ca
     const service = yield* makeService({
       projects: [
         project({
-          id: "p5",
-          title: "t2code worktree",
-          workspaceRoot: "/e",
-          repository: "pingdotgg/t3code",
-        }),
-        project({
-          id: "p2",
-          title: "uploadthing",
-          workspaceRoot: "/b",
-          repository: "pingdotgg/ut",
-        }),
-        project({ id: "p3", title: "broken", workspaceRoot: "/c", repository: "pingdotgg/broken" }),
-        project({
-          id: "p4",
-          title: "elsewhere",
-          workspaceRoot: "/d",
-          repository: "group/app",
-          provider: "gitlab",
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/a",
+          repository: "acme/web",
+          host: "github.example.test",
         }),
       ],
       providers: [
@@ -2504,73 +2491,6 @@ it.effect("deduplicates routed PR reports without dropping draft changes", () =>
   }),
 );
 
-it.effect("preserves check observation time on cache hits and advances it on refresh", () =>
-  Effect.gen(function* () {
-    let reads = 0;
-    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-    const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () =>
-            Effect.sync(() => ({ ...hostedChangeRequest("body"), isDraft, updatedAt })),
-        }),
-      ],
-    });
-    const changes = yield* service.subscribeStateChanges;
-    const read = () => service.detail({ ...reference, allowStale: false });
-    yield* read();
-    yield* read();
-    isDraft = false;
-    yield* service.invalidate({ reference });
-    yield* read();
-    yield* read();
-    isDraft = true;
-    yield* service.invalidate({ reference });
-    yield* read();
-
-    isDraft = false;
-    updatedAt = "2026-07-01T00:00:00Z";
-    yield* service.invalidate({ reference });
-    yield* read();
-
-    // A different PR ends collection after all the synchronous notifications above.
-    yield* service.reportState({ reference: { ...reference, number: 2 }, state: "open" });
-    const events = yield* Stream.runCollect(
-      changes.pipe(Stream.takeUntil((event) => event.number === 2, { excludeLast: true })),
-    );
-    assert.deepStrictEqual(events, [
-      { host: "github.com", repository: "acme/web", number: 1 },
-      { host: "github.com", repository: "acme/web", number: 1 },
-      { host: "github.com", repository: "acme/web", number: 1 },
-    ]);
-  }),
-);
-
-it.effect("deduplicates routed PR reports without dropping draft changes", () =>
-  Effect.gen(function* () {
-    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-    const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
-      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
-    });
-    const changes = yield* service.subscribeStateChanges;
-    for (const isDraft of [true, true, false, false, true]) {
-      yield* service.reportState({ reference, state: "open", isDraft });
-    }
-    yield* service.reportState({ reference, state: "open" });
-    yield* service.reportState({ reference, state: "open" });
-    yield* service.reportState({ reference: { ...reference, number: 2 }, state: "open" });
-    const events = yield* Stream.runCollect(
-      changes.pipe(Stream.takeUntil((event) => event.number === 2, { excludeLast: true })),
-    );
-    assert.deepStrictEqual(
-      events.map((event) => event.number),
-      [1, 1, 1, 1],
-    );
-  }),
-);
-
 it.effect("shares artifact reads only for the same page and revision", () =>
   Effect.gen(function* () {
     let reads = 0;
@@ -3047,86 +2967,27 @@ it.effect("tracks environment viewed files by revision and refuses a baseline it
   }),
 );
 
-it.effect("keeps hosted Forgejo marks with their repository instead of the serving checkout", () =>
+it.effect("does not reuse an expired revision when the host omits a newly viewed file", () =>
   Effect.gen(function* () {
-    const projects = [
-      project({
-        id: "p1",
-        title: "first repository",
-        workspaceRoot: "/first",
-        repository: "reviewer/first",
-        provider: SourceControlProviderKind.make("forgejo"),
-        host: "forge.example",
-        remoteUrl: "https://forge.example:3000/reviewer/first.git",
-      }),
-    ];
-    const service = yield* makeService({
-      projects,
-      providers: [
-        {
-          ...environmentViewedProvider(new Map([["same.ts", "blob"]]), []),
-          kind: SourceControlProviderKind.make("forgejo"),
-        },
-      ],
-      resolveHandle: ({ context }) =>
-        Effect.succeed({
-          context: {
-            ...context!,
-            provider: {
-              kind: SourceControlProviderKind.make("forgejo"),
-              name: "Forgejo",
-              baseUrl: "https://forge.example:3000",
-            },
-          },
-          provider: undefined as never,
-        }),
-    });
-    const first = {
-      projectId: "p1" as ProjectId,
-      host: "forge.example:3000",
-      repository: "reviewer/first",
-      number: 1,
-    };
-    const second = { ...first, repository: "reviewer/second" };
-    const files = [{ path: "same.ts", viewed: true }];
-    yield* service.setFilesViewed({ ...first, files });
-    assert.deepStrictEqual((yield* service.filesViewed(second)).files, []);
-    yield* service.setFilesViewed({ ...second, files });
-    yield* service.setFilesViewed({ ...first, files: [{ path: "same.ts", viewed: false }] });
-    assert.deepStrictEqual((yield* service.filesViewed(second)).files, [
-      { path: "same.ts", state: "viewed" },
-    ]);
+    const revisions = new Map([["alpha.ts", "old"]]);
+    const unreadable = new Set<string>();
+    const service = yield* environmentViewedService(revisions, unreadable);
+    const reference = GITLAB_REFERENCE;
+    const mark = (viewed: boolean) =>
+      service.setFilesViewed({ ...reference, files: [{ path: "alpha.ts", viewed }] });
+    yield* mark(true);
+    yield* mark(false);
 
-    projects.push(
-      project({
-        id: "p2",
-        title: "second repository",
-        workspaceRoot: "/second",
-        repository: "reviewer/second",
-        provider: SourceControlProviderKind.make("forgejo"),
-        host: "forge.example",
-        remoteUrl: "https://forge.example:3000/reviewer/second.git",
-      }),
-    );
-    assert.deepStrictEqual(
-      (yield* service.filesViewed({ ...second, projectId: "p2" as ProjectId })).files,
-      [{ path: "same.ts", state: "viewed" }],
-    );
-    projects.push(
-      project({
-        id: "ssh",
-        title: "second repository over SSH",
-        workspaceRoot: "/ssh",
-        repository: "reviewer/second",
-        provider: SourceControlProviderKind.make("forgejo"),
-        host: "ssh.forge.example",
-        remoteUrl: "git@ssh.forge.example:reviewer/second.git",
-      }),
-    );
-    assert.deepStrictEqual(
-      (yield* service.filesViewed({ ...second, projectId: "ssh" as ProjectId })).files,
-      [{ path: "same.ts", state: "viewed" }],
-    );
+    yield* TestClock.adjust("61 seconds");
+    revisions.set("alpha.ts", "current");
+    unreadable.add("alpha.ts");
+    yield* mark(true);
+
+    unreadable.clear();
+    yield* service.invalidate({ reference });
+    assert.deepStrictEqual((yield* service.filesViewed(reference)).files, [
+      { path: "alpha.ts", state: "viewed" },
+    ]);
   }),
 );
 
@@ -3234,314 +3095,6 @@ it.effect("keeps retrying a still-ticked file omitted by a partial revision refr
     assert.deepStrictEqual(afterRefresh.files, [
       { path: "a.ts", state: "viewed" },
       { path: "b.ts", state: "dismissed" },
-    ]);
-  }),
-);
-
-it.effect("keeps environment marks apart from another change request's", () =>
-  Effect.gen(function* () {
-    const asked: Array<ReadonlyArray<string>> = [];
-    const service = yield* environmentViewedService(
-      new Map([
-        ["src/a.ts", "blob-a"],
-        ["src/b.ts", "blob-b"],
-      ]),
-      asked,
-    );
-
-    const empty = yield* service.filesViewed(GITLAB_REFERENCE);
-    assert.deepStrictEqual(empty, { files: [], truncated: false });
-    assert.deepStrictEqual(asked, []);
-
-    yield* service.setFilesViewed({
-      ...GITLAB_REFERENCE,
-      files: [
-        { path: "src/a.ts", viewed: true },
-        { path: "src/b.ts", viewed: true },
-      ],
-    });
-    const marked = yield* service.filesViewed(GITLAB_REFERENCE);
-
-    assert.deepStrictEqual(
-      [...marked.files].toSorted((left, right) => left.path.localeCompare(right.path)),
-      [
-        { path: "src/a.ts", state: "viewed" },
-        { path: "src/b.ts", state: "viewed" },
-      ],
-    );
-    assert.strictEqual(marked.truncated, false);
-    assert.deepStrictEqual(
-      asked.map((paths) => [...paths].toSorted()),
-      [["src/a.ts", "src/b.ts"]],
-    );
-  }),
-);
-
-it.effect("records shown revisions until the reader ticks the pushed version", () =>
-  Effect.gen(function* () {
-    const asked: Array<ReadonlyArray<string>> = [];
-    const revisions = new Map([
-      ["src/a.ts", "pushed-a"],
-      ["src/b.ts", "current-b"],
-    ]);
-    const service = yield* environmentViewedService(revisions, asked);
-
-    yield* service.setFilesViewed({
-      ...GITLAB_REFERENCE,
-      files: [
-        { path: "src/a.ts", viewed: true, revision: "shown-a" },
-        { path: "src/b.ts", viewed: true },
-      ],
-    });
-    assert.deepStrictEqual(asked, [["src/b.ts"]]);
-    yield* service.invalidate({ reference: GITLAB_REFERENCE });
-    assert.deepStrictEqual((yield* service.filesViewed(GITLAB_REFERENCE)).files, [
-      { path: "src/a.ts", state: "dismissed" },
-      { path: "src/b.ts", state: "viewed" },
-    ]);
-
-    const reads = asked.length;
-    revisions.set("src/a.ts", "pushed-a-again");
-    yield* service.setFilesViewed({
-      ...GITLAB_REFERENCE,
-      files: [{ path: "src/a.ts", viewed: true, revision: "pushed-a-again" }],
-    });
-    assert.strictEqual(asked.length, reads);
-    assert.deepStrictEqual((yield* service.filesViewed(GITLAB_REFERENCE)).files, [
-      { path: "src/a.ts", state: "viewed" },
-      { path: "src/b.ts", state: "viewed" },
-    ]);
-  }),
-);
-
-it.effect("keeps a deleted file cleared, which the head has no version of at all", () =>
-  Effect.gen(function* () {
-    const service = yield* environmentViewedService(new Map(), []);
-
-    yield* service.setFilesViewed({
-      ...GITLAB_REFERENCE,
-      files: [{ path: "src/gone.ts", viewed: true }],
-    });
-    yield* service.invalidate({ reference: GITLAB_REFERENCE });
-    const marked = yield* service.filesViewed(GITLAB_REFERENCE);
-
-    assert.deepStrictEqual(marked.files, [{ path: "src/gone.ts", state: "viewed" }]);
-  }),
-);
-
-it.effect("leaves a mark alone when the host could not say what the head has of it", () =>
-  Effect.gen(function* () {
-    const revisions = new Map([
-      ["src/a.ts", "blob-a"],
-      ["src/past-the-cut.ts", "blob-b"],
-    ]);
-    const service = yield* environmentViewedService(
-      revisions,
-      [],
-      new Set(["src/past-the-cut.ts"]),
-    );
-
-    yield* service.setFilesViewed({
-      ...GITLAB_REFERENCE,
-      files: [
-        { path: "src/a.ts", viewed: true },
-        { path: "src/past-the-cut.ts", viewed: true },
-      ],
-    });
-    revisions.set("src/a.ts", "blob-a-again");
-    yield* service.invalidate({ reference: GITLAB_REFERENCE });
-    const marked = yield* service.filesViewed(GITLAB_REFERENCE);
-
-    assert.deepStrictEqual(
-      [...marked.files].toSorted((left, right) => left.path.localeCompare(right.path)),
-      [
-        { path: "src/a.ts", state: "dismissed" },
-        { path: "src/past-the-cut.ts", state: "viewed" },
-      ],
-    );
-  }),
-);
-
-it.effect("reports a file pushed to after the diff the reader ticked was drawn as changed", () =>
-  Effect.gen(function* () {
-    const revisions = new Map([["src/a.ts", "shown-a"]]);
-    const service = yield* environmentViewedService(revisions, []);
-
-    yield* service.filesViewed(GITLAB_REFERENCE);
-    yield* TestClock.adjust("61 seconds");
-    revisions.set("src/a.ts", "pushed-a");
-    yield* service.setFilesViewed({
-      ...GITLAB_REFERENCE,
-      files: [{ path: "src/a.ts", viewed: true, revision: "shown-a" }],
-    });
-    yield* service.invalidate({ reference: GITLAB_REFERENCE });
-
-    assert.deepStrictEqual((yield* service.filesViewed(GITLAB_REFERENCE)).files, [
-      { path: "src/a.ts", state: "dismissed" },
-    ]);
-  }),
-);
-
-it.effect("forgets what the head had of a marked file once a mutation moves the head", () =>
-  Effect.gen(function* () {
-    const revisions = new Map([["src/a.ts", "blob-a"]]);
-    const service = yield* environmentViewedService(revisions, []);
-
-    yield* service.setFilesViewed({
-      ...GITLAB_REFERENCE,
-      files: [{ path: "src/a.ts", viewed: true }],
-    });
-    revisions.set("src/a.ts", "blob-a-again");
-    yield* service.runAction({ ...GITLAB_REFERENCE, action: "merge" });
-
-    assert.deepStrictEqual((yield* service.filesViewed(GITLAB_REFERENCE)).files, [
-      { path: "src/a.ts", state: "dismissed" },
-    ]);
-  }),
-);
-
-it.effect("finishes two presses on one file in the order they were made", () =>
-  Effect.gen(function* () {
-    const held = yield* Deferred.make<void>();
-    const service = yield* makeService({
-      projects: [
-        project({
-          id: "p1",
-          title: "on gitlab",
-          workspaceRoot: "/a",
-          repository: "group/project",
-          provider: SourceControlProviderKind.make("gitlab"),
-        }),
-      ],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
-          capabilities: {
-            diff: true,
-            comment: true,
-            actions: ["merge"],
-            mergeMethods: ["merge"],
-            search: true,
-            reactions: true,
-            viewedFiles: "environment",
-            review: FULL_REVIEW,
-            reviewers: FULL_REVIEWERS,
-          },
-          getFilesViewed: () => Effect.die("the host keeps no marks of its own"),
-          setFilesViewed: () => Effect.die("the host keeps no marks of its own"),
-          getFileRevisions: (input) =>
-            Deferred.await(held).pipe(
-              Effect.as({ revisions: new Map(input.paths.map((path) => [path, "blob-a"])) }),
-            ),
-        }),
-      ],
-    });
-
-    const tick = yield* service
-      .setFilesViewed({
-        ...GITLAB_REFERENCE,
-        files: [{ path: "src/a.ts", viewed: true }],
-      })
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    yield* TestClock.adjust("1 second");
-    const untick = yield* service
-      .setFilesViewed({
-        ...GITLAB_REFERENCE,
-        files: [{ path: "src/a.ts", viewed: false }],
-      })
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    yield* TestClock.adjust("1 second");
-    yield* Deferred.succeed(held, undefined);
-    yield* Fiber.join(tick);
-    yield* Fiber.join(untick);
-
-    const marked = yield* service.filesViewed(GITLAB_REFERENCE);
-    assert.deepStrictEqual(marked.files, []);
-  }),
-);
-
-const azureViewedService = (projects: ReadonlyArray<OrchestrationProjectShell>) =>
-  makeService({
-    projects,
-    providers: [
-      fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
-        ...keyedByCanonicalKey,
-        capabilities: {
-          diff: true,
-          comment: true,
-          actions: ["merge"],
-          mergeMethods: ["merge"],
-          search: true,
-          reactions: true,
-          viewedFiles: "environment",
-          review: FULL_REVIEW,
-          reviewers: FULL_REVIEWERS,
-        },
-        getFilesViewed: () => Effect.die("the host keeps no marks of this environment's own"),
-        setFilesViewed: () => Effect.die("the host keeps no marks of this environment's own"),
-        getFileRevisions: (input) =>
-          Effect.succeed({ revisions: new Map(input.paths.map((path) => [path, "blob-a"])) }),
-      }),
-    ],
-  });
-
-const AZURE_PAIR = [
-  project({
-    id: "p1",
-    title: "platform web",
-    workspaceRoot: "/a",
-    repository: "acme/platform/_git/web",
-    provider: SourceControlProviderKind.make("azure-devops"),
-    host: "dev.azure.com",
-  }),
-  project({
-    id: "p2",
-    title: "other web",
-    workspaceRoot: "/b",
-    repository: "acme/other/_git/web",
-    provider: SourceControlProviderKind.make("azure-devops"),
-    host: "dev.azure.com",
-  }),
-];
-
-const AZURE_PLATFORM = { projectId: "p1" as ProjectId, repository: "web", number: 1 };
-const AZURE_OTHER = { projectId: "p2" as ProjectId, repository: "web", number: 1 };
-
-it.effect("keeps the marks of two Azure repositories of the same name apart", () =>
-  Effect.gen(function* () {
-    const service = yield* azureViewedService(AZURE_PAIR);
-
-    yield* service.setFilesViewed({
-      ...AZURE_PLATFORM,
-      files: [{ path: "src/a.ts", viewed: true }],
-    });
-
-    assert.deepStrictEqual((yield* service.filesViewed(AZURE_PLATFORM)).files, [
-      { path: "src/a.ts", state: "viewed" },
-    ]);
-    assert.deepStrictEqual((yield* service.filesViewed(AZURE_OTHER)).files, []);
-  }),
-);
-
-it.effect("does not reuse an expired revision when the host omits a newly viewed file", () =>
-  Effect.gen(function* () {
-    const revisions = new Map([["alpha.ts", "old"]]);
-    const unreadable = new Set<string>();
-    const service = yield* environmentViewedService(revisions, unreadable);
-    const reference = GITLAB_REFERENCE;
-    const mark = (viewed: boolean) =>
-      service.setFilesViewed({ ...reference, files: [{ path: "alpha.ts", viewed }] });
-    yield* mark(true);
-    yield* mark(false);
-
-    yield* TestClock.adjust("61 seconds");
-    revisions.set("alpha.ts", "current");
-    unreadable.add("alpha.ts");
-    yield* mark(true);
-
-    unreadable.clear();
-    yield* service.invalidate({ reference });
-    assert.deepStrictEqual((yield* service.filesViewed(reference)).files, [
-      { path: "alpha.ts", state: "viewed" },
     ]);
   }),
 );

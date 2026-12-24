@@ -21,7 +21,7 @@ import { PullRequestAgentRow } from "./PullRequestAgentRow";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
-import { allowedPullRequestUpdateMethods } from "@t3tools/client-runtime/pull-request-actions";
+import { allowedPullRequestUpdateMethods } from "@t2code/client-runtime/pull-request-actions";
 import { PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
 import { checkStatus, isFailingCheck, pullRequestBranchSummary, pullRequestChecksSummary, pullRequestReviewSummary, pullRequestStatus } from "./pullRequestStatus";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";

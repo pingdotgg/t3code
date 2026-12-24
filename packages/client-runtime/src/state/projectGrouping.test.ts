@@ -72,8 +72,8 @@ const repositoryIdentity = {
     remoteUrl: "https://github.com/ashutoshpw/t2code.git",
   },
   provider: SourceControlProviderKind.make("github"),
-  owner: "t3tools",
-  name: "t3code",
+  owner: "t2tools",
+  name: "t2code",
   displayName: "T2 Code",
 };
 
@@ -366,6 +366,28 @@ describe("buildProjectGroups", () => {
     for (const project of cases) {
       expect(isSubfolderOfRepositoryGroup("github.com/ashutoshpw/t2code", project)).toBe(false);
     }
+  });
+
+  it("uses a shared custom title as the repository group's label", () => {
+    const projects = [
+      makeProject("first", "/work/t2code", { title: "Custom project" }),
+      makeProject("second", "/work/t2code-2", { title: "Custom project" }),
+    ];
+
+    expect(buildProjectGroups({ projects, settings: settings("repository") })[0]?.label).toBe(
+      "Custom project",
+    );
+  });
+
+  it("keeps the repository label when shared titles match its repository name", () => {
+    const projects = [
+      makeProject("first", "/work/t2code", { title: "t2code" }),
+      makeProject("second", "/work/t2code-2", { title: "t2code" }),
+    ];
+
+    expect(buildProjectGroups({ projects, settings: settings("repository") })[0]?.label).toBe(
+      "T2 Code",
+    );
   });
 
   it("keeps a fork apart from its upstream checkout and labels it by its own remote", () => {

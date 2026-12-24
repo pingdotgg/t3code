@@ -3,7 +3,13 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { __resetClientSettingsPersistenceForTests } from "../../hooks/useSettings";
-import { CUSTOM_THEMES_STORAGE_KEY, getCustomThemes, invalidateCustomThemes, themeColorToHex } from "../../themePalette";
+import {
+  CUSTOM_THEMES_STORAGE_KEY,
+  getCustomThemes,
+  installCustomTheme,
+  invalidateCustomThemes,
+  themeColorToHex,
+} from "../../themePalette";
 import { parseVsCodeThemeFile } from "@t2code/shared/vscodeThemeImport";
 import { ThemeImportDialog } from "./ThemeImportDialog";
 

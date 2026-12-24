@@ -26,7 +26,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Sheet } from "../../components/ui/Sheet";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t2code/client-runtime/relative-time";
 import { useEnvironmentQuery } from "../../state/query";
 import { spacesEnvironment, useSpacesReadAccess } from "../../state/spaces";
 import { restoreForReview } from "./agentReviewActions";
@@ -157,7 +157,7 @@ function ReviewSheet(props: {
         <Text className="text-sm text-foreground-muted">
           {props.lastAt === null
             ? gt`By ${{ who: spaceActorLabel(run.actor, {}, resolve) }}`
-            : gt`By ${{ who: spaceActorLabel(run.actor, {}, resolve) }} · ${{ time: relativeTime(props.lastAt, now, resolve) }}`}
+            : gt`By ${{ who: spaceActorLabel(run.actor, {}, resolve) }} · ${{ time: formatCompactRelativeTime(props.lastAt, resolve, now) }}`}
         </Text>
         <Text className="text-sm text-foreground-muted">
           {gt`Undo an agent's edits block by block. Rejecting brings back the earlier content as your edit, and you can undo it.`}

@@ -26,7 +26,7 @@ import type { SetStateAction } from "react";
 import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort, trimMessageText } from "@t2code/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
 import { translatableError, sanitizeThreadErrorMessage, thrownErrorMessage } from "@t2code/client-runtime/errors";
-import type { EnvironmentThread, ThreadOutline, ThreadRunSummary, ThreadStructure, ThreadStructureRuntime } from "@t2code/client-runtime/state/shell";
+import type { EnvironmentThread, ThreadOutline, ThreadRunSummary, ThreadStructure, ThreadStructureRuntime, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import { type ProviderInteractionMode } from "@t2code/contracts";
 import { worktreeSetupAgentStarted } from "@t2code/client-runtime/worktree-setup";
 import * as DateTime from "effect/DateTime";

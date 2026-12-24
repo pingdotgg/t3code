@@ -20,7 +20,7 @@ export const trackFrameSession = (
   },
   method: string,
   params: unknown,
-) => {
+): string | undefined => {
   if (method === "Target.attachedToTarget") {
     const { sessionId, targetInfo } = params as {
       readonly sessionId?: string;
@@ -28,17 +28,19 @@ export const trackFrameSession = (
     };
     if (targetInfo?.type === "iframe" && targetInfo.targetId && sessionId) {
       tab.frameSessions.set(targetInfo.targetId, sessionId);
+      return sessionId;
     }
   } else if (method === "Target.detachedFromTarget") {
     const { sessionId } = params as { readonly sessionId?: string };
     for (const [frameId, frameSession] of tab.frameSessions) {
       if (frameSession === sessionId) tab.frameSessions.delete(frameId);
     }
-    if (sessionId === undefined) return;
+    if (sessionId === undefined) return undefined;
     const listeners = tab.frameDetachListeners.get(sessionId);
     tab.frameDetachListeners.delete(sessionId);
     for (const listener of listeners ?? []) listener();
   }
+  return undefined;
 };
 
 export const watchFrameDetach =

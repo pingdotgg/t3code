@@ -73,7 +73,7 @@ function makeFakeRelay() {
 
 function makeLayer(relay: ReturnType<typeof makeFakeRelay>) {
   const secrets = ServerSecretStore.layer.pipe(
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-host-enrollment-test-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t2-host-enrollment-test-" })),
   );
   return Layer.mergeAll(
     EnvironmentKeys.layer.pipe(Layer.provideMerge(secrets)),
@@ -161,7 +161,7 @@ it.effect("stops polling on terminal refusals and keeps polling on transient ref
     assert.isNull(yield* HostEnrollment.stepHostEnrollment(never));
     const expired = yield* HostEnrollment.readLocalHostRequest;
     assert.strictEqual(expired?.status, "expired");
-    assert.include(expired?.lastError ?? "", "t3 connect --for");
+    assert.include(expired?.lastError ?? "", "t2 connect --for");
 
     relay.state.pollError = null;
     yield* create;

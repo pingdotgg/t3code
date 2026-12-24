@@ -32,8 +32,9 @@ export const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   label: "web-queued-run-edits",
 });
 
+/** Matches `queuedRunEditDraftId`, from the store's thread key. */
 export function queuedEditDraftKey(threadKey: string, runId: RunId) {
-  return `queued-edit:${threadKey}:${runId}`;
+  return `queued-edit:${threadKey}:${encodeURIComponent(runId)}`;
 }
 
 export function isQueuedEditDraftOwned(target: ComposerThreadTarget) {

@@ -16,14 +16,30 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { CLI_RELEASE_CHECKSUMS_FILE, cliArchiveFileName, cliArchivePlatformKey, cliArchiveTarCommand, cliReleaseAssetUrl, cliReleaseChannelOf, cliReleaseIndexPageUrl, type CliArchivePlatformKey, parseChecksums } from "@t2code/shared/cliRelease";
+import {
+  CLI_RELEASE_CHECKSUMS_FILE,
+  cliArchiveFileName,
+  cliArchivePlatformKey,
+  cliArchiveTarCommand,
+  cliReleaseAssetUrl,
+  cliReleaseChannelOf,
+  cliReleaseIndexPageUrl,
+  type CliArchivePlatformKey,
+  parseChecksums,
+} from "@t2code/shared/cliRelease";
 
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as HttpObservability from "@t2code/shared/httpObservability";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { windowsPowerShellPath } from "@t2code/shared/windowsSystem";
-import { compareExactServiceVersions, isExactServiceVersion, parseServiceState, SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_STATE_FILE } from "./serviceProtocol.ts";
+import {
+  compareExactServiceVersions,
+  isExactServiceVersion,
+  parseServiceState,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+  SERVICE_STATE_FILE,
+} from "./serviceProtocol.ts";
 
 /**
  * A pinned runtime is an exact t2 release archive unpacked into

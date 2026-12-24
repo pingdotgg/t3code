@@ -20,7 +20,7 @@ import { useChatShortcuts } from "./useChatShortcuts";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 import { fileContextReference } from "../../lib/composerContextRecords";
-import { collectInlineContextIds, formatInlineContextReference } from "../../lib/composerContextReferences";
+import { collectInlineContextIds, formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
 
 vi.mock(import("../../lib/attachmentUploadQueue"), async (importOriginal) => ({
   ...(await importOriginal()),

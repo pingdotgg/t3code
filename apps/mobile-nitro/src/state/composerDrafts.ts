@@ -202,7 +202,7 @@ function save() {
               ],
         ),
       );
-      return t3Platform().writeCacheFile(
+      return t2Platform().writeCacheFile(
         DRAFTS_FILE,
         encodeDocument({
           version: 1,

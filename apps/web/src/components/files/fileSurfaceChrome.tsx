@@ -1,4 +1,9 @@
-import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import { readFilePreviewSize } from "@t2code/client-runtime/file-preview";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { resolveEventKeys } from "@t2code/shared/keybindingMatching";

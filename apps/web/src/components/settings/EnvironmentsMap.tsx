@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthAccessWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { type ConnectionRouteKind, connectionRouteId, connectionRouteKind, connectionRouteLabelText, connectionRoutes, routeHttpBaseUrl } from "@t2code/client-runtime/connection";
 import { ANOTHER_ADDRESS, linkableMachines, offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
@@ -34,7 +34,7 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { buildFleetGraph, anchorFleetView, fitFleetLayout, fleetCanvasHeight, FLEET_CLIENT_NODE_ID, fleetDrawnLinkId, fleetEnvironmentNodeId, fleetFocusRects, fleetLinkAction, fleetLinkOffer, fleetMoreNodeId, fleetNeighborhood, fleetNodesInBox, fleetSearch, fleetLayoutWidth, fleetShapeKey, fleetStackPartial, fleetStacks, fleetTwoWayLinks, type FleetArrow, type FleetColumn, type FleetDirection, type FleetEnvironmentInput, type FleetEnvironmentNode, type FleetFocus, type FleetFoldGroup, type FleetGraph, type FleetHeldView, type FleetLayout, type FleetLinkAction, type FleetLinkEdge, type FleetLinkOffer, type FleetNode, type FleetRect, type FleetRouteEdge, type FleetRouteState, type FleetStack, type FleetViewTransform, isLinkEdge, isRouteEdge, layoutFleetGraph, linkNeedsAttention, linkTroubleRank, worseLinkHealth, zoomFleetView, nextFleetNode } from "@t3tools/client-runtime/environments-map";
+import { buildFleetGraph, anchorFleetView, fitFleetLayout, fleetCanvasHeight, FLEET_CLIENT_NODE_ID, fleetDrawnLinkId, fleetEnvironmentNodeId, fleetFocusRects, fleetLinkAction, fleetLinkOffer, fleetMoreNodeId, fleetNeighborhood, fleetNodesInBox, fleetSearch, fleetLayoutWidth, fleetShapeKey, fleetStackPartial, fleetStacks, fleetTwoWayLinks, type FleetArrow, type FleetColumn, type FleetDirection, type FleetEnvironmentInput, type FleetEnvironmentNode, type FleetFocus, type FleetFoldGroup, type FleetGraph, type FleetHeldView, type FleetLayout, type FleetLinkAction, type FleetLinkEdge, type FleetLinkOffer, type FleetNode, type FleetRect, type FleetRouteEdge, type FleetRouteState, type FleetStack, type FleetViewTransform, isLinkEdge, isRouteEdge, layoutFleetGraph, linkNeedsAttention, linkTroubleRank, worseLinkHealth, zoomFleetView, nextFleetNode } from "@t2code/client-runtime/environments-map";
 import { AccessMeter, accessLevel, FleetDetails, type FleetDetailsProps, HealthGlyph, healthLabel, healthTone } from "./EnvironmentsMapDetails";
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
 import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";

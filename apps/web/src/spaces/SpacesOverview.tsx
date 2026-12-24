@@ -1,4 +1,4 @@
-import { useGT, T } from "gt-react";
+import { useGT, T, useMessages } from "gt-react";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { FileIcon, ImageIcon, VideoIcon } from "lucide-react";
@@ -7,7 +7,7 @@ import type { SpaceCursor } from "@t2code/contracts/spaces";
 import { useEnvironment } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
 import { spacesEnvironment } from "../state/spaces";
-import { formatRelativeTimeLabel } from "../timestampFormat";
+import { formatRelativeTimeLabel } from "@t2code/client-runtime/relative-time";
 import { Button } from "../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
@@ -54,6 +54,7 @@ export function SpacesOverview({
 
 function MediaOverview({ environmentId }: { environmentId: EnvironmentId }) {
   const gt = useGT();
+  const m = useMessages();
 
   const [cursor, setCursor] = useState<SpaceCursor>();
   const limit = Math.min(
@@ -148,7 +149,7 @@ function MediaOverview({ environmentId }: { environmentId: EnvironmentId }) {
                       </Link>
                     </TableCell>
                     <TableCell>{asset.mimeType}</TableCell>
-                    <TableCell>{formatRelativeTimeLabel(asset.createdAt)}</TableCell>
+                    <TableCell>{formatRelativeTimeLabel(asset.createdAt, m)}</TableCell>
                   </TableRow>
                 );
               })}

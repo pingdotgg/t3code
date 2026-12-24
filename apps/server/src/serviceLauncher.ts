@@ -13,9 +13,41 @@ import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsSystem32Path } from "@t2code/shared/windowsSystem";
 import { isNoCopyOnWrite, markNoCopyOnWrite, onBtrfs, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
-import type { PendingServiceUpdate, ServiceLauncherChildMessage, ServiceLauncherContext, ServiceLauncherParentMessage, ServiceState, ServiceUpdateRecord } from "./cloud/serviceProtocol.ts";
-import { compareExactServiceVersions, decodeServiceLauncherChildMessage, isExactServiceVersion, parseLegacyServiceState, decodeServiceUnit, disabledServiceTask, encodeServiceTask, parseServiceState, serviceTaskIsDisabled, serviceUnitBaseDirOf, serviceUnitLogPathOf, SERVICE_ENV_FILE, SERVICE_LAUNCHER_LOCK_FILE, SERVICE_SERVING_LOCK_FILE, SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_LAUNCHER_PROTOCOL, SERVICE_STATE_FILE, SERVICE_RESTART_PENDING_FILE, SERVICE_STOP_MARKER_FILE, SERVICE_UNIT_ENV, systemdUnitDirectoryOf } from "./cloud/serviceProtocol.ts";
-import { legacyOwnerStartedBeforeRecord, legacyOwnerStartTimeCommand } from "./legacyServerOwner.ts";
+import type {
+  PendingServiceUpdate,
+  ServiceLauncherChildMessage,
+  ServiceLauncherContext,
+  ServiceLauncherParentMessage,
+  ServiceState,
+  ServiceUpdateRecord,
+} from "./cloud/serviceProtocol.ts";
+import {
+  compareExactServiceVersions,
+  decodeServiceLauncherChildMessage,
+  isExactServiceVersion,
+  parseLegacyServiceState,
+  decodeServiceUnit,
+  disabledServiceTask,
+  encodeServiceTask,
+  parseServiceState,
+  serviceTaskIsDisabled,
+  serviceUnitBaseDirOf,
+  serviceUnitLogPathOf,
+  SERVICE_ENV_FILE,
+  SERVICE_LAUNCHER_LOCK_FILE,
+  SERVICE_SERVING_LOCK_FILE,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+  SERVICE_LAUNCHER_PROTOCOL,
+  SERVICE_STATE_FILE,
+  SERVICE_RESTART_PENDING_FILE,
+  SERVICE_STOP_MARKER_FILE,
+  SERVICE_UNIT_ENV,
+  systemdUnitDirectoryOf,
+} from "./cloud/serviceProtocol.ts";
+import {
+  legacyOwnerStartedBeforeRecord,
+  legacyOwnerStartTimeCommand,
+} from "./legacyServerOwner.ts";
 
 const HANDOFF_DELAY_MS = 2_000;
 // The client stops listening after 30s. Leave time to persist the selection and send acceptance.
@@ -865,7 +897,7 @@ async function checkpointUpToSnapshot(
   }
 }
 
-// A read transaction stops another process (a `t3` CLI command) closing the database from
+// A read transaction stops another process (a `t2` CLI command) closing the database from
 // checkpointing past the snapshot and deleting the WAL mid-copy. Leave out `-shm`, as the online
 // backup does: its backfill count could make SQLite trust pages the copy caught mid-checkpoint.
 async function openDatabaseSnapshot(

@@ -4,7 +4,7 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { enabledEnvironmentIds } from "@t2code/client-runtime/state/connections";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { searchableThreadGroups, threadGroupName, threadGroupSearch, listedThreadGroups, createListedThreadGroupsCache } from "@t2code/client-runtime/state/thread-groups";
+import { searchableThreadGroups, threadGroupName, threadGroupSearch } from "@t2code/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t2code/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
 import * as Option from "effect/Option";

@@ -13,7 +13,15 @@ import { splitPromptIntoComposerSegments, type ComposerPromptSegment } from "@t2
 import { resolveShortcutCommand, type ShortcutEventLike, type ShortcutMatchContext } from "./keybindings";
 
 export { detectComposerTrigger, type ComposerTrigger, type ComposerTriggerKind } from "@t2code/shared/composerTrigger";
-export type ComposerSlashCommand = "model" | "secret" | "side" | "btw" | "clear" | "fork";
+export type ComposerSlashCommand =
+  | "model"
+  | "secret"
+  | "plan"
+  | "default"
+  | "side"
+  | "btw"
+  | "clear"
+  | "fork";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 export function isPathSuggestionCurrent(
@@ -263,7 +271,7 @@ export function composerStateAtPromptEnd(
 
 export function parseStandaloneComposerSlashCommand(
   text: string,
-): Exclude<ComposerSlashCommand, "model" | "side" | "btw" | "clear"> | null {
+): Exclude<ComposerSlashCommand, "model" | "side" | "btw" | "clear" | "secret" | "fork"> | null {
   const match = /^\/(plan|default)\s*$/i.exec(text.trim());
   if (!match) {
     return null;

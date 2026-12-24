@@ -5,7 +5,7 @@ import { wordsHast } from "~/markdown/wordsHast";
 import {
   splitMarkdownBlocks,
   splitMarkdownStreamBlocks,
-} from "@t3tools/shared/markdownStreamBlocks";
+} from "@t2code/shared/markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const renderMarkdown = (source: string, math = false) =>

@@ -19,7 +19,7 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t2code/client-runtime/relative-time";
 import { useEnvironmentServerConfig, useThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { spacesEnvironment, useSpacesReadAccess } from "../../state/spaces";
@@ -117,7 +117,7 @@ function EditedBy(props: {
   const provider = config?.providers.find(
     (candidate) => candidate.instanceId === shell?.providerInstanceId,
   );
-  const time = relativeTime(entry.createdAt, now, resolve);
+  const time = formatCompactRelativeTime(entry.createdAt, resolve, now);
   if (actor === null)
     return <Text className="text-sm text-foreground-muted">{gt`Edited · ${{ time }}`}</Text>;
   const who = spaceActorLabel(

@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  collectWrappedTerminalLinkLine,
-  extractTerminalLinks,
-  isTerminalUrl,
-  resolveTerminalLinkTarget,
-  type TerminalBufferLineLike,
-} from "@t3tools/terminal-ghostty/links";
+import { collectWrappedTerminalLinkLine, extractTerminalLinks, isTerminalUrl, resolveTerminalLinkTarget, type TerminalBufferLineLike } from "@t2code/terminal-ghostty/links";
 
 function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLike {
   return {

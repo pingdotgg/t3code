@@ -5,7 +5,11 @@ import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t2code/shared/speech";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t2code/shared/delimitedPreview";
-import { decodeFilePreviewText, FILE_TEXT_PREVIEW_MAX_BYTES, isFilePreviewDecodeError } from "@t2code/shared/filePreview";
+import {
+  decodeFilePreviewText,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
+  isFilePreviewDecodeError,
+} from "@t2code/shared/filePreview";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -33,7 +37,12 @@ import { attachmentViewer } from "./attachmentViewer.ts";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import { ExternalFilePreview, FittedImage, SystemFilePreview, urlMenuItems } from "./FilePreviews.tsx";
+import {
+  ExternalFilePreview,
+  FittedImage,
+  SystemFilePreview,
+  urlMenuItems,
+} from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import { SourceView } from "./SourceView.tsx";

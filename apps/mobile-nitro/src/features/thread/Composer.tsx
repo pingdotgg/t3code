@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatComposerModelMention, type ComposerModelMentionOccurrence } from "@t2code/client-runtime/composer-model-mentions";
-import { isProviderSkillUserInvocable, resolveProviderSkillsForCwd, providerSkillInstructions } from "@t2code/client-runtime/providerSkills";
-import { type ActiveTurnComposerAction, composerRunsDraftLocally, FORK_UNAVAILABLE } from "@t2code/client-runtime/state/composer-dispatch";
+import { isProviderSkillUserInvocable, providerSkillInstructions, resolveProviderSkillsForCwd } from "@t2code/client-runtime/providerSkills";
 import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
+import { type ActiveTurnComposerAction, composerRunsDraftLocally, FORK_UNAVAILABLE } from "@t2code/client-runtime/state/composer-dispatch";
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "@t2code/client-runtime/state/thread-requests";
 import { isBackgroundWorkRefusal } from "@t2code/client-runtime/state/thread-execution";
 import { parseCodexFeedbackCommand } from "@t2code/client-runtime/state/threads";
@@ -13,11 +13,11 @@ import { type ChatAttachment, PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code
 import type { ComposerContextRecord, OrchestrationMessageContext } from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { OrchestrationV2PromptSuggestion } from "@t2code/contracts/orchestrationV2";
-import { type OrchestrationV2PromptSuggestion, type RunId } from "@t2code/contracts";
+import { type OrchestrationV2PromptSuggestion } from "@t2code/contracts";
 import { collectAssistantCitations, serializeAssistantCitation, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
 import { collectComposerContextReferences, isInsideMarkdownCode, restoreAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
-import { collectComposerInlineTokens, type ComposerInlineToken, resolveComposerChipRange } from "@t2code/shared/composerInlineTokens";
-import { type ComposerTrigger, detectComposerTrigger, isClearComposerCommand, isForkComposerCommand, parseSideChatCommand, replaceTextRange, isTriggerAtPromptStart } from "@t2code/shared/composerTrigger";
+import { collectComposerInlineTokens, resolveComposerChipRange, type ComposerInlineToken } from "@t2code/shared/composerInlineTokens";
+import { type ComposerTrigger, detectComposerTrigger, isClearComposerCommand, isForkComposerCommand, isTriggerAtPromptStart, parseSideChatCommand, replaceTextRange } from "@t2code/shared/composerTrigger";
 import { voiceMessageDuration } from "@t2code/shared/speech";
 import { isUsageLimitsCommand } from "@t2code/shared/usageLimits";
 import { trimMessageText } from "@t2code/shared/model";
@@ -38,7 +38,7 @@ import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker
 import { buildModelOptions, findModelOption, isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
-import { addPastedImages, addPastedTextAttachment, attachmentSendBlockReason, type DraftAttachment, pickDraftAttachments, previewDraftAttachments, removeDraftAttachment, restoreDraftAttachments, takeDraftAttachments, uploadAttachmentsForSend, useAttachmentUploadStatuses, useDraftAttachments, addVoiceRecording, draftImportsPending, readDraftAttachments, trackDraftImport, useDraftImportsPending } from "../../state/composerAttachments.ts";
+import { addPastedImages, addPastedTextAttachment, addVoiceRecording, attachmentSendBlockReason, type DraftAttachment, draftImportsPending, pickDraftAttachments, previewDraftAttachments, readDraftAttachments, removeDraftAttachment, restoreDraftAttachments, takeDraftAttachments, trackDraftImport, uploadAttachmentsForSend, useAttachmentUploadStatuses, useDraftAttachments, useDraftImportsPending } from "../../state/composerAttachments.ts";
 import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import { clearComposerDraft, composerDraftContext, flushComposerDrafts, freshSessionAtom, keepUnsentMessage, queuedEditDraftKey, readComposerDraft, restoreComposerDraft, sentOverSuggestionAtom, setComposerDraftText, setFreshSessionPending, setKeepFullHistory, setSentOverSuggestion, useComposerDraftsReady } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -48,7 +48,7 @@ import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
-import { composerDraftKey, endQueuedRunEdit, isCurrentQueuedRunEdit, keptQueuedEditAttachments, readQueuedEditAttachmentCount, removeQueuedRunEditAttachment, saveQueuedRunEdit, type ThreadRunControls, useQueuedRunEdit, useQueuedRunEditSaving, armLiveActivityForThread } from "../../state/threadRun.ts";
+import { armLiveActivityForThread, composerDraftKey, endQueuedRunEdit, isCurrentQueuedRunEdit, keptQueuedEditAttachments, readQueuedEditAttachmentCount, removeQueuedRunEditAttachment, saveQueuedRunEdit, type ThreadRunControls, useQueuedRunEdit, useQueuedRunEditSaving } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
 import { sendMessage } from "../../state/threads.ts";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerEditorState } from "../../ui/ComposerEditor.tsx";
@@ -79,8 +79,8 @@ import { type ComposerSendPresentation, FOLLOW_UP_ACTION_LABEL, FOLLOW_UP_ACTION
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
-import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
+import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
@@ -1257,7 +1257,6 @@ export const Composer = memo(function Composer(props: {
       }
       reviewComments.commit();
       settle(null);
-      armLiveActivityForThread(started.ref);
       navigation.push("Thread", {
         ...started.ref,
         title: m(msg("Side chat")),

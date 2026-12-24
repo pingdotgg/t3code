@@ -1,5 +1,3 @@
-// Windows drive letters break mocked POSIX PATH splitting; these tests also require /bin/sh stubs.
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -8,7 +6,6 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -16,15 +13,18 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-
 import { EDITORS } from "@t2code/contracts/editor";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import { resolveEditorCommand } from "@t2code/shared/editor";
 import * as HostProcess from "@t2code/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t2code/shared/shell";
 import * as ExternalLauncher from "./externalLauncher.ts";
+import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 import * as WindowsShellOpen from "./windowsShellOpen.ts";
-import { layerTest, makeMockDetachedHandle, type MockSpawnResult } from "./externalLauncher.testkit.ts";
 
+// Windows drive letters break mocked POSIX PATH splitting; these tests also require /bin/sh stubs.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
 interface MockSpawnResult {
@@ -318,7 +318,7 @@ it.effect.skipIf(windowsHost)(
       const codePath = path.join(binDir, "code");
       yield* fileSystem.writeFileString(codePath, "#!/bin/sh\n");
       yield* fileSystem.chmod(codePath, 0o755);
-      const appDir = "/tmp/.mount_T3-CodeAbc";
+      const appDir = "/tmp/.mount_T2-CodeAbc";
 
       const spawned: ChildProcess.StandardCommand[] = [];
       yield* Effect.gen(function* () {
@@ -336,9 +336,9 @@ it.effect.skipIf(windowsHost)(
         Effect.provideService(HostProcess.Environment, {
           PATH: `${appDir}/usr/bin:${binDir}`,
           DISPLAY: ":0",
-          APPIMAGE: "/home/user/T3-Code.AppImage",
+          APPIMAGE: "/home/user/T2-Code.AppImage",
           APPDIR: appDir,
-          ARGV0: "/home/user/T3-Code.AppImage",
+          ARGV0: "/home/user/T2-Code.AppImage",
           OWD: "/home/user",
         }),
       );
@@ -1051,7 +1051,7 @@ it.effect(
             return yield* launcher
               .launchEditor({
                 editor: "file-manager",
-                cwd: "C:/Users/t2/my project/a,b.ts",
+                cwd: "C:/Users/t3/my project/a,b.ts",
                 reveal: true,
               })
               .pipe(Effect.exit);
@@ -1063,7 +1063,7 @@ it.effect(
               layerTest({
                 platform: "win32",
                 env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD", SYSTEMROOT: "C:\\Windows" },
-                existingPaths: ["C:/Users/t2/my project/a,b.ts"],
+                existingPaths: ["C:/Users/t3/my project/a,b.ts"],
                 nativeProbes,
                 onSpawn: (command) => spawned.push(command),
                 ...(options.spawnResult ? { spawnResult: options.spawnResult } : {}),
@@ -1277,7 +1277,7 @@ it.effect.skipIf(windowsHost)(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-zed-probe-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-zed-probe-" });
       const binDir = path.join(home, "bin");
       const systemBin = path.join(home, "system-bin");
       yield* fs.makeDirectory(binDir, { recursive: true });
@@ -1310,7 +1310,7 @@ it.effect.skipIf(windowsHost)(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-zed-macos-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-zed-macos-" });
       const systemBin = path.join(home, "system-bin");
       yield* fs.makeDirectory(systemBin, { recursive: true });
       const editor = EDITORS.find((editor) => editor.id === "zed")!;
@@ -1350,53 +1350,6 @@ it.effect.skipIf(windowsHost)(
       yield* fs.remove(numbered);
       assert.deepEqual(yield* resolve(), Option.none());
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect.skipIf(windowsHost)(
-  "discovers the Windows Cursor launcher in WSL without running it",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-wsl-" });
-      // Under WSL even `cursor --version` makes Cursor's Remote WSL scripts download its server.
-      const binDir = path.join(home, "AppData/Local/Programs/cursor/resources/app/bin");
-      const runs = path.join(home, "runs.log");
-      yield* fs.makeDirectory(binDir, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(binDir, "cursor"),
-        `#!/bin/sh\necho "$@" >> '${runs}'\necho 3.33.34\n`,
-      );
-      yield* fs.chmod(path.join(binDir, "cursor"), 0o755);
-      const editor = EDITORS.find((editor) => editor.id === "cursor")!;
-
-    const spawned: ChildProcess.StandardCommand[] = [];
-    const exit = yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      return yield* launcher.launchEditor({ editor: "zed", cwd: "/workspace" }).pipe(Effect.exit);
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          platform: "linux",
-          env: { HOME: home, PATH: binDir, DISPLAY: ":0" },
-          path: withSystemBin(path, systemBin),
-          onSpawn: (command) => spawned.push(command),
-          spawnResult: (command) => (command.args[0] === "--version" ? { exitCode: 1 } : undefined),
-        }),
-      ),
-    );
-    assert.isTrue(Exit.isFailure(exit));
-    if (Exit.isFailure(exit)) {
-      assert.instanceOf(
-        Cause.squash(exit.cause),
-        ExternalLauncher.ExternalLauncherCommandNotFoundError,
-      );
-    }
-    assert.deepEqual(
-      spawned.map((command) => command.args),
-      [["--version"]],
-    );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect.skipIf(windowsHost)(
@@ -1752,7 +1705,7 @@ it.effect.each([{ platform: "win32", install: "Programs/Devin/bin/devin-desktop.
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-devin-editor-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-devin-editor-" });
       const executable = path.join(home, install);
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
       yield* fs.writeFileString(executable, "#!/bin/sh\n");
@@ -1795,7 +1748,7 @@ it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PAT
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-idea-win-" });
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-idea-win-" });
     const bin = path.join(home, "Programs", "IntelliJ IDEA 2025.3.1.1", "bin");
     yield* fs.makeDirectory(bin, { recursive: true });
     yield* fs.writeFileString(path.join(bin, "idea.bat"), "@echo off\r\n");

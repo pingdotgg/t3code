@@ -1639,6 +1639,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       });
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
+
   it.effect(
     "reads MCP servers pasted into settings.json as written, showing their secrets redacted",
     () =>

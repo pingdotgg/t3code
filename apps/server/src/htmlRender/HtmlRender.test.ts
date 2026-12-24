@@ -63,7 +63,7 @@ describe("HtmlRender", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const htmlRender = yield* HtmlRender.HtmlRender;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-images-" });
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-html-images-" });
       const png = path.join(directory, "private.png");
       yield* fileSystem.writeFile(png, PNG_BYTES);
 
@@ -505,7 +505,7 @@ describe("HtmlRender", () => {
       const path = yield* Path.Path;
       const htmlRender = yield* HtmlRender.HtmlRender;
       const threadId = ThreadId.make("thread-html-path-missing");
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-page-" });
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-html-page-" });
       const missing = path.join(directory, "missing.html");
       const fragment = path.join(directory, "fragment.html");
       yield* fileSystem.writeFileString(fragment, "<p>hi</p>");
@@ -917,7 +917,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
       const config = yield* ServerConfig.ServerConfig;
       const htmlRender = yield* HtmlRender.HtmlRender;
       const threadId = ThreadId.make("thread-html-spaces");
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-spaces-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-html-spaces-" });
       const spacedDir = path.join(root, "John Doe");
       yield* fileSystem.makeDirectory(spacedDir, { recursive: true });
       const png = path.join(spacedDir, "my chart.png");
@@ -959,7 +959,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const htmlRender = yield* HtmlRender.HtmlRender;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-images-" });
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-html-images-" });
       const spaced = path.join(directory, "a b.png");
       const GIF_BYTES = new TextEncoder().encode("GIF89a");
       yield* fileSystem.writeFile(spaced, PNG_BYTES);

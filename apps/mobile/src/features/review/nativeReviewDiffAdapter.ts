@@ -12,7 +12,12 @@ import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
 import { type MobileThemeId, type MobileThemeVariables } from "../../lib/mobileTheme";
 import { getMobileTerminalTheme, type TerminalAppearanceScheme } from "../terminal/terminalTheme";
 import { computeWordAltDiffRanges } from "./reviewWordDiffs";
-import { getReviewFilePreviewState, type ReviewParsedDiff, type ReviewRenderableFile, type ReviewRenderableLineRow } from "./reviewModel";
+import {
+  getReviewFilePreviewState,
+  type ReviewParsedDiff,
+  type ReviewRenderableFile,
+  type ReviewRenderableLineRow,
+} from "./reviewModel";
 import type { ReviewInlineComment } from "./reviewCommentSelection";
 import { msg, mSource } from "gt-react-native";
 

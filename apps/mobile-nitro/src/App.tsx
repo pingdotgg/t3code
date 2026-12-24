@@ -3,7 +3,11 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
-import { createBottomTabNavigator, createStackNavigator, NavigationContainer } from "nitro-ui-navigation";
+import {
+  createBottomTabNavigator,
+  createStackNavigator,
+  NavigationContainer,
+} from "nitro-ui-navigation";
 
 import pullRequestIcon from "./assets/pull-request.png";
 import { installStoreUpdateChecks } from "./features/appStore/storeUpdate.ts";
@@ -35,9 +39,20 @@ import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
-import { NAVIGATION_TAB_LABELS, type NavigationTab, visibleNavigationTabs } from "./navigation/navigationTabs.ts";
+import {
+  NAVIGATION_TAB_LABELS,
+  type NavigationTab,
+  visibleNavigationTabs,
+} from "./navigation/navigationTabs.ts";
 import { routePresentation } from "./navigation/routePresentations.ts";
-import { attachRootNavigation, flushRootNavigation, installAppLinks, openNewChatWithDraft, recordRootNavigationState, syncComposeTabVisibility } from "./navigation/rootNavigation.ts";
+import {
+  attachRootNavigation,
+  flushRootNavigation,
+  installAppLinks,
+  openNewChatWithDraft,
+  recordRootNavigationState,
+  syncComposeTabVisibility,
+} from "./navigation/rootNavigation.ts";
 import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";

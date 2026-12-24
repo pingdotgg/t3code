@@ -1,6 +1,6 @@
 "use client";
 
-import { useGT, T, Var } from "gt-react";
+import { useGT, T, Var, useMessages } from "gt-react";
 
 import { CheckIcon } from "lucide-react";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
@@ -13,7 +13,7 @@ import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cn } from "../../lib/utils";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t2code/client-runtime/relative-time";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
@@ -52,6 +52,7 @@ export function ImportHistoryDialog({
   readonly onOpenChange: (open: boolean) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
 
   const scan = useEnvironmentQuery(
     environmentId === null ? null : agentSessionScan({ environmentId, input: {} }),
@@ -277,7 +278,7 @@ export function ImportHistoryDialog({
                         {candidate.sources.map(formatSource).join(", ")} · {candidate.threadCount}{" "}
                         {candidate.threadCount === 1 ? "conversation" : "conversations"}
                         {candidate.lastActiveAt
-                          ? ` · ${formatRelativeTimeLabel(candidate.lastActiveAt)}`
+                          ? ` · ${formatRelativeTimeLabel(candidate.lastActiveAt, m)}`
                           : ""}
                       </span>
                     </label>

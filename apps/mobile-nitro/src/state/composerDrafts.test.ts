@@ -27,7 +27,7 @@ vi.mock("../platform/native.ts", () => ({
         drafts: {
           "recovered:chat": savedNewChat("Typed since", "new"),
           "env:idle~queued-edit~run-1": {
-            text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
+            text: "Unsaved edit [notes.txt](t2-context://v1/file/att-1)",
           },
           "env:stale": {
             text: "",

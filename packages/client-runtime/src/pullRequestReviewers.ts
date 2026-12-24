@@ -1,6 +1,5 @@
 import type { PullRequestActivity, PullRequestActor, PullRequestComment, PullRequestReviewerCandidate, PullRequestReviewerCandidateList } from "@t2code/contracts/pullRequest";
 import { foldPullRequestCompletionSearch } from "@t2code/shared/pullRequestComposerTrigger";
-import { foldSearchText } from "@t2code/shared/path";
 
 /** A host's current approver list takes precedence over commit dates in reviewer summaries. */
 export function pullRequestReviewFreshness(review: PullRequestComment, newestCommitTime: number) {

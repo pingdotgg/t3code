@@ -2798,7 +2798,7 @@ const make = Effect.gen(function* () {
       const patterns =
         prefixes.size <= 64
           ? [...prefixes].map((prefix) => prefix.slice(0, -1))
-          : ["refs/t2/checkpoints/", "refs/t2/orchestration-v2/checkpoints/"];
+          : ["refs/t2/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
       const result = yield* git
         .execute({
           operation: "StorageCleanup.listCheckpointRefs",

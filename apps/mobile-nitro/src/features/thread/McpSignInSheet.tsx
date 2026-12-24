@@ -31,7 +31,7 @@ type McpSignInTarget =
       readonly providerThreadId: ProviderThreadId;
       readonly server: string;
     }
-  /** A server of the environment's or a project's, signed in from Settings → Tools; T3 keeps it. */
+  /** A server of the environment's or a project's, signed in from Settings → Tools; T2 keeps it. */
   | { readonly gateway: true; readonly server: string; readonly projectId?: ProjectId };
 
 const NOT_SIGNED_IN = Atom.make(false);

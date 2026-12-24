@@ -16,7 +16,7 @@ import { ControlPill } from "../../components/ui/ControlPill";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Sheet } from "../../components/ui/Sheet";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t2code/client-runtime/relative-time";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { spacesEnvironment, useSpacesReadAccess } from "../../state/spaces";
@@ -81,7 +81,7 @@ export function SpacesSessionsButton(props: {
                     key={session.threadId}
                     label={shell?.title || gt`Session`}
                     description={spacePageSessionReasonLabel(session.reasons, resolve)}
-                    detail={`${spacePageSessionStatusLabel(status, resolve)} · ${relativeTime(session.lastAt, now, resolve)}`}
+                    detail={`${spacePageSessionStatusLabel(status, resolve)} · ${formatCompactRelativeTime(session.lastAt, resolve, now)}`}
                     onPress={() => {
                       setOpen(false);
                       navigation.dispatch(

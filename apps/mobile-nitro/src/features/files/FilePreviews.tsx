@@ -10,7 +10,7 @@ import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
-import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
+import { openUrl, randomUUID, t2Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -131,7 +131,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
         // Open pressed again: the first download stays cached until this screen unmounts.
         // The directory holds only that file; its size is 0 once the system has evicted it.
         if (cached.current === path) {
-          const size = await t3Platform()
+          const size = await t2Platform()
             .cacheFilesSize(directory)
             .catch(() => 0);
           if (controller.signal.aborted) return;
@@ -152,7 +152,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
           setState({ error: m(msg("This file is too large to preview.")) });
           return;
         }
-        await t3Platform().writeCacheFileBytes(path, bytes.buffer);
+        await t2Platform().writeCacheFileBytes(path, bytes.buffer);
         cached.current = path;
         if (controller.signal.aborted) return;
         previewCacheFile(path, name);
@@ -166,7 +166,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
   }, [opening, url, directory, path, name, m]);
   useEffect(
     () => () =>
-      void t3Platform()
+      void t2Platform()
         .removeCacheFiles(directory)
         .catch(() => undefined),
     [directory],

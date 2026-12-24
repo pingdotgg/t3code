@@ -62,7 +62,7 @@ import { parseElicitationForm, withOptionalChoices, type ElicitationQuestionForm
 import { makeAcpClientTerminals, resolveEmbeddedTerminalContent, type AcpClientTerminals } from "./clientTerminals.ts";
 import { ACP_EMPTY_OPTION_VALUE, ACP_LITERAL_EMPTY_OPTION_VALUE, acpChoiceId, ACP_SESSION_MODE_OPTION_ID, flattenSelectChoices } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
-import { mayContainT3PromptInstructions, startsWithT3PromptInstructions, stripT3PromptInstructions, t3RuntimeSuffixStart, t3AcpInstructions, t2AcpPromptWithInstructions, type T2AcpInstructionState } from "@t2code/provider-core/server/orchestrationInstructions";
+import { mayContainT2PromptInstructions, startsWithT2PromptInstructions, stripT2PromptInstructions, t2RuntimeSuffixStart, t3AcpInstructions, t2AcpPromptWithInstructions, type T2AcpInstructionState } from "@t2code/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import type * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
@@ -1104,7 +1104,7 @@ function acpMcpProcessEnvironment(
 ): NodeJS.ProcessEnv {
   return {
     // The thread id every process the agent starts inherits, so a tool run
-    // from its shell can find its T3 thread. Claude and Codex sessions set
+    // from its shell can find its T2 thread. Claude and Codex sessions set
     // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
     // because this package cannot reach apps/server).
     T2CODE_THREAD_ID: session.threadId,
@@ -1174,7 +1174,7 @@ export function acpMcpContext(
       },
       ...bridgedUserServers,
     ],
-    acpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }, ...bridgedUserServers],
+    acpServers: [{ type: "acp", name: "t2-code", serverId: "t2-code" }, ...bridgedUserServers],
     httpServers:
       mcpOverHttp === true
         ? [
@@ -2506,7 +2506,7 @@ interface SnapshotMessageState {
   readonly messages: Map<string, OrchestrationV2ConversationMessage>;
   /** Messages loaded from thought chunks; `messages` stores them as assistant text. */
   readonly reasoningIds: ReadonlySet<OrchestrationV2ConversationMessage["id"]>;
-  /** Uncut text of user messages whose display cut may have split T3's instructions. */
+  /** Uncut text of user messages whose display cut may have split T2's instructions. */
   readonly uncutUserText: Map<string, UncutUserText>;
   loadingRole: "user" | "assistant" | "thought" | null;
   loadingMessageId: string | null;
@@ -2533,15 +2533,15 @@ const shownOffset = (parts: UncutUserText["parts"], uncutOffset: number): number
 
 /** Keep the display text's own unwrap when the cut left the envelope intact. */
 const unwrapLoadedUserText = (text: string, uncut: UncutUserText | undefined): string => {
-  if (uncut === undefined) return stripT3PromptInstructions(text);
-  if (!startsWithT3PromptInstructions(uncut.text)) {
+  if (uncut === undefined) return stripT2PromptInstructions(text);
+  if (!startsWithT2PromptInstructions(uncut.text)) {
     // The cut can clip a quoted block or split a real one: judge on the uncut text, cut only the block.
-    const end = t3RuntimeSuffixStart(uncut.text);
+    const end = t2RuntimeSuffixStart(uncut.text);
     return end === -1 ? text : text.slice(0, shownOffset(uncut.parts, end));
   }
-  const shown = stripT3PromptInstructions(text);
+  const shown = stripT2PromptInstructions(text);
   if (shown !== text) return shown;
-  const recovered = stripT3PromptInstructions(uncut.text);
+  const recovered = stripT2PromptInstructions(uncut.text);
   return recovered === uncut.text ? shown : boundedContentText(recovered);
 };
 
@@ -4947,7 +4947,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 providerTurnId: null,
                 nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
                 role: "user",
-                text: stripT3PromptInstructions(entry.text),
+                text: stripT2PromptInstructions(entry.text),
                 ordinal,
                 now: entry.createdAt ?? now,
               });
@@ -7190,7 +7190,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         ],
                       }
                     : undefined;
-                if (uncut !== undefined && mayContainT3PromptInstructions(uncut.text)) {
+                if (uncut !== undefined && mayContainT2PromptInstructions(uncut.text)) {
                   current.uncutUserText.set(key, uncut);
                 } else {
                   current.uncutUserText.delete(key);
@@ -8020,8 +8020,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   // Unwrap before the display cut: the cut can drop the envelope's closing tag.
                   const shown =
                     content.type === "text"
-                      ? boundedContentText(stripT3PromptInstructions(content.text))
-                      : stripT3PromptInstructions(display);
+                      ? boundedContentText(stripT2PromptInstructions(content.text))
+                      : stripT2PromptInstructions(display);
                   return shown.length === 0 ? [] : [shown];
                 })
                 .join("\n");

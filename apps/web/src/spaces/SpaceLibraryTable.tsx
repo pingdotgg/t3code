@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useGT, T } from "gt-react";
+import { useGT, T, useMessages } from "gt-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
@@ -15,7 +15,7 @@ import {
   TableRow,
 } from "../components/ui/table";
 import { spacesEnvironment, useSpacesAvailability } from "../state/spaces";
-import { formatRelativeTimeLabel } from "../timestampFormat";
+import { formatRelativeTimeLabel } from "@t2code/client-runtime/relative-time";
 import { useSpacesFeatures } from "./pageActions";
 import {
   SpaceLibraryRowHost,
@@ -124,6 +124,7 @@ export function SpaceLibraryTable({
   more?: SpaceLibraryMore;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const features = useSpacesFeatures(environmentId);
   const writable = useSpacesAvailability(environmentId) === "writable";
   const canDuplicate = useAtomValue(spacesEnvironment.duplicatePage.permissionAtom(environmentId));
@@ -200,12 +201,12 @@ export function SpaceLibraryTable({
                 </TableCell>
                 <TableCell>
                   <span className="text-muted-foreground">
-                    {formatRelativeTimeLabel(page.updatedAt)}
+                    {formatRelativeTimeLabel(page.updatedAt, m)}
                   </span>
                 </TableCell>
                 <TableCell className="max-md:hidden">
                   <span className="text-muted-foreground">
-                    {formatRelativeTimeLabel(page.createdAt)}
+                    {formatRelativeTimeLabel(page.createdAt, m)}
                   </span>
                 </TableCell>
                 <TableCell>

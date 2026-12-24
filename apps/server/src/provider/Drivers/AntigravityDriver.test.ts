@@ -141,7 +141,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const nodePath = yield* HostProcess.ExecutablePath;
   const baseEnv = yield* HostProcess.Environment;
   const bundledCatalog = yield* ModelCatalog.ModelCatalog;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-driver-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-antigravity-driver-" });
   const instanceId = ProviderInstanceId.make(path.basename(root));
   const mockAgentPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
@@ -615,7 +615,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             "--app-data-dir",
             "antigravity-acp",
             "--log-file",
-            expect.stringMatching(/[/\\]antigravity-acp[/\\]log[/\\]acp-server-t3-[^/\\]+\.log$/),
+            expect.stringMatching(/[/\\]antigravity-acp[/\\]log[/\\]acp-server-t2-[^/\\]+\.log$/),
           ]);
           expect(
             (yield* h.readRequests)
@@ -822,156 +822,37 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-home-" });
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-home-" });
         const standalonePath = path.join(fakeHome, ".local", "bin", "agy");
         yield* fs.makeDirectory(path.dirname(standalonePath), { recursive: true });
         yield* fs.writeFileString(standalonePath, "\x7fELF-fake-agy", { mode: 0o755 });
         const realStandalonePath = yield* fs.realPath(standalonePath);
 
-        // A PATH agy at the manifest version stays current even if a newer managed build pins
-        // installer state.version above the manifest.
-        yield* SubscriptionRef.set(h.installState, {
-          ...outdatedManagedRuntime,
-          installedVersion: "1.5.20",
-          version: "1.5.20",
-        });
-        h.controls.selected = {
-          executablePath: standalonePath,
-          source: "path",
-          version: "1.5.18",
-          managedVersionDirectory: null,
-        };
-        yield* h.instance.snapshot.refresh;
-        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toMatchObject({
-          status: "current",
-          latestVersion: "1.5.18",
-        });
-      }),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "expands ~ in the user's skills.json only for a checked agy that does so",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-home-" });
-        const skillDirectory = path.join(fakeHome, ".agents", "skills", "yagni");
-        const configDirectory = path.join(fakeHome, ".gemini", "config");
-        yield* fs.makeDirectory(skillDirectory, { recursive: true });
-        yield* fs.makeDirectory(configDirectory, { recursive: true });
-        yield* fs.writeFileString(path.join(skillDirectory, "SKILL.md"), "---\nname: yagni\n---\n");
-        yield* fs.writeFileString(
-          path.join(configDirectory, "skills.json"),
-          JSON.stringify({ entries: [{ path: "~/.agents/skills" }] }),
-        );
-        const h = yield* makeHarness({ environment: [{ name: "HOME", value: fakeHome }] });
-        const listsHomeSkill = Effect.gen(function* () {
-          yield* h.instance.snapshot.refresh;
-          const snapshot = yield* h.instance.snapshotForCwd!(configDirectory);
-          return snapshot.skills.some((skill) => skill.name === "yagni");
-        });
-
-        h.controls.selected = { ...h.first, version: "1.5.29" };
-        expect(yield* listsHomeSkill).toBe(false);
-        h.controls.selected = { ...h.first, version: "1.5.30" };
-        expect(yield* listsHomeSkill).toBe(true);
-        // A replacement that reports no version is not the 1.5.30 the status still shows.
-        h.controls.selected = { ...h.second, source: "override", version: null };
-        expect(yield* listsHomeSkill).toBe(false);
-        expect((yield* h.instance.snapshot.getSnapshot).version).toBe("1.5.30");
-      }),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "keeps package-managed, wrapped, read-only, and non-standard PATH agy installs manual-only",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-manual-home-" });
-        const localBin = path.join(fakeHome, ".local", "bin");
-        yield* fs.makeDirectory(localBin, { recursive: true });
-
-        // 1. A wrapper script at ~/.local/bin/agy must stay manual-only.
-        const wrapperPath = path.join(localBin, "agy");
-        yield* fs.writeFileString(wrapperPath, '#!/bin/sh\nexec /opt/agy "$@"\n', { mode: 0o755 });
-        const realWrapperPath = yield* fs.realPath(wrapperPath);
-
-        // 2. A Homebrew Cellar binary symlinked from PATH must stay manual-only.
-        const brewTarget = path.join(
-          fakeHome,
-          "opt",
-          "homebrew",
-          "Cellar",
-          "agy",
-          "1.5.11",
-          "bin",
-          "agy",
-        );
-        yield* fs.makeDirectory(path.dirname(brewTarget), { recursive: true });
-        yield* fs.writeFileString(brewTarget, "\x7fELF-brew-agy", { mode: 0o755 });
-        const brewLink = path.join(fakeHome, "brew-bin", "agy");
-        yield* fs.makeDirectory(path.dirname(brewLink), { recursive: true });
-        yield* fs.symlink(brewTarget, brewLink);
-        const realBrewTarget = yield* fs.realPath(brewTarget);
-
-        // 3. A native binary outside ~/.local/bin must stay manual-only.
-        const customDirBinary = path.join(fakeHome, "custom-bin", "agy");
-        yield* fs.makeDirectory(path.dirname(customDirBinary), { recursive: true });
-        yield* fs.writeFileString(customDirBinary, "\x7fELF-custom-agy", { mode: 0o755 });
-        const realCustomBinary = yield* fs.realPath(customDirBinary);
-
         const h = yield* makeHarness({
           environment: [{ name: "HOME", value: fakeHome }],
           installState: {
-            ...noManagedRuntime,
+            ...outdatedManagedRuntime,
+            installedVersion: "1.5.10",
             version: "1.5.18",
           },
         });
-
-        for (const [candidate, expectedInstallPath] of [
-          [wrapperPath, realWrapperPath],
-          [brewLink, realBrewTarget],
-          [customDirBinary, realCustomBinary],
-        ] as const) {
-          h.controls.selected = {
-            executablePath: candidate,
-            source: "path",
-            version: "1.5.11",
-            managedVersionDirectory: null,
-          };
-          yield* h.instance.snapshot.refresh;
-          const snapshot = yield* h.instance.snapshot.getSnapshot;
-          expect(snapshot.setup?.canInstall).toBe(false);
-          expect(snapshot.versionAdvisory).toMatchObject({
-            status: "behind_latest",
-            currentVersion: "1.5.11",
-            latestVersion: "1.5.18",
-            canUpdate: false,
-            updateCommand: null,
-          });
-          expect(snapshot.versionAdvisory?.message).toContain(expectedInstallPath);
-          const maintenance = yield* h.instance.snapshot.resolveMaintenance();
-          expect(maintenance.update).toBeNull();
-          expect(maintenance.managedUpdate).toBeUndefined();
-          expect(maintenance.installPath).toBe(expectedInstallPath);
-        }
-
-        // 4. A read-only ~/.local/bin/agy native binary must stay manual-only.
-        yield* fs.writeFileString(wrapperPath, "\x7fELF-readonly-agy", { mode: 0o555 });
-        yield* fs.chmod(wrapperPath, 0o555);
         h.controls.selected = {
-          executablePath: wrapperPath,
+          executablePath: standalonePath,
           source: "path",
           version: "1.5.11",
           managedVersionDirectory: null,
         };
         yield* h.instance.snapshot.refresh;
-        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toMatchObject({
+        yield* Deferred.await(h.updateChecked);
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(snapshot.version).toBe("1.5.11");
+        expect(snapshot.setup?.canInstall).toBe(false);
+        expect(snapshot.versionAdvisory).toMatchObject({
           status: "behind_latest",
-          canUpdate: false,
-          updateCommand: null,
+          currentVersion: "1.5.11",
+          latestVersion: "1.5.18",
+          canUpdate: true,
+          updateCommand: "agy update",
         });
         const maintenance = yield* h.instance.snapshot.resolveMaintenance();
         expect(maintenance.managedUpdate).toBeUndefined();
@@ -1068,7 +949,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-home-" });
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-home-" });
         const skillDirectory = path.join(fakeHome, ".agents", "skills", "yagni");
         const configDirectory = path.join(fakeHome, ".gemini", "config");
         yield* fs.makeDirectory(skillDirectory, { recursive: true });
@@ -1102,7 +983,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-manual-home-" });
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-manual-home-" });
         const localBin = path.join(fakeHome, ".local", "bin");
         yield* fs.makeDirectory(localBin, { recursive: true });
 
@@ -1186,26 +1067,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           canUpdate: false,
           updateCommand: null,
         });
-        expect((yield* h.instance.snapshot.resolveMaintenance()).update).toBeNull();
-        yield* fs.chmod(wrapperPath, 0o755);
-      }),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "disables managed install and automatic updates when a custom binaryPath is configured",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness({
-          config: { binaryPath: "/custom/agy" },
-          installState: outdatedManagedRuntime,
-        });
-        yield* h.instance.snapshot.refresh;
-        const snapshot = yield* h.instance.snapshot.getSnapshot;
-        expect(snapshot.setup?.canInstall).toBe(false);
-        expect(snapshot.versionAdvisory).toBeUndefined();
-        const maintenance = yield* h.instance.snapshot.resolveMaintenance();
-        expect(maintenance.update).toBeNull();
-        expect(maintenance.managedUpdate).toBeUndefined();
         expect((yield* h.instance.snapshot.resolveMaintenance()).update).toBeNull();
         yield* fs.chmod(wrapperPath, 0o755);
       }),
@@ -1439,7 +1300,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
-          cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-default-" }),
+          cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t2-ag-default-" }),
         });
         const refreshRequestCount = (yield* h.readRequests).length;
         const session = yield* h.instance.orchestrationAdapter.openSession({

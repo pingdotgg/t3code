@@ -1,6 +1,6 @@
+import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl, pullRequestLinkCommit, resolvePullRequestReviewAnchor } from "@t2code/shared/pullRequestAnchor";
 import { stripInlineContextReferences } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
-import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl, pullRequestLinkCommit, resolvePullRequestReviewAnchor } from "@t2code/shared/pullRequestAnchor";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t2code/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t2code/shared/scriptNumber";

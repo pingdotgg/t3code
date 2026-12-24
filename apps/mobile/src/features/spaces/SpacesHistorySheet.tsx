@@ -11,7 +11,7 @@ import { ControlPill } from "../../components/ui/ControlPill";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Sheet } from "../../components/ui/Sheet";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t2code/client-runtime/relative-time";
 import { useEnvironmentQuery } from "../../state/query";
 import { spacesEnvironment, useSpacesReadAccess } from "../../state/spaces";
 import { historyPreview, historyRows } from "./historySheet";
@@ -119,7 +119,7 @@ export function SpacesHistoryButton(props: {
                 {rows.map(({ entry, state }) => (
                   <ListRow
                     key={entry.revision}
-                    label={relativeTime(entry.createdAt, now, resolve)}
+                    label={formatCompactRelativeTime(entry.createdAt, resolve, now)}
                     description={
                       state === "gone"
                         ? gt`Older changes are no longer kept`

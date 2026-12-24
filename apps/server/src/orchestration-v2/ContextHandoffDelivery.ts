@@ -1,5 +1,5 @@
-import type { RunId } from "@t3tools/contracts/baseSchemas";
-import { isCompactionCommandMessage, type OrchestrationV2ContextHandoff, type OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import type { RunId } from "@t2code/contracts/baseSchemas";
+import { isCompactionCommandMessage, type OrchestrationV2ContextHandoff, type OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
 import type { OrchestrationV2ContextHandoff, OrchestrationV2ProviderThread, RunId } from "@t2code/contracts";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t2code/provider-core/server/failure";

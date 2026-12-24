@@ -276,7 +276,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const events = yield* EventStore.EventStoreV2;
       const clientRequestId = "lost-reply";
       const lookup = (scope: McpInvocationContext.McpInvocationScope) =>
-        call(scope, "t3_thread_list", { projectId, clientRequestId }).pipe(
+        call(scope, "t2_thread_list", { projectId, clientRequestId }).pipe(
           Effect.map((result) => {
             assert.isFalse(result.isError, JSON.stringify(result.content));
             return (result.structuredContent as OrchestratorMcpThreadListResult).threads.map(

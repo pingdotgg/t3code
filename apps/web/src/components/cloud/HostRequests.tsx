@@ -89,7 +89,7 @@ function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
   })`Review`;
   const nameLabel = gt`Reported name`;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep one toast until the request is reviewed, dismissed or withdrawn
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- keep one toast until the request is reviewed, dismissed or withdrawn
   useEffect(() => {
     if (!requestId) return;
     let active = true;
@@ -176,8 +176,8 @@ function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
   );
 }
 
-/** Machines asking to join this account through `t3 connect --for`. Hidden when there are none. */
-export function T3ConnectHostRequests() {
+/** Machines asking to join this account through `t2 connect --for`. Hidden when there are none. */
+export function T2ConnectHostRequests() {
   const m = useMessages();
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
   const requests = useManagedRelayHostRequests();

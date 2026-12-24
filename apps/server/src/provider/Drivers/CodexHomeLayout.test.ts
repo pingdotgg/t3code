@@ -177,8 +177,8 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
-          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const sharedHome = yield* makeTempDir("t2code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t2code-codex-shadow-root-");
           const shadowHome = path.join(shadowRoot, "shadow");
 
           yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
@@ -218,8 +218,8 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
-          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const sharedHome = yield* makeTempDir("t2code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t2code-codex-shadow-root-");
           const shadowHome = path.join(shadowRoot, "shadow");
 
           yield* writeTextFile(path.join(sharedHome, "state_5.sqlite"), "");
@@ -356,8 +356,8 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
-        const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+        const sharedHome = yield* makeTempDir("t2code-codex-shared-");
+        const shadowRoot = yield* makeTempDir("t2code-codex-shadow-root-");
         const shadowHome = path.join(shadowRoot, "shadow");
         yield* fileSystem.makeDirectory(path.join(sharedHome, "sessions"));
 
@@ -386,8 +386,8 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
-        const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+        const sharedHome = yield* makeTempDir("t2code-codex-shared-");
+        const shadowRoot = yield* makeTempDir("t2code-codex-shadow-root-");
         const shadowHome = path.join(shadowRoot, "shadow");
         yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
         yield* writeTextFile(path.join(sharedHome, "installation_id"), "shared\n");

@@ -227,7 +227,7 @@ archive="${stem}.tar.gz"
 versions_dir="${t2_home}/runtime/versions"
 target_dir="${versions_dir}/${version}"
 
-if [ -f "${target_dir}/t3" ] && [ -x "${target_dir}/t3" ] &&
+if [ -f "${target_dir}/t2" ] && [ -x "${target_dir}/t2" ] &&
   [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
   step "Version ${version} is already downloaded."
 else

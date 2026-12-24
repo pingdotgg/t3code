@@ -27,7 +27,7 @@ function SidebarColumnHeader(
   const searchBarRef = useRef<SearchBarCommands>(null);
   const lastNativeQueryRef = useRef(search.value);
   const rememberSearch = useRememberThreadSearch();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes externally selected recent searches into the native UISearchBar
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- pushes externally selected recent searches into the native UISearchBar
   useEffect(() => {
     if (search.value === lastNativeQueryRef.current) return;
     lastNativeQueryRef.current = search.value;

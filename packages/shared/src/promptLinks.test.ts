@@ -1,7 +1,17 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildNewThreadLink, parseNewThreadLink, parseThreadLinkPrompt, promptLinkAppPath, promptLinkDeepLink, promptLinkRepositoryName, type PromptLinkSourceControl, sanitizeLinkedPrompt, withoutPromptLinkParams } from "./promptLinks.ts";
+import {
+  buildNewThreadLink,
+  parseNewThreadLink,
+  parseThreadLinkPrompt,
+  promptLinkAppPath,
+  promptLinkDeepLink,
+  promptLinkRepositoryName,
+  type PromptLinkSourceControl,
+  sanitizeLinkedPrompt,
+  withoutPromptLinkParams,
+} from "./promptLinks.ts";
 import { hostedThreadLink } from "./threadLinks.ts";
 
 describe("sanitizeLinkedPrompt", () => {

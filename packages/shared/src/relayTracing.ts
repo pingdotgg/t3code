@@ -157,7 +157,7 @@ export function nonInterferingTracer(
           if (safeEnd < startTime || safeEnd > finished) {
             safeEnd = finished < startTime ? startTime : finished;
           }
-          if (shift !== 0n || safeEnd !== endTime) attribute("t3code.timestamp_corrected", true);
+          if (shift !== 0n || safeEnd !== endTime) attribute("t2code.timestamp_corrected", true);
           end(safeEnd, traceSafeExit(exit));
         } catch {}
       };

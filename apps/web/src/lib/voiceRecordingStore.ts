@@ -4,7 +4,7 @@ import { usePromptStashStore } from "../promptStashStore";
 // The server deletes pending uploads after a day, and an in-app recording has no original file
 // to attach again, so its bytes stay here (too large for the localStorage drafts) until
 // no draft or stashed prompt names it.
-const DATABASE_NAME = "t3code:voice-recordings";
+const DATABASE_NAME = "t2code:voice-recordings";
 const STORE_NAME = "recordings";
 // Another tab may have saved a recording its draft has not persisted yet.
 const PRUNE_MIN_AGE_MS = 60 * 60 * 1000;

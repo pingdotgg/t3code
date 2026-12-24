@@ -1,6 +1,6 @@
 internal import UIKit
 
-/// Where bottom chrome rests on iOS. A screen's safe area includes T3's floating tab bar only on
+/// Where bottom chrome rests on iOS. A screen's safe area includes T2's floating tab bar only on
 /// tab roots (ComposeTab.syncTabRootInsets), and never the Duo rail's tab platter or iOS 26 glass
 /// search, so views hosted elsewhere (window-level toasts, the composer beside the rail) ask here
 /// instead of reading `safeAreaInsets` themselves.

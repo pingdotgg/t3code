@@ -31,7 +31,7 @@ export default Alchemy.Stack(
     ),
     // Secrets are sealed client-side under infra/state-key's KMS key before they reach the store.
     state: Cloudflare.state().pipe(
-      Layer.provide(AWS.stateEncryption({ kmsKeyId: "alias/t3code-alchemy-state" })),
+      Layer.provide(AWS.stateEncryption({ kmsKeyId: "alias/t2code-alchemy-state" })),
     ),
   },
   Effect.gen(function* () {

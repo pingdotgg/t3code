@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { messageMatcher } from "@t2code/shared/paletteSearch";
 import { countThreadSearchOccurrences } from "@t2code/shared/threadSearch";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { attachThreadFindTimeline, closeThreadFind, closeThreadFindIn, findForMessageMatch, openThreadFind, openThreadFindOnQuery, retainThreadFindForRoute, setThreadFindQuery, setThreadFindSelection, threadFindStoreOf, useThreadFindStore } from "./threadFindStore";

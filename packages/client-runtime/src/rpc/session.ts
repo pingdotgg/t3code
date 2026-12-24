@@ -307,7 +307,7 @@ export type ServerConfigSubscriptionDefaults = Omit<
 
 /** Config subscription options the connection's sessions were opened with. */
 export const ServerConfigSubscription = Context.Reference<ServerConfigSubscriptionDefaults>(
-  "@t3tools/client-runtime/rpc/session/ServerConfigSubscription",
+  "@t2code/client-runtime/rpc/session/ServerConfigSubscription",
   { defaultValue: () => ({}) },
 );
 

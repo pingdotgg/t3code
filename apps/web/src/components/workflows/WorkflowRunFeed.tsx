@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { isAtomCommandInterrupted, atomCommandFailureMessage, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { WorkflowQuestion, WorkflowRun, WorkflowRunReference } from "@t2code/contracts/workflow";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { isAtomCommandInterrupted, atomCommandFailureMessage, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 import { formatModelSlugName } from "@t2code/shared/model";
 import { formatDuration } from "@t2code/shared/orchestrationTimingCopy";
 import { getMessages, msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";

@@ -1,14 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  buildHomeProjectScopes,
-  homeProjectIconFallbacksByKey,
-} from "@t3tools/client-runtime/state/home-project-scopes";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { FaviconColorScheme } from "@t3tools/shared/projectFaviconColorScheme";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { buildHomeProjectScopes, homeProjectIconFallbacksByKey } from "@t2code/client-runtime/state/home-project-scopes";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@t2code/contracts/composerContext";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { FaviconColorScheme } from "@t2code/shared/projectFaviconColorScheme";
+import { parseThreadLinkHref } from "@t2code/shared/threadLinks";
 import * as Equal from "effect/Equal";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -21,10 +18,7 @@ import { projectFaviconUrlAtom } from "../../state/assets";
 import { resolveThreadLink } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import {
-  DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
-  resolveMobileProjectGroupingSettings,
-} from "../../state/project-grouping.logic";
+import { DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS, resolveMobileProjectGroupingSettings } from "../../state/project-grouping.logic";
 import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";

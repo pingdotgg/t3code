@@ -345,7 +345,7 @@ function HostPressureAgentRow(props: {
           }}
           className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-70"
         >
-          <AppText textRole="footnote" className="font-t3-medium text-foreground">
+          <AppText textRole="footnote" className="font-t2-medium text-foreground">
             {gt`Move`}
           </AppText>
         </Pressable>

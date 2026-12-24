@@ -23,11 +23,47 @@ import * as ProcessRunner from "../processRunner.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
-import { restoreMarkerPath, serviceLauncherIsRunning, serviceLauncherLockPath, serviceTaskName, waitForServiceLauncherExit, publishServiceLauncher, serviceLauncherDir } from "../serviceLauncher.ts";
-import { ensurePinnedRuntimeInstalled, launcherOwnsVersionsDir, pinnedRuntimePaths, pinnedRuntimeVersionsDir, type PinnedRuntimePreflightBlockedError, type PinnedRuntimePaths, type PinnedRuntimeProgress } from "./pinnedRuntime.ts";
-import { SERVICE_LAUNCHER_PROTOCOL, SERVICE_RESTART_PENDING_FILE, SERVICE_STATE_FILE, SERVICE_UNIT_ENV, compareExactServiceVersions, decodeServiceUnit, disabledServiceTask, encodeServiceTask, serviceTaskIsDisabled, serviceUnitBaseDirOf as bootServiceBaseDirOf, serviceUnitEnvironmentValueOf, parseServiceState, serviceStateActiveVersion, serviceStateHasPendingUpdate, systemdUnitDirectoryOf, type ServiceState } from "./serviceProtocol.ts";
+import {
+  publishServiceLauncher,
+  restoreMarkerPath,
+  serviceLauncherDir,
+  serviceLauncherIsRunning,
+  serviceLauncherLockPath,
+  serviceTaskName,
+  waitForServiceLauncherExit,
+} from "../serviceLauncher.ts";
+import {
+  ensurePinnedRuntimeInstalled,
+  launcherOwnsVersionsDir,
+  pinnedRuntimePaths,
+  pinnedRuntimeVersionsDir,
+  type PinnedRuntimePaths,
+  type PinnedRuntimePreflightBlockedError,
+  type PinnedRuntimeProgress,
+} from "./pinnedRuntime.ts";
+import {
+  SERVICE_LAUNCHER_PROTOCOL,
+  SERVICE_RESTART_PENDING_FILE,
+  SERVICE_STATE_FILE,
+  SERVICE_UNIT_ENV,
+  compareExactServiceVersions,
+  decodeServiceUnit,
+  disabledServiceTask,
+  encodeServiceTask,
+  serviceTaskIsDisabled,
+  serviceUnitBaseDirOf as bootServiceBaseDirOf,
+  serviceUnitEnvironmentValueOf,
+  parseServiceState,
+  serviceStateActiveVersion,
+  serviceStateHasPendingUpdate,
+  systemdUnitDirectoryOf,
+  type ServiceState,
+} from "./serviceProtocol.ts";
 
-export { serviceUnitBaseDirOf as bootServiceBaseDirOf, serviceUnitProgramOf as bootServiceProgramOf } from "./serviceProtocol.ts";
+export {
+  serviceUnitBaseDirOf as bootServiceBaseDirOf,
+  serviceUnitProgramOf as bootServiceProgramOf,
+} from "./serviceProtocol.ts";
 
 const BOOT_SERVICE_NAME = "t2code";
 export const BOOT_SERVICE_UNIT_FILE = `${BOOT_SERVICE_NAME}.service`;

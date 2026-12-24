@@ -1,10 +1,32 @@
 import { resolveEventKeys } from "@t2code/shared/keybindingMatching";
 import { isMacPlatform } from "@t2code/shared/keybindings";
-import { countThreadSearchOccurrences, findThreadSearchOccurrences } from "@t2code/shared/threadSearch";
+import {
+  countThreadSearchOccurrences,
+  findThreadSearchOccurrences,
+} from "@t2code/shared/threadSearch";
 import { defaultGhosttyHost, type GhosttyHost, resolveGhosttyHost } from "./host";
-import { collectWrappedTerminalLinkLine, extractTerminalLinks, type TerminalLinkMatch } from "./links";
-import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore, ghosttyColorsEqual, type GhosttyCell, type GhosttyScrollbar, type GhosttySnapshot, type GhosttyTheme } from "./core";
-import { cssColor, measureGhosttyCell, renderGhosttySnapshot, terminalGridSize, type GhosttyCellRange, type GhosttyCellMetrics } from "./renderer";
+import {
+  collectWrappedTerminalLinkLine,
+  extractTerminalLinks,
+  type TerminalLinkMatch,
+} from "./links";
+import {
+  GHOSTTY_CELL_WIDE,
+  GhosttyTerminalCore,
+  ghosttyColorsEqual,
+  type GhosttyCell,
+  type GhosttyScrollbar,
+  type GhosttySnapshot,
+  type GhosttyTheme,
+} from "./core";
+import {
+  cssColor,
+  measureGhosttyCell,
+  renderGhosttySnapshot,
+  terminalGridSize,
+  type GhosttyCellRange,
+  type GhosttyCellMetrics,
+} from "./renderer";
 import symbolsFontUrl from "./fonts/SymbolsNerdFontMono-Regular.woff2?url";
 
 const DEFAULT_TERMINAL_FONT_SIZE = 12;
@@ -123,7 +145,7 @@ function shouldBlinkTerminalCursor(state: {
   return state.focused && state.cursorBlinking && state.cursorVisible && !state.reducedMotion;
 }
 
-function terminalContentOriginY(
+export function terminalContentOriginY(
   mountHeight: number,
   padding: number,
   rows: number,
@@ -375,7 +397,7 @@ export function isTerminalCopyShortcut(
 }
 
 /** Primes native and Electron menu copy from the focused textarea; canvas has no DOM selection. */
-function primeTerminalCopyInput(
+export function primeTerminalCopyInput(
   input: Pick<HTMLTextAreaElement, "value" | "select">,
   selection: string,
 ): void {
@@ -384,7 +406,7 @@ function primeTerminalCopyInput(
   input.select();
 }
 
-function clearPrimedTerminalCopyInput(
+export function clearPrimedTerminalCopyInput(
   input: Pick<HTMLTextAreaElement, "value">,
   primedSelection: string,
 ): void {
@@ -436,7 +458,7 @@ function isTerminalCompositionCommitInput(event: Pick<InputEvent, "inputType">):
   );
 }
 
-function isTerminalCompositionKey(
+export function isTerminalCompositionKey(
   event: Pick<KeyboardEvent, "isComposing" | "key" | "keyCode">,
   composing: boolean,
 ): boolean {
@@ -523,7 +545,11 @@ export function terminalWheelDeltaRows(
 const SELECTION_AUTOSCROLL_RAMP_PX = 50;
 const SELECTION_AUTOSCROLL_MAX_ROWS = 15;
 
-function terminalSelectionAutoscrollRows(clientY: number, top: number, bottom: number): number {
+export function terminalSelectionAutoscrollRows(
+  clientY: number,
+  top: number,
+  bottom: number,
+): number {
   const distance = clientY < top ? clientY - top : clientY > bottom ? clientY - bottom : 0;
   if (distance === 0) return 0;
   const ramp = Math.max(-1, Math.min(1, distance / SELECTION_AUTOSCROLL_RAMP_PX));
@@ -850,7 +876,7 @@ export class GhosttyTerminalSurface {
     // The input's description: the cursor's line while the input itself has to stay empty.
     // Hidden, so browse mode reads the line once, in the output above.
     const accessibleLine = document.createElement("div");
-    accessibleLine.id = `t3-ghostty-line-${++accessibleLineIds}`;
+    accessibleLine.id = `t2-ghostty-line-${++accessibleLineIds}`;
     accessibleLine.hidden = true;
     input.setAttribute("aria-describedby", accessibleLine.id);
     // Speaks a recalled command: the shell redraws the line after the screen reader has

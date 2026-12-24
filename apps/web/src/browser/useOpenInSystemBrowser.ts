@@ -9,10 +9,18 @@ import { isElectron } from "~/env";
 
 import { readLocalApi } from "~/localApi";
 import { environmentPresentations } from "~/state/presentation";
-import { canForwardPorts, forwardedUrl, forwardPort, useForwardLocality } from "~/state/portForwards";
+import {
+  canForwardPorts,
+  forwardedUrl,
+  forwardPort,
+  useForwardLocality,
+} from "~/state/portForwards";
 import { useEnvironmentScope } from "~/state/session";
 
-import { resolveReachableExternalServerUrl, tunnelsEnvironmentLoopback } from "./browserTargetResolver";
+import {
+  resolveReachableExternalServerUrl,
+  tunnelsEnvironmentLoopback,
+} from "./browserTargetResolver";
 
 /** The port of an http(s) URL on a loopback or wildcard host; null for any other URL. */
 export function loopbackWebPort(url: string): number | null {

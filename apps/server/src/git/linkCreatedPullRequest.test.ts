@@ -20,12 +20,12 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { createdPullRequestKey, linkCreatedPullRequest } from "./linkCreatedPullRequest.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { repositoryIdentityResolverTestLayer, type PullRequestTestThread, v2PullRequestThread } from "../../testkit/PullRequestFixtures.ts";
+import { createdPullRequestKey, linkCreatedPullRequest } from "./linkCreatedPullRequest.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -324,9 +324,71 @@ describe("linkCreatedPullRequest", () => {
 
       const linked = (yield* orchestrator.getThreadShell(THREAD_ID))?.pullRequests ?? [];
       expect(linked.map((pr) => [pr.repository, pr.number])).toEqual([
-        ["t3tools/t3code", 42],
+        ["ashutoshpw/t2code", 42],
         ["platform/tracked", 7],
       ]);
     }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect("dispatches nothing when the action produced no pull request", () =>
+    Effect.gen(function* () {
+      const { commands, dispatch } = yield* recordingDispatch();
+      const layerDependencies = layerDependenciesFor(dispatch);
+      yield* linkCreatedPullRequest({
+        cwd: project.workspaceRoot,
+        threadId: THREAD_ID,
+        result: prResult({ status: "skipped_not_requested" }),
+        commandId,
+      }).pipe(Effect.provide(layerDependencies));
+      yield* linkCreatedPullRequest({
+        cwd: project.workspaceRoot,
+        threadId: THREAD_ID,
+        result: prResult({
+          status: "created",
+          url: "https://github.com/ashutoshpw/t2code/pull/42",
+        }),
+        commandId,
+      }).pipe(Effect.provide(layerDependencies));
+
+      expect(yield* Ref.get(commands)).toEqual([]);
+    }),
+  );
+
+  it.effect("swallows an already-linked rejection and other dispatch failures", () =>
+    Effect.gen(function* () {
+      const rejecting: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
+        Effect.fail(
+          new Orchestrator.OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "already linked",
+          }),
+        );
+      const result = prResult({
+        status: "opened_existing",
+        number: 7,
+        url: "https://github.com/ashutoshpw/t2code/pull/7",
+      });
+      yield* linkCreatedPullRequest({
+        cwd: project.workspaceRoot,
+        threadId: THREAD_ID,
+        result,
+        commandId,
+      }).pipe(Effect.provide(layerDependenciesFor(rejecting)));
+      yield* linkCreatedPullRequest({
+        cwd: project.workspaceRoot,
+        threadId: THREAD_ID,
+        result,
+        commandId,
+      }).pipe(Effect.provide(layerDependenciesFor(() => Effect.die(new Error("engine down")))));
+      yield* linkCreatedPullRequest({
+        cwd: project.workspaceRoot,
+        threadId: THREAD_ID,
+        result,
+        commandId,
+      }).pipe(
+        Effect.provide(layerDependenciesFor(() => Effect.die(new Error("unreachable")), null)),
+      );
+    }),
   );
 });

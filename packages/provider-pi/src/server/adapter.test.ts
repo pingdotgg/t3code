@@ -2607,6 +2607,52 @@ describe("PiAdapter", () => {
     }),
   );
 
+  piTest(
+    "preserves inherited history when rolling back an uncaptured first turn",
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi();
+      const { harness, thread } = yield* openPi({ fake });
+      const providerThread = thread.currentProviderThread();
+      const rollBackToStart = (startedAt: number) =>
+        harness.session.rollbackThread({
+          providerThread: { ...providerThread, createdAt: at(50) },
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-start"),
+            appRunOrdinal: 0,
+          },
+          providerThreadTurns: [
+            {
+              ...uncapturedTurns(providerThread.id)[1]!,
+              ordinal: 1,
+              startedAt: at(startedAt),
+            },
+          ],
+        });
+      const forkedEntries = () => fake.requestsOf("fork").map((request) => request["entryId"]);
+
+      const entries = {
+        entries: [
+          ...TURN_ONE_ENTRIES,
+          sessionMessage("u2", "a1b", "user", 100),
+          sessionMessage("a2", "u2", "assistant", 120),
+          sessionMessage("u3", "a2", "user", 160),
+          sessionMessage("a3", "u3", "assistant", 180),
+        ],
+        leafId: "a3",
+      };
+
+      // The adopted wake precedes T2's first turn; its steer must be discarded with it.
+      fake.queueEntries(entries);
+      yield* rollBackToStart(150);
+      assert.deepEqual(forkedEntries(), ["u2"]);
+
+      fake.queueEntries(entries);
+      yield* rollBackToStart(100);
+      assert.deepEqual(forkedEntries(), ["u2", "u2"]);
+    }),
+  );
+
   piEach(
     [
       { text: "/command-only", data: undefined },

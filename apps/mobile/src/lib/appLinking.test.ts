@@ -2,7 +2,16 @@ import * as NodeModule from "node:module";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
-import { FILE_PATH_LINK_PARAM, findLinkedRoute, findStackRoute, restoreDraftLinkState, shouldHandleAppLink, takeCachedAndroidNotificationPath, updateLinkedRoute, consumeInitialAppURL } from "./appLinking";
+import {
+  consumeInitialAppURL,
+  FILE_PATH_LINK_PARAM,
+  findLinkedRoute,
+  findStackRoute,
+  restoreDraftLinkState,
+  shouldHandleAppLink,
+  takeCachedAndroidNotificationPath,
+  updateLinkedRoute,
+} from "./appLinking";
 
 describe("shouldHandleAppLink", () => {
   it.each(["t2code://"])("ignores scheme-only URL %s", (url) => {
@@ -129,7 +138,7 @@ describe("takeCachedAndroidNotificationPath", () => {
   }
 
   it("opens a notification tap that arrived before navigation was ready, once", () => {
-    const linking = cachedLinking("t3code-preview://threads/env-1/thread-1");
+    const linking = cachedLinking("t2code-preview://threads/env-1/thread-1");
 
     expect(takeCachedAndroidNotificationPath(linking)).toBe("/threads/env-1/thread-1");
     expect(takeCachedAndroidNotificationPath(linking)).toBeUndefined();
@@ -137,12 +146,12 @@ describe("takeCachedAndroidNotificationPath", () => {
   });
 
   it("leaves other cached links and a newer cached tap alone", () => {
-    const other = cachedLinking("t3code://pair?pairingUrl=x");
+    const other = cachedLinking("t2code://pair?pairingUrl=x");
     expect(takeCachedAndroidNotificationPath(other)).toBeUndefined();
 
-    const newer = cachedLinking("t3code://threads/env-1/thread-2");
+    const newer = cachedLinking("t2code://threads/env-1/thread-2");
     expect(
-      takeCachedAndroidNotificationPath(newer, "t3code://threads/env-1/thread-1"),
+      takeCachedAndroidNotificationPath(newer, "t2code://threads/env-1/thread-1"),
     ).toBeUndefined();
     expect(other.clearInitialURL).not.toHaveBeenCalled();
     expect(newer.clearInitialURL).not.toHaveBeenCalled();

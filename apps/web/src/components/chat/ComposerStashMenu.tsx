@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { composerModelMentionsToPlainText } from "@t2code/client-runtime/composer-model-mentions";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { graphemePrefix } from "@t2code/shared/graphemes";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
@@ -59,6 +59,19 @@ function suppressHeldKey(key: "Backspace" | "Enter", composerForm: HTMLFormEleme
 
 function missingImageCount(entry: PromptStashEntry): number {
   return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
+}
+
+function fanoutOutcomeCounts(
+  fanout: NonNullable<NonNullable<PromptStashEntry["recovery"]>["fanout"]>,
+) {
+  const attempts = fanout.attempts;
+  return {
+    accepted: attempts.filter((attempt) => attempt.outcome === "accepted").length,
+    uncertain: attempts.filter((attempt) => attempt.outcome === "uncertain").length,
+    retryable: attempts.filter(
+      (attempt) => attempt.outcome === "failed" || attempt.outcome === "not-sent",
+    ).length,
+  };
 }
 
 /**

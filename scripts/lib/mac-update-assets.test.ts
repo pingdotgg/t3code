@@ -15,7 +15,7 @@ it.layer(NodeServices.layer)("macOfficeUnpackPatterns", (it) => {
       const xlsx = NodeModule.createRequire(path.join(repoRoot, "apps/web/package.json")).resolve(
         "@betteroffice/xlsx",
       );
-      const stageAppDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-office-test-" });
+      const stageAppDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-mac-office-test-" });
       const assets = path.join(stageAppDir, "apps/server/dist/client/assets");
       yield* fs.makeDirectory(assets, { recursive: true });
       yield* fs.copyFile(

@@ -13,7 +13,7 @@ import {
   ComposerTaskItemExtension,
   serializeEditorDoc,
   splitOrLiftListItem,
-} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+} from "@t2code/client-runtime/composer-editor/rich-text-doc";
 
 // ProseMirror's DOM observer can flush on a timer after a test ends, which
 // throws once its DOM is gone, so every editor is acquired with `using`.

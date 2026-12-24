@@ -800,7 +800,7 @@ it.live("moves only this No project folder and resumes once after a lost reply",
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-handoff-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-scratch-handoff-" });
       const scratch = path.join(root, "laptop-state", "scratch");
       const folder = path.join(scratch, "login");
       yield* fs.makeDirectory(path.join(folder, "results"), { recursive: true });

@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { resetVoiceInputGlobalsForTests, resolveTranscriptCommit, resolveVoiceInputState, VoiceInputController, type VoiceDraftSnapshot, type VoiceInputControllerDependencies, type VoiceRecorder } from "./controller.ts";
+import {
+  resetVoiceInputGlobalsForTests,
+  resolveTranscriptCommit,
+  resolveVoiceInputState,
+  VoiceInputController,
+  type VoiceDraftSnapshot,
+  type VoiceInputControllerDependencies,
+  type VoiceRecorder,
+} from "./controller.ts";
 import { msg, mSource } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import { VoiceTranscriptionError, type PreparedVoiceTranscription } from "./transcription.ts";

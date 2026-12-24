@@ -1,7 +1,7 @@
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ChatFileAttachment, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
-import { COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS, COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS, COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX, COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS, COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS, type ComposerContextId, type ComposerContextRecord, type EnvironmentContextRecord, type FileContextRecord, type ImageContextRecord, type KnownComposerContextRecord, type OrchestrationMessageContext, type PreviewAnnotationContextRecord, type ResponseContextRecord, type ReviewCommentContextRecord, type TerminalContextRecord, type ThreadContextRecord } from "@t3tools/contracts/composerContext";
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ChatFileAttachment, ChatImageAttachment } from "@t2code/contracts/chatAttachment";
+import { COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS, COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS, COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX, COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS, COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS, type ComposerContextId, type ComposerContextRecord, type EnvironmentContextRecord, type FileContextRecord, type ImageContextRecord, type KnownComposerContextRecord, type OrchestrationMessageContext, type PreviewAnnotationContextRecord, type ResponseContextRecord, type ReviewCommentContextRecord, type TerminalContextRecord, type ThreadContextRecord } from "@t2code/contracts/composerContext";
+import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
 import { capitalizeTerm, sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS, COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS, COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX, COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS, COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS } from "@t2code/contracts";
 import type { ChatFileAttachment, ChatImageAttachment, ComposerContextId, ComposerContextRecord, EnvironmentContextRecord, EnvironmentId, FileContextRecord, ImageContextRecord, KnownComposerContextRecord, MessageId, OrchestrationMessageContext, PreviewAnnotationContextRecord, PreviewAnnotationPayload, ResponseContextRecord, ReviewCommentContextRecord, TerminalContextRecord, ThreadContextRecord, ThreadId } from "@t2code/contracts";
@@ -12,7 +12,7 @@ import { encodeComposerContextFragment } from "@t2code/shared/composerContextCli
 import { collectComposerContextReferences, sanitizeComposerContextLabel, toKindScopedComposerContextId } from "@t2code/shared/composerContextReferences";
 import { clampReviewCommentFenceLanguage, clampReviewCommentSectionId, clampReviewCommentShortString, clampReviewCommentText } from "@t2code/shared/reviewCommentFormat";
 
-import { type ComposerContextReference, producerIdFromComposerContextId } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { type ComposerContextReference, producerIdFromComposerContextId } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
 import { clampOptionalShortString, clampPageTitle, clampPageUrl, normalizeElementContextSelection, truncateString } from "./elementContext";

@@ -747,7 +747,7 @@ function matchToken(
         // A token that opens with punctuation (".ts") brings its own boundary, as in messages.
         if (wordStarts[index] === 1 || token.ownBoundary) {
           // Whole when the match ends where a word ends: "t2c" is a prefix of
-          // "t3code", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
+          // "t2code", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
           const whole =
             end >= textLen ||
             (!marksContinueWord(text, end) &&

@@ -109,8 +109,8 @@ const REPLAYED_REQUESTS = new Set(["session/request_permission", "elicitation/cr
 
 const CHUNK_DELAY_MS = 30;
 const FRAME_DELAY_MS = 250;
-// Tests shorten every wait with T3_DEV_REPLAY_MAX_DELAY_MS.
-const delayCapSetting = Number(process.env.T3_DEV_REPLAY_MAX_DELAY_MS);
+// Tests shorten every wait with T2_DEV_REPLAY_MAX_DELAY_MS.
+const delayCapSetting = Number(process.env.T2_DEV_REPLAY_MAX_DELAY_MS);
 const DELAY_CAP_MS = delayCapSetting >= 0 ? delayCapSetting : Infinity;
 const MAX_RECORDED_DELAY_MS = Math.min(2_000, DELAY_CAP_MS);
 const MAX_BACKGROUND_DELAY_MS = Math.min(60_000, DELAY_CAP_MS);
@@ -370,7 +370,7 @@ function runAgent(): void {
         return PROTOCOL_V2
           ? {
               protocolVersion: 2,
-              info: { name: "t3-dev-replay", version: "1" },
+              info: { name: "t2-dev-replay", version: "1" },
               capabilities: { session: { prompt: { audio: {}, embeddedContext: {} } } },
             }
           : {
@@ -381,7 +381,7 @@ function runAgent(): void {
                 promptCapabilities: { image: false, audio: true, embeddedContext: true },
               },
               authMethods: [],
-              agentInfo: { name: "t3-dev-replay", version: "1" },
+              agentInfo: { name: "t2-dev-replay", version: "1" },
             };
       case "session/new":
       case "session/load":

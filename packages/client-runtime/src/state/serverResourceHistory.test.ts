@@ -73,19 +73,22 @@ describe("resource telemetry history", () => {
                   } as unknown as Persistence.EnvironmentCacheStore["Service"]),
                 ),
               );
-              const atoms = createServerEnvironmentAtoms(runtime, {
+              const atomRuntime = runtime as unknown as Parameters<
+                typeof createServerEnvironmentAtoms
+              >[0];
+              const atoms = createServerEnvironmentAtoms(atomRuntime, {
                 initialConfigValueAtom: () => Atom.make(CONFIG),
               });
               const registry = yield* Effect.acquireRelease(
                 Effect.sync(AtomRegistry.make),
                 (value) => Effect.sync(() => value.dispose()),
               );
-              const history: Atom.Atom<
-                AsyncResult.AsyncResult<{ readonly retainedSampleCount: number }, Error>
-              > = atoms[atomKey]({
+              const history = atoms[atomKey]({
                 environmentId: TARGET.environmentId,
                 input: { windowMs: 900_000, bucketMs: 30_000 },
-              });
+              }) as unknown as Atom.Atom<
+                AsyncResult.AsyncResult<{ readonly retainedSampleCount: number }, Error>
+              >;
               const unmount = registry.mount(history);
               const initial = yield* AtomRegistry.getResult(registry, history, {
                 suspendOnWaiting: true,

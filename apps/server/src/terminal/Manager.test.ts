@@ -2513,9 +2513,9 @@ it.layer(
           resolveProviderInstanceEnvironment: () => Effect.succeed({ env: {}, unset }),
         });
 
-      yield* manager.open(openInput({ providerInstanceId }));
-      providerSecret = "second-secret";
-      yield* manager.open(openInput({ providerInstanceId }));
+        yield* manager.open(openInput({ providerInstanceId }));
+        unset = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+        yield* manager.open(openInput({ providerInstanceId }));
 
         expect(ptyAdapter.processes[0]?.killed).toBe(false);
         expect(ptyAdapter.spawnInputs).toHaveLength(1);

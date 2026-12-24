@@ -6,7 +6,7 @@ import { PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES, PROVIDER_SEND_TURN_MAX_FILE_B
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t2code/shared/image";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";

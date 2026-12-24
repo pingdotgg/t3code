@@ -2,7 +2,11 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import { resolveProviderProbeTimeoutMs } from "@t2code/provider-core/server/snapshotProbe";
-import { ProviderDriverKind, settingsSecretLiteral, type ServerProviderModel } from "@t2code/contracts";
+import {
+  ProviderDriverKind,
+  settingsSecretLiteral,
+  type ServerProviderModel,
+} from "@t2code/contracts";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
@@ -23,7 +27,11 @@ import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { loadProviderModule, makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "@t2code/provider-core/server/lazyAdapter";
+import {
+  loadProviderModule,
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t2code/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
@@ -40,19 +48,55 @@ import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
 import { withUsageAccess, workspaceUsage } from "@t2code/provider-core/server/usageLimits";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
-import { checkOpenCodeProviderStatus, followOpenCode2Scans, loadOpenCode2Workspace, makeOpenCode2CatalogWatch, makeOpenCode2ModelLoader, makePendingOpenCodeProvider, openCode2CommandsToServerProviderSlashCommands, openCode2ProviderModels, openCode2SkillsToServerProviderSkills, openCodeSkillsToServerProviderSkills, openCodeCommandsToServerProviderSlashCommands, openCodeProviderModels, readSettledOpenCode2Catalog, withOpenCode2Catalog, type OpenCode2Model } from "./status.ts";
+import {
+  checkOpenCodeProviderStatus,
+  followOpenCode2Scans,
+  loadOpenCode2Workspace,
+  makeOpenCode2CatalogWatch,
+  makeOpenCode2ModelLoader,
+  makePendingOpenCodeProvider,
+  openCode2CommandsToServerProviderSlashCommands,
+  openCode2ProviderModels,
+  openCode2SkillsToServerProviderSkills,
+  openCodeSkillsToServerProviderSkills,
+  openCodeCommandsToServerProviderSlashCommands,
+  openCodeProviderModels,
+  readSettledOpenCode2Catalog,
+  withOpenCode2Catalog,
+  type OpenCode2Model,
+} from "./status.ts";
 import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import { makeOpenCodeRuntimeProbe, probeOpenCodeRuntime, probeOpenCodeBinary, type ProbedOpenCode } from "./versionProbe.ts";
+import {
+  makeOpenCodeRuntimeProbe,
+  probeOpenCodeRuntime,
+  probeOpenCodeBinary,
+  type ProbedOpenCode,
+} from "./versionProbe.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import * as OpenCode2Client from "./v2/OpenCode2ClientService.ts";
 import * as OpenCode2Server from "./v2/OpenCode2Server.ts";
-import { defaultProviderContinuationIdentity, type ProviderDriver, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderDriver,
+  type ProviderInstance,
+} from "@t2code/provider-core/server/driver";
 import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
 import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
 import { providerProbeEnvironment } from "@t2code/provider-core/server/snapshotProbe";
-import { enrichProviderSnapshotWithVersionAdvisory, makeCachedProviderMaintenanceResolution, makeManualOnlyProviderMaintenanceCapabilities, makePackageManagedProviderMaintenanceResolver, normalizeCommandPath, resolveProviderMaintenanceCapabilitiesEffect } from "@t2code/provider-core/server/maintenanceResolver";
-import { haveProviderSnapshotSettingsChanged, makeProviderSnapshotSettingsSource, type ProviderSnapshotSettings } from "@t2code/provider-core/server/snapshotSettings";
+import {
+  enrichProviderSnapshotWithVersionAdvisory,
+  makeCachedProviderMaintenanceResolution,
+  makeManualOnlyProviderMaintenanceCapabilities,
+  makePackageManagedProviderMaintenanceResolver,
+  normalizeCommandPath,
+  resolveProviderMaintenanceCapabilitiesEffect,
+} from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  haveProviderSnapshotSettingsChanged,
+  makeProviderSnapshotSettingsSource,
+  type ProviderSnapshotSettings,
+} from "@t2code/provider-core/server/snapshotSettings";
 const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("opencode");

@@ -2651,7 +2651,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     // regression: #51206 agy left the steer's session/prompt open after its final reply
     it.effect("completes a steered turn whose steer prompt stays open", () =>
       Effect.gen(function* () {
-        const profile = yield* makeAgyProfile("t3-ag-open-steer-");
+        const profile = yield* makeAgyProfile("t2-ag-open-steer-");
         yield* profile.appendStep(14, 3, "prompt 1");
         const agy = yield* openRunningCommand(
           { WaitMsBeforeAsync: 500 },
@@ -3364,9 +3364,9 @@ describe("AntigravityAdapter workspace change", () => {
   const openAfterMove = Effect.fn("openAfterMove")(function* (recordedCwd: "old" | "new") {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const profile = yield* makeAgyProfile("t3-agy-move-");
-    const checkout = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-checkout-" });
-    const worktree = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-worktree-" });
+    const profile = yield* makeAgyProfile("t2-agy-move-");
+    const checkout = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-agy-checkout-" });
+    const worktree = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-agy-worktree-" });
     yield* fileSystem.writeFileString(
       path.join(profile.dir, "antigravity-acp", "conversations", `${NATIVE_SESSION_ID}.meta`),
       JSON.stringify({ cwd: recordedCwd === "old" ? checkout : worktree }),
@@ -3703,7 +3703,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     "drops a finished detached command from pendingBackgroundTasks when its wake ends without starting",
     () =>
       Effect.gen(function* () {
-        const profile = yield* makeAgyProfile("t3-agy-abandoned-wake-roster-");
+        const profile = yield* makeAgyProfile("t2-agy-abandoned-wake-roster-");
         const agy = yield* openRunningCommand(
           { WaitMsBeforeAsync: 10000 },
           {
@@ -3798,7 +3798,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     "keeps agy running for a wake's command after its hold expires and a follow-up ends",
     () =>
       Effect.gen(function* () {
-        const profile = yield* makeAgyProfile("t3-agy-wake-hold-");
+        const profile = yield* makeAgyProfile("t2-agy-wake-hold-");
         const followUpUsageSent = yield* Deferred.make<void>();
         const agy = yield* openRunningCommand(
           { WaitMsBeforeAsync: 10000 },

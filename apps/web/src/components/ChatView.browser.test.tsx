@@ -23,6 +23,7 @@ import { composerFileNeedsReattach, DraftId, readComposerDraftPrompt, useCompose
 import { buildMessageContext } from "~/lib/composerContextRecords";
 import { forgetVoiceRecording, readVoiceRecording, saveVoiceRecording } from "~/lib/voiceRecordingStore";
 import { addPreparingComposerImages, removePreparingComposerImages } from "~/components/chat/preparingComposerImages";
+import { PROMPT_STASH_STORAGE_KEY, usePromptStashStore } from "~/promptStashStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
@@ -341,6 +342,17 @@ it("a file picked after the phone composer collapses still attaches", async () =
 });
 
 it("a stashed prompt ending in a file chip restores with the chip", async () => {
+  const previousEntries = usePromptStashStore.getState().entries;
+  const previousStorage = localStorage.getItem(PROMPT_STASH_STORAGE_KEY);
+  localStorage.removeItem(PROMPT_STASH_STORAGE_KEY);
+  usePromptStashStore.setState({ entries: [] });
+  using _stash = {
+    [Symbol.dispose]: () => {
+      if (previousStorage === null) localStorage.removeItem(PROMPT_STASH_STORAGE_KEY);
+      else localStorage.setItem(PROMPT_STASH_STORAGE_KEY, previousStorage);
+      usePromptStashStore.setState({ entries: previousEntries });
+    },
+  };
   using _environment = installFakeEnvironment([]);
   const draftId = DraftId.make("draft-28338");
   const drafts = useComposerDraftStore.getState();
@@ -934,7 +946,7 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   }
   await vi.waitFor(() =>
     expect(readComposerDraftPrompt(threadRef)).toMatch(
-      /^check this \[note\.txt\]\(t3-context:\/\/v1\/file\/[^)]+\) \[Fight Night Round 3 \(USA\)\.7z\]\(\/tmp\/Fight%20Night%20Round%203%20%28USA%29\.7z\) please$/,
+      /^check this \[note\.txt\]\(t2-context:\/\/v1\/file\/[^)]+\) \[Fight Night Round 3 \(USA\)\.7z\]\(\/tmp\/Fight%20Night%20Round%203%20%28USA%29\.7z\) please$/,
     ),
   );
   await act(() => {

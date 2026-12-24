@@ -1,7 +1,13 @@
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
-import { markdownMathRanges, markdownReferenceDefinitions, wordsHast, type WordsHastOptions, escapeAsterisksOutsideMath } from "./wordsHast";
+import {
+  escapeAsterisksOutsideMath,
+  markdownMathRanges,
+  markdownReferenceDefinitions,
+  wordsHast,
+  type WordsHastOptions,
+} from "./wordsHast";
 import { splitMarkdown } from "@t2code/shared/markdownChunks";
 
 const ASSISTANT: WordsHastOptions = {

@@ -13,9 +13,9 @@ export function dismissKeyboard(): void {
   native.dismiss();
 }
 
-/** See T3UIKit.bottomBarLine. */
+/** See T2UIKit.bottomBarLine. */
 export function bottomBarLine(): number | undefined {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.bottomBarLine();
 }
 
@@ -363,7 +363,7 @@ export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean>
 
 /** The system viewer over one cache file: Quick Look on iOS, an app the user picks on Android. */
 export function previewCacheFile(path: string, name: string): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.previewCacheFiles([path], [name], 0);
 }
 

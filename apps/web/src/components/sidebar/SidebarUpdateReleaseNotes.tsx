@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
+import type { DesktopBridge, DesktopUpdateState } from "@t2code/contracts/ipc";
 import type { DesktopBridge, DesktopUpdateState } from "@t2code/contracts";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
@@ -6,7 +6,7 @@ import { ExternalLinkIcon } from "lucide-react";
 import { getDesktopUpdateCardTitle, getDesktopUpdateDownloadedVersion, getDesktopUpdateReleaseHistoryUrl, getDesktopUpdateReleaseUrl } from "../desktopUpdate.logic";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { formatRelativeTimeLabel } from "@t2code/client-runtime/relative-time";
 import { openDesktopUpdateReleaseNotes } from "../desktopUpdate.toast";
 
 type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;

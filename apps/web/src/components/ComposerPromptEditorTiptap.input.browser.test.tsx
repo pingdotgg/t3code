@@ -3,13 +3,12 @@ import { formatInlineContextReference } from "@t2code/client-runtime/composer-ed
 import { fileContextReference } from "../lib/composerContextRecords";
 import { reconcileAttachmentContextReferences, type RetainedContextPayloads, useRetainedContextPayloads } from "./chat/composerContextUndo";
 import { clearAllComposerDraftHistory, forgetComposerDraftEditorState, getOrCreateComposerDraftPayloads } from "@t2code/client-runtime/composer-editor/draft-history-cache";
-import { clearAllComposerDraftHistory, forgetComposerDraftEditorState, getOrCreateComposerDraftPayloads } from "./chat/composerDraftHistoryCache";
 
 import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ServerProviderSkill } from "@t2code/contracts/server";
 import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts";
-import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { serializeAssistantCitation } from "@t2code/shared/assistantCitations";
+import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { AllSelection, TextSelection } from "@tiptap/pm/state";
@@ -501,7 +500,7 @@ it.each([{ richText: true, composing: false, text: "*", expected: "*word*" }])(
 );
 
 it("collects a typed draft's context references once per keystroke", async () => {
-  const chip = (id: string) => `[${id}](t3-context://v1/thread/${id})`;
+  const chip = (id: string) => `[${id}](t2-context://v1/thread/${id})`;
   const value = [
     "```ts",
     "const a = 1;",

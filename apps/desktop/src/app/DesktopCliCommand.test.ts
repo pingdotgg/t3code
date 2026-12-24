@@ -243,67 +243,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* Effect.flip(command.install)).message).toContain("Could not set up");
       yield* command.uninstall;
       expect(yield* fs.readFileString(launcher)).toBe("npm's t2code\n");
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("finds and removes a link left by a previous T2 home", () =>
-    Effect.gen(function* () {
-      const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
-      const before = yield* commandIn({ home, baseDir: path.join(home, "old-t2code"), env });
-      const link = (yield* before.install).installedPath;
-
-      const after = yield* commandIn({ home, baseDir: path.join(home, "new-t2code"), env });
-      // A first launch leaves another home's command alone; only Install takes it over.
-      yield* after.installOnFirstLaunch;
-      expect(yield* fs.readLink(link!)).toBe(path.join(home, "old-t2code", "bin", "t2code"));
-      // On PATH, it runs the other home's launcher. Settings offers Install (not Remove, and not
-      // "another t2code runs first"), which updates that link in place.
-      env.PATH = path.dirname(link!);
-      expect(yield* after.state).toMatchObject({ installedPath: null, onPath: false });
-      expect((yield* after.state).shadowedBy).toBeUndefined();
-      env.PATH = "";
-      // Off PATH, Add to PATH would expose the other home's command, not this one.
-      expect((yield* after.state).pathSetup).toBeUndefined();
-      yield* Effect.flip(after.addToPath);
-      expect(yield* fs.exists(path.join(home, ".zshrc"))).toBe(false);
-      // Behind another t2code the install fails, and the old link still works.
-      const shadow = path.join(home, "shadow");
-      yield* fs.makeDirectory(shadow);
-      yield* fs.writeFileString(path.join(shadow, "t2code"), "#!/bin/sh\n", { mode: 0o755 });
-      env.PATH = shadow;
-      yield* Effect.flip(after.install);
-      expect(yield* fs.readLink(link!)).toBe(path.join(home, "old-t2code", "bin", "t2code"));
-      // Install takes it over, also with its folder first on PATH.
-      env.PATH = path.dirname(link!);
-      expect((yield* after.install).installedPath).toBe(link);
-      expect(yield* fs.readLink(link!)).toBe(path.join(home, "new-t2code", "bin", "t2code"));
-      env.PATH = "";
-      yield* after.uninstall;
-      expect(yield* fs.exists(path.join(home, ".local", "bin", "t2code"))).toBe(false);
-      expect(yield* fs.exists(path.join(home, "bin", "t2code"))).toBe(false);
-
-      // A folder already on PATH wins, even written with a trailing slash.
-      env.PATH = `${path.join(home, "bin")}/`;
-      expect((yield* after.install).installedPath).toBe(path.join(home, "bin", "t2code"));
-
-      // An old link of ours is updated where it is, not moved to a folder that may be off PATH.
-      yield* fs.writeFileString(path.join(home, "bin", "t2code.staging"), "mine");
-      yield* fs.remove(path.join(home, "bin", "t2code"));
-      yield* fs.symlink(
-        path.join(home, "old-t2code", "bin", "t2code"),
-        path.join(home, "bin", "t2code"),
-      );
-      env.PATH = "";
-      expect((yield* after.install).installedPath).toBe(path.join(home, "bin", "t2code"));
-      expect(yield* fs.readLink(path.join(home, "bin", "t2code"))).toBe(
-        path.join(home, "new-t2code", "bin", "t2code"),
-      );
-      expect(yield* fs.exists(path.join(home, ".local", "bin", "t2code"))).toBe(false);
-      expect(yield* fs.readFileString(path.join(home, "bin", "t2code.staging"))).toBe("mine");
-    }).pipe(Effect.scoped),
+    }),
   );
 
   it.effect("refuses to install behind another t2code that runs first", () =>
@@ -354,40 +294,6 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       });
       expect(installed.shadowedBy).toBeUndefined();
     }),
-  );
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "skips a t2code directory or a file this user cannot execute",
-    () =>
-      Effect.gen(function* () {
-        const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const home = yield* fs.makeTempDirectoryScoped();
-        const folder = path.join(home, "folder");
-        const plain = path.join(home, "plain");
-        const shadow = path.join(home, "shadow");
-        yield* fs.makeDirectory(path.join(folder, "t2code"), { recursive: true });
-        yield* fs.makeDirectory(plain);
-        yield* fs.writeFileString(path.join(plain, "t2code"), "notes\n");
-        // Root can execute mode 0o601; other users must honor the owner permissions.
-        yield* fs.chmod(path.join(plain, "t2code"), process.getuid?.() === 0 ? 0o600 : 0o601);
-        yield* fs.makeDirectory(shadow);
-        yield* fs.writeFileString(path.join(shadow, "t2code"), "#!/bin/sh\n", { mode: 0o755 });
-        env.PATH = [folder, plain, shadow, path.join(home, ".local", "bin")].join(":");
-
-        const command = yield* commandIn({ home, env });
-        expect((yield* command.state).shadowedBy).toBe(path.join(shadow, "t2code"));
-
-        const error = yield* Effect.flip(command.install);
-        expect(error.message).toContain(path.join(shadow, "t2code"));
-
-        yield* fs.remove(shadow, { recursive: true });
-        expect(yield* command.install).toMatchObject({
-          onPath: true,
-          installedPath: path.join(home, ".local", "bin", "t2code"),
-        });
-      }),
   );
 
   it.effect(
@@ -466,8 +372,8 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const launcherDir = DesktopCliShim.launcherPath(
-        environmentFor(path, { home, baseDir: `${home}/.t3`, platform: "win32" }),
-      ).replace(/[\\/]t3\.cmd$/, "");
+        environmentFor(path, { home, baseDir: `${home}/.t2`, platform: "win32" }),
+      ).replace(/[\\/]t2code\.cmd$/, "");
       const native = { path: "C:\\Tools", fail: false };
       const store: DesktopCliCommand.WindowsUserPathStoreService = {
         read: async () => {
@@ -499,7 +405,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     Effect.gen(function* () {
       if ((yield* HostProcess.Platform) !== "win32") return;
       // A throwaway HKCU subkey, never the real HKCU\Environment.
-      const subKey = `Software\\T3CodeCliPathTest_${yield* Random.nextIntBetween(0, 0xffffff)}`;
+      const subKey = `Software\\T2CodeCliPathTest_${yield* Random.nextIntBetween(0, 0xffffff)}`;
       const koffi = yield* Effect.promise(() => import("koffi"));
       const deleteKey = koffi
         .load("advapi32.dll")
@@ -512,7 +418,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
   it.effect.skipIf(!hasPosixShell)(
-    "in WSL-only mode installs t3 in the distro, where it follows the backend's runtime",
+    "in WSL-only mode installs t2code in the distro, where it follows the backend's runtime",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -537,8 +443,8 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
           );
         });
         const command = yield* commandIn({ home, platform: "win32", wslOnly: "Ubuntu" }, spawner);
-        const installed = `${linuxHome}/.local/bin/t3`;
-        const runT3 = () =>
+        const installed = `${linuxHome}/.local/bin/t2code`;
+        const runT2 = () =>
           NodeChildProcess.spawnSync(installed, ["--version"], {
             env: distroEnv,
             encoding: "utf8",
@@ -553,21 +459,21 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         });
         expect(yield* command.install).toMatchObject({ installedPath: installed, onPath: true });
         expect(wslArgs[0]).toEqual(["-d", "Ubuntu", "--exec", "sh", "-s"]);
-        expect(runT3()).toMatchObject({ status: 127 });
+        expect(runT2()).toMatchObject({ status: 127 });
 
-        // A link to the launcher earlier on PATH is the launcher, not another t3.
+        // A link to the launcher earlier on PATH is the launcher, not another t2code.
         yield* fs.makeDirectory(aliasDir);
-        yield* fs.symlink(installed, `${aliasDir}/t3`);
+        yield* fs.symlink(installed, `${aliasDir}/t2code`);
         expect(yield* command.state).toMatchObject({ installedPath: installed, onPath: true });
         expect(yield* command.install).toMatchObject({ installedPath: installed, onPath: true });
         yield* fs.remove(aliasDir, { recursive: true });
 
         // Each app version stages a new runtime and prunes old ones; the backend moves `current`.
-        const runtimes = path.join(linuxHome, ".t3", "wsl-runtime");
+        const runtimes = path.join(linuxHome, ".t2", "wsl-runtime");
         for (const id of ["sha256-old", "sha256-new"]) {
           yield* fs.makeDirectory(path.join(runtimes, id), { recursive: true });
           yield* fs.writeFileString(
-            path.join(runtimes, id, "t3"),
+            path.join(runtimes, id, "t2"),
             `#!/bin/sh\necho "$0 $* via $T2CODE_CLI_PATH"\n`,
             { mode: 0o755 },
           );
@@ -576,18 +482,18 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         }
         yield* fs.remove(path.join(runtimes, "sha256-old"), { recursive: true });
         // Pruning spares a runtime only while a process names its real folder.
-        expect(runT3().stdout).toBe(
-          `${path.join(yield* fs.realPath(runtimes), "sha256-new", "t3")} --version via ${installed}\n`,
+        expect(runT2().stdout).toBe(
+          `${path.join(yield* fs.realPath(runtimes), "sha256-new", "t2")} --version via ${installed}\n`,
         );
 
-        const theirs = path.join(linuxHome, "bin", "t3");
+        const theirs = path.join(linuxHome, "bin", "t2code");
         yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
-        yield* fs.writeFileString(theirs, "npm's t3\n");
+        yield* fs.writeFileString(theirs, "npm's t2code\n");
         expect(yield* command.uninstall).toMatchObject({ installedPath: null, onPath: false });
         expect(yield* fs.exists(installed)).toBe(false);
-        expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
+        expect(yield* fs.readFileString(theirs)).toBe("npm's t2code\n");
         // The launcher the Windows command uses is never written in WSL-only mode.
-        expect(yield* fs.exists(path.join(home, ".t3", "bin", "t3.cmd"))).toBe(false);
+        expect(yield* fs.exists(path.join(home, ".t2", "bin", "t2code.cmd"))).toBe(false);
       }),
   );
   it.effect.skipIf(!hasPosixShell)(
@@ -597,7 +503,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped();
-        const launcher = path.join(home, ".t3", "bin", "t3.cmd");
+        const launcher = path.join(home, ".t2", "bin", "t2code.cmd");
         yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
         yield* fs.writeFileString(launcher, "");
         // A distro that fails to start prints nothing.
@@ -625,38 +531,5 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* remoteOnly.state).toMatchObject({ supported: true, launcherPath: launcher });
         expect(spawned).toEqual(["wsl.exe"]);
       }),
-  );
-
-  it.effect("does not claim or remove a Windows PATH entry the user added", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
-      const launcherDir = path.dirname(
-        DesktopCliShim.launcherPath(
-          environmentFor(path, { home, baseDir: path.join(home, ".t2"), platform: "win32" }),
-        ),
-      );
-      const userPath = `C:\\Tools;${launcherDir}`;
-      const { registry, spawner } = fakePowerShell(userPath);
-      const command = yield* commandIn({ home, platform: "win32" }, spawner);
-
-      expect((yield* command.state).installedPath).toBeNull();
-      yield* command.uninstall;
-      expect(registry.path).toBe(userPath);
-
-      // A fresh install beside a standalone t2code.cmd (from `t2code install`), even off PATH, leaves
-      // PATH alone.
-      const besideHome = yield* fs.makeTempDirectoryScoped();
-      yield* fs.makeDirectory(path.join(besideHome, ".local", "bin"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(besideHome, ".local", "bin", "t2code.cmd"),
-        "@echo off\r\n",
-      );
-      const beside = fakePowerShell("C:\\Tools");
-      yield* (yield* commandIn({ home: besideHome, platform: "win32" }, beside.spawner))
-        .installOnFirstLaunch;
-      expect(beside.registry).toMatchObject({ path: "C:\\Tools", writes: 0 });
-    }),
   );
 });

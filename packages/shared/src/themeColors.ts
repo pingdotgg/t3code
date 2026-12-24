@@ -5,9 +5,9 @@ import "culori/css";
 import { converter, parse } from "culori/fn";
 
 import {
-  T3_CHAT_THEME,
-  T3_CODE_DARK_THEME_COLORS,
-  T3_CODE_LIGHT_THEME_COLORS,
+  T2_CHAT_THEME,
+  T2_CODE_DARK_THEME_COLORS,
+  T2_CODE_LIGHT_THEME_COLORS,
   THEME_COLOR_ROLES,
   type ThemeAppearance,
   type ThemeColorRole,
@@ -23,11 +23,11 @@ export function isThemeColor(value: unknown): value is string {
 export function getStandardThemeColors(appearance: ThemeAppearance): ThemeColors {
   if (appearance === "dark") {
     return (standardDarkThemeColors ??= decodeThemeColors({
-      ...T3_CODE_DARK_THEME_COLORS,
+      ...T2_CODE_DARK_THEME_COLORS,
       canvas: "#000000",
     }));
   }
-  return (standardLightThemeColors ??= decodeThemeColors(T3_CODE_LIGHT_THEME_COLORS));
+  return (standardLightThemeColors ??= decodeThemeColors(T2_CODE_LIGHT_THEME_COLORS));
 }
 
 export type ThemeRgbColor = {
@@ -548,7 +548,7 @@ function standardMutedThemeText(
 }
 
 export function getDefaultThemeColors(appearance: ThemeAppearance): ThemeColors {
-  return appearance === "dark" ? T3_CHAT_THEME.variants!.dark! : T3_CHAT_THEME.colors;
+  return appearance === "dark" ? T2_CHAT_THEME.variants!.dark! : T2_CHAT_THEME.colors;
 }
 
 export function updateThemeColorFamily(

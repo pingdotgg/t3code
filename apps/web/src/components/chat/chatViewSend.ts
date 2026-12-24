@@ -4,22 +4,61 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Atom from "effect/reactivity/Atom";
 export { draftFanoutSelectionsAtom } from "../../lib/composerFanout";
-import { CommandId, type EnvironmentId, type ModelSelection, type ProviderInteractionMode, type ScopedThreadRef, type ThreadId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts";
+import {
+  CommandId,
+  type EnvironmentId,
+  type ModelSelection,
+  type ProviderInteractionMode,
+  type ScopedThreadRef,
+  type ThreadId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t2code/contracts";
 import { type M, getMessages, msg, plural, part } from "gt-react";
-import { squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import { getUploadedAttachments, refreshExpiredAttachmentUploads } from "../../lib/attachmentUploadQueue";
+import {
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
+import {
+  getUploadedAttachments,
+  refreshExpiredAttachmentUploads,
+} from "../../lib/attachmentUploadQueue";
 import { findRevertCheckpoint } from "@t2code/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
-import { type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget, terminalContextDedupKey, useComposerDraftStore, DraftId } from "../../composerDraftStore";
+import {
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  type ComposerThreadTarget,
+  terminalContextDedupKey,
+  useComposerDraftStore,
+  DraftId,
+} from "../../composerDraftStore";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t2code/shared/composerContextReferences";
 import { createModelSelection } from "@t2code/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
-import { cloneComposerImageForRetry, type ComposerSendSnapshot, formatOutgoingPrompt, getAntigravitySendBlockReason, resolveComposerInteractionMode, readFileAsDataUrl, prepareRevertedMessageAttachments, waitForRevertedMessage } from "../ChatView.logic";
+import {
+  cloneComposerImageForRetry,
+  type ComposerSendSnapshot,
+  formatOutgoingPrompt,
+  getAntigravitySendBlockReason,
+  resolveComposerInteractionMode,
+  readFileAsDataUrl,
+  prepareRevertedMessageAttachments,
+  waitForRevertedMessage,
+} from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
-import { asKnownContextRecord, fileContextReference, imageContextReference, reviewCommentContextId, reviewCommentContextReference, reviewCommentFromRecord, terminalContextDraftFromRecord, terminalContextReference } from "../../lib/composerContextRecords";
+import {
+  asKnownContextRecord,
+  fileContextReference,
+  imageContextReference,
+  reviewCommentContextId,
+  reviewCommentContextReference,
+  reviewCommentFromRecord,
+  terminalContextDraftFromRecord,
+  terminalContextReference,
+} from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";

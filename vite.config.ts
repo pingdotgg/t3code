@@ -309,21 +309,22 @@ export const untranslatedCopy = {
     "packages/client-runtime/src/**",
   ],
   excludeFiles: [
-    "**/*.{test,spec,story,bench}.{ts,tsx}",
+    "**/*.{test,spec,story,bench}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
     "**/{test,testkit,testing,fixtures}/**",
-    "**/*.test-fixtures.ts",
+    "**/*.{test-fixtures,testkit}.ts",
+    "**/*TestSupport.mjs",
     "**/{test-fixtures,*TestFixtures}.ts",
     "apps/mobile/src/features/development/**",
     "packages/client-runtime/src/rpc/**",
   ],
-  rules: { "t3code/no-untranslated-copy": "error" as const },
+  rules: { "t2code/no-untranslated-copy": "error" as const },
 };
 
 export default defineConfig({
   run: {
     cache: taskCacheConfig,
     tasks: {
-      ...cachedTestTasks(process.env.T3_CACHED_TESTS_FILE),
+      ...cachedTestTasks(process.env.T2_CACHED_TESTS_FILE),
     },
   },
   resolve: {

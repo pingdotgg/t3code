@@ -1,6 +1,12 @@
 import { T } from "gt-react-native";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Pressable, View, type ColorValue, type LayoutChangeEvent, type ViewInstance } from "react-native";
+import {
+  Pressable,
+  View,
+  type ColorValue,
+  type LayoutChangeEvent,
+  type ViewInstance,
+} from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { AppText as Text } from "../../components/ui/AppText";
 

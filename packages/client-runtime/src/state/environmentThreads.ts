@@ -1,25 +1,11 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
-import type {
-  RunId,
-  EnvironmentId as EnvironmentIdType,
-  ThreadId as ThreadIdType,
-} from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  isOrchestrationV2WorkActive,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2GetThreadProjectionError,
-  type OrchestrationV2ThreadDetailSnapshot,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadStreamItem,
-  type OrchestrationV2ThreadTextDelta,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
-import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { EnvironmentAuthorizationError } from "@t2code/contracts/auth";
+import type { RunId, EnvironmentId as EnvironmentIdType, ThreadId as ThreadIdType } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { isOrchestrationV2WorkActive, ORCHESTRATION_V2_WS_METHODS, OrchestrationV2GetThreadProjectionError, type OrchestrationV2ThreadDetailSnapshot, type OrchestrationV2ThreadHistoryPage, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadStreamItem, type OrchestrationV2ThreadTextDelta, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { boundedSnapshotProjection } from "@t2code/shared/orchestrationV2BoundedSnapshot";
+import { pendingBackgroundTurnItems } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -52,51 +38,18 @@ import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
-import {
-  isAuthorizationFailure,
-  request,
-  subscribeDynamicWithInput,
-  subscriptionRetryDelay,
-} from "../rpc/client.ts";
+import { isAuthorizationFailure, request, subscribeDynamicWithInput, subscriptionRetryDelay } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
-import {
-  applyOrchestrationV2ProjectionEvent,
-  applyOrchestrationV2ThreadTextDelta,
-  getProjectionArrayReplacementIndex,
-  recordProjectionArrayReplacement,
-  restoreCachedProjectionVisibility,
-} from "./orchestrationV2Projection.ts";
+import { applyOrchestrationV2ProjectionEvent, applyOrchestrationV2ThreadTextDelta, getProjectionArrayReplacementIndex, recordProjectionArrayReplacement, restoreCachedProjectionVisibility } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { removedEnvironmentIds } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
-import {
-  applyHistoryPageMeta,
-  applyHistoryRangeMeta,
-  clearActiveHistoryLoading,
-  deferredWorkRequiresDeferredTurnPage,
-  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
-  EMPTY_THREAD_HISTORY_META,
-  holdsHistoryCursor,
-  mergeOlderHistoryIntoProjection,
-  mergeOlderMessagesIntoProjection,
-  mergeOlderSubagentsIntoProjection,
-  mergeRestoredHistoryMessagesIntoProjection,
-  nextEarlierHistoryContinuationBudget,
-  oldestHistorySeam,
-  type ThreadHistoryGap,
-  type ThreadHistoryMeta,
-} from "./threadHistoryMerge.ts";
+import { applyHistoryPageMeta, applyHistoryRangeMeta, clearActiveHistoryLoading, deferredWorkRequiresDeferredTurnPage, EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET, EMPTY_THREAD_HISTORY_META, holdsHistoryCursor, mergeOlderHistoryIntoProjection, mergeOlderMessagesIntoProjection, mergeOlderSubagentsIntoProjection, mergeRestoredHistoryMessagesIntoProjection, nextEarlierHistoryContinuationBudget, oldestHistorySeam, type ThreadHistoryGap, type ThreadHistoryMeta } from "./threadHistoryMerge.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 import { makeThreadRequestsResolvedAnnouncer } from "./threadRequests.ts";
-import {
-  EMPTY_ENVIRONMENT_THREAD_STATE,
-  type EnvironmentThreadState,
-  type EnvironmentThreadStatus,
-  THREAD_SYNC_ERROR,
-  ThreadSyncError,
-} from "./threadState.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState, type EnvironmentThreadStatus, THREAD_SYNC_ERROR, ThreadSyncError } from "./threadState.ts";
 import { MAX_TEXT_DELTA_RESYNCS, THREAD_SUBSCRIPTION_RETRY_DELAY } from "./threadStream.ts";
 
 function statusWithoutLiveData(
@@ -1999,7 +1952,7 @@ export class EnvironmentThreads extends Context.Service<
      */
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
   }
->()("@t3tools/client-runtime/state/environmentThreads") {}
+>()("@t2code/client-runtime/state/environmentThreads") {}
 
 const make = Effect.gen(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;

@@ -1,7 +1,7 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { VcsStatusResult, VcsStatusSubscriptionInput } from "@t3tools/contracts/git";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { applyGitStatusStreamEvent } from "@t3tools/shared/git";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { VcsStatusResult, VcsStatusSubscriptionInput } from "@t2code/contracts/git";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import { applyGitStatusStreamEvent } from "@t2code/shared/git";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -73,7 +73,7 @@ export class VcsStatuses extends Context.Service<
     /** The checkout's status in the mode its readers need, without adding a reader. */
     readonly checkout: (checkout: VcsCheckout) => Stream.Stream<VcsStatusResult, VcsStatusError>;
   }
->()("@t3tools/client-runtime/state/vcsStatuses") {}
+>()("@t2code/client-runtime/state/vcsStatuses") {}
 
 // A control that remounts within this time keeps the subscription instead of resubscribing.
 const IDLE_TIME_TO_LIVE = "10 seconds";

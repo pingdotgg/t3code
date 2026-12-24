@@ -1,14 +1,20 @@
 import type { HomeProjectScope } from "@t2code/client-runtime/state/home-project-scopes";
 import { groupIconFallbacks } from "@t2code/client-runtime/state/project-grouping";
-import { THREAD_LIST_SETTLED_PAGE_COUNT, resolveThreadListSnoozeMenuSelection, resolveThreadListSnoozePresets, type ProjectFolderDot, type ThreadListGroupHeading } from "@t2code/client-runtime/state/thread-list";
+import {
+  THREAD_LIST_SETTLED_PAGE_COUNT,
+  resolveThreadListSnoozeMenuSelection,
+  resolveThreadListSnoozePresets,
+  type ProjectFolderDot,
+  type ThreadListGroupHeading,
+} from "@t2code/client-runtime/state/thread-list";
 import { threadGroupPinnable } from "@t2code/client-runtime/state/thread-groups";
 import type { SnoozePresetSetting } from "@t2code/contracts/settings";
 import { flattenThemeColor, themeColorWithAlpha } from "@t2code/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import type { DetailRoutes } from "../../routes.ts";
-import { useRef } from "react";
 import { Platform } from "nitro-ui-core";
+import { useRef } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -23,7 +29,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
-import { runThreadGroupHeadingAction, renameThreadGroup, ungroupThreadGroup } from "./threadGroupActions.ts";
+import { runThreadGroupHeadingAction, ungroupThreadGroup } from "./threadGroupActions.ts";
 import { chooseCustomSnooze } from "./threadListActions.ts";
 
 const SHELF_LABELS = {

@@ -16,7 +16,11 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import type { MenuEntry } from "../../ui/ContextMenu.tsx";
 import { confirmAlert, copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
-import { changeRequestTerm, changeRequestTermKind, pullRequestActionLabel } from "./pullRequestActions.ts";
+import {
+  changeRequestTerm,
+  changeRequestTermKind,
+  pullRequestActionLabel,
+} from "./pullRequestActions.ts";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import type { EnvironmentPullRequestListEntry } from "./pullRequestList.ts";
 import { canPerformPullRequestAction } from "@t2code/client-runtime/pull-request-actions";

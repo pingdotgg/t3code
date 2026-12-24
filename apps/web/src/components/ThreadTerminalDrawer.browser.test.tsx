@@ -1,19 +1,19 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { FilesystemEntryMetadata } from "@t3tools/contracts/filesystem";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import { TerminalProcessChangedError, type TerminalSummary } from "@t3tools/contracts/terminal";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { FilesystemEntryMetadata } from "@t2code/contracts/filesystem";
+import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
+import { TerminalProcessChangedError, type TerminalSummary } from "@t2code/contracts/terminal";
 import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { applyTerminalAttachStreamEvent, EMPTY_TERMINAL_SESSION_STATE } from "@t2code/client-runtime/state/terminal";
 import { EnvironmentId, ThreadId, TerminalProcessChangedError, type ScopedThreadRef, type FilesystemEntryMetadata, type ResolvedKeybindingsConfig, type TerminalSummary } from "@t2code/contracts";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t2code/shared/keybindings";
-import type { GhosttyTerminalSurfaceOptions } from "@t3tools/terminal-ghostty/surface";
+import type { GhosttyTerminalSurfaceOptions } from "@t2code/terminal-ghostty/surface";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import { extractTerminalLinks } from "@t3tools/terminal-ghostty/links";
+import { extractTerminalLinks } from "@t2code/terminal-ghostty/links";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
@@ -106,7 +106,7 @@ const createFakeSurface = (options: GhosttyTerminalSurfaceOptions): object =>
         key === "then" ? undefined : key in target ? Reflect.get(target, key) : () => undefined,
     },
   );
-vi.mock("@t3tools/terminal-ghostty/surface", () => ({
+vi.mock("@t2code/terminal-ghostty/surface", () => ({
   GhosttyTerminalSurface: {
     create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
       new Promise((resolve) => {

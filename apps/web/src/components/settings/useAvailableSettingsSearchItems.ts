@@ -1,5 +1,5 @@
 import { useMessages } from "gt-react";
-import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
+import { AuthEnvironmentMaintainScope } from "@t2code/contracts/auth";
 import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@t2code/contracts";
 
@@ -13,7 +13,7 @@ import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
-import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
+import { isProviderSettingsEnvironmentAvailable } from "@t2code/client-runtime/provider-instance-settings";
 import { filterAvailableSettingsSearchItems, getThreadAutoSettlementSearchAvailability } from "./settingsSearch";
 
 /** Any environment whose server enables secret providers; gates the Secrets page, nav and search. */

@@ -9,7 +9,7 @@ import {
   type ComposerChangeKind,
   groupUndoByChangeKind,
   markAsClipboardEdit,
-} from "@t3tools/client-runtime/composer-editor/undo-grouping";
+} from "@t2code/client-runtime/composer-editor/undo-grouping";
 
 const schema = getSchema([StarterKit]);
 

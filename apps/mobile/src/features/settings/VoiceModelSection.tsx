@@ -351,7 +351,7 @@ export function ModelMemorySection(props: {
   const disabled = !voice.canManage || voice.busy || voice.downloading;
   const loadState = status?.supported ? status.modelLoadState : undefined;
   const tracked = status?.supported === true && status.modelLoadState !== undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- model memory changes on the environment while this screen is open
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- model memory changes on the environment while this screen is open
   useEffect(() => {
     if (!tracked || disabled || !focused || statusWaiting) return;
     // Wait for each request to finish: refreshing cancels a pending one.

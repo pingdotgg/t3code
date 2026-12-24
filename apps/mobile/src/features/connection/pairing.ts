@@ -11,12 +11,6 @@ const MOBILE_PAIRING_DEEP_LINK_PROTOCOLS = new Set([
   "t2code-preview:",
   "t2nitro:",
   "t2nitro-dev:",
-  // Legacy links minted before the fork renamed its schemes.
-  "t3code:",
-  "t3code-dev:",
-  "t3code-preview:",
-  "t2nitro:",
-  "t2nitro-dev:",
 ]);
 
 function isIpLiteral(host: string): boolean {

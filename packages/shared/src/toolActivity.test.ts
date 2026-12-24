@@ -1,15 +1,9 @@
-import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  classifyToolActivity,
-  commandNotificationLabel,
-  fileChangeOperation,
-  mergeToolActivityData,
-  truncatedCommandNotificationPrefix,
-} from "./toolActivity.ts";
+import { classifyToolActivity, commandNotificationLabel, fileChangeOperation, mergeToolActivityData, truncatedCommandNotificationPrefix } from "./toolActivity.ts";
 
 describe("toolActivity", () => {
   it("classifies from kind and toolName without sniffing titles", () => {

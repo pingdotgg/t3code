@@ -5,7 +5,7 @@ interface LaunchSettledState {
 
 // Kept on globalThis so a Fast Refresh of this module after the splash hid does not leave
 // whenLaunchSettled() waiting on a fresh promise that nothing will resolve.
-const stateKey: unique symbol = Symbol.for("t3code.mobile.launchSettled");
+const stateKey: unique symbol = Symbol.for("t2code.mobile.launchSettled");
 
 function createState(): LaunchSettledState {
   let settle: () => void = () => {};

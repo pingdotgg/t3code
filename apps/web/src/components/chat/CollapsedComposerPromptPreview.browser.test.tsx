@@ -5,8 +5,8 @@ import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts";
 import { serializeAssistantCitation } from "@t2code/shared/assistantCitations";
 import { expect, it } from "vite-plus/test";
 
-import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { environmentContextRecord } from "@t3tools/shared/composerContextReferences";
+import { formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
+import { environmentContextRecord } from "@t2code/shared/composerContextReferences";
 import { environmentContextReference } from "~/lib/composerContextRecords";
 import { composerContextRecordsFromDraft } from "../composerContextPresentation";
 import { render } from "../../../test/render";

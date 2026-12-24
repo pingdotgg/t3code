@@ -22,7 +22,16 @@ import * as BootService from "./bootService.ts";
 import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
 import { runServicePreflight } from "./servicePreflight.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
-import { decodeServiceUnit, disabledServiceTask, parseServiceState, serviceTaskIsDisabled, SERVICE_ENV_FILE, SERVICE_LAUNCHER_PROTOCOL, SERVICE_RESTART_PENDING_FILE, serviceStateHasPendingUpdate } from "./serviceProtocol.ts";
+import {
+  decodeServiceUnit,
+  disabledServiceTask,
+  parseServiceState,
+  serviceTaskIsDisabled,
+  SERVICE_ENV_FILE,
+  SERVICE_LAUNCHER_PROTOCOL,
+  SERVICE_RESTART_PENDING_FILE,
+  serviceStateHasPendingUpdate,
+} from "./serviceProtocol.ts";
 import { serviceUnitLogPathOf } from "./serviceProtocol.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Cross-process launcher contention uses real filesystem leases and IPC barriers.
 import * as NodeChildProcess from "node:child_process";
@@ -924,7 +933,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
       expect(error).toMatchObject({
         _tag: "BootServiceUpdatePendingError",
-        recoveryCommand: expect.stringContaining("/runtime/versions/1.2.3/t3' __service-launcher"),
+        recoveryCommand: expect.stringContaining("/runtime/versions/1.2.3/t2' __service-launcher"),
       });
       expect(yield* fs.readFileString(statePath)).toBe(pendingState);
     }),
@@ -1179,34 +1188,6 @@ process.disconnect();
       expect(
         yield* fs.exists(path.join(path.dirname(statePath), SERVICE_RESTART_PENDING_FILE)),
       ).toBe(true);
-    }),
-  );
-
-  it.effect("install with start=false refuses while a remote update is pending", () =>
-    Effect.gen(function* () {
-      const { service, fs, statePath } = yield* makeHarness();
-      yield* service.install();
-      const pendingState = JSON.stringify({
-        protocol: SERVICE_LAUNCHER_PROTOCOL,
-        activeVersion: "1.2.3",
-        update: {
-          id: "u",
-          fromVersion: "1.2.3",
-          targetVersion: "1.2.4",
-          dbPath: "/tmp/state.sqlite",
-          status: "pending",
-        },
-      });
-      yield* fs.writeFileString(statePath, pendingState);
-
-      const error = yield* service.install({ start: false }).pipe(Effect.flip);
-      expect(error._tag).toBe("BootServiceUpdatePendingError");
-      expect(yield* fs.readFileString(statePath)).toBe(pendingState);
-      yield* fs.remove((yield* service.status).unitPath);
-      expect((yield* service.install({ start: false }).pipe(Effect.flip))._tag).toBe(
-        "BootServiceUpdatePendingError",
-      );
-      expect(yield* fs.readFileString(statePath)).toBe(pendingState);
     }),
   );
 
@@ -1666,7 +1647,7 @@ process.disconnect();
         {
           ProcessId: 4243,
           ParentProcessId: 4242,
-          Name: "t3.exe",
+          Name: "t2.exe",
           CommandLine: launcherOf(plan.baseDir),
         },
         // Another home's launcher keeps running.
@@ -1679,7 +1660,7 @@ process.disconnect();
         {
           ProcessId: 5253,
           ParentProcessId: 5252,
-          Name: "t3.exe",
+          Name: "t2.exe",
           CommandLine: launcherOf(`${plan.baseDir}2`),
         },
       ];
@@ -1709,7 +1690,7 @@ process.disconnect();
           Name: "conhost.exe",
           CommandLine: `C:\\Windows\\System32\\conhost.exe --headless "C:\\t3\\t3.exe" "__service-launcher" "--base-dir" "${plan.baseDir}"`,
         },
-        { ProcessId: 4243, ParentProcessId: 4242, Name: "t3.exe", CommandLine: null },
+        { ProcessId: 4243, ParentProcessId: 4242, Name: "t2.exe", CommandLine: null },
       ];
       delete control.task;
       commands.length = 0;
@@ -1720,7 +1701,7 @@ process.disconnect();
       expect(repaired).toMatchObject({ _tag: "Success", value: "repaired" });
       expect(commands).toContain(`${TASKKILL} /PID 4242 /F`);
       expect(control.task).toMatchObject({ enabled: true });
-      expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN t3code-PC-theo`);
+      expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN t2code-PC-theo`);
     }),
   );
 

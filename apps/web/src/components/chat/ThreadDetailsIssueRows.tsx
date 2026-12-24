@@ -15,9 +15,20 @@ import { environmentPresentations } from "~/state/presentation";
 import { textDirection } from "~/textDirection";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
-import { IssueGlyph, issueStatePresentation, issueTrackerPresentation } from "../issue/issuePresentation";
-import { PULL_REQUEST_ROW_CLASS, PULL_REQUEST_ROW_NUMBER_CLASS, PullRequestRowLines } from "../pullRequest/PullRequestListRow";
-import { PullRequestActorAvatar, PullRequestActorLabel } from "../pullRequest/pullRequestPresentation";
+import {
+  IssueGlyph,
+  issueStatePresentation,
+  issueTrackerPresentation,
+} from "../issue/issuePresentation";
+import {
+  PULL_REQUEST_ROW_CLASS,
+  PULL_REQUEST_ROW_NUMBER_CLASS,
+  PullRequestRowLines,
+} from "../pullRequest/PullRequestListRow";
+import {
+  PullRequestActorAvatar,
+  PullRequestActorLabel,
+} from "../pullRequest/pullRequestPresentation";
 import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { preloadIssueDetailPanel } from "./rightPanelSurfacePreload";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";

@@ -1,11 +1,11 @@
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
-import { threadCanChangeProject, threadCanStartHandoff } from "@t2code/client-runtime/state/peerLinks";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ThreadWorkspaceDestination } from "@t2code/contracts/rpc";
 import * as Atom from "effect/reactivity/Atom";
-import type { ProjectId } from "@t2code/contracts";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
+import { threadCanChangeProject } from "@t2code/client-runtime/state/peerLinks";
+import type { EnvironmentId, ProjectId, ScopedThreadRef, ThreadWorkspaceDestination } from "@t2code/contracts";
 
 import { dispatchCommandPalette, isCommandPaletteMounted, useCommandPaletteStore } from "../commandPaletteStore";
 import { registerThreadOverlay } from "../components/chat/threadOverlayRetention";
@@ -84,16 +84,5 @@ export function canMoveThreadWorkspace(
   return (
     threadCanChangeProject(thread) &&
     appAtomRegistry.get(canMoveThreadWorkspaceAtom(thread.environmentId))
-  );
-}
-
-/** The limits "Move to project" in the thread menu and a drop on a project folder share. */
-export function canMoveThreadWorkspace(
-  thread: Pick<EnvironmentThreadShell, "environmentId" | "lineage" | "handoff">,
-) {
-  return (
-    thread.lineage.relationshipToParent !== "subagent" &&
-    threadCanStartHandoff(thread.handoff) &&
-    readCanMoveThreadWorkspace(thread.environmentId)
   );
 }

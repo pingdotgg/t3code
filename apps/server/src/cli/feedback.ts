@@ -15,9 +15,26 @@ import { readFeedbackReports } from "../feedback/FeedbackList.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
-import { FEEDBACK_CLI_CLIENT_LABEL, FEEDBACK_OFF_MESSAGE, FeedbackInput, FeedbackOffError, FeedbackSubmitResult } from "../feedback/FeedbackReport.ts";
-import { authLocationFlags, type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
-import { jsonFlag, printJson, reportThreadErrors, ThreadToolFailedError, withThreadTools } from "./thread.ts";
+import {
+  FEEDBACK_CLI_CLIENT_LABEL,
+  FEEDBACK_OFF_MESSAGE,
+  FeedbackInput,
+  FeedbackOffError,
+  FeedbackSubmitResult,
+} from "../feedback/FeedbackReport.ts";
+import {
+  authLocationFlags,
+  type CliAuthLocationFlags,
+  projectLocationFlags,
+  resolveCliAuthConfig,
+} from "./config.ts";
+import {
+  jsonFlag,
+  printJson,
+  reportThreadErrors,
+  ThreadToolFailedError,
+  withThreadTools,
+} from "./thread.ts";
 
 /** The server hides the feedback tools from every session while the setting is off. */
 const feedbackOff = ({ tool }: { readonly tool: string }) =>
@@ -135,7 +152,7 @@ export const feedbackCommand = Command.make("feedback", {
   ),
 }).pipe(
   Command.withDescription(
-    "Send feedback about T2 Code to the T3 team. Set Agent feedback to Automatic in Settings > Maintenance to send from the CLI. To review a report first, ask your agent in a thread.",
+    "Send feedback about T2 Code to the T2 Code maintainers. Set Agent feedback to Automatic in Settings > Maintenance to send from the CLI. To review a report first, ask your agent in a thread.",
   ),
   Command.withHandler(({ baseDir, kind, subject, expected, actual, workaround }) =>
     withThreadTools(

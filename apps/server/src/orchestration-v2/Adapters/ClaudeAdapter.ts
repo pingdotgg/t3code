@@ -11,7 +11,7 @@ import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workf
 import { initialWorkflowAgentTranscriptCursor, readWorkflowAgentTranscript, type WorkflowAgentTranscriptCursor } from "../workflowAgentTranscript.ts";
 import { CLAUDE_WORKFLOW_TASK_TYPE, failedClaudeWorkflowAttempts, hasClaudeWorkflowSnapshot, mergeClaudeWorkflowProgress, parseClaudeWorkflowRunHandles } from "./claudeWorkflowProgress.ts";
 import { createClaudeAutoMemoryRestoreCollector, isUnchangedSinceRemovedWrite } from "./claudeAutoMemoryRollback.ts";
-import { CLAUDE_COMPACTION_TITLE, claudeCompactionCutPoint, claudeCopyOf, claudeCursorInTranscript, claudeTranscriptLines, claudeTranscriptReader, type ClaudeTranscriptReadOptions, claudePreparedCompactionTail, detachClaudeCompactionTask, isUnusedClaudeCompaction, detachClaudeCompactionTasks } from "./claudePreparedCompaction.ts";
+import { CLAUDE_COMPACTION_TITLE, claudeCompactionCutPoint, claudeCopyOf, claudeCursorInTranscript, claudeTranscriptLines, claudeTranscriptReader, type ClaudeTranscriptReadOptions, claudePreparedCompactionTail, detachClaudeCompactionTask, isUnusedClaudeCompaction } from "./claudePreparedCompaction.ts";
 
 import { imageMimeTypeFromBytes } from "@t2code/shared/image";
 import { viewedImagePreviewPath } from "@t2code/shared/mediaPreview";
@@ -46,7 +46,6 @@ import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ProviderApprovalDecision, ProviderApprovalFullAccessOverride, ProviderApprovalOption, ProviderApprovalPushHooks, ProviderRequestKind, ProviderUserInputAnswers } from "@t2code/contracts/providerPolicy";
 import type { ProviderRuntimeModeLimitReason } from "@t2code/contracts/server";
 import { type AgentFeedbackMode, ClaudeSettings, resolveIdleCompaction } from "@t2code/contracts/settings";
-import { isDelegatedAppThread } from "@t2code/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure note filter.
@@ -9232,7 +9231,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return;
             const memberKey = `${input.coordinator.childThreadId}:agent:${member.index}`;
             const previous = seen.get(memberKey);
-            const stopRequestedAt = workflowStops.get(taskId)?.requestedAt;
             const status =
               (member.state === "queued" || member.state === "running") &&
               input.coordinator.task.status !== "running"

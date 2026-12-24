@@ -4,8 +4,18 @@ import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
 import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t2code/contracts";
 import * as Schema from "effect/Schema";
 import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
-import { type DiffExcerptLine, diffChangeMarker, findDiffExcerpt, formatDiffExcerpt } from "@t2code/shared/diffExcerpt";
-import { FILE_COMMENT_SECTION_TITLE, inferReviewCommentFenceLanguage, isFileReviewSectionId, resolveReviewCommentSectionTitle } from "@t2code/shared/reviewCommentFormat";
+import {
+  type DiffExcerptLine,
+  diffChangeMarker,
+  findDiffExcerpt,
+  formatDiffExcerpt,
+} from "@t2code/shared/diffExcerpt";
+import {
+  FILE_COMMENT_SECTION_TITLE,
+  inferReviewCommentFenceLanguage,
+  isFileReviewSectionId,
+  resolveReviewCommentSectionTitle,
+} from "@t2code/shared/reviewCommentFormat";
 
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";
 

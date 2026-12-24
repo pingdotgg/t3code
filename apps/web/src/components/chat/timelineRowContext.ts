@@ -1,4 +1,4 @@
-import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+import type { ProviderMentionSkill } from "@t2code/client-runtime/providerSkills";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { type RuntimeRequestId, type EnvironmentId, type MessageId, type RunAttemptId, type RunId, type TurnItemId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";

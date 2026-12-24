@@ -26,7 +26,7 @@ export class ManagedEndpointReleaseQueueSender extends Context.Service<
       jobs: ReadonlyArray<ReleaseJob>,
     ) => Effect.Effect<void, Cloudflare.Queues.SendError>;
   }
->()("t3code-relay/environments/ManagedEndpointReleaseQueue/ManagedEndpointReleaseQueueSender") {}
+>()("t2code-relay/environments/ManagedEndpointReleaseQueue/ManagedEndpointReleaseQueueSender") {}
 
 // A Worker invocation holds at most six connections, shared by Cloudflare API calls and Hyperdrive.
 const RELEASE_CONCURRENCY = 4;

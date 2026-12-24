@@ -10,8 +10,6 @@ import { themeIdFromName } from "./themeFile.ts";
 import type { ThemeDefinition } from "./themePalettes.ts";
 import { isVsCodeThemeFile, numberedThemeName, pairVsCodeThemes, parseVsCodeThemeFile, resolveThemeLabelCollisions, truncateThemeName } from "./vscodeThemeImport.ts";
 import { localizedError } from "./themeColors.ts";
-import { translatableError, type Marked } from "@t2code/client-runtime/errors";
-import { sanitizeThemeObject } from "./openVsxThemeColors";
 
 const OPEN_VSX_SEARCH_URL = "https://open-vsx.org/api/-/search";
 const MAX_VSIX_BYTES = 20 * 1024 * 1024;
@@ -359,6 +357,30 @@ function parseJsoncObject(
   if (errors.length > 0 || !isRecord(value))
     throw localizedError(resolve, msg`${{ description }} is not valid JSON.`);
   return value;
+}
+
+function sanitizeThemeObject(value: Record<string, unknown>): Record<string, unknown> {
+  const colors: Record<string, string> = {};
+  if (isRecord(value.colors)) {
+    for (const [key, color] of Object.entries(value.colors)) {
+      if (
+        USED_WORKBENCH_COLORS.has(key) &&
+        typeof color === "string" &&
+        color.length <= MAX_COLOR_VALUE_LENGTH
+      ) {
+        colors[key] = color;
+      }
+    }
+  }
+  return {
+    ...(typeof value.include === "string" ? { include: value.include } : {}),
+    colors,
+    ...(Array.isArray(value.tokenColors)
+      ? { tokenColors: value.tokenColors.slice(0, MAX_TOKEN_COLOR_RULES) }
+      : typeof value.tokenColors === "string" && value.tokenColors.trim()
+        ? { tokenColors: value.tokenColors }
+        : {}),
+  };
 }
 
 function plistValue(element: Element): unknown {

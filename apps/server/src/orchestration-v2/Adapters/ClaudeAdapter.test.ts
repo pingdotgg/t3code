@@ -177,7 +177,7 @@ const savedClaudeHome = Effect.fn("ClaudeAdapter.test.savedClaudeHome")(function
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-saved-" });
+  const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-saved-" });
   const projectDir = path.join(configDir, "projects", "-workspace");
   yield* fileSystem.makeDirectory(projectDir, { recursive: true });
   for (const nativeId of nativeIds) {
@@ -1741,7 +1741,7 @@ describe("ClaudeAdapter T2 tool instructions", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const configDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-claude-other-home-",
+          prefix: "t2-claude-other-home-",
         });
         const h = yield* makeClaudeHarness({
           environment: { CLAUDE_CONFIG_DIR: configDir },
@@ -4273,7 +4273,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const configDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-claude-bg-cmp-notified-",
+        prefix: "t2-claude-bg-cmp-notified-",
       });
       const sourceSessionId = "44444444-4444-4444-8444-444444444444";
       const projectDir = NodePath.join(configDir, "projects", "-workspace");

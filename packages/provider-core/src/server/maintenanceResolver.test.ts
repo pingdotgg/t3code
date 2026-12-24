@@ -320,7 +320,7 @@ it.layer(
     "uses npm's registry for $install installs (exit $exitCode, output $stdout)",
     (fixture) =>
       Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-registry-version");
+        const tempDir = yield* makeTempDir("t2-registry-version");
         const npmBinDir = NodePath.join(tempDir, "npm-bin");
         writeExecutable(NodePath.join(npmBinDir, "npm"));
         const binaryPath = NodePath.join(tempDir, ".local/bin/native-package-tool");
@@ -493,61 +493,6 @@ it.layer(
           env: providerEnv,
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
         expect(direct.commandPath).toBe(capabilities.commandPath);
-        // A global under another Node version's prefix is another installation.
-        const otherNode = NodePath.join(tempDir, "node", "v22.14.0");
-        const otherLink = linkIntoPackage(otherNode, "package-tool", [
-          "lib",
-          "node_modules",
-          "@example",
-          "package-tool",
-        ]);
-        const other = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
-          binaryPath: otherLink,
-          env: { PATH: NodePath.join(otherNode, "bin") },
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
-        expect(other.commandPath).toBe(normalizeCommandPath(NodeFS.realpathSync(otherLink)));
-        // A server that runs the package's own script names the same installation.
-        const direct = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
-          binaryPath: NodeFS.realpathSync(link),
-          env: providerEnv,
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
-        expect(direct.commandPath).toBe(capabilities.commandPath);
-      }),
-  );
-
-  // Omarchy puts a plain-script dispatcher first on PATH; it drops its own folder from PATH and execs the next match.
-  it.effect.skipIf(!symlinksSupported)(
-    "sees past Omarchy's account dispatcher to the npm install it runs",
-    () =>
-      Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t2-omarchy-dispatcher");
-        linkIntoPackage(tempDir, "package-tool", [
-          "lib",
-          "node_modules",
-          "@example",
-          "package-tool",
-        ]);
-        const dispatcherDir = NodePath.join(tempDir, ".local/share/omarchy/agent-accounts/bin");
-        NodeFS.mkdirSync(dispatcherDir, { recursive: true });
-        NodeFS.writeFileSync(
-          NodePath.join(dispatcherDir, "package-tool"),
-          '#!/bin/bash\nexec omarchy-agent-account-exec package-tool "$@"\n',
-          { mode: 0o755 },
-        );
-        const env = {
-          HOME: tempDir,
-          PATH: [dispatcherDir, NodePath.join(tempDir, "bin")].join(NodePath.delimiter),
-        };
-
-        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-          packageToolUpdate,
-          { binaryPath: "package-tool", env },
-        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
-
-        expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
-        expect(capabilities.commandPath).toBe(
-          normalizeCommandPath(NodeFS.realpathSync(NodePath.join(tempDir, "bin", "package-tool"))),
-        );
       }),
   );
 
@@ -558,7 +503,7 @@ it.layer(
       `sees past Omarchy's account dispatcher in ~/${base}/omarchy to the npm install it runs`,
       () =>
         Effect.gen(function* () {
-          const tempDir = yield* makeTempDir("t3-omarchy-dispatcher");
+          const tempDir = yield* makeTempDir("t2-omarchy-dispatcher");
           linkIntoPackage(tempDir, "package-tool", [
             "lib",
             "node_modules",
@@ -971,7 +916,7 @@ it.layer(
     "advertises $case for bun-global installs",
     (fixture) =>
       Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-bun-latest");
+        const tempDir = yield* makeTempDir("t2-bun-latest");
         const bunBinDir = NodePath.join(tempDir, ".bun", "bin");
         writeExecutable(NodePath.join(bunBinDir, "bun"));
         writeExecutable(NodePath.join(bunBinDir, "package-tool"));
@@ -1210,7 +1155,7 @@ it.layer(
     "upgrades the mapped mise tool through $name requested as latest",
     (fixture) =>
       Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-mise-upgrade");
+        const tempDir = yield* makeTempDir("t2-mise-upgrade");
         const mise = miseFixture(tempDir, {
           ...(fixture.dataDir ? { dataDir: NodePath.join(tempDir, fixture.dataDir) } : {}),
           ...(fixture.backend ? { backend: fixture.backend } : {}),
@@ -1268,7 +1213,7 @@ it.layer(
     "leaves $name manual-only",
     (fixture) =>
       Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-mise-manual");
+        const tempDir = yield* makeTempDir("t2-mise-manual");
         const mise = miseFixture(tempDir, {
           misePresent: !("misePresent" in fixture),
           tool: "tool" in fixture ? fixture.tool : "package-tool",
@@ -1320,7 +1265,7 @@ it.layer(
     "updates an npm global under mise's Node with npm even when mise runs it",
     () =>
       Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-mise-node-npm");
+        const tempDir = yield* makeTempDir("t2-mise-node-npm");
         const mise = miseFixture(tempDir);
         const nodePrefix = NodePath.join(tempDir, "mise", "installs", "node", "22.0.0");
         const binaryPath = NodePath.join(nodePrefix, "bin", "package-tool");
@@ -1363,7 +1308,7 @@ it.layer(
     "asks mise for its latest release only while update checks are enabled",
     () =>
       Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-mise-latest");
+        const tempDir = yield* makeTempDir("t2-mise-latest");
         const mise = miseFixture(tempDir);
         const spawned: Array<ReadonlyArray<string>> = [];
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {

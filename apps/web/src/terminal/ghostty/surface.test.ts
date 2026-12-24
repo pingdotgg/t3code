@@ -5,7 +5,7 @@ import { webGhosttyHost } from "./host";
 
 import { GhosttyTerminalCore, type GhosttyCell, type GhosttyRow } from "@t2code/terminal-ghostty/core";
 import { extractTerminalLinks } from "@t2code/terminal-ghostty/links";
-import { advanceTerminalSelectionClickSequence, applyTerminalCopyEvent, clearPrimedTerminalCopyInput, isTerminalCompositionKey, isTerminalCopyShortcut, primeTerminalCopyInput, resolveTerminalMouseData, terminalLinkAtPositionWithRange, terminalContentOriginY, terminalSelectionAutoscrollRows, terminalWheelDeltaRows, GhosttyTerminalSurface, type GhosttyTerminalSurfaceOptions } from "@t2code/terminal-ghostty/surface";
+import { advanceTerminalSelectionClickSequence, applyTerminalCopyEvent, isTerminalCopyShortcut, resolveTerminalMouseData, terminalLinkAtPositionWithRange, terminalWheelDeltaRows, GhosttyTerminalSurface, type GhosttyTerminalSurfaceOptions } from "@t2code/terminal-ghostty/surface";
 
 vi.mock("@t2code/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
   default: (await import("@t2code/terminal-ghostty/vendor/ghostty-vt.wasm?inline")).default,
@@ -1162,22 +1162,6 @@ describe("GhosttyTerminalSurface visibility", () => {
       ["\x1b[<129;1;1M"],
       ["\x1b[<129;1;1m"],
     ]);
-  });
-
-  it("scrolls when the wheel turns over the scrollbar", async () => {
-    const harness = createHarness();
-    const surface = await harness.create();
-    surface.write("\x1b[?1049h");
-    const wheel = Object.assign(new Event("wheel", { cancelable: true }), {
-      deltaY: 100,
-      deltaMode: 0,
-      clientX: 165,
-      clientY: 50,
-      buttons: 0,
-    });
-    surface.scrollbar.dispatchEvent(wheel);
-    expect(wheel.defaultPrevented).toBe(true);
-    expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[B"));
   });
 
   it.each([

@@ -11,12 +11,13 @@ import { chooseSetupSpeechModel, encodeSpeechWav } from "@t2code/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
-import { msg, useGT, useMessages } from "gt-react";
 import { translatableMessage } from "@t2code/client-runtime/errors";
+import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toastManager } from "../components/ui/toast";
+
 import { getClientSettings, readEnvironmentSettings, useClientSettingsHydrated } from "../hooks/useSettings";
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -275,7 +276,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     rawAudio,
   };
   const latestRef = useRef(latest);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
   useLayoutEffect(() => {
     // Let a download or an already open setup dialog finish loading in the background.
     if (rawAudio && !latestRef.current.rawAudio && !setup.downloading && !setup.open)

@@ -1908,7 +1908,6 @@ it.effect.each([
         const second = ThreadId.make("thread-provider-session-manager-attach-idle-b");
         const providerSessionId = idAllocator.derive.providerSession({
           providerInstanceId: modelSelection.instanceId,
-          threadId,
         });
         yield* eventSink.write({
           events: [
@@ -2301,7 +2300,6 @@ it.effect(
         yield* eventSink.write({
           events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
         });
-
         yield* eventSink.write({
           events: [
             {
@@ -2479,6 +2477,7 @@ it.effect(
         const threadId = ThreadId.make("thread-provider-session-manager-no-browser");
         const providerSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
+          threadId,
         });
 
         yield* eventSink.write({

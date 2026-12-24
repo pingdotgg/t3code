@@ -1,8 +1,21 @@
 import { createChildThreadApprovalsAtom } from "@t2code/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
-import { type EnvironmentCatalogState, enabledEnvironmentIds } from "@t2code/client-runtime/state/connections";
+import {
+  type EnvironmentCatalogState,
+  enabledEnvironmentIds,
+} from "@t2code/client-runtime/state/connections";
 import { arrayElementsEqual } from "@t2code/client-runtime/state/entities";
-import { createEnvironmentThreadDetailAtoms, createEnvironmentThreadShellAtoms, createEnvironmentThreadStateAtoms, startIdleThreadPageSaver, EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState, createOlderSettledThreadAtoms, createThreadEnvironmentAtoms, createThreadFamilyAtoms } from "@t2code/client-runtime/state/threads";
+import {
+  createEnvironmentThreadDetailAtoms,
+  createEnvironmentThreadShellAtoms,
+  createEnvironmentThreadStateAtoms,
+  startIdleThreadPageSaver,
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+  createOlderSettledThreadAtoms,
+  createThreadEnvironmentAtoms,
+  createThreadFamilyAtoms,
+} from "@t2code/client-runtime/state/threads";
 import { isBranchPullRequestLinkedElsewhere } from "@t2code/client-runtime/thread-pull-requests";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
@@ -20,7 +33,6 @@ import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 import { environmentPresentations } from "./presentation";

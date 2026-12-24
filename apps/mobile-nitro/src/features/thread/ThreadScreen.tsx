@@ -55,8 +55,8 @@ import { composerSettingsAtom, environmentProjects, environmentThreadDetails, en
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
-import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
+import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -2043,132 +2043,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     pendingEntry === null &&
     !historyLoading &&
     !hasMoreHistory;
-
-  const title = shell?.title ?? params.title;
-  // A running git action shows here, like apps/mobile's progress toast.
-  const subtitle =
-    gitMenu.busy ??
-    (syncingMessages
-      ? m(msg("Syncing messages…"))
-      : environmentLabel !== undefined
-        ? `${projectTitle} · ${environmentLabel}`
-        : projectTitle);
-  const header =
-    titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
-      ? iosThreadMenuTitle(
-          title,
-          subtitle,
-          contentSides.contentWidth,
-          headerActions.length + 1 + Number(terminalMenuItems.length > 0),
-        )
-      : { title, subtitle };
-
-  const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
-  const openThreadReview = useCallback(
-    () =>
-      canUseInspectorColumn
-        ? openInspectorMode("review")
-        : navigation.push("ThreadReview", { environmentId, threadId }),
-    [canUseInspectorColumn, environmentId, navigation, openInspectorMode, threadId],
-  );
-  const toggleAgentsInspector = useCallback(
-    () => toggleInspectorMode("agents"),
-    [toggleInspectorMode],
-  );
-  const runHandlersRef = useRef({ stop, resume });
-  useLayoutEffect(() => {
-    runHandlersRef.current = { stop, resume };
-  });
-  const stableStop = useCallback(() => runHandlersRef.current.stop(), []);
-  const stableResume = useCallback(() => runHandlersRef.current.resume(), []);
-  const composerApprovals =
-    userInput === null ? (requests?.approvals ?? NO_APPROVALS) : NO_APPROVALS;
-  const composerRun = useMemo(
-    () => ({
-      controls: runControls,
-      userInput: approval === null ? userInput : null,
-      approvals: composerApprovals,
-      promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
-      onStop: stableStop,
-      onResume: stableResume,
-    }),
-    [
-      approval,
-      composerApprovals,
-      promptSuggestion,
-      runControls,
-      stableResume,
-      stableStop,
-      userInput,
-    ],
-  );
-  const composerAccessory = useMemo(
-    () => (
-      <>
-        {shell && missingWorkspace ? (
-          <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
-        ) : null}
-        {shell ? <ThreadHandoffCard thread={shell} /> : null}
-        {shell ? (
-          <UsageLimitRecoveryCard
-            key={shell.latestRun?.runId}
-            thread={shell}
-            environmentId={environmentId}
-          />
-        ) : null}
-        <ChildThreadApprovals threadRef={threadRef} />
-        {guestShare !== null ? (
-          <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
-        ) : null}
-        {sideChatsShown.length > 0 ? (
-          <ThreadSideChatsRow
-            sideChats={sideChatsShown}
-            onClose={accessory === "side-chats" ? hideAccessory : null}
-          />
-        ) : null}
-        {backgroundTasks.length > 0 ? (
-          <BackgroundWorkLines
-            threadRef={threadRef}
-            canOperate={canOperate}
-            showBackground={accessory === "background"}
-            onClose={accessory === "background" ? hideAccessory : null}
-          />
-        ) : null}
-        <ThreadInlineWorkflowCards threadRef={threadRef} />
-        <ThreadStatusPills
-          threadRef={threadRef}
-          queuedCount={runControls.queuedCount}
-          onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
-        />
-        <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
-        {approval ? (
-          <PendingApprovalCard
-            key={approval.requestId}
-            threadRef={threadRef}
-            approval={approval}
-            canOperate={canOperate}
-          />
-        ) : null}
-      </>
-    ),
-    [
-      accessory,
-      approval,
-      backgroundTasks.length,
-      canOperate,
-      canUseInspectorColumn,
-      environmentId,
-      guestShare,
-      hideAccessory,
-      missingWorkspace,
-      openThreadReview,
-      runControls.queuedCount,
-      shell,
-      sideChatsShown,
-      threadRef,
-      toggleAgentsInspector,
-    ],
-  );
 
   return (
     <TimelineContext.Provider value={actions}>

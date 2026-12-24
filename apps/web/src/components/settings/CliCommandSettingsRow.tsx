@@ -2,7 +2,11 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { desktopCliCommandStateAtom, getDesktopCliCommandBridge, refreshDesktopCliCommandState } from "~/state/desktopCliCommand";
+import {
+  desktopCliCommandStateAtom,
+  getDesktopCliCommandBridge,
+  refreshDesktopCliCommandState,
+} from "~/state/desktopCliCommand";
 import { useEnvironmentQuery } from "~/state/query";
 import { Button } from "../ui/button";
 
@@ -64,7 +68,7 @@ export function CliCommandSettingsRow() {
     : state.wslDistro !== undefined
       ? !installed
         ? resolve(
-            msg`Run T2 Code's CLI as \`t3\` from any terminal in WSL (${{ distro: state.wslDistro }}).`,
+            msg`Run T2 Code's CLI as \`t2code\` from any terminal in WSL (${{ distro: state.wslDistro }}).`,
           )
         : state.onPath
           ? resolve(
@@ -74,7 +78,7 @@ export function CliCommandSettingsRow() {
               msg`Installed in WSL (${{ distro: state.wslDistro }}) at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`t2code\`.`,
             )
       : !installed
-        ? resolve(msg("Run T2 Code's CLI as `t3` from any terminal."))
+        ? resolve(msg("Run T2 Code's CLI as `t2code` from any terminal."))
         : state.onPath
           ? resolve(
               msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,

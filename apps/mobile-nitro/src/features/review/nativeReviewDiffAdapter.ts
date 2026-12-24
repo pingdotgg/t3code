@@ -3,17 +3,29 @@ import { cutLineNoteStart } from "@t2code/shared/diffCutLines";
 import { diffChangeMarker, findDiffExcerptInRows } from "@t2code/shared/diffExcerpt";
 import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 import { isFileReviewSectionId } from "@t2code/shared/reviewCommentFormat";
-import type { NativeReviewDiffFile, NativeReviewDiffRow, NativeReviewDiffTheme } from "./nativeReviewDiffTypes.ts";
+import type {
+  NativeReviewDiffFile,
+  NativeReviewDiffRow,
+  NativeReviewDiffTheme,
+} from "./nativeReviewDiffTypes.ts";
 import * as Arr from "effect/Array";
 import * as Function from "effect/Function";
 import type { Theme } from "../../ui/theme.ts";
 import { computeWordAltDiffRanges } from "./reviewWordDiffs.ts";
-import { getReviewFilePreviewState, type ReviewParsedDiff, type ReviewRenderableFile, type ReviewRenderableLineRow } from "./reviewModel.ts";
+import {
+  getReviewFilePreviewState,
+  type ReviewParsedDiff,
+  type ReviewRenderableFile,
+  type ReviewRenderableLineRow,
+} from "./reviewModel.ts";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
-import { DEFAULT_CODE_FONT_SIZE, resolveCodeSurfaceMetrics } from "../../state/preferences.logic.ts";
+import {
+  DEFAULT_CODE_FONT_SIZE,
+  resolveCodeSurfaceMetrics,
+} from "../../state/preferences.logic.ts";
 
 /** apps/mobile's draft review comment, reduced to what the rows show. */
 export interface ReviewInlineComment {

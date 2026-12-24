@@ -16,7 +16,7 @@ import { Pressable, Text, View } from "react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNowMinuteMs } from "../../lib/clock";
-import { formatRelativeTimeSentence, requestedAgo } from "@t3tools/client-runtime/relative-time";
+import { formatRelativeTimeSentence, requestedAgo } from "@t2code/client-runtime/relative-time";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   decideManagedRelayHostRequestCommand,

@@ -1,7 +1,11 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { injectMcpAppDocumentBootstrap, MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t2code/shared/mcpApp";
+import {
+  injectMcpAppDocumentBootstrap,
+  MCP_APP_DOCUMENT_MESSAGE,
+  MCP_APP_DOCUMENT_TIMEOUT_MS,
+} from "@t2code/shared/mcpApp";
 
 import "~/index.css";
 import { fakeTimers, render } from "../../../test/render";
@@ -186,7 +190,7 @@ describe("McpAppFrame", () => {
   });
 
   it("opens a same-environment thread link in T3 instead of a browser tab", async () => {
-    const target = "https://app.t3.codes/threads/environment/other-thread";
+    const target = "https://app.t2.codes/threads/environment/other-thread";
     setup(
       injectMcpAppDocumentBootstrap(
         `<script>

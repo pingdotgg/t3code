@@ -1,6 +1,15 @@
+import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
-import { chatMarkdownClipboardPayload, restorePastedMarkdownLinks, serializeRenderedMarkdownFragment, serializeTableElementForChat, serializeTableElementToCsv, serializeTableElementToHtml, serializeTableElementToMarkdown } from "@t2code/shared/markdownClipboard";
-import { chatMarkdownClipboardPayload, serializeRenderedMarkdownFragment } from "./markdown-clipboard";
+import {
+  chatMarkdownClipboardPayload,
+  restorePastedMarkdownLinks,
+  serializeRenderedMarkdownFragment,
+  serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
+  serializeTableElementToMarkdown,
+} from "@t2code/shared/markdownClipboard";
+import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
 it("keeps checkbox states as text in the rich copy", () => {
   const root = document.createElement("div");
