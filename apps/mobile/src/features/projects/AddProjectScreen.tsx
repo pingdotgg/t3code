@@ -48,6 +48,7 @@ import {
   resolveFilesystemReadAccess,
 } from "@t3tools/client-runtime/state/filesystem";
 import {
+  browsePlatform,
   appendBrowsePathSegment,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
@@ -159,13 +160,6 @@ const environmentOptionOrder = Order.mapInput(
     environmentId: String(environment.environmentId),
   }),
 );
-
-function platformFromOs(os: string | null | undefined): string {
-  if (os === "windows") return "Win32";
-  if (os === "darwin") return "MacIntel";
-  if (os === "linux") return "Linux";
-  return "";
-}
 
 function errorMessage(error: unknown, m: M): string {
   return error instanceof Error && errorDisplayMessage(error, m) !== null
@@ -489,7 +483,7 @@ function useEnvironmentOptions(
       return {
         environmentId: connection.environmentId,
         label: connection.environmentLabel,
-        platform: platformFromOs(config?.environment.platform.os ?? null),
+        platform: browsePlatform(config?.environment.platform.os ?? null),
         machine: resolveEnvironmentMachineKind(config ?? null),
         baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
         newProjectsRoot: config?.newProjectsRoot ?? null,

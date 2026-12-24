@@ -153,6 +153,7 @@ export type SettingsLinkScreen =
         | "ThemeEditor"
         | "Project"
         | "ProjectAction"
+        | "ProjectFolder"
         | "ProjectIcon"
         | "ProjectIconFile"
         | "LicenseDetail"

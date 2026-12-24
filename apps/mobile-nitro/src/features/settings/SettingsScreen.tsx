@@ -161,6 +161,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Projects":
     case "Project":
     case "ProjectAction":
+    case "ProjectFolder":
     case "ProjectIcon":
     case "ProjectIconFile":
       return "projects";

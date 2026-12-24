@@ -332,7 +332,8 @@
     "./scoped-choice": "./src/scopedChoice.ts",
     "./provider-advanced": "./src/providerAdvanced.ts",
     "./state/turn-detail-announcement": "./src/state/turnDetailAnnouncement.ts",
-    "./device-sources": "./src/device-sources/index.ts"
+    "./device-sources": "./src/device-sources/index.ts",
+    "./project-folders": "./src/projectFolders.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

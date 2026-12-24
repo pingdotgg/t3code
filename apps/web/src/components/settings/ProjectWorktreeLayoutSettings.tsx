@@ -1,11 +1,15 @@
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  WORKTREE_LAYOUT_COMMAND_LABELS,
+  WORKTREE_LAYOUT_COMMAND_TITLES,
+} from "@t3tools/client-runtime/project-folders";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type {
   WorktreeLayoutCommand,
   WorktreeLayoutCommandKind,
 } from "@t3tools/contracts/workspaceFolders";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
@@ -18,13 +22,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { WORKTREE_LAYOUT_COMMAND_LABELS } from "../WorktreeLayoutApprovalDialogHost";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-
-const COMMAND_TITLES: Record<WorktreeLayoutCommandKind, string> = {
-  create: msg("Create command"),
-  remove: msg("Remove command"),
-};
 
 /** The `worktreeLayout` commands each checkout's `t3.json` declares, and whether they may run. */
 export function ProjectWorktreeLayoutSettings({
@@ -135,7 +133,9 @@ function CheckoutWorktreeLayout({
           key={command.kind}
           title={
             <span className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 truncate">{m(COMMAND_TITLES[command.kind])}</span>
+              <span className="min-w-0 truncate">
+                {m(WORKTREE_LAYOUT_COMMAND_TITLES[command.kind])}
+              </span>
               {policyDenial !== undefined ? (
                 <Badge size="sm" variant="outline">
                   <T>Off</T>

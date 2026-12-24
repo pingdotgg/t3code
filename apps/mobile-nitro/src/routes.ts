@@ -468,6 +468,12 @@ export type SettingsRoutes = {
   Project: { readonly groupKey: string };
   /** `rowKey` names a saved action; null adds one. */
   ProjectAction: { readonly groupKey: string; readonly rowKey: string | null };
+  /** Adds a folder to one checkout. */
+  ProjectFolder: {
+    readonly groupKey: string;
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  };
   ProjectIcon: { readonly groupKey: string };
   ProjectIconFile: { readonly groupKey: string };
   About: undefined;
