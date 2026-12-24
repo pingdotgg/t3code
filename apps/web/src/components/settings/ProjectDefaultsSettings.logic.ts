@@ -1,8 +1,9 @@
+import { modelProviderNote } from "@t3tools/client-runtime/settings-models";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
-import { mSource, msg } from "gt-react";
+import { mSource } from "gt-react";
 
 import { resolveEffectiveDefaultModelSelection } from "../../modelSelection";
 import {
@@ -50,16 +51,13 @@ export function resolveDefaultModelSettingsPresentation(
     !savedEntry.isAvailable ||
     resolved?.instanceId !== saved.instanceId
   ) {
-    return { selection: saved, providerNote: providerNote(savedEntry, resolve) };
+    return {
+      selection: saved,
+      providerNote: modelProviderNote(savedEntry && { ...savedEntry, isAvailable: false }, resolve),
+    };
   }
   return {
     selection: resolveEffectiveDefaultModelSelection(input.settings, input.providers, resolved),
     providerNote: null,
   };
-}
-
-function providerNote(entry: ProviderInstanceEntry | undefined, resolve: MessageResolver): string {
-  if (!entry) return resolve(msg("This provider is not available on this environment."));
-  if (!entry.enabled) return resolve(msg`${{ provider: entry.displayName }} is turned off.`);
-  return resolve(msg`${{ provider: entry.displayName }} is unavailable.`);
 }

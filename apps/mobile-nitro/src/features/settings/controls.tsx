@@ -597,6 +597,8 @@ export function TextBlock(props: {
 export function ValueRow(props: {
   readonly label: string;
   readonly value: string;
+  /** One line under the label, such as why the value has no effect. */
+  readonly line?: string;
   readonly chevron: "down" | "right";
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
@@ -616,9 +618,20 @@ export function ValueRow(props: {
       }}
       style={{ opacity: disabled ? 0.5 : 1 }}
     >
-      <Text fontSize={17} color={theme.foreground}>
-        {props.label}
-      </Text>
+      {props.line === undefined ? (
+        <Text fontSize={17} color={theme.foreground}>
+          {props.label}
+        </Text>
+      ) : (
+        <View layout={{ flexShrink: 1, gap: 2, paddingTop: 10, paddingBottom: 10 }}>
+          <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+            {props.label}
+          </Text>
+          <Text fontSize={14} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
+            {props.line}
+          </Text>
+        </View>
+      )}
       <Text
         fontSize={15}
         color={theme.secondary}

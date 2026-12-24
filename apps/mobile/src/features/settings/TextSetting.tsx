@@ -1,0 +1,136 @@
+import {
+  savedTextSetting,
+  TEXT_SETTINGS,
+  type TextSettingKey,
+  textSettingValue,
+} from "@t3tools/client-runtime/settings-text";
+import { useGT, useMessages } from "gt-react-native";
+import { type ComponentProps, useState } from "react";
+import { Keyboard } from "react-native";
+
+import * as Dialog from "../../components/ui/Dialog";
+import { ListInputRow } from "../../components/ui/ListInputRow";
+import { ListRow } from "../../components/ui/ListRow";
+import { ListSection } from "../../components/ui/ListSection";
+import { Sheet } from "../../components/ui/Sheet";
+import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
+import {
+  planServerSettingsWrites,
+  type ScopedMobileSettingsTarget,
+} from "./settings-scoped-server";
+import { useSettingsSave } from "./useSettingsWriter";
+
+/** The text saved on every target, opening its form. */
+export function TextSettingRow(props: {
+  readonly setting: TextSettingKey;
+  readonly icon: ComponentProps<typeof ListRow>["icon"];
+  readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const m = useMessages();
+  return (
+    <ListRow
+      icon={props.icon}
+      label={m(TEXT_SETTINGS[props.setting].title)}
+      detail={textSettingValue(props.targets, props.setting, m)}
+      disabled={props.disabled}
+      onPress={props.onPress}
+    />
+  );
+}
+
+const targetKeys = (targets: readonly ScopedMobileSettingsTarget[]) =>
+  targets.map((target) => `${target.environment.environmentId}:${target.projectId}`);
+
+/** Edits one text setting for everything the Settings filter selected when it opened. */
+export function TextSettingSheet(props: {
+  readonly setting: TextSettingKey;
+  readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly projectSelected: boolean;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { setting, targets } = props;
+  const { title, placeholder, footer, multiline } = TEXT_SETTINGS[setting];
+  const [opened] = useState(() => ({
+    keys: targetKeys(targets),
+    saved: savedTextSetting(targets, setting),
+  }));
+  const [text, setText] = useState(opened.saved ?? "");
+  const [edited, setEdited] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [open, setOpen] = useState(true);
+  const save = useSettingsSave();
+  const changed = edited && text.trim() !== opened.saved;
+
+  const submit = async () => {
+    if (saving) return;
+    Keyboard.dismiss();
+    if (!changed) {
+      setOpen(false);
+      return;
+    }
+    const connected = new Set(targetKeys(targets));
+    if (!opened.keys.every((key) => connected.has(key))) {
+      setProblem(gt`The environment is not connected. Reconnect it and try again.`);
+      return;
+    }
+    setSaving(true);
+    setProblem(null);
+    const failure = await save(
+      targets,
+      planServerSettingsWrites(targets, props.projectSelected, { [setting]: text.trim() }),
+    );
+    setSaving(false);
+    if (failure === null) setOpen(false);
+    else setProblem(failure);
+  };
+
+  return (
+    <Sheet
+      title={m(title)}
+      open={open}
+      dismissDisabled={saving}
+      onCloseRequest={
+        changed
+          ? () =>
+              Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
+                { text: gt`Keep editing`, style: "cancel" },
+                {
+                  text: gt`Discard changes`,
+                  style: "destructive",
+                  onPress: () => setOpen(false),
+                },
+              ])
+          : undefined
+      }
+      confirm={{ label: gt`Save`, loading: saving, onPress: () => void submit() }}
+      onClose={props.onClose}
+    >
+      <SheetFormScrollView>
+        <ListSection problem={problem ?? undefined} footer={m(footer)}>
+          <ListInputRow
+            accessibilityLabel={m(title)}
+            value={text}
+            onChangeText={(next) => {
+              setText(next);
+              setEdited(true);
+              setProblem(null);
+            }}
+            placeholder={
+              opened.saved === null
+                ? gt({ context: "values differ across targets" })`Mixed`
+                : m(placeholder)
+            }
+            multiline={multiline}
+            disabled={saving}
+            {...(multiline ? {} : { keyboard: "verbatim" as const })}
+          />
+        </ListSection>
+      </SheetFormScrollView>
+    </Sheet>
+  );
+}
