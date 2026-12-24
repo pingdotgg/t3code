@@ -29,12 +29,15 @@ export function SecretProviderDialog({
   onClose,
   environmentId,
   environmentLabel,
+  dropped,
   existingIds,
   existing,
 }: {
   readonly onClose: () => void;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  /** The connection dropped: the draft stays, and saving waits for it to return. */
+  readonly dropped: boolean;
   readonly existingIds: ReadonlySet<string>;
   readonly existing?: { readonly id: SecretProviderId; readonly config: SecretProviderConfig };
 }) {
@@ -57,6 +60,7 @@ export function SecretProviderDialog({
 
   const update = (patch: Partial<SecretProviderDraft>) => setDraft({ ...draft, ...patch });
   const save = () => {
+    if (dropped) return;
     setSubmitted(true);
     if (Result.isFailure(result)) return;
     updateSettings({ secretProviders: { [result.success.id]: result.success.config } });
@@ -149,6 +153,11 @@ export function SecretProviderDialog({
                 </T>
               </p>
             </div>
+            {dropped ? (
+              <p role="status" className="text-xs text-muted-foreground">
+                {gt`The environment is not connected.`}
+              </p>
+            ) : null}
           </form>
         </DialogPanel>
         <DialogFooter variant="bare">
@@ -158,7 +167,7 @@ export function SecretProviderDialog({
           <Button
             type="submit"
             form="secret-provider-form"
-            disabled={submitted && Result.isFailure(result)}
+            disabled={dropped || (submitted && Result.isFailure(result))}
           >
             {existing ? gt`Save changes` : gt`Add provider`}
           </Button>

@@ -219,7 +219,11 @@ function SettingsRouteLayout() {
         pathname === "/settings/tools"
       }
       formPage={
-        pathname === "/settings/providers" || pathname === "/settings/tools" ? pathname : undefined
+        pathname === "/settings/providers" ||
+        pathname === "/settings/secrets" ||
+        pathname === "/settings/tools"
+          ? pathname
+          : undefined
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

@@ -1,3 +1,4 @@
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { SecretProviderConfig } from "@t3tools/contracts/settings";
@@ -7,7 +8,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import type { EnvironmentPresentation } from "../../state/environments";
-import { useEnvironmentSessionState } from "../../state/session";
+import { useEnvironmentScopeDenied, useEnvironmentSessionState } from "../../state/session";
 import { OnePasswordIcon, type Icon } from "../Icons";
 import {
   AlertDialog,
@@ -26,6 +27,7 @@ import {
   classifyProviderEnvironmentAccess,
   resolveRemoteOperateAccess,
 } from "@t3tools/client-runtime/provider-instance-settings";
+import { isConnectionDropped } from "@t3tools/client-runtime/connection";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { useSearchableSetting } from "./settingsSearch";
@@ -45,10 +47,9 @@ const SECRET_PROVIDER_KINDS: Readonly<
 export function SecretsSettingsPanel() {
   const setting = useSearchableSetting();
   const { scope, environment, configPending } = useSettingsScope();
-  const connected = environment?.connection.phase === "connected";
   return (
     <SettingsPageContainer>
-      {connected &&
+      {environment !== null &&
       environment.serverConfig !== null &&
       environment.serverConfig.secretProviderSettings !== true ? (
         <SettingsSection {...setting("secret-providers")}>
@@ -58,7 +59,7 @@ export function SecretsSettingsPanel() {
             </T>
           </p>
         </SettingsSection>
-      ) : connected ? (
+      ) : environment !== null ? (
         <EnvironmentSecretProviders
           key={environment.environmentId}
           environment={environment}
@@ -95,9 +96,12 @@ function EnvironmentSecretProviders({
   const gt = useGT();
   const environmentId = environment.environmentId;
   const sessionState = useEnvironmentSessionState(environmentId);
+  const dropped = isConnectionDropped(environment.connection);
+  const manageDenied = useEnvironmentScopeDenied(environmentId, AuthProvidersManageScope);
   // The server requires the same grant for secret providers as for provider settings.
   const access = classifyProviderEnvironmentAccess({
-    connectionPhase: environment.connection.phase,
+    // The settings scope hands over a dropped environment only to keep its open form.
+    connectionPhase: dropped ? "connected" : environment.connection.phase,
     hasServerConfig: environment.serverConfig !== null,
     operateAccess: resolveRemoteOperateAccess({
       session: sessionState.data,
@@ -123,7 +127,12 @@ function EnvironmentSecretProviders({
         {...setting("secret-providers")}
         headerAction={
           !readOnly ? (
-            <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "add" })}>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={dropped}
+              onClick={() => setDialog({ mode: "add" })}
+            >
               <PlusIcon className="size-3" aria-hidden />
               <T>Add provider</T>
             </Button>
@@ -181,6 +190,7 @@ function EnvironmentSecretProviders({
                         <Button
                           size="xs"
                           variant="ghost"
+                          disabled={dropped}
                           onClick={() => setDialog({ mode: "edit", id })}
                         >
                           <T>Edit</T>
@@ -190,6 +200,7 @@ function EnvironmentSecretProviders({
                         environmentId={environmentId}
                         id={id}
                         label={config.label}
+                        dropped={dropped}
                         onConfirm={() => updateSettings({ secretProviders: { [id]: null } })}
                       />
                     </div>
@@ -200,11 +211,15 @@ function EnvironmentSecretProviders({
           })
         )}
       </SettingsSection>
-      {dialog !== null && !readOnly && (dialog.mode === "add" || editing !== undefined) ? (
+      {dialog !== null &&
+      !manageDenied &&
+      !projectScoped &&
+      (dialog.mode === "add" || editing !== undefined) ? (
         <SecretProviderDialog
           onClose={() => setDialog(null)}
           environmentId={environmentId}
           environmentLabel={environment.label}
+          dropped={dropped}
           existingIds={new Set(Object.keys(providers))}
           {...(editing === undefined ? {} : { existing: editing })}
         />
@@ -217,17 +232,19 @@ function RemoveSecretProviderButton({
   environmentId,
   id,
   label,
+  dropped,
   onConfirm,
 }: {
   readonly environmentId: EnvironmentId;
   readonly id: SecretProviderId;
   readonly label: string;
+  readonly dropped: boolean;
   readonly onConfirm: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size="xs" variant="ghost" onClick={() => setOpen(true)}>
+      <Button size="xs" variant="ghost" disabled={dropped} onClick={() => setOpen(true)}>
         <T>Remove</T>
       </Button>
       <AlertDialog open={open} onOpenChange={setOpen}>
@@ -246,6 +263,7 @@ function RemoveSecretProviderButton({
             </AlertDialogClose>
             <Button
               variant="destructive"
+              disabled={dropped}
               onClick={() => {
                 setOpen(false);
                 onConfirm();

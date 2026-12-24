@@ -17,7 +17,11 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import { type ServerProvider, resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled, type UnifiedSettings } from "@t3tools/contracts/settings";
-import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
+import {
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  readEnvironmentScope,
+} from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle, isConnectionDropped } from "@t3tools/client-runtime/connection";
 import {
@@ -555,6 +559,8 @@ export function EnvironmentProviderSettings({
   const registry = useContext(RegistryContext);
   const settings = useEnvironmentSettings(environmentId);
   const connected = useEnvironmentConnected(environmentId);
+  // A permission check that fails on the network while reconnecting must not close an open form.
+  const manageDenied = useEnvironmentScopeDenied(environmentId, AuthProvidersManageScope);
   const managedPolicy = useManagedPolicy(environmentId);
   // A policy that allows no provider leaves nothing to add.
   const canAddProvider =
@@ -1090,7 +1096,7 @@ export function EnvironmentProviderSettings({
         {connected ? <CompactIdleThreadsRow /> : null}
       </SettingsSection>
 
-      {isAddInstanceDialogOpen && !readOnly ? (
+      {isAddInstanceDialogOpen && !manageDenied ? (
         <AddProviderInstanceDialog
           open
           environmentId={environmentId}
