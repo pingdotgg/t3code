@@ -328,6 +328,10 @@ export class ScheduledTaskService extends Context.Service<
     readonly findSettled: (
       id: ScheduledTaskId,
     ) => Effect.Effect<ScheduledTask | null, ScheduledTaskError>;
+    readonly hasContinuationBy: (
+      threadId: ThreadId,
+      endMs: number,
+    ) => Effect.Effect<boolean, ScheduledTaskError>;
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
@@ -762,6 +766,24 @@ export const layer = Layer.effect(
         yield* PubSub.take(subscription);
       }
     }, Effect.scoped);
+
+    const hasContinuationBy = Effect.fn("ScheduledTaskService.hasContinuationBy")(function* (
+      threadId: ThreadId,
+      endMs: number,
+    ) {
+      const rows = yield* sql<{ next_run_at: string }>`
+        SELECT next_run_at FROM scheduled_tasks
+        WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ${iso(DateTime.makeUnsafe(endMs))}
+          AND thread_id = ${threadId} AND thread_mode = 'continue'
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.mapError((cause) =>
+          taskError("Could not read the thread's scheduled runs.", { cause }),
+        ),
+      );
+      // Expanded years sort before ordinary ISO dates in SQLite.
+      return rows.some((row) => Date.parse(row.next_run_at) <= endMs);
+    });
 
     const findWebhookCredentials = (id: ScheduledTaskId) =>
       getRows(id).pipe(
@@ -3603,6 +3625,7 @@ export const layer = Layer.effect(
       list,
       find: findTask,
       findSettled,
+      hasContinuationBy,
       subscribeList,
       upsert,
       setEnabled,

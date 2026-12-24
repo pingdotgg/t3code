@@ -23,8 +23,8 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 /**
  * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
- * away when its scheduled task fires again after expiry (Codex's cache never expires). Timers
- * live in memory, so a restart skips compactions still waiting.
+ * after a scheduled run if the next continuation would miss the cache. Codex's cache never
+ * expires. Timers live in memory, so a restart skips compactions still waiting.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -136,10 +136,12 @@ export const make = Effect.gen(function* () {
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         const window = idleCompactionWindow(records, nowMs);
         if (window?.runId !== run.id) return;
-        // The next scheduled run would miss the cache, so compact while it is warm, unless
-        // this run's own native background work is still running.
+        // Even if the triggering task will miss the cache, another task may reuse it.
         const compactNow =
-          nextRunMs !== null && nextRunMs > window.endMs && !window.hasNativeBackgroundWork;
+          nextRunMs !== null &&
+          nextRunMs > window.endMs &&
+          !window.hasNativeBackgroundWork &&
+          !(yield* scheduledTasks.hasContinuationBy(threadId, window.endMs));
         if (!compactNow && recordsMode !== "beforeCacheExpires") return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));

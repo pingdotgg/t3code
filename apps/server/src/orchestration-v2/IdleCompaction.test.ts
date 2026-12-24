@@ -20,12 +20,11 @@ import {
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
@@ -42,6 +41,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { makeScheduledTaskServiceLayer } from "../../testkit/ScheduledTaskHarness.ts";
 
 const NOW_MS = Date.parse("2026-10-19T12:00:00.000Z");
 const MINUTE_MS = 60_000;
@@ -51,29 +51,6 @@ const runId = RunId.make("run-1");
 const instanceId = ProviderInstanceId.make("claudeAgent");
 const providerThreadId = ProviderThreadId.make("provider-thread");
 const modelSelection = { instanceId, model: "claude-opus-5-5" };
-
-function scheduledTaskLookupLayer(tasks: ReadonlyMap<ScheduledTaskId, ScheduledTask>) {
-  const unsupported = () => Effect.die("Unexpected ScheduledTaskService call in IdleCompaction");
-  return Layer.succeed(
-    ScheduledTaskService.ScheduledTaskService,
-    ScheduledTaskService.ScheduledTaskService.of({
-      list: unsupported,
-      find: (id) => Effect.succeed(tasks.get(id) ?? null),
-      findSettled: (id) => Effect.succeed(tasks.get(id) ?? null),
-      subscribeList: () => Stream.empty,
-      upsert: unsupported,
-      setEnabled: unsupported,
-      delete: unsupported,
-      deleteForThread: unsupported,
-      moveThreadTasks: unsupported,
-      runNow: unsupported,
-      rotateWebhookToken: unsupported,
-      listWebhookDeliveries: unsupported,
-      getWebhookDelivery: unsupported,
-      triggerWebhook: unsupported,
-    }),
-  );
-}
 
 function records(
   usage: { readonly usedTokens?: number; readonly cacheExpiresInMs?: number } = {},
@@ -306,7 +283,6 @@ function scheduledFreshRunAfterConversation(
 
 function makeIdleCompactionRuntime(input: {
   readonly settings: Partial<Parameters<typeof ServerSettings.layerTest>[0]>;
-  readonly tasks?: ReadonlyMap<ScheduledTaskId, ScheduledTask>;
   readonly onHistoryRead?: () => void;
   readonly onDispatch?: (commandId: CommandId) => void;
 }) {
@@ -356,7 +332,12 @@ function makeIdleCompactionRuntime(input: {
   return Layer.mergeAll(
     baseRuntime,
     ServerSettings.layerTest(input.settings),
-    scheduledTaskLookupLayer(input.tasks ?? new Map()),
+    Layer.effect(
+      ScheduledTaskService.ScheduledTaskService,
+      ScheduledTaskService.ScheduledTaskService,
+    ).pipe(
+      Layer.provide(makeScheduledTaskServiceLayer({ scheduler: { register: () => Effect.void } })),
+    ),
     layerProjectionStore,
     layerOrchestrator,
   );
@@ -649,6 +630,18 @@ describe("IdleCompactionService", () => {
 
   it.effect.each([
     { label: "after the cache expires", nextRunInMs: 2 * 60 * MINUTE_MS, dispatches: 1 },
+    {
+      label: "after expiry, but another task continues the thread while the cache is warm",
+      nextRunInMs: 6 * 60 * MINUTE_MS,
+      otherMode: "continue",
+      dispatches: 0,
+    },
+    {
+      label: "after expiry, and the earlier task starts a fresh session",
+      nextRunInMs: 6 * 60 * MINUTE_MS,
+      otherMode: "fresh_session",
+      dispatches: 1,
+    },
     { label: "while the cache is warm", nextRunInMs: 30 * MINUTE_MS, dispatches: 0 },
     {
       label: "after expiry, but its checkpoint is still capturing",
@@ -696,7 +689,7 @@ describe("IdleCompactionService", () => {
           return span;
         },
       });
-      const task: ScheduledTask = {
+      const task: ScheduledTaskUpsertInput = {
         id: taskId,
         title: "Daily check",
         prompt: "Check the build",
@@ -710,19 +703,9 @@ describe("IdleCompactionService", () => {
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
-        createdBy: "user",
-        creationSource: "web",
-        createdAt: DateTime.formatIso(at(-MINUTE_MS)),
-        updatedAt: DateTime.formatIso(at()),
-        lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
-        nextRunAt: DateTime.formatIso(at(test.nextRunInMs)),
-        lastRunStatus: "succeeded",
-        lastRunError: null,
-        runCount: 1,
       };
       const runtimeLayer = makeIdleCompactionRuntime({
         settings: { idleCompaction: "onReturn" },
-        tasks: new Map([[taskId, task]]),
         onDispatch: () => {
           dispatches++;
         },
@@ -731,6 +714,16 @@ describe("IdleCompactionService", () => {
         const sink = yield* EventSink.EventSinkV2;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
         yield* sink.write({ events: seedEventsFromRecords(data, "scheduled") });
+        const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* tasks.upsert(task);
+        if ("otherMode" in test) {
+          yield* tasks.upsert({
+            ...task,
+            id: ScheduledTaskId.make("task-2"),
+            schedule: { type: "interval", everyMs: 55 * MINUTE_MS },
+            threadMode: test.otherMode,
+          });
+        }
         if ("capturing" in test) {
           yield* outbox.enqueue([
             {
