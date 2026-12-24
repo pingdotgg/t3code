@@ -12,6 +12,8 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { hostPressureMoveRequest } from "@t3tools/client-runtime/host-pressure-relief";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   HOST_PRESSURE_KINDS,
@@ -23,7 +25,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { CalendarClockIcon, CircleCheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
-import { memo, useId } from "react";
+import { memo, useId, useState } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -33,6 +35,7 @@ import { environmentHostPressureAtom, environmentPresentations } from "../../sta
 import { canMoveThreadsAtom, openThreadHandoffDialog } from "../../state/threadHandoff";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { useAskThreadToMove } from "../chat/useAskThreadToMove";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -53,6 +56,7 @@ const DISMISSALS_KEY = "t3code:host-pressure-dismissals";
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
   const m = useMessages();
   const dismissLabelId = useId();
+  const [open, setOpen] = useState(false);
   const configs = useServerConfigs();
   const pressures = useAtomValue(environmentHostPressureAtom);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -81,7 +85,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
     <SidebarMenuItem className="ms-auto shrink-0 [&+[data-sidebar-update]]:ms-0 @max-[14.5rem]:[&+[data-sidebar-update]]:-ms-0.5">
-      <Popover>
+      <Popover open={open} onOpenChange={setOpen}>
         <SharedTooltipTrigger
           render={
             <PopoverTrigger
@@ -103,7 +107,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
         </SharedTooltipTrigger>
         <PopoverPopup side="top" align="end" padding="compact" width="md">
           {only === null ? (
-            <MachinesDetails strained={strained} />
+            <MachinesDetails strained={strained} onAsked={() => setOpen(false)} />
           ) : (
             <>
               <KindExplanations
@@ -111,7 +115,11 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
                 pressure={only.pressure}
                 machineName={only.label}
               />
-              <AgentList environmentId={only.environmentId} pressure={only.pressure} />
+              <AgentList
+                environmentId={only.environmentId}
+                pressure={only.pressure}
+                onAsked={() => setOpen(false)}
+              />
             </>
           )}
           <div
@@ -170,7 +178,10 @@ function KindExplanations(props: {
 }
 
 /** Each problem is explained once; each machine then lists its own problems and agents. */
-function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) {
+function MachinesDetails(props: {
+  readonly strained: ReadonlyArray<Strained>;
+  readonly onAsked: () => void;
+}) {
   const m = useMessages();
   const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
     props.strained.some((entry) => entry.kinds.includes(kind)),
@@ -193,7 +204,11 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
               {m(macOSMemoryMessage(entry.pressure.macOSMemory, formatBytes))}
             </p>
           ) : null}
-          <AgentList environmentId={entry.environmentId} pressure={entry.pressure} />
+          <AgentList
+            environmentId={entry.environmentId}
+            pressure={entry.pressure}
+            onAsked={props.onAsked}
+          />
         </section>
       ))}
     </>
@@ -203,6 +218,7 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
 function AgentList(props: {
   readonly environmentId: EnvironmentId;
   readonly pressure: HostPressure;
+  readonly onAsked: () => void;
 }) {
   const rankedBy = hostPressureRanking(props.pressure);
   if (props.pressure.heaviestAgents.length === 0) return null;
@@ -214,6 +230,7 @@ function AgentList(props: {
           environmentId={props.environmentId}
           agent={agent}
           rankedBy={rankedBy}
+          onAsked={props.onAsked}
         />
       ))}
     </ul>
@@ -237,10 +254,32 @@ export function hostPressureAgentUsage(
       )}`;
 }
 
+/** For a thread mid-turn, which Move refuses. Takes its own line, with Force stop beside it. */
+function AskToMove(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly request: string;
+  readonly onAsked: () => void;
+}) {
+  const { asking, askToMove } = useAskThreadToMove(props.thread);
+  return (
+    <>
+      <span aria-hidden className="basis-full" />
+      <InlineButton
+        tone="muted"
+        disabled={asking}
+        onClick={() => void askToMove(props.request, props.onAsked)}
+      >
+        <T>Ask to pause and move</T>
+      </InlineButton>
+    </>
+  );
+}
+
 function HostPressureAgentRow(props: {
   readonly environmentId: EnvironmentId;
   readonly agent: HostPressureAgent;
   readonly rankedBy: "memory" | "cpu";
+  readonly onAsked: () => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -248,17 +287,31 @@ function HostPressureAgentRow(props: {
   const threadRef = threadId === null ? null : scopeThreadRef(props.environmentId, threadId);
   const thread = useQuietThreadShell(threadRef);
   const forceStop = useForceStopThread(props.environmentId);
-  const reportsBlockers = hostReportsMoveBlockers(useServerConfigs().get(props.environmentId));
+  const configs = useServerConfigs();
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const pressures = useAtomValue(environmentHostPressureAtom);
+  const movesThreads = useAtomValue(canMoveThreadsAtom(props.environmentId));
   const canMove =
-    useAtomValue(canMoveThreadsAtom(props.environmentId)) &&
-    reportsBlockers &&
+    movesThreads &&
+    hostReportsMoveBlockers(configs.get(props.environmentId)) &&
     thread !== null &&
     threadCanMoveNow(thread);
+  const moveRequest =
+    movesThreads && threadId !== null
+      ? hostPressureMoveRequest({
+          environmentId: props.environmentId,
+          threadId,
+          thread,
+          configs,
+          pressureOf: (id) => pressures.get(id),
+          connectionPhase: (id) => presentations.get(id)?.connection.phase,
+        })
+      : null;
   const name =
     thread?.title ??
     (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);
   return (
-    <li className="flex min-w-0 items-center gap-2 text-xs">
+    <li className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs">
       {threadRef === null ? (
         <span dir="auto" className="min-w-0 flex-1 truncate">
           {name}
@@ -289,6 +342,9 @@ function HostPressureAgentRow(props: {
         >
           <T>Move</T>
         </PopoverClose>
+      ) : null}
+      {thread !== null && moveRequest !== null ? (
+        <AskToMove thread={thread} request={moveRequest} onAsked={props.onAsked} />
       ) : null}
       {threadId !== null && forceStop.canForceStop ? (
         <InlineButton
