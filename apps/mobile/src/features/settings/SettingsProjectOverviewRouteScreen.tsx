@@ -37,7 +37,10 @@ import { Menu } from "../../components/ui/Menu";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useProjects } from "../../state/entities";
 import { saveMobilePreferences } from "../../state/preferences";
-import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import {
+  readMobileProjectGroupingSettings,
+  useMobileProjectGroupingSettings,
+} from "../../state/project-grouping";
 import { projectEnvironment } from "../../state/projects";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentShell } from "../../state/shell";
@@ -590,12 +593,14 @@ function CheckoutRow(props: {
         rule,
       ),
     };
-    const movedTo = projectGroupKeyAfterChange(
-      props.groupKey,
-      member,
-      projects.filter((project) => props.visibleEnvironmentIds.has(project.environmentId)),
-      next,
-    );
+    const groupAfter = (grouping: typeof next) =>
+      projectGroupKeyAfterChange(
+        props.groupKey,
+        member,
+        projects.filter((project) => props.visibleEnvironmentIds.has(project.environmentId)),
+        grouping,
+      );
+    const movedTo = groupAfter(next);
     if (movedTo !== props.groupKey) props.onMoved(props.groupKey, movedTo);
     const result = await savePreferences({
       transform: (current) => ({
@@ -606,8 +611,11 @@ function CheckoutRow(props: {
         ),
       }),
     });
-    if (result._tag === "Failure" && movedTo !== props.groupKey)
-      props.onMoved(movedTo, props.groupKey);
+    if (result._tag === "Failure") {
+      // An earlier rule may have failed too, so follow what is saved, not where this one began.
+      const restored = groupAfter(readMobileProjectGroupingSettings());
+      if (restored !== movedTo) props.onMoved(movedTo, restored);
+    }
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       Dialog.alert(
         gt`Could not save grouping rule`,

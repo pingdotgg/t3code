@@ -59,16 +59,22 @@ export function useProjectModel(project: ReturnType<typeof useSelectedProject>) 
         find(buildModelOptions(config, null, undefined, projectId), selection) !== undefined,
     } as const;
   });
+  const lock =
+    managedSettingReason(targets, ["defaultModelSelection"], m) ??
+    (targets.some((target) => !writable.has(target.environment.environmentId))
+      ? gt`Your session on this environment cannot change its settings.`
+      : null);
   return {
     ...projectModelState(models, m),
     options: models[0]?.options ?? [],
     /** Why the model can't be changed here, or null. */
-    lock:
-      managedSettingReason(targets, ["defaultModelSelection"], m) ??
-      (targets.some((target) => !writable.has(target.environment.environmentId))
-        ? gt`Your session on this environment cannot change its settings.`
-        : null),
+    lock,
     save: (selection: ModelSelection) => {
+      // The lock can arrive while the picker is open.
+      if (lock !== null) {
+        Dialog.alert(gt`Model not saved`, lock);
+        return;
+      }
       const missing = environmentWithoutModel(models, selection);
       if (missing !== null) {
         Dialog.alert(
