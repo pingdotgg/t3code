@@ -102,3 +102,52 @@ it.effect("pages through rows that share an update instant by excluding those al
     assert.isFalse(last.truncated);
   }),
 );
+
+it.effect("lists whether each open pull request conflicts with its target branch", () =>
+  Effect.gen(function* () {
+    const rows = [1, 2].map((id) => ({
+      id,
+      title: `Pull request ${id}`,
+      state: "OPEN",
+      created_on: "2026-10-11T00:00:00.000000+00:00",
+      updated_on: "2026-10-11T00:00:00.000000+00:00",
+      source: { branch: { name: `feat/${id}` }, commit: { hash: `${id}111111` } },
+      destination: { branch: { name: "main" }, commit: { hash: "2222222" } },
+      links: { html: { href: `https://bitbucket.org/acme/web/pull-requests/${id}` } },
+    }));
+    const provider = yield* BitbucketPullRequestProvider.make.pipe(
+      Effect.provide(
+        BitbucketPullRequestApi.layer.pipe(
+          Layer.provide(
+            Layer.mock(BitbucketApi.BitbucketApi)({
+              request: ({ url }) => {
+                const conflicts = /\/pullrequests\/(\d+)\/conflicts/.exec(url);
+                const values =
+                  conflicts === null ? rows : conflicts[1] === "1" ? [{ path: "README.md" }] : [];
+                return Effect.succeed({ body: JSON.stringify({ values }), truncated: false });
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+
+    const { items } = yield* provider.listChangeRequests({
+      cwd: "/w",
+      repository: "acme/web",
+      host: "bitbucket.org",
+      state: "open",
+      involvement: "all",
+      viewer: "bilal",
+      limit: 10,
+    });
+
+    assert.deepEqual(
+      items.map(({ number, mergeability }) => [number, mergeability]),
+      [
+        [1, "conflicting"],
+        [2, "mergeable"],
+      ],
+    );
+  }),
+);
