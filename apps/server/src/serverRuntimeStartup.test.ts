@@ -7,6 +7,7 @@ import {
   ProjectId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import { GitCommandError } from "@t3tools/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -37,6 +38,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
+import * as BootService from "./cloud/bootService.ts";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
@@ -866,4 +868,115 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provide([git, workflow]));
     assert.deepStrictEqual(pulled, ["/inherited"]);
   }),
+);
+
+it.effect(
+  "queues launcher relaunch before activation and falls back to activating if stop never arrives",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-relaunch-fallback-" });
+      const baseDir = path.join(cwd, ".t3");
+      const markerPath = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
+      const activation = yield* Deferred.make<void>();
+      const relaunchStarted = yield* Deferred.make<string>();
+      const committed = {
+        id: "update-1",
+        fromVersion: "1.0.0",
+        targetVersion: "1.1.0",
+        status: "committed" as const,
+      };
+      const dependencies = layerStartupDependencies({
+        cwd,
+        config: { baseDir },
+        launcherClient: ServiceLauncherClient.ServiceLauncherClient.of({
+          managed: true,
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          relaunchAfterTrialCommit: true,
+          requestUpdate: () => Effect.succeed("unused"),
+          prepareTrial: () => Effect.succeed(committed),
+        }),
+      });
+
+      yield* Effect.gen(function* () {
+        const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+        const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
+        yield* startup.markHttpListening;
+        assert.equal(yield* Deferred.await(relaunchStarted), "1.1.0");
+        // Gates stay closed while waiting for the service manager to stop this process.
+        assert.isFalse(yield* Deferred.isDone(activation));
+        assert.isTrue(yield* fs.exists(markerPath));
+
+        // If the service manager never stops us, clean the marker and activate under the old launcher.
+        yield* TestClock.adjust("15 seconds");
+        yield* Deferred.await(activation);
+        yield* startup.awaitCommandReady;
+        assert.isFalse(yield* fs.exists(markerPath));
+        const { events } = yield* lifecycleEvents.snapshot;
+        const ready = events.find((event) => event.type === "ready");
+        assert.isDefined(ready);
+        if (ready?.type === "ready") {
+          assert.deepStrictEqual(ready.payload.updateOutcome, committed);
+        }
+      }).pipe(
+        Effect.provide(
+          ServerRuntimeStartup.layerWithOptions({
+            activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
+            relaunch: ({ targetVersion }) =>
+              fs
+                .makeDirectory(path.dirname(markerPath), { recursive: true })
+                .pipe(
+                  Effect.andThen(fs.writeFileString(markerPath, "")),
+                  Effect.andThen(Deferred.succeed(relaunchStarted, targetVersion)),
+                  Effect.orDie,
+                  Effect.as("queued" as const),
+                ),
+          }).pipe(Layer.provideMerge(dependencies)),
+        ),
+        Effect.provideService(ServerActivation, Deferred.await(activation)),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("activates immediately when launcher relaunch fails", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-relaunch-error-" });
+    const activation = yield* Deferred.make<void>();
+    const committed = {
+      id: "update-2",
+      fromVersion: "1.0.0",
+      targetVersion: "1.1.0",
+      status: "committed" as const,
+    };
+    const dependencies = layerStartupDependencies({
+      cwd,
+      launcherClient: ServiceLauncherClient.ServiceLauncherClient.of({
+        managed: true,
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        relaunchAfterTrialCommit: true,
+        requestUpdate: () => Effect.succeed("unused"),
+        prepareTrial: () => Effect.succeed(committed),
+      }),
+    });
+
+    yield* Effect.gen(function* () {
+      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      yield* startup.markHttpListening;
+      yield* Deferred.await(activation);
+      yield* startup.awaitCommandReady;
+    }).pipe(
+      Effect.provide(
+        ServerRuntimeStartup.layerWithOptions({
+          activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
+          relaunch: () =>
+            Effect.fail(
+              new BootService.BootServiceCommandError({ step: "restarting the service" }),
+            ),
+        }).pipe(Layer.provide(dependencies)),
+      ),
+      Effect.provideService(ServerActivation, Deferred.await(activation)),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

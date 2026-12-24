@@ -16,14 +16,21 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { restoreMarkerPath, serviceLauncherLockPath } from "../serviceLauncher.ts";
+import {
+  publishServiceLauncher,
+  restoreMarkerPath,
+  serviceLauncherDir,
+  serviceLauncherLockPath,
+} from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
 import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
 import { runServicePreflight } from "./servicePreflight.ts";
+import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
   disabledServiceTask,
+  encodeServiceTask,
   parseServiceState,
   serviceTaskIsDisabled,
   SERVICE_ENV_FILE,
@@ -113,6 +120,13 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     task?: { xml: string; enabled: boolean };
     /** What Win32_Process lists for the launcher query. */
     processes?: ReadonlyArray<object>;
+    /** Loaded systemd state returned by `systemctl --user show`. */
+    systemdMainPid?: number;
+    systemdExecStart?: string;
+    systemdExecStartAfterReload?: string;
+    /** Loaded launchd state returned by `launchctl print`. */
+    launchdProgram?: string;
+    launchdPid?: number;
   } = {
     failCommand: undefined,
     linger: "yes",
@@ -133,6 +147,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         command === "systemctl --user disable --now t3code.service" ||
         command === "systemctl --user restart --no-block t3code.service" ||
         command.startsWith("launchctl bootout --wait ") ||
+        command.startsWith("launchctl kill SIGTERM ") ||
         (input.command === SCHTASKS && input.args[0] === "/End")
       ) {
         markersAtStop.push(yield* fs.exists(marker));
@@ -173,6 +188,13 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
       }
       if (command === `${TASKKILL} /PID 4242 /F`) control.launcher?.close();
+      if (
+        !failed &&
+        command === "systemctl --user daemon-reload" &&
+        control.systemdExecStartAfterReload !== undefined
+      ) {
+        control.systemdExecStart = control.systemdExecStartAfterReload;
+      }
       if (
         !failed &&
         (command.startsWith("systemctl --user restart ") ||
@@ -229,11 +251,20 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                     ? `${control.linger ?? ""}\n`
                     : input.command === "launchctl" && input.args[0] === "print-disabled"
                       ? `disabled services = {\n\t"${BootService.BOOT_SERVICE_LAUNCHD_LABEL}" => ${control.enabled ? "enabled" : "disabled"}\n}\n`
-                      : input.args[1] === "is-enabled"
-                        ? control.enabled
-                          ? "enabled\n"
-                          : "disabled\n"
-                        : "",
+                      : input.command === "launchctl" && input.args[0] === "print"
+                        ? control.launchdProgram === undefined
+                          ? ""
+                          : `\tstate = running\n\tpid = ${control.launchdPid ?? process.ppid}\n\tprogram = ${control.launchdProgram}\n`
+                        : input.command === "systemctl" && input.args[1] === "show"
+                          ? [
+                              `MainPID=${control.systemdMainPid ?? process.ppid}`,
+                              `ExecStart={ path=${control.systemdExecStart ?? ""} ; argv[]=${control.systemdExecStart ?? ""} __service-launcher ; }`,
+                            ].join("\n")
+                          : input.args[1] === "is-enabled"
+                            ? control.enabled
+                              ? "enabled\n"
+                              : "disabled\n"
+                            : "",
         stderr: "",
         code: ChildProcessSpawner.ExitCode(
           taskMissing && input.args.includes("/HRESULT")
@@ -1498,4 +1529,177 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect((yield* service.status).current).toBe(true);
     }),
   );
+
+  it.effect("relaunches systemd once repointed without re-enabling, and skips invalid states", () =>
+    Effect.gen(function* () {
+      const { service, fs, baseDir, commands, control, makeService, markersAtStop } =
+        yield* makeHarness("linux");
+      const plan = yield* service.install();
+      const inside = yield* makeService(undefined, "1.2.4", undefined, true);
+      const outside = yield* makeService(undefined, "1.2.4", undefined, false);
+      const nextRuntime = pinnedRuntimePaths(yield* Path.Path, baseDir, "1.2.4", "linux").entryPath;
+
+      // Outside a managed service, relaunch never touches systemd.
+      commands.length = 0;
+      expect(yield* outside.relaunch({ targetVersion: "1.2.4" })).toBe("skipped");
+      expect(commands).toEqual([]);
+
+      // Repoint the unit file to 1.2.4 while systemd's loaded ExecStart is still on 1.2.3.
+      yield* fs.writeFileString(
+        plan.unitPath,
+        BootService.renderBootServiceUnit({
+          ...plan,
+          program: [nextRuntime, "__service-launcher"],
+        }),
+      );
+      control.systemdMainPid = 99999;
+      control.systemdExecStart = plan.program[0]!;
+      commands.length = 0;
+      // Mismatched MainPID skips without touching systemd.
+      expect(yield* inside.relaunch({ targetVersion: "1.2.4", launcherPid: 12345 })).toBe(
+        "skipped",
+      );
+      expect(commands).not.toContain("systemctl --user restart --no-block t3code.service");
+
+      // Matching MainPID reloads once when ExecStart is stale, never calls enable, and queues restart.
+      control.systemdMainPid = 12345;
+      control.systemdExecStart = plan.program[0]!;
+      control.systemdExecStartAfterReload = nextRuntime;
+      commands.length = 0;
+      expect(yield* inside.relaunch({ targetVersion: "1.2.4", launcherPid: 12345 })).toBe("queued");
+      expect(commands).toContain("systemctl --user daemon-reload");
+      expect(commands).toContain("systemctl --user reset-failed t3code.service");
+      expect(commands).toContain("systemctl --user restart --no-block t3code.service");
+      expect(commands).not.toContain("systemctl --user enable t3code.service");
+      expect(markersAtStop.at(-1)).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "relaunches launchd via SIGTERM on fixed launcher path and handoff on legacy versioned path",
+    () =>
+      Effect.gen(function* () {
+        const { service, fs, baseDir, commands, invocations, control, makeService, markersAtStop } =
+          yield* makeHarness("darwin");
+        const path = yield* Path.Path;
+        const plan = yield* service.install();
+        const inside = yield* makeService(undefined, "1.2.4", undefined, true);
+        const target = `gui/501/${BootService.BOOT_SERVICE_LAUNCHD_LABEL}`;
+        const nextRuntime = pinnedRuntimePaths(path, baseDir, "1.2.4", "darwin").entryPath;
+
+        // Publish 1.2.4 into the fixed runtime/launcher copy.
+        yield* Effect.promise(() =>
+          publishServiceLauncher(serviceLauncherDir(baseDir), nextRuntime, "1.2.4"),
+        );
+        control.launchdProgram = plan.program[0]!;
+
+        // Disabled launch agent or mismatched launcher PID skips relaunch.
+        control.enabled = false;
+        commands.length = 0;
+        expect(yield* inside.relaunch({ targetVersion: "1.2.4", launcherPid: 12345 })).toBe(
+          "skipped",
+        );
+        expect(commands).not.toContain(`launchctl kill SIGTERM ${target}`);
+
+        control.enabled = true;
+        control.launchdPid = 99999;
+        commands.length = 0;
+        expect(yield* inside.relaunch({ targetVersion: "1.2.4", launcherPid: 12345 })).toBe(
+          "skipped",
+        );
+        expect(commands).not.toContain(`launchctl kill SIGTERM ${target}`);
+
+        // Matching PID on fixed path probes the copied binary and signals SIGTERM.
+        control.launchdPid = 12345;
+        commands.length = 0;
+        expect(yield* inside.relaunch({ targetVersion: "1.2.4", launcherPid: 12345 })).toBe(
+          "queued",
+        );
+        expect(commands).toContain(`${plan.program[0]!} --version`);
+        expect(commands).toContain(`launchctl kill SIGTERM ${target}`);
+        expect(commands.some((command) => command.startsWith("launchctl bootstrap "))).toBe(false);
+        expect(markersAtStop.at(-1)).toBe(true);
+
+        // Legacy loaded job still on a versioned path probes the fixed copy and hands off without enable.
+        control.launchdProgram = pinnedRuntimePaths(path, baseDir, "1.2.3", "darwin").entryPath;
+        commands.length = 0;
+        expect(yield* inside.relaunch({ targetVersion: "1.2.4", launcherPid: 12345 })).toBe(
+          "queued",
+        );
+        expect(commands).toContain(`${plan.program[0]!} --version`);
+        expect(commands).not.toContain(`launchctl kill SIGTERM ${target}`);
+        const plistPath = invocations.findLast(({ args }) => args[0] === "bootstrap")!.args[2]!;
+        const handoffPlist = yield* fs.readFileString(plistPath);
+        expect(handoffPlist).toContain("launchctl bootstrap");
+        expect(handoffPlist).not.toContain("launchctl enable");
+        expect(handoffPlist).toContain('while [ "$i" -lt 10 ]');
+      }),
+  );
+
+  it.effect(
+    "relaunches Task Scheduler via /End + /Run when repointed and skips disabled tasks",
+    () =>
+      Effect.gen(function* () {
+        const { service, fs, baseDir, commands, control, makeService, markersAtStop } =
+          yield* makeHarness("win32");
+        const path = yield* Path.Path;
+        const plan = yield* service.install();
+        const inside = yield* makeService(undefined, "1.2.4", undefined, true);
+        const nextRuntime = pinnedRuntimePaths(path, baseDir, "1.2.4", "win32").entryPath;
+        const repointedXml = BootService.renderBootServiceTask(
+          { ...plan, program: [nextRuntime, "__service-launcher"] },
+          {
+            userId: "PC\\theo",
+            homeDir: path.dirname(baseDir),
+            conhostPath: "D:\\WinNT\\System32\\conhost.exe",
+          },
+        );
+        yield* fs.writeFile(plan.unitPath, encodeServiceTask(repointedXml));
+        control.task = { xml: repointedXml, enabled: false };
+
+        commands.length = 0;
+        expect(yield* inside.relaunch({ targetVersion: "1.2.4" })).toBe("skipped");
+        expect(commands).not.toContain(`${SCHTASKS} /Run /TN t3code-PC-theo`);
+
+        control.task = { xml: repointedXml, enabled: true };
+        commands.length = 0;
+        expect(yield* inside.relaunch({ targetVersion: "1.2.4" })).toBe("queued");
+        expect(commands).toContain(`${SCHTASKS} /End /TN t3code-PC-theo`);
+        expect(commands).toContain(`${SCHTASKS} /Run /TN t3code-PC-theo`);
+        expect(commands.some((command) => command.includes("/Create"))).toBe(false);
+        expect(markersAtStop.at(-1)).toBe(true);
+      }),
+  );
 });
+
+it.live("skips relaunch within waitForRepointTimeout when the unit lease stays held", () =>
+  Effect.gen(function* () {
+    const { service, fs, baseDir, commands, makeService } = yield* makeHarness("linux");
+    const plan = yield* service.install();
+    const inside = yield* makeService(undefined, "1.2.4", undefined, true);
+    const nextRuntime = pinnedRuntimePaths(yield* Path.Path, baseDir, "1.2.4", "linux").entryPath;
+    yield* fs.writeFileString(
+      plan.unitPath,
+      BootService.renderBootServiceUnit({
+        ...plan,
+        program: [nextRuntime, "__service-launcher"],
+      }),
+    );
+    const releaseLock = yield* Effect.promise(() => acquireServiceSelectionLock(plan.unitPath));
+    try {
+      commands.length = 0;
+      const startedAt = yield* Clock.currentTimeMillis;
+      expect(
+        yield* inside.relaunch({
+          targetVersion: "1.2.4",
+          launcherPid: 12345,
+          waitForRepointTimeout: Duration.millis(150),
+        }),
+      ).toBe("skipped");
+      expect((yield* Clock.currentTimeMillis) - startedAt).toBeLessThan(2_000);
+      expect(commands).not.toContain("systemctl --user restart --no-block t3code.service");
+    } finally {
+      releaseLock();
+    }
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

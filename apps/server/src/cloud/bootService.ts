@@ -1,5 +1,6 @@
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -50,9 +51,12 @@ import {
   decodeServiceUnit,
   disabledServiceTask,
   encodeServiceTask,
+  isExactServiceVersion,
+  serviceProgramLauncherVersionOf,
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
+  serviceUnitLauncherVersionOf,
   parseServiceState,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
@@ -237,8 +241,13 @@ const LAUNCHD_HANDOFF_SCRIPT =
   'plist=$1; target=$2; shift 2; "$@"; status=$?; rm -f "$plist"; launchctl bootout "$target" >/dev/null 2>&1 || true; exit "$status"';
 
 // Shell, not `t3 service restart`: the unit's launcher copy lacks the modules a CLI command loads.
+// Retry bootstrap on transient post-bootout EIO so a race never leaves KeepAlive unloaded.
 const LAUNCHD_RELOAD_SCRIPT =
-  'launchctl bootout --wait "$1"; launchctl enable "$1"; launchctl bootstrap "$2" "$3" || launchctl bootstrap "$2" "$3"';
+  'launchctl bootout --wait "$1"; launchctl enable "$1"; i=0; while [ "$i" -lt 10 ]; do launchctl bootstrap "$2" "$3" && exit 0; i=$((i + 1)); sleep 1; done; exit 1';
+
+// Relaunch never re-enables a disabled launch agent.
+const LAUNCHD_RELAUNCH_SCRIPT =
+  'launchctl bootout --wait "$1"; i=0; while [ "$i" -lt 10 ]; do launchctl bootstrap "$2" "$3" && exit 0; i=$((i + 1)); sleep 1; done; exit 1';
 
 /**
  * Task Scheduler can neither set variables nor redirect output, so the launcher takes them as
@@ -876,6 +885,17 @@ export class BootService extends Context.Service<
      */
     readonly restart: Effect.Effect<"restarted" | "queued" | "skipped", BootServiceError>;
     /**
+     * Queues a service restart from inside a running service once the launcher
+     * has repointed the unit to `targetVersion` (or newer). Never writes unit
+     * files or re-enables disabled services; returns `skipped` outside a
+     * managed service or when the unit is not ready.
+     */
+    readonly relaunch: (input: {
+      readonly targetVersion: string;
+      readonly waitForRepointTimeout?: Duration.Input;
+      readonly launcherPid?: number;
+    }) => Effect.Effect<"queued" | "skipped", BootServiceError>;
+    /**
      * Runs the operation with this home's service stopped; other homes are left alone.
      * Restores a previously enabled or loaded service even if stopping failed.
      * The operation's failure takes precedence over a restart failure.
@@ -897,6 +917,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   readonly logsDir: string;
   readonly cliVersion: string;
   readonly host?: BootServiceHost;
+  /** Defer busctl and PATH canonicalization until a service method runs (for server startup). */
+  readonly deferTargetResolution?: boolean;
 }) {
   const hostExecPath = yield* HostProcess.ExecutablePath;
   const platform = yield* HostProcess.Platform;
@@ -944,6 +966,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const { dbPath } = yield* ServerConfig.deriveServerPaths(input.baseDir, undefined);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const workingDirectory = yield* HostProcess.WorkingDirectory;
+  const pwd = yield* Config.String("PWD").pipe(Config.withDefault(""));
   const isInside = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
     return (
@@ -964,53 +987,58 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       if (parent === candidate || isHomeOrAbove(parent)) return directory;
     }
   });
-  // A package runner (npx, pnpm dlx, npm run) or a project shell puts the project's own
-  // executables on PATH; the always-on service must not keep resolving names there. The shell's
-  // PWD keeps the project's path as reached through a symlink.
-  const projectDirectories = [
-    yield* projectRoot(workingDirectory),
-    yield* projectRoot(yield* Config.String("PWD").pipe(Config.withDefault(""))),
-  ].filter((directory) => directory !== undefined);
-  const xmlSafeInstallerDirectories = installerPath.split(":").filter(
-    (directory) =>
-      path.isAbsolute(directory) &&
-      !/\/node_modules\/\.bin(\/|$)/.test(directory) &&
-      !projectDirectories.some((project) => isInside(project, directory)) &&
-      Array.from(directory).every((character) => {
-        const code = character.charCodeAt(0);
-        return code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
-      }),
+  const resolveEnvironmentPath = Effect.fn("cloud.boot_service.resolve_environment_path")(
+    function* () {
+      // A package runner (npx, pnpm dlx, npm run) or a project shell puts the project's own
+      // executables on PATH; the always-on service must not keep resolving names there. The shell's
+      // PWD keeps the project's path as reached through a symlink.
+      const projectDirectories = [
+        yield* projectRoot(workingDirectory),
+        yield* projectRoot(pwd),
+      ].filter((directory) => directory !== undefined);
+      const xmlSafeInstallerDirectories = installerPath.split(":").filter(
+        (directory) =>
+          path.isAbsolute(directory) &&
+          !/\/node_modules\/\.bin(\/|$)/.test(directory) &&
+          !projectDirectories.some((project) => isInside(project, directory)) &&
+          Array.from(directory).every((character) => {
+            const code = character.charCodeAt(0);
+            return code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+          }),
+      );
+      // During an update, the running CLI and a PATH inherited from the service name the runtime
+      // being replaced, possibly through another spelling of a symlinked T3 home. The service and
+      // its agent shells should find the runtime it starts.
+      const realVersionsDir = yield* canonicalPath(versionsDir);
+      // The npm launcher runs its default home's runtime even when installing for another home.
+      const hostDirectory = path.dirname(host.execPath);
+      const hostHome = path.dirname(path.dirname(path.dirname(hostDirectory)));
+      const hostIsPinnedRuntime =
+        pinnedRuntimePaths(path, hostHome, path.basename(hostDirectory), platform).entryPath ===
+        path.resolve(host.execPath);
+      const pathDirectories = yield* Effect.forEach(
+        [
+          ...xmlSafeInstallerDirectories,
+          hostIsPinnedRuntime ? runtimePaths.versionDir : hostDirectory,
+          "/opt/homebrew/bin",
+          "/usr/local/bin",
+          "/usr/bin",
+          "/bin",
+          "/usr/sbin",
+          "/sbin",
+        ],
+        (directory) =>
+          Effect.map(canonicalPath(directory), (realDirectory) =>
+            launcherOwnsVersionsDir(path, versionsDir, directory) ||
+            launcherOwnsVersionsDir(path, realVersionsDir, realDirectory)
+              ? runtimePaths.versionDir
+              : directory,
+          ),
+      );
+      return Array.from(new Set(pathDirectories)).join(":");
+    },
   );
-  // During an update, the running CLI and a PATH inherited from the service name the runtime
-  // being replaced, possibly through another spelling of a symlinked T3 home. The service and
-  // its agent shells should find the runtime it starts.
-  const realVersionsDir = yield* canonicalPath(versionsDir);
-  // The npm launcher runs its default home's runtime even when installing for another home.
-  const hostDirectory = path.dirname(host.execPath);
-  const hostHome = path.dirname(path.dirname(path.dirname(hostDirectory)));
-  const hostIsPinnedRuntime =
-    pinnedRuntimePaths(path, hostHome, path.basename(hostDirectory), platform).entryPath ===
-    path.resolve(host.execPath);
-  const pathDirectories = yield* Effect.forEach(
-    [
-      ...xmlSafeInstallerDirectories,
-      hostIsPinnedRuntime ? runtimePaths.versionDir : hostDirectory,
-      "/opt/homebrew/bin",
-      "/usr/local/bin",
-      "/usr/bin",
-      "/bin",
-      "/usr/sbin",
-      "/sbin",
-    ],
-    (directory) =>
-      Effect.map(canonicalPath(directory), (realDirectory) =>
-        launcherOwnsVersionsDir(path, versionsDir, directory) ||
-        launcherOwnsVersionsDir(path, realVersionsDir, realDirectory)
-          ? runtimePaths.versionDir
-          : directory,
-      ),
-  );
-  const environmentPath = Array.from(new Set(pathDirectories)).join(":");
+  let environmentPath = installerPath;
 
   const windowsVariable = (name: string) =>
     platform === "win32" ? Config.String(name).pipe(Config.withDefault("")) : Config.succeed("");
@@ -1196,8 +1224,23 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     };
     return { manager, unitPath, plan, launcherPaths };
   };
-  let systemdUnitDir = platform === "linux" ? yield* readSystemdUnitDirectory(runner) : undefined;
-  let { manager: detectedManager, unitPath, plan, launcherPaths } = resolveTarget(systemdUnitDir);
+  let targetResolved = false;
+  let systemdUnitDir: string | undefined;
+  let { manager: detectedManager, unitPath, plan, launcherPaths } = resolveTarget(undefined);
+  // Defer busctl and PATH canonicalization until a service method runs so server startup pays nothing.
+  const ensureTarget = Effect.gen(function* () {
+    if (targetResolved) return;
+    const resolvedEnvPath = yield* resolveEnvironmentPath();
+    const resolvedSystemdUnitDir =
+      platform === "linux" ? yield* readSystemdUnitDirectory(runner) : undefined;
+    environmentPath = resolvedEnvPath;
+    systemdUnitDir = resolvedSystemdUnitDir;
+    ({ manager: detectedManager, unitPath, plan, launcherPaths } = resolveTarget(systemdUnitDir));
+    targetResolved = true;
+  });
+  if (input.deferTargetResolution !== true) {
+    yield* ensureTarget;
+  }
   const statePath = path.join(input.baseDir, "runtime", SERVICE_STATE_FILE);
   const restartPendingPath = path.join(input.baseDir, "runtime", SERVICE_RESTART_PENDING_FILE);
   const isThisHome = (dir: string) =>
@@ -1241,10 +1284,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     catch: (cause) => new BootServiceInstallError({ cause }),
   });
 
-  const requireManager = Effect.suspend(() =>
-    detectedManager === undefined
-      ? new BootServiceUnsupportedError({ platform })
-      : Effect.succeed(detectedManager),
+  const requireManager = ensureTarget.pipe(
+    Effect.andThen(
+      Effect.suspend(() =>
+        detectedManager === undefined
+          ? new BootServiceUnsupportedError({ platform })
+          : Effect.succeed(detectedManager),
+      ),
+    ),
   );
 
   const logFailure = (error: { readonly message: string }) =>
@@ -1316,19 +1363,22 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     }),
   );
   const launchdJobLoaded = Effect.map(launchdJobState, (state) => state === "loaded");
+  const launchdServiceDisabled = probe("launchctl", ["print-disabled", `gui/${uid}`]).pipe(
+    Effect.map(
+      (disabled) =>
+        Option.isSome(disabled) &&
+        disabled.value.code === 0 &&
+        // Older macOS versions print `true` instead of `disabled`.
+        (disabled.value.stdout.includes(`"${BOOT_SERVICE_LAUNCHD_LABEL}" => disabled`) ||
+          disabled.value.stdout.includes(`"${BOOT_SERVICE_LAUNCHD_LABEL}" => true`)),
+    ),
+  );
   const readLaunchdProblems = Effect.fn("cloud.boot_service.read_launchd_problems")(function* () {
-    const [loaded, disabled] = yield* Effect.all(
-      [launchdJobLoaded, probe("launchctl", ["print-disabled", `gui/${uid}`])],
-      { concurrency: "unbounded" },
-    );
+    const [loaded, disabled] = yield* Effect.all([launchdJobLoaded, launchdServiceDisabled], {
+      concurrency: "unbounded",
+    });
     const problems: BootServiceProblem[] = [];
-    if (
-      Option.isSome(disabled) &&
-      disabled.value.code === 0 &&
-      // Older macOS versions print `true` instead of `disabled`.
-      (disabled.value.stdout.includes(`"${BOOT_SERVICE_LAUNCHD_LABEL}" => disabled`) ||
-        disabled.value.stdout.includes(`"${BOOT_SERVICE_LAUNCHD_LABEL}" => true`))
-    ) {
+    if (disabled) {
       problems.push("service-disabled");
     }
     if (!loaded) problems.push("service-stopped");
@@ -1813,9 +1863,284 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     Effect.withSpan("cloud.boot_service.restart"),
   );
 
+  const relaunch: BootService["Service"]["relaunch"] = Effect.fn("cloud.boot_service.relaunch")(
+    function* (options) {
+      const skip = (reason: string, details?: Record<string, unknown>) =>
+        Effect.logInfo("Skipped launcher replacement relaunch", {
+          reason,
+          targetVersion: options.targetVersion,
+          ...details,
+        }).pipe(Effect.as("skipped" as const));
+      if (!runningInsideService) return yield* skip("not-inside-service");
+      yield* ensureTarget;
+      const manager = detectedManager;
+      if (manager === undefined) return yield* skip("unsupported-manager");
+      const readRepointed = Effect.gen(function* () {
+        const unit = yield* readUnit().pipe(Effect.option);
+        if (Option.isNone(unit)) return undefined;
+        const installedBaseDir = bootServiceBaseDirOf(unit.value);
+        if (installedBaseDir === undefined || !(yield* isThisHome(installedBaseDir))) {
+          return undefined;
+        }
+        const parsed = serviceUnitLauncherVersionOf(unit.value);
+        if (parsed === undefined) return undefined;
+        if (parsed.kind === "version") {
+          return {
+            version: parsed.version,
+            program: parsed.program,
+            isLauncherCopy: false,
+          } as const;
+        }
+        const sentinel = yield* fs
+          .readFileString(path.join(serviceLauncherDir(input.baseDir), ".install-complete"))
+          .pipe(Effect.option);
+        const version = Option.isSome(sentinel) ? sentinel.value.trim() : "";
+        if (!isExactServiceVersion(version)) return undefined;
+        return {
+          version,
+          program: parsed.program,
+          isLauncherCopy: true,
+        } as const;
+      });
+      const meetsTarget = (
+        repointed:
+          | {
+              readonly version: string;
+              readonly program: string;
+              readonly isLauncherCopy: boolean;
+            }
+          | undefined,
+      ) =>
+        repointed !== undefined &&
+        compareExactServiceVersions(repointed.version, options.targetVersion) >= 0;
+
+      const waitBudgetMs = Duration.toMillis(
+        Duration.fromInputUnsafe(options.waitForRepointTimeout ?? Duration.seconds(30)),
+      );
+      const deadlineMs = (yield* Clock.currentTimeMillis) + waitBudgetMs;
+      let repointed = yield* readRepointed;
+      while (!meetsTarget(repointed)) {
+        const remainingMs = deadlineMs - (yield* Clock.currentTimeMillis);
+        if (remainingMs <= 0) return yield* skip("repoint-timeout", { unitPath, repointed });
+        yield* Effect.sleep(Duration.millis(Math.min(50, remainingMs)));
+        repointed = yield* readRepointed;
+      }
+      if (repointed === undefined) return yield* skip("unit-not-repointed");
+
+      // Acquiring and releasing the unit lease ensures the launcher's unit.reload() finished.
+      // Use an interruptible tryPromise so timeout/SIGTERM aborts polling while still releasing
+      // if renameSync wins the race.
+      const leaseTimeoutMs = Math.max(100, deadlineMs - (yield* Clock.currentTimeMillis));
+      const leaseSettled = yield* Effect.tryPromise({
+        try: (signal) =>
+          acquireServiceSelectionLock(unitPath, { signal }).then((release) => release()),
+        catch: (cause) => new BootServiceInstallError({ cause }),
+      }).pipe(Effect.timeoutOption(Duration.millis(leaseTimeoutMs)), Effect.option);
+      if (Option.isNone(leaseSettled) || Option.isNone(leaseSettled.value)) {
+        return yield* skip("unit-lease-timeout");
+      }
+
+      repointed = yield* readRepointed;
+      if (!meetsTarget(repointed) || repointed === undefined) {
+        return yield* skip("unit-changed-after-lease");
+      }
+
+      if (manager.kind === "systemd") {
+        const readSystemdState = Effect.gen(function* () {
+          const shown = yield* probe("systemctl", [
+            "--user",
+            "show",
+            "--property=MainPID",
+            "--property=ExecStart",
+            BOOT_SERVICE_UNIT_FILE,
+          ]);
+          if (Option.isNone(shown) || shown.value.code !== 0) return undefined;
+          const mainPid = /^MainPID=(\d+)$/m.exec(shown.value.stdout)?.[1];
+          const execStartPath = /^ExecStart=\{\s*path=(.*?)\s*;\s*argv\[\]=/m.exec(
+            shown.value.stdout,
+          )?.[1];
+          return { mainPid, execStartPath };
+        });
+        const expectedPid = String(options.launcherPid ?? process.ppid);
+        let systemdState = yield* readSystemdState;
+        if (systemdState?.mainPid !== expectedPid) {
+          return yield* skip("systemd-main-pid-mismatch", {
+            expectedPid,
+            mainPid: systemdState?.mainPid,
+          });
+        }
+        const execMatches = (execStartPath: string | undefined) => {
+          if (execStartPath === undefined) return false;
+          const loaded = serviceProgramLauncherVersionOf(execStartPath);
+          return (
+            loaded?.kind === "version" &&
+            compareExactServiceVersions(loaded.version, options.targetVersion) >= 0
+          );
+        };
+        if (!execMatches(systemdState.execStartPath)) {
+          yield* runStep("reloading systemd user units", "systemctl", [
+            "--user",
+            "daemon-reload",
+          ]).pipe(Effect.ignore);
+          systemdState = yield* readSystemdState;
+          if (systemdState?.mainPid !== expectedPid || !execMatches(systemdState.execStartPath)) {
+            return yield* skip("systemd-exec-start-stale", {
+              execStartPath: systemdState?.execStartPath,
+            });
+          }
+        }
+        yield* Effect.logInfo("Queueing service restart to replace the outdated launcher", {
+          manager: manager.kind,
+          targetVersion: options.targetVersion,
+        });
+        yield* Effect.uninterruptible(
+          runSteps([
+            {
+              step: "clearing the service's failed state",
+              optional: true,
+              command: "systemctl",
+              args: ["--user", "reset-failed", BOOT_SERVICE_UNIT_FILE],
+            },
+          ]).pipe(
+            Effect.andThen(
+              stopForRestart(
+                [
+                  {
+                    step: "restarting the service",
+                    command: "systemctl",
+                    args: ["--user", "restart", "--no-block", BOOT_SERVICE_UNIT_FILE],
+                  },
+                ],
+                true,
+              ),
+            ),
+          ),
+        );
+        return "queued" as const;
+      }
+
+      if (manager.kind === "launchd") {
+        const domainTarget = `gui/${uid}`;
+        const serviceTarget = `${domainTarget}/${BOOT_SERVICE_LAUNCHD_LABEL}`;
+        if (yield* launchdServiceDisabled) {
+          return yield* skip("launchd-disabled");
+        }
+        const printed = yield* probe("launchctl", ["print", serviceTarget]);
+        if (Option.isNone(printed) || printed.value.code !== 0) {
+          return yield* skip("launchd-not-loaded");
+        }
+        const expectedPid = String(options.launcherPid ?? process.ppid);
+        const loadedPid = /^\s*pid\s*=\s*(\d+)$/m.exec(printed.value.stdout)?.[1];
+        if (loadedPid !== expectedPid) {
+          return yield* skip("launchd-pid-mismatch", { expectedPid, loadedPid });
+        }
+        if (repointed.isLauncherCopy) {
+          // Verify the copied launcher runs cleanly before terminating or reloading the running one.
+          const healthy = yield* probe(repointed.program, ["--version"]);
+          if (Option.isNone(healthy) || healthy.value.code !== 0) {
+            return yield* skip("launchd-launcher-probe-failed", { program: repointed.program });
+          }
+        }
+        const loadedProgram = /^\s*program\s*=\s*(.+)$/m.exec(printed.value.stdout)?.[1]?.trim();
+        const sameFixedProgram =
+          repointed.isLauncherCopy &&
+          loadedProgram !== undefined &&
+          (loadedProgram === repointed.program ||
+            (yield* canonicalPath(loadedProgram)) === (yield* canonicalPath(repointed.program)));
+        if (sameFixedProgram) {
+          yield* Effect.logInfo("Queueing service restart to replace the outdated launcher", {
+            manager: manager.kind,
+            targetVersion: options.targetVersion,
+          });
+          yield* Effect.uninterruptible(
+            stopForRestart(
+              [
+                {
+                  step: "restarting the launch agent",
+                  command: "launchctl",
+                  args: ["kill", "SIGTERM", serviceTarget],
+                },
+              ],
+              true,
+            ),
+          );
+          return "queued" as const;
+        }
+        yield* Effect.logInfo("Queueing service restart to replace the outdated launcher", {
+          manager: manager.kind,
+          targetVersion: options.targetVersion,
+        });
+        yield* Effect.uninterruptible(
+          handOffToLaunchAgent(
+            ["/bin/sh", "-c", LAUNCHD_RELAUNCH_SCRIPT, "_", serviceTarget, domainTarget, unitPath],
+            (steps) => stopForRestart(steps, true),
+          ),
+        );
+        return "queued" as const;
+      }
+
+      // Task Scheduler: verify the registered task is enabled and already points at the new runtime.
+      const registered = yield* probe(schtasks, ["/Query", ...windowsTask, "/XML"]);
+      if (
+        Option.isNone(registered) ||
+        registered.value.code !== 0 ||
+        serviceTaskIsDisabled(registered.value.stdout)
+      ) {
+        return yield* skip("schtasks-unavailable-or-disabled", {
+          code: Option.isSome(registered) ? Number(registered.value.code) : undefined,
+        });
+      }
+      const registeredVersion = serviceUnitLauncherVersionOf(registered.value.stdout);
+      if (
+        registeredVersion?.kind !== "version" ||
+        compareExactServiceVersions(registeredVersion.version, options.targetVersion) < 0
+      ) {
+        return yield* skip("schtasks-version-mismatch", { registeredVersion });
+      }
+      yield* Effect.logInfo("Queueing service restart to replace the outdated launcher", {
+        manager: manager.kind,
+        targetVersion: options.targetVersion,
+      });
+      let taskEnded = false;
+      yield* Effect.uninterruptible(
+        stopForRestart(
+          [
+            {
+              step: "ending the scheduled task",
+              run: runStep("ending the scheduled task", schtasks, ["/End", ...windowsTask]).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    taskEnded = true;
+                  }),
+                ),
+                Effect.ignore,
+              ),
+            },
+            {
+              step: "restarting the service",
+              run: runStep("restarting the service", schtasks, ["/Run", ...windowsTask]).pipe(
+                Effect.catchIf(
+                  () => taskEnded,
+                  (error) =>
+                    Effect.logWarning(
+                      "Scheduled task ended but immediate /Run failed; waiting for repeating trigger",
+                      { reason: error.message },
+                    ),
+                ),
+              ),
+            },
+          ],
+          true,
+        ),
+      );
+      return "queued" as const;
+    },
+  );
+
   const withStopped = Effect.fn("cloud.boot_service.with_stopped")(function* <A, E, R>(
     operation: Effect.Effect<A, E, R>,
   ): Effect.fn.Return<A, E | BootServiceError, R> {
+    yield* ensureTarget;
     if (detectedManager === undefined) return yield* operation;
     const manager = detectedManager;
     const unit = yield* readUnit().pipe(Effect.option);
@@ -1886,6 +2211,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   }).pipe(Effect.withSpan("cloud.boot_service.uninstall"));
 
   const status: BootService["Service"]["status"] = Effect.gen(function* () {
+    yield* ensureTarget;
     const manager = detectedManager;
     if (manager === undefined) {
       return { supported: false, installed: false, current: false, unitPath, logPath };
@@ -1954,7 +2280,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     Effect.withSpan("cloud.boot_service.status"),
   );
 
-  return BootService.of({ install, restart, withStopped, uninstall, status });
+  return BootService.of({ install, restart, relaunch, withStopped, uninstall, status });
 });
 
 export const layer = (input: {
@@ -1962,4 +2288,5 @@ export const layer = (input: {
   readonly logsDir: string;
   readonly cliVersion: string;
   readonly host?: BootServiceHost;
+  readonly deferTargetResolution?: boolean;
 }) => Layer.effect(BootService, make(input));

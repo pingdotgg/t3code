@@ -12,10 +12,26 @@ const bootEpochSeconds = () => Math.round(Date.now() / 1000 - NodeOS.uptime());
 /** Serialize durable selection and unit writes, never manager stop/start commands. */
 export async function acquireServiceSelectionLock(
   selectionPath: string,
-  options?: { readonly waitForRetry?: () => Promise<void> },
+  options?: { readonly waitForRetry?: () => Promise<void>; readonly signal?: AbortSignal },
 ): Promise<() => void> {
   const waitForRetry =
-    options?.waitForRetry ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    options?.waitForRetry ??
+    (() =>
+      new Promise<void>((resolve, reject) => {
+        if (options?.signal?.aborted) {
+          reject(options.signal.reason);
+          return;
+        }
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(options?.signal?.reason);
+        };
+        const timer = setTimeout(() => {
+          options?.signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, 50);
+        options?.signal?.addEventListener("abort", onAbort, { once: true });
+      }));
   const directory = NodePath.dirname(selectionPath);
   NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const lock = selectionPath + ".selection-lock";
@@ -38,8 +54,10 @@ export async function acquireServiceSelectionLock(
   };
   NodeFS.mkdirSync(candidate, { mode: 0o700 });
   try {
+    options?.signal?.throwIfAborted();
     NodeFS.writeFileSync(NodePath.join(candidate, owner), "", { mode: 0o600 });
     while (true) {
+      options?.signal?.throwIfAborted();
       try {
         // Publish the owner atomically; rename cannot replace another populated directory.
         NodeFS.renameSync(candidate, lock);

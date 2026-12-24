@@ -1,4 +1,5 @@
 import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import { DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { Project } from "@t3tools/contracts/project";
@@ -22,6 +23,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -32,6 +34,7 @@ import * as Struct from "effect/Struct";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
+import * as BootService from "./cloud/bootService.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { flushCompileCache } from "./compileCache.ts";
@@ -478,6 +481,9 @@ interface StartupOptions {
   readonly awaitAuxiliaryParked?: Effect.Effect<void>;
   readonly awaitTailscaleServePublished?: Effect.Effect<boolean>;
   readonly abort?: (error: ServerRuntimeStartupError) => Effect.Effect<void>;
+  readonly relaunch?: (input: {
+    readonly targetVersion: string;
+  }) => Effect.Effect<"queued" | "skipped", BootService.BootServiceError>;
 }
 
 const startEffectWorkerWithRelay = Effect.fn("ServerRuntimeStartup.startEffectWorkerWithRelay")(
@@ -547,6 +553,9 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const random = yield* SecureRandom.SecureRandom;
   const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
+  const bootService = yield* Effect.serviceOption(BootService.BootService);
+  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const path = yield* Path.Path;
   const healthTelemetry = yield* Effect.serviceOption(HealthTelemetry.HealthTelemetry);
 
   const commandGate = yield* makeCommandGate;
@@ -759,6 +768,44 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     yield* runStartupPhase("auxiliary-roots.parked", options?.awaitAuxiliaryParked ?? Effect.void);
 
     const updateOutcome = yield* launcher.prepareTrial({ baseDir: serverConfig.baseDir });
+    const relaunch =
+      options?.relaunch ?? (Option.isSome(bootService) ? bootService.value.relaunch : undefined);
+    if (updateOutcome?.status === "committed" && launcher.relaunchAfterTrialCommit === true) {
+      if (relaunch === undefined) {
+        yield* Effect.logWarning(
+          "Skipping outdated launcher relaunch because BootService is unavailable",
+          { targetVersion: updateOutcome.targetVersion },
+        );
+      } else {
+        const relaunched = yield* relaunch({ targetVersion: updateOutcome.targetVersion }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not queue service restart to replace the outdated launcher", {
+              targetVersion: updateOutcome.targetVersion,
+              errorTag: error._tag,
+              reason: error.message,
+            }).pipe(Effect.as("skipped" as const)),
+          ),
+        );
+        if (relaunched === "queued") {
+          yield* Effect.logInfo("Queued service restart to replace the outdated launcher", {
+            targetVersion: updateOutcome.targetVersion,
+          });
+          yield* Effect.sleep(Duration.seconds(15));
+          if (Option.isSome(fs)) {
+            yield* fs.value
+              .remove(
+                path.join(serverConfig.baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE),
+                { force: true },
+              )
+              .pipe(Effect.ignore);
+          }
+          yield* Effect.logWarning(
+            "Service manager did not stop the server after queuing launcher replacement; continuing under the current launcher",
+            { targetVersion: updateOutcome.targetVersion },
+          );
+        }
+      }
+    }
     if (updateOutcome !== undefined && Option.isSome(healthTelemetry)) {
       yield* healthTelemetry.value.updateSettled(updateOutcome);
     }

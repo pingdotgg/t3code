@@ -22,6 +22,7 @@ import { BOOT_SERVICE_PLIST_FILE } from "./bootService.ts";
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
+  SERVICE_LAUNCHER_REVISION,
   SERVICE_UNIT_ENV,
   type ServiceLauncherChildMessage,
   type ServiceLauncherParentMessage,
@@ -441,3 +442,72 @@ it.layer(NodeServices.layer)("legacy launcher log", (it) => {
     }),
   );
 });
+
+it.effect.each([
+  {
+    name: "an outdated launcher without a revision on a trial commit",
+    context: {
+      protocol: SERVICE_LAUNCHER_PROTOCOL,
+      childVersion: "1.1.0",
+      update: {
+        id: "u1",
+        fromVersion: "1.0.0",
+        targetVersion: "1.1.0",
+        dbPath: "/tmp/state.sqlite",
+        status: "pending" as const,
+      },
+    },
+    expected: true,
+  },
+  {
+    name: "a current launcher revision on a trial commit",
+    context: {
+      protocol: SERVICE_LAUNCHER_PROTOCOL,
+      childVersion: "1.1.0",
+      launcherRevision: SERVICE_LAUNCHER_REVISION,
+      update: {
+        id: "u1",
+        fromVersion: "1.0.0",
+        targetVersion: "1.1.0",
+        dbPath: "/tmp/state.sqlite",
+        status: "pending" as const,
+      },
+    },
+    expected: false,
+  },
+  {
+    name: "a committed second start under an old launcher (never loops)",
+    context: {
+      protocol: SERVICE_LAUNCHER_PROTOCOL,
+      childVersion: "1.1.0",
+      update: {
+        id: "u1",
+        fromVersion: "1.0.0",
+        targetVersion: "1.1.0",
+        status: "committed" as const,
+      },
+    },
+    expected: false,
+  },
+  {
+    name: "a protocol-3 launcher that does not repoint units",
+    context: {
+      protocol: 3,
+      childVersion: "1.1.0",
+      update: {
+        id: "u1",
+        fromVersion: "1.0.0",
+        targetVersion: "1.1.0",
+        dbPath: "/tmp/state.sqlite",
+        status: "pending" as const,
+      },
+    },
+    expected: false,
+  },
+] as const)("sets relaunchAfterTrialCommit=$expected for $name", ({ context, expected }) =>
+  Effect.gen(function* () {
+    const host = new FakeLauncherProcess(context);
+    const client = yield* makeClient(host, "1.1.0");
+    assert.equal(client.relaunchAfterTrialCommit, expected);
+  }),
+);

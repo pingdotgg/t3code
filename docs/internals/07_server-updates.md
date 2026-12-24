@@ -7,8 +7,15 @@ launchd, or Task Scheduler and is the only runtime writer of durable service sta
 request updates over inherited IPC and never rewrite their service definition. Foreground CLI
 processes do not self-update.
 
-Remote updates replace only the server child, not the launcher, so every existing background service
-lags behind after a launcher-protocol bump. Keep new server runtimes compatible with the previous
+Remote updates replace the server child first so the running launcher stays in charge through trial
+commit or rollback. After the launcher commits the update and repoints the service definition, a
+trial server running under a protocol-4 launcher whose revision is older than its own (including
+launchers that predate the revision field) queues one service relaunch through `BootService.relaunch`
+before opening activation gates. Most updates leave the launcher revision unchanged and skip the
+second restart; a failed or timed-out relaunch (for example if an older launcher takes longer than
+the repoint wait budget to delete a large database backup before repointing) falls back to
+activating under the existing launcher and retries on the next update, and because the update record
+is already `committed`, the check cannot loop. Keep new server runtimes compatible with the previous
 launcher protocol unless impossible, and validate protocol compatibility during preflight.
 
 Older launchers give a trial a fixed deadline, and a fix to it never reaches a service that already

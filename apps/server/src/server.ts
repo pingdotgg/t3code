@@ -41,7 +41,9 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
+import packageJson from "../package.json" with { type: "json" };
 import * as ServerConfig from "./config.ts";
+import * as BootService from "./cloud/bootService.ts";
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import {
@@ -1011,7 +1013,12 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
 const layerCommandReadiness = HttpRouter.middleware(
   (httpEffect) =>
     Effect.flatMap(ServerRuntimeStartup.ServerRuntimeStartup, (startup) =>
-      startup.awaitCommandReady.pipe(Effect.orDie, Effect.andThen(httpEffect)),
+      // NodeHttpServer handlers run uninterruptibly by default, so shutting down while a
+      // request waits at the gate would stall until the launcher SIGKILLs the server.
+      Effect.interruptible(startup.awaitCommandReady).pipe(
+        Effect.orDie,
+        Effect.andThen(httpEffect),
+      ),
     ),
   { global: true },
 );
@@ -1475,7 +1482,18 @@ export const layerApplication = Layer.unwrap(
         ],
         { concurrency: "unbounded" },
       ).pipe(Effect.asVoid),
-    }).pipe(Layer.provideMerge(layerRuntimeDependencies), Layer.provide(layerLauncher));
+    }).pipe(
+      Layer.provideMerge(layerRuntimeDependencies),
+      Layer.provide(layerLauncher),
+      Layer.provide(
+        BootService.layer({
+          baseDir: config.baseDir,
+          logsDir: config.logsDir,
+          cliVersion: packageJson.version,
+          deferTargetResolution: true,
+        }).pipe(Layer.provide(ProcessRunner.layer)),
+      ),
+    );
 
     const layerRoutes = HttpRouter.serve(layerMakeRoutes.pipe(Layer.provide(layerLauncher)), {
       disableLogger: !config.logWebSocketEvents,

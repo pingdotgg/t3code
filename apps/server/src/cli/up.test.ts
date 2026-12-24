@@ -274,6 +274,7 @@ it.layer(
               : Effect.succeed("restarted" as const),
           ),
         ),
+        relaunch: () => Effect.succeed("skipped" as const),
         install: () =>
           status.otherBaseDir !== undefined
             ? Effect.fail(
