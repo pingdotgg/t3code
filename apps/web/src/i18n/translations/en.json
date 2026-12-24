@@ -12535,5 +12535,9 @@
   "a2e678c91d964003": [["count", "plural", { "one": ["Updated ", ["count"], " server."], "other": ["Updated ", ["count"], " servers."] }]],
   "7801e3c6a59955a4": "Connected servers are up to date.",
   "31f40adcb3ad78b5": [["environment"], " was not updated"],
-  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " server was not updated"], "other": [["count"], " servers were not updated"] }]]
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " server was not updated"], "other": [["count"], " servers were not updated"] }]],
+  "f5416717675d12c3": "Linked",
+  "c0c0088eed04bdaa": "Keep source control requests on this environment.",
+  "ee277fa06d5b661e": "Share PR data with other enabled environments.",
+  "50b9cb99643f1b8c": "Actions may use broader source control permissions than the original environment."
 }

@@ -1,26 +1,46 @@
-import { useGT, plural, part } from "gt-react-native";
-import { RegistryContext } from "@effect/atom-react";
+import { useGT, useMessages } from "gt-react-native";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  type LinkDraft,
+  peerLinkStatusText,
+  renewLinkDraft,
+} from "@t3tools/client-runtime/link-form";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  atomCommandFailureMessage,
+  isAtomCommandInterrupted,
+} from "@t3tools/client-runtime/state/runtime";
 import { useFocusEffect } from "@react-navigation/native";
 import { AuthAccessReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import { useCallback, useContext, useState } from "react";
-import { AppState, View } from "react-native";
+import { AppState } from "react-native";
 
-import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListRow } from "../../components/ui/ListRow";
+import { environmentCatalog } from "../../connection/catalog";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { ProblemRow } from "../settings/components/ProblemRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { accessLabel, LINK_SYMBOL } from "../threads/LinkRequestCard";
 
+/** The machines `environmentId`'s agents can work on, with what each link needs. */
 export function LinkedEnvironmentsSection(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  /** Opens the link form, on a link to renew or empty. */
+  readonly onLink?: (draft: LinkDraft | null) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const config = useEnvironmentServerConfig(props.environmentId);
   const canRead = useEnvironmentScope(props.environmentId, AuthAccessReadScope);
   const supported = canRead && offersLinkedEnvironments(config);
@@ -61,46 +81,99 @@ export function LinkedEnvironmentsSection(props: {
       };
     }, [hasLinks]),
   );
-  if (!supported || links.error || !links.data || links.data.links.length === 0) return null;
+  const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
+  const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(props.environmentId));
+  const unlink = useAtomCommand(peerLinkEnvironment.unlink, {
+    label: "unlink environment",
+    reportFailure: false,
+  });
+  const [forgetting, setForgetting] = useState<EnvironmentId | null>(null);
+  const known = useAtomValue(environmentCatalog.catalogValueAtom).entries;
+  if (!supported) return null;
   const now = DateTime.makeUnsafe(nowMs);
+
+  const forget = async (link: PeerLinkSummary) => {
+    setForgetting(link.environmentId);
+    const result = await unlink({
+      environmentId: props.environmentId,
+      input: { environmentId: link.environmentId },
+    });
+    setForgetting(null);
+    if (result._tag === "Success") {
+      if (result.value.removed && result.value.endedThere !== true) {
+        Dialog.alert(
+          gt`${{ label: link.label }} did not answer`,
+          gt`Revoke "T3 Code · …" in ${{ label: link.label }}'s Sharing & access to end the session there too.`,
+        );
+      }
+    } else if (!isAtomCommandInterrupted(result)) {
+      Dialog.alert(gt`Could not forget the link`, atomCommandFailureMessage(result, m));
+    }
+  };
+  const confirmForget = (link: PeerLinkSummary) =>
+    void Dialog.confirm({
+      title: gt`Forget ${{ label: link.label }}?`,
+      message: gt`Agents on ${{ environment: props.environmentLabel }} stop working there.`,
+      confirmText: gt`Forget`,
+      destructive: true,
+      onConfirm: () => void forget(link),
+    });
+  const open = (link: PeerLinkSummary, status: string) =>
+    Dialog.alert(
+      link.label,
+      [`${accessLabel(link.access, m)} · ${status}`, ...link.urls].join("\n"),
+      [
+        { text: gt`Close`, style: "cancel" },
+        ...(canLink && props.onLink
+          ? [
+              {
+                text: gt`Link again`,
+                onPress: () => props.onLink?.(renewLinkDraft(link, known.has(link.environmentId))),
+              },
+            ]
+          : []),
+        ...(canUnlink
+          ? [
+              {
+                text: gt`Forget`,
+                style: "destructive" as const,
+                onPress: () => confirmForget(link),
+              },
+            ]
+          : []),
+      ],
+    );
+
   return (
-    <View className="mt-5 gap-3">
-      <SettingsSection title={gt`Linked from ${{ environment: props.environmentLabel }}`}>
-        {links.data.links.map((link) => {
+    <SettingsSection
+      title={gt`Linked environments`}
+      footer={gt`Agents on ${{ environment: props.environmentLabel }} can launch and drive threads on linked machines.`}
+    >
+      {links.error ? (
+        <ProblemRow title={gt`Could not load linked environments`} reason={links.error} />
+      ) : links.data === null ? (
+        <ListActionRow label={gt`Loading linked environments…`} loading onPress={() => undefined} />
+      ) : (
+        links.data.links.map((link) => {
           const health = peerLinkHealth(link, now);
-          const status =
-            health.kind === "expired"
-              ? gt`Expired. Link it again with a new pairing code.`
-              : health.kind === "unreachable"
-                ? (health.detail ?? gt`Not answering right now.`)
-                : health.kind === "failing"
-                  ? health.detail
-                  : health.expiresInDays !== null
-                    ? gt`${plural(
-                        { count: health.expiresInDays },
-                        {
-                          one: part`Expires in ${{ count: health.expiresInDays }} day`,
-                          other: part`Expires in ${{ count: health.expiresInDays }} days`,
-                        },
-                      )}`
-                    : gt`Reachable`;
+          const status = peerLinkStatusText(health, m);
+          const healthy = health.kind === "reachable" && health.expiresInDays === null;
           return (
-            <View key={link.environmentId} className="gap-0.5 p-4">
-              <Text className="text-base font-t3-bold text-foreground">{link.label}</Text>
-              <Text
-                className={
-                  health.kind === "reachable" && health.expiresInDays === null
-                    ? "text-xs text-foreground-muted"
-                    : "text-xs text-danger-foreground"
-                }
-                numberOfLines={2}
-              >
-                {status}
-              </Text>
-            </View>
+            <ListRow
+              key={link.environmentId}
+              icon={LINK_SYMBOL}
+              label={link.label}
+              oneLine
+              disabled={forgetting === link.environmentId}
+              {...(healthy ? { description: status } : { problem: status })}
+              onPress={() => open(link, status)}
+            />
           );
-        })}
-      </SettingsSection>
-    </View>
+        })
+      )}
+      {canLink && props.onLink ? (
+        <ListRow icon="plus" label={gt`Link an environment`} onPress={() => props.onLink?.(null)} />
+      ) : null}
+    </SettingsSection>
   );
 }

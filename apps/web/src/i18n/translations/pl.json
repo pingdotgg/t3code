@@ -13862,5 +13862,9 @@
   "a2e678c91d964003": [["count", "plural", { "one": ["Zaktualizowano ", ["count"], " serwer."], "few": ["Zaktualizowano ", ["count"], " serwery."], "many": ["Zaktualizowano ", ["count"], " serwerów."], "other": ["Zaktualizowano ", ["count"], " serwera."] }]],
   "7801e3c6a59955a4": "Połączone serwery są aktualne.",
   "31f40adcb3ad78b5": ["Nie zaktualizowano: ", ["environment"]],
-  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " serwer nie został zaktualizowany"], "few": [["count"], " serwery nie zostały zaktualizowane"], "many": [["count"], " serwerów nie zostało zaktualizowanych"], "other": [["count"], " serwera nie zostało zaktualizowane"] }]]
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " serwer nie został zaktualizowany"], "few": [["count"], " serwery nie zostały zaktualizowane"], "many": [["count"], " serwerów nie zostało zaktualizowanych"], "other": [["count"], " serwera nie zostało zaktualizowane"] }]],
+  "f5416717675d12c3": "Połączono",
+  "c0c0088eed04bdaa": "Zachowuj żądania kontroli wersji na tym środowisku.",
+  "ee277fa06d5b661e": "Udostępniaj dane PR innym włączonym środowiskom.",
+  "50b9cb99643f1b8c": "Akcje mogą używać szerszych uprawnień kontroli wersji niż środowisko źródłowe."
 }

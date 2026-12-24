@@ -13323,5 +13323,9 @@
   "a2e678c91d964003": [["count", "plural", { "one": [["count"], " Server aktualisiert."], "other": [["count"], " Server aktualisiert."] }]],
   "7801e3c6a59955a4": "Verbundene Server sind auf dem neuesten Stand.",
   "31f40adcb3ad78b5": [["environment"], " wurde nicht aktualisiert"],
-  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " Server wurde nicht aktualisiert"], "other": [["count"], " Server wurden nicht aktualisiert"] }]]
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " Server wurde nicht aktualisiert"], "other": [["count"], " Server wurden nicht aktualisiert"] }]],
+  "f5416717675d12c3": "Verknüpft",
+  "c0c0088eed04bdaa": "Versionskontrollanfragen in dieser Umgebung behalten.",
+  "ee277fa06d5b661e": "PR-Daten mit anderen aktivierten Umgebungen teilen.",
+  "50b9cb99643f1b8c": "Aktionen können weitergehende Versionskontrollberechtigungen nutzen als die ursprüngliche Umgebung."
 }

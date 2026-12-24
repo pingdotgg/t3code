@@ -17,6 +17,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { PullRequestRoutingSection } from "./PullRequestRoutingSection.tsx";
 import { CloudEnvironmentRows, ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
 import { UpdateAllServersSection } from "./UpdateAllServersSection.tsx";
 
@@ -169,6 +170,7 @@ export function EnvironmentsScreen() {
             />
           </View>
         ) : null}
+        <PullRequestRoutingSection key="pull-request-routing" />
       </ScrollPage>
     </View>
   );

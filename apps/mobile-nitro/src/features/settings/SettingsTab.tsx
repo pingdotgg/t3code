@@ -35,6 +35,7 @@ import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
 import { AddUsageSourceScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
+import { LinkEnvironmentScreen } from "./LinkEnvironmentScreen.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
@@ -169,6 +170,11 @@ export function SettingsTab() {
         name="PairingLink"
         component={PairingLinkScreen}
         options={{ title: m(msg("New pairing link")) }}
+      />
+      <SettingsStack.Screen
+        name="LinkEnvironment"
+        component={LinkEnvironmentScreen}
+        options={{ title: m(msg("Link an environment")) }}
       />
       <SettingsStack.Screen
         name="AddEnvironment"

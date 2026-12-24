@@ -13128,5 +13128,9 @@
   "a2e678c91d964003": [["count", "plural", { "one": [["count"], " serveur mis à jour."], "other": [["count"], " serveurs mis à jour."] }]],
   "7801e3c6a59955a4": "Les serveurs connectés sont à jour.",
   "31f40adcb3ad78b5": [["environment"], " n’a pas été mis à jour"],
-  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " serveur n’a pas été mis à jour"], "other": [["count"], " serveurs n’ont pas été mis à jour"] }]]
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " serveur n’a pas été mis à jour"], "other": [["count"], " serveurs n’ont pas été mis à jour"] }]],
+  "f5416717675d12c3": "Associé",
+  "c0c0088eed04bdaa": "Garder les requêtes de gestion de versions dans cet environnement.",
+  "ee277fa06d5b661e": "Partage les données des PR avec les autres environnements activés.",
+  "50b9cb99643f1b8c": "Les actions peuvent utiliser des autorisations de gestion de versions plus larges que celles de l’environnement d’origine."
 }

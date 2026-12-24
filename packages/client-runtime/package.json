@@ -314,7 +314,9 @@
     "./version-control-icons": "./src/versionControlIcons.ts",
     "./secret-providers": "./src/secretProviders.ts",
     "./environment-identity": "./src/environmentIdentity.ts",
-    "./update-servers": "./src/updateServers.ts"
+    "./update-servers": "./src/updateServers.ts",
+    "./link-form": "./src/linkForm.ts",
+    "./pull-request-routing-options": "./src/pullRequestRoutingOptions.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

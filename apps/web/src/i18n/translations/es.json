@@ -13069,5 +13069,9 @@
   "a2e678c91d964003": [["count", "plural", { "one": [["count"], " servidor actualizado."], "other": [["count"], " servidores actualizados."] }]],
   "7801e3c6a59955a4": "Los servidores conectados están actualizados.",
   "31f40adcb3ad78b5": [["environment"], " no se actualizó"],
-  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " servidor no se actualizó"], "other": [["count"], " servidores no se actualizaron"] }]]
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " servidor no se actualizó"], "other": [["count"], " servidores no se actualizaron"] }]],
+  "f5416717675d12c3": "Vinculado",
+  "c0c0088eed04bdaa": "Mantiene las solicitudes al control de versiones en este entorno.",
+  "ee277fa06d5b661e": "Comparte datos de PR con otros entornos habilitados.",
+  "50b9cb99643f1b8c": "Las acciones pueden usar permisos de control de versiones más amplios que los del entorno original."
 }

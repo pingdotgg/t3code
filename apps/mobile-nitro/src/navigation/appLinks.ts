@@ -109,6 +109,7 @@ export type SettingsLinkScreen =
         | "AccessPermissions"
         | "AccessClient"
         | "PairingLink"
+        | "LinkEnvironment"
         | "AddEnvironment"
         | "ServerSettings"
         | "TextSetting"
