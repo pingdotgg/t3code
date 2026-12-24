@@ -25,8 +25,6 @@ export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
 export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
 /** How old an edit must be on its first read to count as finished without a second read. */
 const PULL_REQUEST_WATCH_EDIT_SETTLE_MS = 5 * 60_000;
-/** Progress notices remembered per watch; one that falls out has its next text held as an edit. */
-const UNREPORTED_REMARKS = 20;
 const LISTED_ITEMS = 10;
 const SNIPPET_LENGTH = 200;
 
@@ -344,10 +342,9 @@ export function evaluatePullRequestWatch(
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   const heldBefore = new Map((watch.heldEdits ?? []).map((edit) => [edit.id, edit.editedAt]));
-  const unreportedBefore = watch.unreportedRemarks ?? [];
   // A remark posted before the watermark was read when it was new, so its edit is not a new remark.
   const toldBefore = (remark: PullRequestComment) => {
-    if (remark.editedAt == null || unreportedBefore.includes(remark.id)) return false;
+    if (remark.editedAt == null) return false;
     const posted = Date.parse(remark.createdAt);
     return posted < through || (posted === through && watch.remarkIds.includes(remark.id));
   };
@@ -428,24 +425,15 @@ export function evaluatePullRequestWatch(
     if (digest !== null) reportedPreMergeFailures = { remarkId: remark.id, digest };
     else if (reportedPreMergeFailures?.remarkId === remark.id) reportedPreMergeFailures = undefined;
   }
-  // A held edit missing from this read, as in a scan that starts at the watermark, stays held.
-  const read = new Set(edits.map((remark) => remark.id));
-  const heldEdits = [
-    ...(watch.heldEdits ?? []).filter((edit) => !read.has(edit.id)),
-    ...(waking ? [] : changingEdits).map((remark) => ({
-      id: remark.id,
-      editedAt: activeAt(remark),
-    })),
-  ];
-  const told = new Set(reported.map((remark) => remark.id));
-  const unreportedRemarks = [
-    ...new Set([
-      ...unreportedBefore,
-      ...[...posted, ...edits].filter(isAcknowledgement).map((remark) => remark.id),
-    ]),
-  ]
-    .filter((id) => !told.has(id))
-    .slice(-UNREPORTED_REMARKS);
+  // A read without remarks keeps what is held. A full one that lacks the comment lets it go, so a
+  // deleted comment cannot keep the watch reading.
+  const heldEdits =
+    remarks === null
+      ? (watch.heldEdits ?? [])
+      : (waking ? [] : changingEdits).map((remark) => ({
+          id: remark.id,
+          editedAt: activeAt(remark),
+        }));
 
   const commentsOnly =
     changes.length > 0 &&
@@ -465,7 +453,6 @@ export function evaluatePullRequestWatch(
       remarksThrough,
       remarkIds,
       ...(heldEdits.length > 0 && { heldEdits }),
-      ...(unreportedRemarks.length > 0 && { unreportedRemarks }),
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
       conflicting,
       rebaseRequired,
@@ -594,6 +581,27 @@ const approvalLines = (
 const failedCheckLine = (check: PullRequestCheck) =>
   `  - ${check.name}${check.status === "failure" ? "" : ` (${check.status})`}${check.url ? ` ${check.url}` : ""}`;
 
+function remarkLines(
+  label: "new" | "edited",
+  remarks: ReadonlyArray<PullRequestComment>,
+): Array<string> {
+  return [
+    `- ${remarks.length} ${label} ${remarks.length === 1 ? "comment" : "comments"}:`,
+    ...listed(remarks, (remark) => {
+      const where = remark.path === null ? "" : ` on ${remark.path}`;
+      const body = snippet(remark.body);
+      const verdict = remark.reviewState ?? "reviewed";
+      const said =
+        body.length > 0
+          ? `"${body}"`
+          : remark.approvalConfirmed === false
+            ? `${verdict} (not confirmed as current)`
+            : verdict;
+      return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
+    }),
+  ];
+}
+
 function changeLines(
   change: PullRequestWatchChange,
   context: { readonly baseBranch: string; readonly commit: string },
@@ -614,21 +622,7 @@ function changeLines(
       ];
     case "remarks":
     case "edited-remarks":
-      return [
-        `- ${change.remarks.length} ${change.kind === "remarks" ? "new" : "edited"} ${change.remarks.length === 1 ? "comment" : "comments"}:`,
-        ...listed(change.remarks, (remark) => {
-          const where = remark.path === null ? "" : ` on ${remark.path}`;
-          const body = snippet(remark.body);
-          const verdict = remark.reviewState ?? "reviewed";
-          const said =
-            body.length > 0
-              ? `"${body}"`
-              : remark.approvalConfirmed === false
-                ? `${verdict} (not confirmed as current)`
-                : verdict;
-          return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
-        }),
-      ];
+      return remarkLines(change.kind === "remarks" ? "new" : "edited", change.remarks);
     case "no-checks":
       return [
         `- No checks have reported${context.commit} after ${change.minutes} minutes. None may be configured to run on this change.`,
@@ -698,8 +692,10 @@ export function pullRequestWatchEndMessage(input: {
   readonly number: number;
   readonly url: string;
   readonly detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">;
+  /** Edits the watch still held, which this last wake tells. */
+  readonly edited?: ReadonlyArray<PullRequestComment>;
 }): { readonly text: string; readonly notification: OrchestrationV2Notification } {
-  const { detail } = input;
+  const { detail, edited = [] } = input;
   const merged = detail.state === "merged";
   const how = merged
     ? [
@@ -710,9 +706,12 @@ export function pullRequestWatchEndMessage(input: {
     : "was closed without merging";
   return {
     text: [
-      `Pull request #${input.number} (${input.url}) ${how}, so T3 Code stopped watching it.`,
-      ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
-    ].join(" "),
+      [
+        `Pull request #${input.number} (${input.url}) ${how}, so T3 Code stopped watching it.`,
+        ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
+      ].join(" "),
+      ...(edited.length > 0 ? remarkLines("edited", edited) : []),
+    ].join("\n"),
     notification: {
       source: { kind: "monitor" },
       outcome: merged ? "completed" : "updated",

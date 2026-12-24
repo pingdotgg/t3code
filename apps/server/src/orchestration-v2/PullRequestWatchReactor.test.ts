@@ -13,6 +13,7 @@ import {
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -538,6 +539,128 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ["#15: merged, stopped watching"],
       );
       assert.include(wakes[0]!.text, "merged into main by juliusmarminge as 3b2f958");
+    }),
+  );
+
+  // regression: #30342 a held edit waited on a host change that never came, or was lost to a merge
+  it.effect("tells a held edit on the next sweep of a quiet host, or as the watch ends", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-held-edit");
+      const projectId = ProjectId.make("pr-watch-held-edit-project");
+      yield* seedProject({
+        projectId,
+        title: "Watch held edit",
+        workspaceRoot: "/workspace/watch-held-edit",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-held-edit-create"),
+        threadId,
+        projectId,
+        title: "Watch held edit",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      // The comment is older than the watch, so the agent already has it.
+      yield* TestClock.adjust("1 hour");
+      const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+      const status: PullRequestComment = {
+        id: "status",
+        kind: "issue-comment",
+        body: "Reviewing",
+        author: { login: "status-bot[bot]", name: null, avatarUrl: null },
+        createdAt: iso((yield* Clock.currentTimeMillis) - 60_000),
+        url: null,
+        path: null,
+        reviewState: null,
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-held-edit-start"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 16,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/16", source: "agent" },
+      });
+      let comment = status;
+      let merged = false;
+      let activityReads = 0;
+      const edit = (body: string) =>
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          comment = { ...status, body, editedAt: iso(now) };
+        });
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              // Only an edit moves the host's fingerprint.
+              watchFingerprint: () =>
+                Effect.succeed({ status: "quiet", remarks: comment.editedAt ?? "posted" }),
+              detail: () =>
+                Effect.succeed({
+                  ...watchedPullRequestDetail({
+                    projectId,
+                    number: 16,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  ...(merged && { state: "merged" as const }),
+                }),
+              activity: () => {
+                activityReads++;
+                return Effect.succeed({
+                  comments: [comment],
+                  commentCount: 1,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                });
+              },
+            }),
+          ),
+        ),
+      );
+      const wakes = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) => messages.filter((message) => message.notification != null),
+      );
+      const sweepLater = Effect.andThen(TestClock.adjust("2 minutes"), reactor.sweep);
+      yield* reactor.sweep;
+      yield* edit("Finished: 2 bugs");
+      yield* sweepLater;
+      assert.deepEqual(yield* wakes, []);
+      yield* sweepLater;
+      assert.deepEqual(
+        (yield* wakes).map((message) => message.notification?.summary),
+        ["#16: edited comments"],
+      );
+      assert.include(
+        (yield* wakes)[0]!.text,
+        '- 1 edited comment:\n  - status-bot[bot]: "Finished: 2 bugs"',
+      );
+      // With nothing held, a quiet host is not read again.
+      const reads = activityReads;
+      yield* sweepLater;
+      assert.equal(activityReads, reads);
+
+      yield* edit("Finished: 3 bugs");
+      yield* sweepLater;
+      merged = true;
+      yield* sweepLater;
+      const ended = (yield* wakes)[1]!;
+      assert.equal(ended.notification?.summary, "#16: merged, stopped watching");
+      assert.include(ended.text, '- 1 edited comment:\n  - status-bot[bot]: "Finished: 3 bugs"');
     }),
   );
 

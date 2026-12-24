@@ -859,11 +859,12 @@ describe("evaluatePullRequestWatch", () => {
     assert.equal(held.next.remarksThrough, edited.editedAt);
     assert.deepEqual(held.next.remarkIds, [old.id]);
     assert.deepEqual(held.next.heldEdits, [{ id: old.id, editedAt: edited.editedAt }]);
-    // A read without the comment, as a scan from the watermark is, keeps the edit held.
+    // A read without remarks keeps the edit held; a full read without the comment lets it go.
     assert.deepEqual(
-      evaluatePullRequestWatch(held.next, detail(), noRemarks).next.heldEdits,
+      evaluatePullRequestWatch(held.next, detail(), null).next.heldEdits,
       held.next.heldEdits,
     );
+    assert.isUndefined(evaluatePullRequestWatch(held.next, detail(), noRemarks).next.heldEdits);
     const report = evaluatePullRequestWatch(held.next, detail(), [edited]);
     assert.deepEqual(report.changes, [{ kind: "edited-remarks", remarks: [edited] }]);
     assert.isUndefined(report.next.heldEdits);
@@ -976,8 +977,11 @@ describe("evaluatePullRequestWatch", () => {
       ...codexSummary("completed", false, "✅ Completed"),
       editedAt: "2026-10-02T12:06:00Z",
     };
-    const result = evaluatePullRequestWatch(first.next, detail(), [completed]);
-    assert.deepEqual(result.changes, [{ kind: "remarks", remarks: [completed] }]);
+    // The result is an edit of the summary, told once a second read finds it unchanged.
+    const held = evaluatePullRequestWatch(first.next, detail(), [completed]);
+    assert.deepEqual(held.changes, []);
+    const result = evaluatePullRequestWatch(held.next, detail(), [completed]);
+    assert.deepEqual(result.changes, [{ kind: "edited-remarks", remarks: [completed] }]);
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
   });
 
@@ -987,30 +991,29 @@ describe("evaluatePullRequestWatch", () => {
     const docs = "Failed checks (1 warning)\n| Docstring Coverage |";
     const title = "Failed checks (1 warning)\n| Title check |";
     let watching = watch();
-    // The last notice is an edit of a summary already told, so it waits for an unchanged read.
-    const wakes = (
-      [
-        [docs, 0],
-        [limit + docs, 1],
-        [limit + title, 2],
-        [limit + title, 3],
-        ["All passed", 4],
-        [limit + title, 5],
-        [limit + title, 5],
-      ] as const
-    ).map(([body, minute]) => {
-      const report = evaluatePullRequestWatch(watching, detail(), [
+    // Each text is read twice: an edit of the summary is told once a read finds it unchanged.
+    const wakes = [
+      docs,
+      limit + docs,
+      limit + title,
+      limit + title,
+      "All passed",
+      limit + title,
+    ].map((body, minute) => {
+      const read = [
         {
           ...remark("coderabbitai[bot]", "2026-10-02T12:05:00Z", body),
           id: "summary",
-          kind: "issue-comment",
+          kind: "issue-comment" as const,
           editedAt: `2026-10-02T12:1${minute}:00Z`,
         },
-      ]);
-      watching = report.next;
-      return report.changes.length;
+      ];
+      const first = evaluatePullRequestWatch(watching, detail(), read);
+      const second = evaluatePullRequestWatch(first.next, detail(), read);
+      watching = second.next;
+      return first.changes.length + second.changes.length;
     });
-    assert.deepEqual(wakes, [1, 0, 1, 0, 1, 0, 1]);
+    assert.deepEqual(wakes, [1, 0, 1, 0, 1, 1]);
   });
 
   it("keeps other replies and outcomes actionable beside CodeRabbit progress and limit notices", () => {

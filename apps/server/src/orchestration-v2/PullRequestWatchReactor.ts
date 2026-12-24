@@ -236,8 +236,11 @@ function planRead(
       (watch.checksAwaitedSince != null &&
         now - Date.parse(watch.checksAwaitedSince) >= PULL_REQUEST_WATCH_NO_CHECKS_MS),
   );
+  // A held edit is told by the next read of the comments, which no host change prompts.
+  const editsHeld = group.targets.some(({ watch }) => (watch.heldEdits ?? []).length > 0);
   if (fingerprint === null) {
     const read =
+      editsHeld ||
       last.inFlight ||
       !last.remarksComplete ||
       last.fingerprint !== group.fingerprint ||
@@ -245,6 +248,7 @@ function planRead(
     return { detail: read || checksDue, activity: read };
   }
   const activity =
+    editsHeld ||
     last.remarks !== fingerprint.remarks ||
     !last.remarksComplete ||
     now - last.at >= FINGERPRINT_REREAD_MS;
@@ -277,7 +281,6 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
     (left.heldEdits ?? []).map((edit) => `${edit.id} ${edit.editedAt}`).join("\n") ===
       (right.heldEdits ?? []).map((edit) => `${edit.id} ${edit.editedAt}`).join("\n") &&
-    (left.unreportedRemarks ?? []).join("\n") === (right.unreportedRemarks ?? []).join("\n") &&
     left.reportedPreMergeFailures?.remarkId === right.reportedPreMergeFailures?.remarkId &&
     left.reportedPreMergeFailures?.digest === right.reportedPreMergeFailures?.digest &&
     left.conflicting === right.conflicting &&
@@ -628,6 +631,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     groupKey: string,
     target: WatchTarget,
     detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">,
+    comments: ReadonlyArray<PullRequestComment>,
   ) => {
     const reason = detail.state === "merged" ? "merged" : "closed";
     const agentCommands = agentEndsOf(target);
@@ -646,6 +650,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             number: target.link.number,
             url: target.link.url,
             detail,
+            edited: comments.filter((comment) =>
+              target.watch.heldEdits?.some((edit) => edit.id === comment.id),
+            ),
           }),
           reason,
         });
@@ -682,7 +689,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const endMergedSnapshots = (group: WatchGroup) => {
     const merged = group.targets.filter((target) => target.link.snapshot?.state === "merged");
     return eachTarget({ ...group, targets: merged }, (target) =>
-      target.link.snapshot ? finished(group.key, target, target.link.snapshot) : Effect.void,
+      target.link.snapshot ? finished(group.key, target, target.link.snapshot, []) : Effect.void,
     ).pipe(
       Effect.as({ ...group, targets: group.targets.filter((target) => !merged.includes(target)) }),
     );
@@ -781,7 +788,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }
     if (detail.state !== "open") {
       lastReads.delete(group.key);
-      return yield* eachTarget(group, (target) => finished(group.key, target, detail));
+      // The read made alongside the detail has the text of edits a watch still holds.
+      const comments = Exit.isSuccess(activityRead)
+        ? Option.match(activityRead.value, { onNone: () => [], onSome: (page) => page.comments })
+        : [];
+      return yield* eachTarget(group, (target) => finished(group.key, target, detail, comments));
     }
 
     // A failed comments read leaves remarks incomplete, so the next pass reads them again;
@@ -825,12 +836,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       if (next && pending?.seen.has(cursor)) {
         pending = undefined;
       } else if (pending) {
-        // A held edit is older than the watermark and still has to be read to be told.
         const since = Math.min(
-          ...group.targets.flatMap(({ watch }) => [
-            Date.parse(watch.remarksThrough),
-            ...(watch.heldEdits ?? []).map((edit) => Date.parse(edit.editedAt)),
-          ]),
+          ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
         );
         for (const comment of page.comments) {
           if (Date.parse(comment.editedAt ?? comment.createdAt) >= since) {
