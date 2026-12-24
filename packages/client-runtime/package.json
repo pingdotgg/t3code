@@ -127,6 +127,10 @@
       "types": "./src/device/hubAccess.ts",
       "default": "./src/device/hubAccess.ts"
     },
+    "./preview/epub-location": {
+      "types": "./src/preview/epubLocation.ts",
+      "default": "./src/preview/epubLocation.ts"
+    },
     "./preview/server-browser-stream": {
       "types": "./src/preview/serverBrowserStream.ts",
       "default": "./src/preview/serverBrowserStream.ts"
