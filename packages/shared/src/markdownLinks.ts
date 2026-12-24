@@ -3,10 +3,8 @@
 // parser inside our own Markdown plugins.
 
 import type { ElementContent } from "hast";
-import type { Nodes, PhrasingContent } from "mdast";
+import type { PhrasingContent } from "mdast";
 import { decodeString } from "micromark-util-decode-string";
-import remarkParse from "remark-parse";
-import { type Processor, unified } from "unified";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isHostPath,
@@ -1103,6 +1101,28 @@ function bareMarkdownLinkDestinationEnd(
   }
 }
 
+/** Whether prose before the link at `start` opened every `)` that follows the one at `close`. */
+function proseParenthesisFinder(markdown: string) {
+  const token = /[()]|\n[ \t\r]*\n/g;
+  let counted = 0;
+  let depth = 0;
+  return (start: number, close: number) => {
+    if (start < counted) counted = depth = 0;
+    token.lastIndex = counted;
+    for (
+      let match = token.exec(markdown);
+      match && match.index < start;
+      match = token.exec(markdown)
+    ) {
+      depth = match[0] === "(" ? depth + 1 : match[0] === ")" ? Math.max(0, depth - 1) : 0;
+    }
+    counted = start;
+    let end = close + 1;
+    while (markdown[end] === ")") end++;
+    return end - close - 1 <= depth;
+  };
+}
+
 export function markdownLinkDestinationScanner(markdown: string) {
   const whitespaceEnd = markdownRunEndFinder(markdown, /[^ \t\r\n\f\v]|\n[ \t\r]*\n/g);
   const angleEnd = markdownRunEndFinder(markdown, /\\[\\<>]|[<>\r\n]/g);
@@ -1110,6 +1130,7 @@ export function markdownLinkDestinationScanner(markdown: string) {
   // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
   const angleTail = markdownLinkTailScanner(markdown);
   const bareTail = markdownLinkTailScanner(markdown);
+  const closesProse = proseParenthesisFinder(markdown);
   const startsDrivePath = (start: number) => isWindowsDrivePath(markdown.slice(start, start + 3));
   return (start: number) => {
     if (markdown[start] !== "(") return null;
@@ -1132,13 +1153,12 @@ export function markdownLinkDestinationScanner(markdown: string) {
     if (!startsDrivePath(hrefStart)) return link;
     const close = bareMarkdownLinkDestinationEnd(markdown, hrefStart, false);
     if (close === null || !markdown.startsWith("\\)", close - 1)) return link;
-    // The `\)` in `[a](C:\dir\)` ends the link, unless a name follows as in `[a](C:\dir\)b.ts)`.
+    // `[a](C:\dir\)b.ts)` names `)b.ts`. Only in `([a](C:\dir\))` is the last `)` the prose's own.
     if (
       link &&
-      (link.hrefEnd <= close || /[\p{L}\p{N}]/u.test(markdown.slice(close, link.hrefEnd)))
-    ) {
+      (link.hrefEnd !== close + 1 || link.end !== close + 2 || !closesProse(start, close))
+    )
       return link;
-    }
     return { hrefStart, hrefEnd: close, end: close + 1, folder: true };
   };
 }
@@ -1252,58 +1272,59 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
-const HTML_BLOCK_LINE = /^\uFEFF?[ \t>*+\-\d.)]*<[a-z!?/]/im;
+const HTML_BLOCK_OPEN =
+  /^\uFEFF?[ \t>*+\-\d.)]*<(?:(pre|script|style|textarea)(?![a-z\d-])|(!--)|(\?)|(!)|[a-z/])/gim;
 
-// HTML blocks need no inline syntax, and leaving it out halves the parse.
-const htmlBlockParser = unified()
-  .use(remarkParse)
-  .use(function (this: Processor) {
-    (this.data().micromarkExtensions ??= []).push({
-      disable: {
-        null: [
-          "attention",
-          "autolink",
-          "characterEscape",
-          "characterReference",
-          "codeText",
-          "hardBreakEscape",
-          "htmlText",
-          "labelEnd",
-          "labelStartImage",
-          "labelStartLink",
-        ],
-      },
-    });
-  })
-  .freeze();
-
-function markdownHtmlBlocks(text: string): Array<readonly [start: number, end: number]> {
+/**
+ * Ranges that cover the HTML blocks, by a line scan because a parse is too slow for a streaming
+ * reply. One may cover a paragraph that starts with a tag or follows a block too.
+ */
+function possibleHtmlBlocks(markdown: string): Array<readonly [start: number, end: number]> {
   const blocks: Array<readonly [number, number]> = [];
-  const collect = (node: Nodes) => {
-    if (node.type === "html") {
-      blocks.push([node.position!.start.offset!, node.position!.end.offset!]);
-    } else if ("children" in node) node.children.forEach(collect);
-  };
-  collect(htmlBlockParser.parse(text));
+  const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
+  // A tag inside a code block opens nothing, but a code block does not end an HTML block.
+  const source = linkScanSource(markdown).markdown;
+  HTML_BLOCK_OPEN.lastIndex = 0;
+  for (let open = HTML_BLOCK_OPEN.exec(source); open; open = HTML_BLOCK_OPEN.exec(source)) {
+    const [, raw, comment, instruction, declaration] = open;
+    const closer = raw
+      ? /<\/(?:pre|script|style|textarea)>/gi
+      : comment
+        ? /-->/g
+        : instruction
+          ? /\?>/g
+          : declaration
+            ? />/g
+            : null;
+    let end = HTML_BLOCK_OPEN.lastIndex;
+    if (closer) {
+      // `<!-->` closes itself.
+      closer.lastIndex = comment ? end - 2 : end;
+      end = closer.exec(markdown) ? closer.lastIndex : markdown.length;
+    }
+    // A `<pre>` inside this range may run past it, so only a closer moves the scan ahead.
+    HTML_BLOCK_OPEN.lastIndex = end;
+    blocks.push([open.index, paragraphEnd(end)]);
+  }
   return blocks;
 }
 
 /**
  * `text` with `[a](C:\dir\)` as `[a](C:/dir/)`, which every parser closes. Offsets do not move.
- * An HTML block shows its text as written, so a link in one stays.
+ * An HTML block shows its text as written, so a link that may be in one stays.
  */
 export function markdownWithClosedFolderLinks(text: string): string {
   // Every parse of a streaming reply comes here, so the check most messages fail goes first.
   if (!text.includes("\\") || !/\]\(\s*<?[A-Za-z]:[\\/]/.test(text) || !/\\>?\)/.test(text)) {
     return text;
   }
+  const markdown = normalizeLoneCarriageReturns(text);
   const links: Array<readonly [from: number, to: number]> = [];
-  visitLinkTails(normalizeLoneCarriageReturns(text), (_href, from, to, _start, _image, folder) => {
+  visitLinkTails(markdown, (_href, from, to, _start, _image, folder) => {
     if (folder) links.push([from, to]);
   });
   if (links.length === 0) return text;
-  const beforeLastLink = text.slice(0, links.at(-1)![1]);
-  const html = HTML_BLOCK_LINE.test(beforeLastLink) ? markdownHtmlBlocks(beforeLastLink) : [];
+  const html = /<[a-z!?/]/i.test(text) ? possibleHtmlBlocks(markdown) : [];
   let closed = "";
   let cursor = 0;
   let block = 0;
