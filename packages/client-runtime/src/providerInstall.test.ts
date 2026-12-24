@@ -2,7 +2,7 @@ import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it } from "vite-plus/test";
 
-import { providerInstallStep } from "./providerInstall.ts";
+import { providerInstallStep, providerProgram } from "./providerInstall.ts";
 
 it("follows an install by what the environment reports, until it reports the provider", () => {
   const codex = {
@@ -26,7 +26,7 @@ it("follows an install by what the environment reports, until it reports the pro
   expect(step(null)).toMatchObject({ kind: "checking" });
   expect(step(idle)).toMatchObject({
     kind: "offer",
-    note: "Codex isn't installed on Mac mini. Installing downloads 97 MB onto that machine.",
+    note: "Downloads 97 MB to Mac mini.",
   });
   expect(
     step({ ...idle, phase: "downloading", downloadedBytes: 24_100_000, operationId: "one" }),
@@ -42,4 +42,47 @@ it("follows an install by what the environment reports, until it reports the pro
   expect(step({ ...idle, phase: "succeeded" }, { ...codex, checkedAt: "after" })).toMatchObject({
     kind: "offer",
   });
+});
+
+it("offers each action for a downloaded program in one place on the provider's page", () => {
+  const antigravity = {
+    driver: "antigravity",
+    enabled: true,
+    installed: true,
+    checkedAt: "now",
+    status: "ready",
+    auth: { status: "authenticated" },
+    setup: { canAuthenticate: true, canInstall: true },
+  } as ServerProvider;
+  const behind = {
+    phase: "idle",
+    totalBytes: null,
+    installedVersion: "1.5.1",
+    version: "1.5.22",
+    canRemove: true,
+    message: null,
+  } as ProviderInstallState;
+  const program = (
+    provider: ServerProvider,
+    installation: ProviderInstallState,
+    updateOffered = false,
+  ) =>
+    providerProgram(
+      provider,
+      {},
+      installation,
+      { enabled: true, updateOffered },
+      new Intl.NumberFormat("en"),
+    );
+
+  expect(program(antigravity, behind)).toMatchObject({
+    action: "Update Antigravity",
+    canRemove: true,
+  });
+  expect(program(antigravity, behind, true)).toMatchObject({ action: null, canRemove: true });
+  // Signing in offers the install. What a broken download left behind can still be removed.
+  const missing = { ...antigravity, installed: false, status: "error" } as ServerProvider;
+  const broken = { ...behind, phase: "failed", installedVersion: null } as ProviderInstallState;
+  expect(program(missing, broken)).toMatchObject({ action: null, canRemove: true, problem: null });
+  expect(program(missing, { ...broken, canRemove: false })).toBeNull();
 });
