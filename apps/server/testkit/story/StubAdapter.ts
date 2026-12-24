@@ -253,6 +253,7 @@ export const make = (input: {
             providerThreadId: turn.providerThread.id,
             raw: turn,
           });
+          yield* turn.onPromptOffer ?? Effect.void;
           rememberTurn(turn, startedAt);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
@@ -276,6 +277,7 @@ export const make = (input: {
               messageId: steer.message.messageId,
               text: steer.message.text,
               requeuedIfUnread: steer.requeuedIfUnread === true,
+              delegatedCompletion: steer.message.delegatedCompletion !== undefined,
               raw: steer,
             })
             .pipe(Effect.asVoid),
