@@ -78,8 +78,7 @@ it("reports the keyboard shown after Android repairs the IME inset without keybo
   }).toEqual({ isVisible: true, height: 376, hook: { isVisible: true, height: 376 } });
 });
 
-// The bottom navigation unmounts while this hook reports a keyboard, so a stuck value hides it
-// until the app restarts.
+// The bottom navigation unmounts while this hook reports a keyboard, so a stuck value hides it.
 it("reports the soft keyboard hidden after Android skips keyboardWillHide", () => {
   using _keyboard = setup();
   using screen = render(<SoftKeyboardShowing />);
