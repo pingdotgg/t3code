@@ -18,10 +18,10 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
   one exception: a socket that died during suspension or with its network can give no close event.
   On mobile resume, desktop system wake, a network change, or a remote request left unanswered, a
-  slow probe races a replacement connection. A successful probe keeps
-  the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
-  Electron's resume event because the window can stay visible across sleep. Ordinary visibility
-  changes still give a busy host time to answer.
+  slow probe races a replacement connection. A successful probe keeps the existing subscriptions
+  because the socket has delivered all earlier updates. Desktop uses Electron's resume event
+  because the window can stay visible across sleep. Ordinary visibility changes still give a busy
+  host time to answer.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
