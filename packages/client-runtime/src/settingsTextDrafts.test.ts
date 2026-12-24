@@ -1,8 +1,8 @@
 import { expect, it } from "vite-plus/test";
 
 import {
+  forgetSavedTextDrafts,
   readSettingsTextDrafts,
-  settleSettingsTextDrafts,
   withSettingsTextDraft,
 } from "./settingsTextDrafts.ts";
 
@@ -21,17 +21,20 @@ it("keeps typed text after a save that reached only some environments", () => {
   expect(patchOver("a", "t3")).toEqual({});
 });
 
-it("keeps text typed during a save that fails, and forgets a saved text", () => {
-  const sent = withSettingsTextDraft<"prefix">(null, "a", "prefix", { text: "feat/", over: "t3" });
-  const patch = { prefix: "feat/" };
-  // The field shows the value on its way, so a later edit replaces that one.
-  const edited = withSettingsTextDraft(sent, "a", "prefix", { text: "fix/", over: "feat/" });
-  const patchOver = (drafts: typeof sent | null, prefix: string) =>
+it("keeps text typed while saves run, whether they fail or not, and forgets a saved text", () => {
+  type Drafts = Parameters<typeof withSettingsTextDraft<"prefix">>[0];
+  const type = (drafts: Drafts, text: string, over: string) =>
+    withSettingsTextDraft(drafts, "a", "prefix", { text, over });
+  const patchOver = (drafts: Drafts, prefix: string) =>
     readSettingsTextDrafts(drafts, "a", { prefix }).patch;
 
-  const failed = settleSettingsTextDrafts(edited, sent, patch, false);
-  expect(patchOver(failed, "t3")).toEqual({ prefix: "fix/" });
+  // The field shows each value on its way, so the next edit replaces that one.
+  const first = type(null, "feat/", "t3");
+  const second = type(first, "fix/", "feat/");
+  const third = type(second, "chore/", "fix/");
+  expect(patchOver(third, "t3")).toEqual({ prefix: "chore/" });
+  const saved = forgetSavedTextDrafts(second, first, { prefix: "feat/" });
+  expect(patchOver(saved, "feat/")).toEqual({ prefix: "fix/" });
   // Another device puts the old value back; leaving the page must not send the text again.
-  const saved = settleSettingsTextDrafts(sent, sent, patch, true);
-  expect(patchOver(saved, "t3")).toEqual({});
+  expect(patchOver(forgetSavedTextDrafts(first, first, { prefix: "feat/" }), "t3")).toEqual({});
 });
