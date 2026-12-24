@@ -57,6 +57,10 @@ export function TreeRow(props: TreeRowProps) {
       accessibilityLabel={props.accessibilityLabel}
       accessibilityHint={props.accessibilityHint}
       accessibilityState={props.accessibilityState}
+      accessibilityActions={onDelete ? [{ name: "delete", label: onDelete.label }] : undefined}
+      onAccessibilityAction={(event) => {
+        if (event.nativeEvent.actionName === "delete") onDelete?.onPress();
+      }}
       onPress={onPress}
       className="active:opacity-70"
     >
