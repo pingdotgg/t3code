@@ -1,4 +1,9 @@
-import { T, useGT } from "gt-react";
+import {
+  CHATGPT_ACCOUNT_HINT,
+  OTHER_CHATGPT_ACCOUNT_METHOD,
+  savedChatGptAccounts,
+} from "@t3tools/client-runtime/chatgpt-accounts";
+import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import type { ProviderAuthMethod } from "@t3tools/contracts/providerSetup";
 import { RadioGroup, Radio } from "../ui/radio-group";
@@ -33,14 +38,15 @@ export function ChatGptAccountPicker({
   error: string | null;
 }) {
   const gt = useGT();
-  const profiles = methods.filter((method) => method.id.startsWith("chatgpt-profile:"));
+  const m = useMessages();
+  const profiles = savedChatGptAccounts(methods);
   const [selection, setSelection] = useState<string | null>(null);
   const selectedMethodId =
-    selection === "chatgpt-change-account"
+    selection === OTHER_CHATGPT_ACCOUNT_METHOD
       ? selection
       : (profiles.find((profile) => profile.id === selection)?.id ??
         profiles[0]?.id ??
-        "chatgpt-change-account");
+        OTHER_CHATGPT_ACCOUNT_METHOD);
   return (
     <Dialog
       open={open}
@@ -53,9 +59,7 @@ export function ChatGptAccountPicker({
           <DialogTitle>
             <T>Reconnect ChatGPT</T>
           </DialogTitle>
-          <DialogDescription>
-            <T>On OpenAI, sign in with the account you choose here.</T>
-          </DialogDescription>
+          <DialogDescription>{m(CHATGPT_ACCOUNT_HINT)}</DialogDescription>
         </DialogHeader>
         <div className="px-6 pb-6">
           <RadioGroup
@@ -74,7 +78,7 @@ export function ChatGptAccountPicker({
               </label>
             ))}
             <label className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-3 text-sm">
-              <Radio value="chatgpt-change-account" />
+              <Radio value={OTHER_CHATGPT_ACCOUNT_METHOD} />
               <span className="font-medium">
                 <T>Use a different account</T>
               </span>
