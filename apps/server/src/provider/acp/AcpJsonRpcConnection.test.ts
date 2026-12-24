@@ -103,16 +103,18 @@ describe("AcpSessionRuntime", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("keeps the root model after picker withdrawal on start and reload", () =>
-    Effect.gen(function* () {
-      // ACP v1 can advertise both legacy models and live config options.
-      const runtime = yield* AcpSessionRuntime.make({
-        ...mockRuntimeOptions,
-        spawn: {
-          command: process.execPath,
-          args: [
-            "-e",
-            `const send = frame => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
+  it.effect.each([false, true])(
+    "keeps the root model after picker withdrawal on start and reload (explicit startup picker: %s)",
+    (explicitStart) =>
+      Effect.gen(function* () {
+        // ACP v1 can advertise both legacy models and live config options.
+        const runtime = yield* AcpSessionRuntime.make({
+          ...mockRuntimeOptions,
+          spawn: {
+            command: process.execPath,
+            args: [
+              "-e",
+              `const send = frame => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
              const picker = currentValue => [{
                id: "model", type: "select", name: "Model", category: "model", currentValue, options: []
              }];
@@ -131,24 +133,28 @@ describe("AcpSessionRuntime", () => {
                update("child", picker("foreign"));
                send({ id, result: {
                  sessionId, models: { currentModelId: "initial", availableModels: [] },
-                 ...(sessionId === "explicit" ? {configOptions: picker("response")} : {})
+                 ...(sessionId === "explicit" || (sessionId === "root" && ${explicitStart}) ? {configOptions: picker("response")} : {})
                }});
              });`,
-          ],
-        },
-      });
-      const started = yield* runtime.start();
-      expect(yield* runtime.getConfigOptions).toEqual([]);
-      expect(started.sessionSetupResult.models?.currentModelId).toBe("root-latest");
-      const loaded = yield* runtime.loadSession("loaded");
-      expect(yield* runtime.getConfigOptions).toEqual([]);
-      expect(loaded.sessionSetupResult.models?.currentModelId).toBe("loaded-latest");
-      expect((yield* runtime.start()).sessionSetupResult.models?.currentModelId).toBe(
-        "loaded-latest",
-      );
-      const explicit = yield* runtime.loadSession("explicit");
-      expect(explicit.sessionSetupResult.models?.currentModelId).toBe("response");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+            ],
+          },
+        });
+        const started = yield* runtime.start();
+        expect((yield* runtime.getConfigOptions).map((option) => option.currentValue)).toEqual(
+          explicitStart ? ["response"] : [],
+        );
+        expect(started.sessionSetupResult.models?.currentModelId).toBe(
+          explicitStart ? "response" : "root-latest",
+        );
+        const loaded = yield* runtime.loadSession("loaded");
+        expect(yield* runtime.getConfigOptions).toEqual([]);
+        expect(loaded.sessionSetupResult.models?.currentModelId).toBe("loaded-latest");
+        expect((yield* runtime.start()).sessionSetupResult.models?.currentModelId).toBe(
+          "loaded-latest",
+        );
+        const explicit = yield* runtime.loadSession("explicit");
+        expect(explicit.sessionSetupResult.models?.currentModelId).toBe("response");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("publishes model changes returned by a config request and live notifications", () =>

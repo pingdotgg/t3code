@@ -862,6 +862,22 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     return nextState;
   });
 
+  // An explicit setup picker supersedes earlier config snapshots for that root.
+  // Do this before logging the reply so updates received during logging still replay.
+  const acceptSetupPicker = (
+    sessionId: string,
+    reply: AcpSessionRuntimeStartResult["sessionSetupResult"],
+  ) =>
+    findModelConfigOption(reply.configOptions) === undefined
+      ? Effect.void
+      : Ref.update(startupMetadataRef, (entries) =>
+          entries.filter(
+            ({ notification }) =>
+              notification.sessionId !== sessionId ||
+              notification.update.sessionUpdate !== "config_option_update",
+          ),
+        );
+
   const runLoadSession = (loadPayload: EffectAcpSchema.LoadSessionRequest) =>
     sessionLoadSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -880,6 +896,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                 }),
               ),
           }),
+          Effect.tap((result) => acceptSetupPicker(loadPayload.sessionId, result)),
           Effect.tap((result) =>
             logRequest({
               method: "session/load",
@@ -1129,7 +1146,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           sessionSetupResult = yield* runLoggedRequest(
             "session/resume",
             resumePayload,
-            withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)),
+            withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)).pipe(
+              Effect.tap((reply) => acceptSetupPicker(sessionId, reply)),
+            ),
           );
         } else {
           return yield* new EffectAcpErrors.AcpRequestError({
@@ -1147,7 +1166,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         const created = yield* runLoggedRequest(
           "session/new",
           createPayload,
-          withStartupTimeout("session/new", acp.agent.createSession(createPayload)),
+          withStartupTimeout("session/new", acp.agent.createSession(createPayload)).pipe(
+            Effect.tap((reply) => acceptSetupPicker(reply.sessionId, reply)),
+          ),
         );
         sessionId = created.sessionId;
         sessionSetupResult = created;
@@ -1215,7 +1236,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                     const root = metadata.filter(
                       ({ notification }) => notification.sessionId === result.sessionId,
                     );
-                    const model = root.find((entry) => entry.model !== undefined)?.model;
+                    const model =
+                      root.find((entry) => entry.model !== undefined)?.model ??
+                      findModelConfigOption(result.sessionSetupResult.configOptions)?.currentValue;
                     const started = withCurrentModel(result, model);
                     yield* Ref.set(startStateRef, { _tag: "Started", result: started });
                     for (const { notification } of root) {

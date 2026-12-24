@@ -3090,12 +3090,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           sessionId: string,
           write?: {
             readonly before: AcpSessionRuntime.AcpSessionRuntimeStartResult | null;
-            readonly model: string;
+            readonly model: string | undefined;
           },
         ) {
+          const snapshot = yield* Ref.get(activeSessionSetup);
           const picker = findModelConfigOption(yield* target.getConfigOptions);
           yield* Ref.update(activeSessionSetup, (setup) => {
-            if (runtime !== target || setup?.sessionId !== sessionId) return setup;
+            // Each report replaces the snapshot, including one received during the read.
+            if (runtime !== target || setup !== snapshot || setup?.sessionId !== sessionId)
+              return setup;
             // An in-flight report wins, even if a later notification removed the picker.
             const applied = write?.before === setup ? write.model : undefined;
             return AcpSessionRuntime.withCurrentModel(setup, picker?.currentValue ?? applied);
@@ -10047,11 +10050,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.set(activeSelection, null);
           const requestedModel = modelSelection.model;
           const target = runtime;
-          const syncPicker = recordLivePicker(target, startResult.sessionId);
-          const setConfigOption: typeof runtime.setConfigOption = (...args) =>
-            target.setConfigOption(...args).pipe(Effect.tap(syncPicker));
+          const writeOption = Effect.fnUntraced(function* (
+            write: ReturnType<typeof target.setConfigOption>,
+            fallbackModel?: string,
+          ) {
+            const before = yield* Ref.get(activeSessionSetup);
+            const response = yield* write;
+            // A picker can disappear between the reply and the live read.
+            yield* recordLivePicker(target, startResult.sessionId, {
+              before,
+              model: findModelConfigOption(response.configOptions)?.currentValue ?? fallbackModel,
+            });
+          });
+          const setConfigOption = (id: string, value: string | boolean) =>
+            writeOption(target.setConfigOption(id, value));
           const setMode: typeof runtime.setMode = (modeId) =>
-            target.setMode(modeId).pipe(Effect.tap(syncPicker));
+            target
+              .setMode(modeId)
+              .pipe(Effect.tap(recordLivePicker(target, startResult.sessionId)));
           // Invalid params is the agent refusing the value, and the runtime
           // raises the same code when the session's model option does not offer
           // it. Other failures, such as sign-in or a lost connection, keep their
@@ -10077,21 +10093,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ) {
                 return false;
               }
-              yield* target
-                .setConfigOption(modelOption.id, requestedModel, {
+              yield* writeOption(
+                target.setConfigOption(modelOption.id, requestedModel, {
                   resendCurrentValue: flavor.alwaysSetModel === true,
-                })
-                .pipe(Effect.mapError(rejectedModel));
-            } else if (
-              modelState != null &&
-              (isCustomModel ||
-                modelState.availableModels.some((model) => model.modelId === requestedModel))
+                }),
+                requestedModel,
+              ).pipe(Effect.mapError(rejectedModel));
+              return true;
+            }
+            if (
+              modelState == null ||
+              (!isCustomModel &&
+                !modelState.availableModels.some((model) => model.modelId === requestedModel))
             ) {
-              if (modelState.currentModelId !== requestedModel) {
-                yield* target.setSessionModel(requestedModel).pipe(Effect.mapError(rejectedModel));
-              }
-            } else {
               return false;
+            }
+            if (modelState.currentModelId !== requestedModel) {
+              yield* target.setSessionModel(requestedModel).pipe(Effect.mapError(rejectedModel));
             }
             yield* recordLivePicker(target, startResult.sessionId, {
               before,
