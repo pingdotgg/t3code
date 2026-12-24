@@ -213,15 +213,19 @@ function withText(
   return event;
 }
 
-const BROWSER_COMPLETE = "::browser-complete";
-const BROWSER_COMPLETE_PATTERN = /^\s*::browser-complete\{[^}\n]*\}?\s*$/;
+const BROWSER_COMPLETE_START = '::browser-complete{title="';
+const BROWSER_COMPLETE_PATTERN = /^::browser-complete\{title="[^\n]*"\}$/;
 
 // OpenAI's Computer Use plugin has agents send this as a whole message after each stretch of
 // work. It signals the client that the activity ended and is not part of the reply.
 function isBrowserComplete({ text, streaming }: StreamedMessage): boolean {
-  if (BROWSER_COMPLETE_PATTERN.test(text)) return true;
-  const partial = streaming ? text.trim() : "";
-  return partial !== "" && BROWSER_COMPLETE.startsWith(partial);
+  const line = text.trim();
+  if (!streaming) return BROWSER_COMPLETE_PATTERN.test(line);
+  if (line === "") return false;
+  return (
+    BROWSER_COMPLETE_START.startsWith(line) ||
+    (line.startsWith(BROWSER_COMPLETE_START) && !line.includes("\n"))
+  );
 }
 
 /**
@@ -260,8 +264,8 @@ export function makeAssistantStreamingFilter(
       return { delivered: null };
     const message = streamedMessage(event);
     if (!message) return { delivered: event };
-    if (isBrowserComplete(message)) return { delivered: null };
     const key = `${event.type}:${message.id}`;
+    if (isBrowserComplete(message)) return { delivered: null, key, track: null };
     if (!message.streaming) return { delivered: event, key, track: null };
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);

@@ -223,12 +223,14 @@ const paragraphCases: ReadonlyArray<{
   {
     name: "nothing of a browser-complete marker",
     steps: [
-      { at: 0, text: "::browser-", shows: null },
-      { at: 100, text: '::browser-complete{title="Checked', shows: null },
-      { dueAt: null },
-      { at: 200, final: '::browser-complete{title="Checked the page"}\n', hidden: true },
-      { at: 300, final: '```\n::browser-complete{title="Checked the page"}\n```' },
-      { at: 400, final: 'Codex sends ::browser-complete{title="Checked the page"}' },
+      { at: 0, text: " \n", shows: null },
+      { at: 50, text: " \n::browser-", shows: null },
+      { at: 100, text: ' \n::browser-complete{title="Checked {a} and', shows: null },
+      { idle: 900, shows: [] },
+      { at: 1_000, final: ' \n::browser-complete{title="Checked {a} and {b}"}\n', hidden: true },
+      { at: 1_100, final: '::browser-complete{title="Checked' },
+      { at: 1_200, final: '```\n::browser-complete{title="Checked the page"}\n```' },
+      { at: 1_300, final: 'Codex sends ::browser-complete{title="Checked the page"}' },
     ],
   },
   {
