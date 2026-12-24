@@ -99,7 +99,6 @@ export function DiagnosticsListSection(props: {
       {long ? (
         <ActionRow
           key="all"
-          icon={all ? "chevron.up" : "chevron.down"}
           title={all ? m(msg("Show less")) : m(msg`Show all ${{ count: rows.length }}`)}
           onPress={() => setAll(!all)}
         />

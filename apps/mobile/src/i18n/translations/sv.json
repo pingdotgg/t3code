@@ -8797,7 +8797,6 @@
   "9a7160012020a576": "Minne",
   "2a6bc8a2f4e05c87": "Disk",
   "00ac1f7ac9f97c72": "Visa",
-  "140d50925fb3ce08": "Kunde inte läsa resurserna",
   "80d7f39019e4e48e": "Resurstidslinje",
   "381805cd2c671623": "Period",
   "50efcc0e718a8836": "Försök med övervakaren igen",
@@ -8818,5 +8817,6 @@
   "a5a8add2948abdeb": [["name"], ", kopiera modell-ID ", ["id"]],
   "81455f5b24e73e15": "Inga modeller",
   "a9b91d063ebaeefd": "Tjänsten listar inga.",
-  "27b707093b09ad86": "Det gick inte att läsa in modellerna"
+  "27b707093b09ad86": "Det gick inte att läsa in modellerna",
+  "2258d5142b86d4a0": "Nekad"
 }

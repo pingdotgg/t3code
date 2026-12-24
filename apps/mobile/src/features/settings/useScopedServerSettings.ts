@@ -6,9 +6,11 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react-native";
-import * as Dialog from "../../components/ui/Dialog";
 import { useRef, useState } from "react";
 
+import * as Dialog from "../../components/ui/Dialog";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import {
@@ -22,6 +24,13 @@ import { useSettingsWriter } from "./useSettingsWriter";
 const targetKey = (target: ScopedMobileSettingsTarget) =>
   `${target.environment.environmentId}:${target.projectId ?? ""}`;
 
+interface PendingWrite {
+  readonly write: number;
+  readonly patch: ServerSettingsPatch;
+  /** The settings held when the environment confirmed the write, which can be before its update. */
+  readonly confirmedOver?: ServerSettings | undefined;
+}
+
 /**
  * Server settings of everything the Settings filter selects. A write goes to every target and
  * shows at once; `write` resolves false, after saying why, when an environment didn't save it.
@@ -33,9 +42,7 @@ export function useScopedServerSettings() {
     useSettingsEnvironmentFilter();
   const writable = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const save = useSettingsWriter();
-  const [unsaved, setUnsaved] = useState<
-    ReadonlyMap<string, { readonly write: number; readonly patch: ServerSettingsPatch }>
-  >(new Map());
+  const [unsaved, setUnsaved] = useState<ReadonlyMap<string, PendingWrite>>(new Map());
   const writes = useRef(0);
   const projectSelected = selectedProjectKey !== null;
   const project = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -45,8 +52,9 @@ export function useScopedServerSettings() {
   );
   const targets = saved.map((target) => {
     const pending = unsaved.get(targetKey(target));
-    return pending
-      ? { ...target, settings: { ...target.settings, ...pending.patch } as ServerSettings }
+    return (pending && pending.confirmedOver === undefined) ||
+      pending?.confirmedOver === target.environment.serverConfig.settings
+      ? { ...target, settings: { ...target.settings, ...pending?.patch } as ServerSettings }
       : target;
   });
 
@@ -60,6 +68,10 @@ export function useScopedServerSettings() {
         : gt`This connection can’t change these settings.`);
 
   const write = async (change: (settings: ServerSettings) => ServerSettingsPatch | null) => {
+    if (targets.length === 0) {
+      Dialog.alert(gt`Could not save settings`, gt`This environment is not connected.`);
+      return false;
+    }
     const changes = targets.flatMap((target) => {
       const patch = change(target.settings);
       return patch ? [{ target, patch }] : [];
@@ -74,23 +86,36 @@ export function useScopedServerSettings() {
       }
       return next;
     });
-    const outcome = await save(
+    const done = await save(
       targets,
       changes.flatMap(({ target, patch }) =>
         planServerSettingsWrites([target], projectSelected, patch),
       ),
     );
-    setUnsaved((current) => new Map([...current].filter(([, pending]) => pending.write !== id)));
-    if (outcome === "interrupted") {
-      Dialog.alert(gt`Could not save settings`, gt`The connection dropped before this finished.`);
-    }
-    return outcome === "saved";
+    const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+    setUnsaved((current) => {
+      const next = new Map(current);
+      for (const { target } of changes) {
+        const key = targetKey(target);
+        const pending = next.get(key);
+        if (pending?.write !== id) continue;
+        const confirmedOver = done
+          ? presentations.get(target.environment.environmentId)?.serverConfig?.settings
+          : undefined;
+        if (confirmedOver === undefined) next.delete(key);
+        else next.set(key, { ...pending, confirmedOver });
+      }
+      return next;
+    });
+    return done;
   };
 
   return {
     targets,
     projectLabel: projectSelected ? (project?.label ?? gt`Unavailable project`) : null,
     pending: scopeConfigPending,
+    /** The environments this client may change. */
+    writable,
     lockedReason,
     write,
   };

@@ -16,7 +16,7 @@ Configure under **Settings → Maintenance** (per environment):
 
 Open **Settings → Maintenance → Diagnostics** (select an environment), or **Settings → Server diagnostics** in the mobile app, to inspect:
 
-- Live server logs and recent failures
+- Server logs and recent failures
 - Trace spans and CPU/memory resource history
 - Running child processes (with controls to signal or stop them)
 - **OpenTelemetry export** (OTLP HTTP endpoints; see [Export diagnostics](./telemetry.md#export-diagnostics-to-your-own-opentelemetry-receiver))

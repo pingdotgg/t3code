@@ -132,25 +132,30 @@ export function hasFeatureFlag(
 
 /**
  * An idle server answers with its last sample while it takes a new one, so this shows the first
- * and settles on the second. A monitor that can't sample sends no second.
+ * and settles on one sampled later. A monitor that can't sample sends none.
  */
 const readResourceTelemetryOnce = Effect.fn("readResourceTelemetryOnce")(function* <E, R>(
   snapshots: Stream.Stream<ResourceTelemetrySnapshot, E, R>,
   emit: (value: ResourceTelemetrySnapshot) => Effect.Effect<void>,
 ) {
   const first = yield* Deferred.make<ResourceTelemetrySnapshot>();
-  const second = snapshots.pipe(
-    Stream.take(2),
+  const fresh = snapshots.pipe(
     Stream.tap((snapshot) =>
       Deferred.succeed(first, snapshot).pipe(
         Effect.flatMap((isFirst) => (isFirst ? emit(snapshot) : Effect.void)),
       ),
     ),
-    Stream.runLast,
+    Stream.filterEffect((snapshot) =>
+      Effect.map(
+        Deferred.await(first),
+        ({ readAt }) => DateTime.toEpochMillis(snapshot.readAt) > DateTime.toEpochMillis(readAt),
+      ),
+    ),
+    Stream.runHead,
     Effect.flatMap(Option.match({ onNone: () => Deferred.await(first), onSome: Effect.succeed })),
   );
   const unanswered = Deferred.await(first).pipe(Effect.tap(() => Effect.sleep("3 seconds")));
-  return yield* Effect.raceFirst(second, unanswered);
+  return yield* Effect.raceFirst(fresh, unanswered);
 });
 
 export function diagnosticsHistorySinceTimestamp(

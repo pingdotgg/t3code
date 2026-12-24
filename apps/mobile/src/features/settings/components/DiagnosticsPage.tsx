@@ -131,7 +131,6 @@ export function DiagnosticsListSection(props: {
       ))}
       {long ? (
         <ListActionRow
-          icon={all ? "chevron.up" : "chevron.down"}
           label={all ? gt`Show less` : gt`Show all ${{ count: rows.length }}`}
           onPress={() => setAll(!all)}
         />

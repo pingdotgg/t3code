@@ -82,7 +82,7 @@ export function SettingsModelRouteScreen({
       [setting]: next ?? unsetModelSetting(setting),
     });
     saving.current = saving.current.then(async () => {
-      if ((await writeSettings(targets, writes)) !== "saved") setPicked(null);
+      if (!(await writeSettings(targets, writes))) setPicked(null);
     });
   };
 

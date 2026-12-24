@@ -9690,7 +9690,6 @@
   "9a7160012020a576": "Pamięć",
   "2a6bc8a2f4e05c87": "Dysk",
   "00ac1f7ac9f97c72": "Pokaż",
-  "140d50925fb3ce08": "Nie udało się odczytać zasobów",
   "80d7f39019e4e48e": "Oś czasu zasobów",
   "381805cd2c671623": "Okres",
   "50efcc0e718a8836": "Ponów monitor",
@@ -9711,5 +9710,6 @@
   "a5a8add2948abdeb": [["name"], ", kopiuj identyfikator modelu ", ["id"]],
   "81455f5b24e73e15": "Brak modeli",
   "a9b91d063ebaeefd": "Usługa nie podaje żadnych.",
-  "27b707093b09ad86": "Nie udało się wczytać modeli"
+  "27b707093b09ad86": "Nie udało się wczytać modeli",
+  "2258d5142b86d4a0": "Odrzucono"
 }

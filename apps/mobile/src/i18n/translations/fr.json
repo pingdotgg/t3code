@@ -9007,14 +9007,14 @@
   "08d3a0126b505350": "Nombre",
   "9af30506fb3e6f7c": "Temps",
   "be5e3070b94d1753": "État de la collecte",
-  "ce00692a2d8e4fd6": "Moniteur de processus natif",
+  "ce00692a2d8e4fd6": "Moniteur natif",
   "118c91c9bd1d0bd3": "Durée de collecte",
   "94619d8024241268": "Analyse des processus",
   "58eacccf4f9beae1": [["retained"], "/", ["scanned"], " conservés"],
   "b827f227bca31cd9": "Inaccessible",
   "4e7ae2fa84e3341d": "Sidecar",
   "7e1a2c0ff8376354": "Redémarrages",
-  "80912ab954e56b70": "Processus principal Electron",
+  "80912ab954e56b70": "Processus Electron",
   "70e8f67b7da09aae": "Plus de temps CPU",
   "6630943eadffa2ad": "Aucun échantillon de processus sur cette période.",
   "a9383a80b80ddeb8": "Temps CPU",
@@ -9057,7 +9057,6 @@
   "9a7160012020a576": "Mémoire",
   "2a6bc8a2f4e05c87": "Disque",
   "00ac1f7ac9f97c72": "Afficher",
-  "140d50925fb3ce08": "Impossible de lire les ressources",
   "80d7f39019e4e48e": "Chronologie des ressources",
   "381805cd2c671623": "Période",
   "50efcc0e718a8836": "Relancer le moniteur",
@@ -9078,5 +9077,6 @@
   "a5a8add2948abdeb": [["name"], ", copier l’ID du modèle ", ["id"]],
   "81455f5b24e73e15": "Aucun modèle",
   "a9b91d063ebaeefd": "Le service n’en propose aucun.",
-  "27b707093b09ad86": "Impossible de charger les modèles"
+  "27b707093b09ad86": "Impossible de charger les modèles",
+  "2258d5142b86d4a0": "Rejeté"
 }

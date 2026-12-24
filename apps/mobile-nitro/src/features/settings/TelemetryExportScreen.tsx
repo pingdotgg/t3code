@@ -12,7 +12,6 @@ import {
   telemetryStatusRows,
 } from "@t3tools/client-runtime/server-diagnostics";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -22,7 +21,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
@@ -39,7 +38,7 @@ export function TelemetryExportScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { targets, pending, lockedReason, write } = useScopedServerSettings();
+  const { targets, pending, writable, lockedReason, write } = useScopedServerSettings();
   const [draft, setDraft] = useState<TelemetryExportDraft>(() => {
     const kept = held;
     held = null;
@@ -71,7 +70,7 @@ export function TelemetryExportScreen() {
       running: environment.serverConfig.observability,
       canCheck:
         environment.serverConfig.environment.capabilities.otlpEndpointCheck === true &&
-        readEnvironmentScope(environment.environmentId, AuthSettingsWriteScope),
+        writable.has(environment.environmentId),
     }));
 
   const test = async (form: TelemetryExportDraft) => {
@@ -150,7 +149,7 @@ export function TelemetryExportScreen() {
         itemStyle="standard"
         title={{ text: m(msg("OpenTelemetry export")) }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
-        {...(locked === undefined && changed
+        {...(locked === undefined && changed && members.length > 0
           ? {
               confirm: {
                 label: m(msg("Save")),
@@ -209,7 +208,6 @@ export function TelemetryExportScreen() {
               {checkable === "" ? null : (
                 <ActionRow
                   key="test"
-                  icon="arrow.clockwise"
                   title={m(msg("Test endpoints"))}
                   busy={testing}
                   spinner

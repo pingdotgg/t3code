@@ -8545,7 +8545,6 @@
   "9a7160012020a576": "Memory",
   "2a6bc8a2f4e05c87": "Disk",
   "00ac1f7ac9f97c72": "Show",
-  "140d50925fb3ce08": "Could not read resources",
   "80d7f39019e4e48e": "Resource timeline",
   "381805cd2c671623": "Period",
   "50efcc0e718a8836": "Retry monitor",
@@ -8566,5 +8565,6 @@
   "a5a8add2948abdeb": [["name"], ", copy model ID ", ["id"]],
   "81455f5b24e73e15": "No models",
   "a9b91d063ebaeefd": "The service lists none.",
-  "27b707093b09ad86": "Couldn't load the models"
+  "27b707093b09ad86": "Couldn't load the models",
+  "2258d5142b86d4a0": "Rejected"
 }

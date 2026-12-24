@@ -5,12 +5,9 @@ import {
 } from "@t3tools/client-runtime/environment-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
@@ -55,9 +52,10 @@ export function useSettingsSave() {
   };
 }
 
-/** Saves to each environment. An alert names the ones that failed; a dropped save only reports back. */
+/** Saves to each environment and resolves to whether all did; an alert says which did not. */
 export function useSettingsWriter() {
   const gt = useGT();
+  const m = useMessages();
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "environment settings update",
     reportFailure: true,
@@ -67,28 +65,24 @@ export function useSettingsWriter() {
     targets: readonly ScopedMobileSettingsTarget[],
     writes: readonly SettingsWrite[],
   ) => {
-    let interrupted = false;
     const outcomes = await Promise.all(
       writes.map(async (entry) => {
         const result = await updateSettings({
           environmentId: entry.environmentId,
           input: { patch: entry.patch },
         });
+        // A dropped connection counts too: the environment may not have saved it.
         if (result._tag !== "Failure") return null;
-        if (isAtomCommandInterrupted(result)) {
-          interrupted = true;
-          return null;
-        }
         const label = environmentLabel(targets, entry.environmentId);
-        const error = squashAtomCommandFailure(result);
-        return gt`${{ environment: label }}: ${{ error: error instanceof Error ? error.message : String(error) }}`;
+        const error = formatEnvironmentQueryError(result.cause, m);
+        return gt`${{ environment: label }}: ${{ error }}`;
       }),
     );
     const failures = outcomes.filter((outcome) => outcome !== null);
     if (failures.length > 0) {
       Dialog.alert(gt`Could not save settings`, failures.join("\n\n"));
     }
-    return failures.length > 0 ? "failed" : interrupted ? "interrupted" : "saved";
+    return failures.length === 0;
   };
 }
 
@@ -113,14 +107,10 @@ export function useScopedSettings() {
       );
       return false;
     }
-    const outcome = await writeSettings(
+    return writeSettings(
       targets,
       planServerSettingsWrites(targets, selectedProjectKey !== null, patch),
     );
-    if (outcome === "interrupted") {
-      Dialog.alert(gt`Could not save settings`, gt`The connection dropped before this finished.`);
-    }
-    return outcome === "saved";
   };
   return { targets, save };
 }
