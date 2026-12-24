@@ -5,7 +5,7 @@ import {
   textSettingValue,
 } from "@t3tools/client-runtime/settings-text";
 import { useGT, useMessages } from "gt-react-native";
-import { type ComponentProps, useState } from "react";
+import { useState } from "react";
 import { Keyboard } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -23,7 +23,6 @@ import { useSettingsSave } from "./useSettingsWriter";
 /** The text saved on every target, opening its form. */
 export function TextSettingRow(props: {
   readonly setting: TextSettingKey;
-  readonly icon: ComponentProps<typeof ListRow>["icon"];
   readonly targets: readonly ScopedMobileSettingsTarget[];
   readonly disabled: boolean;
   readonly onPress: () => void;
@@ -31,7 +30,6 @@ export function TextSettingRow(props: {
   const m = useMessages();
   return (
     <ListRow
-      icon={props.icon}
       label={m(TEXT_SETTINGS[props.setting].title)}
       detail={textSettingValue(props.targets, props.setting, m)}
       disabled={props.disabled}

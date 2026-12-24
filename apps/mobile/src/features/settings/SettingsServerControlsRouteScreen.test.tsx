@@ -123,6 +123,7 @@ vi.mock("./components/SettingsSwitchRow", () => ({
     </button>
   ),
 }));
+vi.mock("./components/SettingsSelectRow", () => ({ SettingsSelectRow: () => null }));
 vi.mock("./ModelSetting", () => ({ ModelSettingRow: () => null }));
 vi.mock("./TextSetting", () => ({ TextSettingRow: () => null, TextSettingSheet: () => null }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
@@ -222,7 +223,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
     const autoSettle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-      (button) => button.textContent === "Auto-settle merged threads",
+      (button) => button.textContent === "Merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
   });

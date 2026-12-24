@@ -35,6 +35,7 @@ import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
@@ -288,6 +289,43 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
       ));
 
+  /** One setting with a few choices: its value, and a menu that explains each of them. */
+  const choiceRow = <K extends keyof ServerSettings>(
+    key: K,
+    label: string,
+    choices: ReadonlyArray<{
+      readonly mode: ServerSettings[K];
+      readonly label: string | Msg;
+      readonly description: string | Msg;
+      readonly disabledReason?: string;
+    }>,
+  ) => {
+    const selected = isMixed(key)
+      ? undefined
+      : choices.find((choice) => choice.mode === reference?.settings[key]);
+    const offered = choices.filter((choice) => choice.mode !== null || !projectSelected);
+    return (
+      <SettingsSelectRow
+        label={label}
+        value={
+          selected ? m(selected.label) : gt({ context: "values differ across targets" })`Mixed`
+        }
+        actions={offered.map((choice) => ({
+          id: String(choice.mode),
+          title: m(choice.label),
+          subtitle: choice.disabledReason ?? m(choice.description),
+          state: choice === selected ? "on" : "off",
+          attributes: { disabled: choice.disabledReason !== undefined },
+        }))}
+        disabled={disabledFor(key)}
+        onSelect={(id) => {
+          const choice = offered.find(({ mode }) => String(mode) === id);
+          if (choice) write({ [key]: choice.mode } as ServerSettingsPatch);
+        }}
+      />
+    );
+  };
+
   return (
     <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
       <ScrollView
@@ -324,7 +362,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 <SettingsSection
                   title={gt`New threads`}
                   footer={
-                    managed("defaultModelSelection", "fallbackModelSelection") ??
+                    managed(
+                      "defaultModelSelection",
+                      "fallbackModelSelection",
+                      "defaultThreadEnvMode",
+                      "defaultRuntimeMode",
+                    ) ??
                     (projectSelected
                       ? undefined
                       : gt`The fallback is used when the model's provider is out of usage.`)
@@ -332,7 +375,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 >
                   <ModelSettingRow
                     setting="defaultModelSelection"
-                    icon="robot"
                     label={gt`Model`}
                     targets={displayTargets}
                     disabled={disabledFor("defaultModelSelection")}
@@ -340,106 +382,44 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   {projectSelected ? null : (
                     <ModelSettingRow
                       setting="fallbackModelSelection"
-                      icon="arrow.uturn.forward"
                       label={gt`Fallback model`}
                       targets={displayTargets}
                       disabled={disabledFor("fallbackModelSelection")}
                     />
                   )}
+                  {choiceRow("defaultThreadEnvMode", gt`Workspace`, WORKSPACE_CHOICES)}
+                  {choiceRow("defaultRuntimeMode", gt`Permissions`, runtimeModeChoices)}
                 </SettingsSection>
                 <SettingsSection
-                  title={gt`Default workspace`}
-                  footer={managed("defaultThreadEnvMode")}
-                  trailing={
-                    pendingWrites === 0 && isMixed("defaultThreadEnvMode") ? (
-                      <MixedValuesLabel projectSelected={projectSelected} />
-                    ) : null
+                  title={gt`Agents`}
+                  footer={
+                    [
+                      projectSelected
+                        ? undefined
+                        : gt`Each suggested prompt costs an extra request on your plan.`,
+                      managed("responseStreamingMode"),
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || undefined
                   }
                 >
-                  {WORKSPACE_CHOICES.filter(
-                    (choice) => choice.mode !== null || !projectSelected,
-                  ).map((choice, index) => (
-                    <SettingsChoiceRow
-                      key={choice.mode ?? "inherit"}
-                      label={m(choice.label)}
-                      description={m(choice.description)}
-                      selected={
-                        !isMixed("defaultThreadEnvMode") &&
-                        uniform("defaultThreadEnvMode") === choice.mode
-                      }
-                      separated={index > 0}
-                      disabled={disabledFor("defaultThreadEnvMode")}
-                      onPress={() => write({ defaultThreadEnvMode: choice.mode })}
-                    />
-                  ))}
-                </SettingsSection>
-                <SettingsSection
-                  title={gt`Default permissions`}
-                  footer={managed("defaultRuntimeMode")}
-                  trailing={
-                    pendingWrites === 0 && uniform("defaultRuntimeMode") === null ? (
-                      <MixedValuesLabel projectSelected={projectSelected} />
-                    ) : null
-                  }
-                >
-                  {runtimeModeChoices.map((choice, index) => (
-                    <SettingsChoiceRow
-                      key={choice.mode}
-                      label={m(choice.label)}
-                      description={choice.disabledReason ?? m(choice.description)}
-                      selected={uniform("defaultRuntimeMode") === choice.mode}
-                      separated={index > 0}
-                      disabled={
-                        disabledFor("defaultRuntimeMode") || choice.disabledReason !== undefined
-                      }
-                      onPress={() => write({ defaultRuntimeMode: choice.mode })}
-                    />
-                  ))}
-                </SettingsSection>
-                <SettingsSection
-                  title={gt`Response streaming`}
-                  footer={managed("responseStreamingMode")}
-                  trailing={
-                    pendingWrites === 0 && uniform("responseStreamingMode") === null ? (
-                      <MixedValuesLabel projectSelected={projectSelected} />
-                    ) : null
-                  }
-                >
-                  {STREAMING_CHOICES.map((choice, index) => (
-                    <SettingsChoiceRow
-                      key={choice.mode}
-                      label={m(choice.label)}
-                      description={m(choice.description)}
-                      selected={uniform("responseStreamingMode") === choice.mode}
-                      separated={index > 0}
-                      disabled={disabledFor("responseStreamingMode")}
-                      onPress={() => write({ responseStreamingMode: choice.mode })}
-                    />
-                  ))}
-                </SettingsSection>
-                {projectSelected ? null : (
-                  <SettingsSection>
+                  {choiceRow(
+                    "responseStreamingMode",
+                    gt({ context: "when an agent's answer appears" })`Streaming`,
+                    STREAMING_CHOICES,
+                  )}
+                  {projectSelected ? null : (
                     <SettingsSwitchRow
-                      icon="text.bubble"
                       label={gt`Suggest next prompt`}
-                      subtitle={managedSubtitle(
-                        "promptSuggestionsEnabled",
-                        gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`,
-                      )}
+                      subtitle={managed("promptSuggestionsEnabled")}
                       value={uniform("promptSuggestionsEnabled")}
                       disabled={disabledFor("promptSuggestionsEnabled")}
                       onValueChange={(value) => write({ promptSuggestionsEnabled: value })}
                     />
-                  </SettingsSection>
-                )}
-                <SettingsSection title={gt`Preview browser`}>
+                  )}
                   <SettingsSwitchRow
-                    icon="globe"
-                    label={gt`Agent browser access`}
-                    subtitle={managedSubtitle(
-                      "enableAgentBrowserAccess",
-                      gt`Allow agents to use the in-app preview browser.`,
-                    )}
+                    label={gt`Browser access`}
+                    subtitle={managed("enableAgentBrowserAccess")}
                     value={uniform("enableAgentBrowserAccess")}
                     disabled={disabledFor("enableAgentBrowserAccess")}
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
@@ -452,14 +432,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 >
                   <ModelSettingRow
                     setting="textGenerationModelSelection"
-                    icon="robot"
                     label={gt`Model`}
                     targets={displayTargets}
                     disabled={disabledFor("textGenerationModelSelection")}
                   />
                   <TextSettingRow
                     setting="threadTitleInstructions"
-                    icon="text.alignleft"
                     targets={displayTargets}
                     disabled={disabledFor("threadTitleInstructions")}
                     onPress={() => setTextSetting("threadTitleInstructions")}
@@ -472,7 +450,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   >
                     <TextSettingRow
                       setting="addProjectBaseDirectory"
-                      icon="folder"
                       targets={displayTargets}
                       disabled={disabledFor("addProjectBaseDirectory")}
                       onPress={() => setTextSetting("addProjectBaseDirectory")}
@@ -637,31 +614,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onValueChange={(value) => write({ newWorktreesStartFromOrigin: value })}
                   />
                 </SettingsSection>
-                <SettingsSection
-                  title={gt`Worktree submodules`}
-                  footer={managed("worktreeSubmodules")}
-                  trailing={
-                    pendingWrites === 0 && isMixed("worktreeSubmodules") ? (
-                      <MixedValuesLabel projectSelected={projectSelected} />
-                    ) : null
-                  }
-                >
-                  {SUBMODULE_CHOICES.filter(
-                    (choice) => choice.mode !== null || !projectSelected,
-                  ).map((choice, index) => (
-                    <SettingsChoiceRow
-                      key={choice.mode ?? "inherit"}
-                      label={m(choice.label)}
-                      description={m(choice.description)}
-                      selected={
-                        !isMixed("worktreeSubmodules") &&
-                        uniform("worktreeSubmodules") === choice.mode
-                      }
-                      separated={index > 0}
-                      disabled={disabledFor("worktreeSubmodules")}
-                      onPress={() => write({ worktreeSubmodules: choice.mode })}
-                    />
-                  ))}
+                <SettingsSection footer={managed("worktreeSubmodules")}>
+                  {choiceRow("worktreeSubmodules", gt`Submodules`, SUBMODULE_CHOICES)}
                 </SettingsSection>
                 <BranchNamingSettings
                   key={targetsKey}
@@ -849,22 +803,6 @@ function AgentFeedbackSection({
         </T>
       </Text>
     </View>
-  );
-}
-
-function MixedValuesLabel(props: { readonly projectSelected: boolean }) {
-  const gt = useGT();
-  return (
-    <Text
-      accessibilityLabel={
-        props.projectSelected
-          ? gt`Selected project checkouts use different values`
-          : gt`Selected environments use different values`
-      }
-      className="px-2 text-sm text-foreground-muted android:px-4"
-    >
-      <T>Mixed</T>
-    </Text>
   );
 }
 

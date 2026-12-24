@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/settings-models";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { useMessages } from "gt-react-native";
-import { type ComponentProps, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { ListRow } from "../../components/ui/ListRow";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
@@ -36,7 +36,6 @@ function useModelSettingTargets(targets: readonly ScopedMobileSettingsTarget[]) 
 /** The model saved on every target, opening the picker. */
 export function ModelSettingRow(props: {
   readonly setting: ModelSettingKey;
-  readonly icon: ComponentProps<typeof ListRow>["icon"];
   readonly label: string;
   readonly targets: readonly ScopedMobileSettingsTarget[];
   readonly disabled: boolean;
@@ -50,7 +49,6 @@ export function ModelSettingRow(props: {
   );
   return (
     <ListRow
-      icon={props.icon}
       label={props.label}
       detail={value}
       {...(note === null ? {} : { description: note, oneLine: true })}

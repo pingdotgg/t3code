@@ -5,6 +5,7 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
+import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import type { ModelSettingKey } from "@t3tools/client-runtime/settings-models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -47,6 +48,7 @@ import {
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -621,45 +623,62 @@ export function ServerSettingsScreen() {
           })),
         );
 
-  const choices = <K extends keyof ServerSettings>(
+  /** One setting with a few choices: its value, and a menu that explains each of them. */
+  const choiceRow = <K extends keyof ServerSettings>(
     key: K,
-    title: string,
+    label: string,
     options: ReadonlyArray<Choice<ServerSettings[K]>>,
-    nullable = false,
+    denial?: (value: ServerSettings[K]) => string | undefined,
   ) => {
-    const mixed = !pending && (nullable ? isMixed(key) : uniform(key) === null);
-    const filtered =
-      nullable && projectSelected ? options.filter((o) => o.value !== null) : options;
+    const selected = isMixed(key)
+      ? undefined
+      : options.find((option) => option.value === reference.settings[key]);
+    const offered = options.filter((option) => option.value !== null || !projectSelected);
+    const value = selected
+      ? m(selected.title)
+      : m(msg({ context: "values differ across targets" })`Mixed`);
     return (
-      <GroupedSection
-        title={mixed ? `${title} · ${m(msg("Mixed"))}` : title}
-        {...footerOf(managed(key))}
-      >
-        {filtered.map((option) => (
-          <ChoiceRow
-            key={String(option.value)}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={!(nullable && isMixed(key)) && uniform(key) === option.value}
-            disabled={disabledFor(key)}
-            onPress={() => write({ [key]: option.value } as ServerSettingsPatch)}
+      <ValueRow
+        label={label}
+        value={value}
+        chevron="down"
+        disabled={disabledFor(key)}
+        menu={
+          <MenuOverlay
+            accessibilityTitle={`${label}, ${value}`}
+            items={offered.map((option) => {
+              const denied = denial?.(option.value);
+              return {
+                id: String(option.value),
+                title: m(option.title),
+                subtitle: denied ?? m(option.description),
+                group: "",
+                on: option === selected,
+                disabled: denied !== undefined,
+              };
+            })}
+            onSelect={(id) => {
+              const option = offered.find((candidate) => String(candidate.value) === id);
+              if (option) write({ [key]: option.value } as ServerSettingsPatch);
+            }}
           />
-        ))}
-      </GroupedSection>
+        }
+      />
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description: string) => {
+  const toggle = (key: BooleanSettingKey, title: string, description?: string) => {
     const lockedReason = managed(key);
     const envOnlyNote =
       projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
         ? m(msg("Environment-wide setting. Select All projects to change it."))
         : description;
+    const line = lockedReason ?? envOnlyNote;
     return (
       <ToggleRow
         title={title}
-        description={lockedReason ?? envOnlyNote}
+        {...(line === undefined ? {} : { description: line })}
         value={uniform(key)}
         mixed={uniform(key) === null}
         disabled={disabledFor(key)}
@@ -749,7 +768,12 @@ export function ServerSettingsScreen() {
             <GroupedSection
               title={m(msg("New threads"))}
               {...footerOf(
-                managed("defaultModelSelection", "fallbackModelSelection") ??
+                managed(
+                  "defaultModelSelection",
+                  "fallbackModelSelection",
+                  "defaultThreadEnvMode",
+                  "defaultRuntimeMode",
+                ) ??
                   (projectSelected
                     ? undefined
                     : m(msg("The fallback is used when the model's provider is out of usage."))),
@@ -759,69 +783,73 @@ export function ServerSettingsScreen() {
               {projectSelected
                 ? null
                 : modelRow("fallbackModelSelection", m(msg("Fallback model")))}
-            </GroupedSection>
-            {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
-            {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
-            {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
-            {projectSelected ? null : (
-              <GroupedSection>
-                {toggle(
-                  "promptSuggestionsEnabled",
-                  m(msg("Suggest next prompt")),
-                  m(
-                    msg(
-                      "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
-                    ),
-                  ),
-                )}
-              </GroupedSection>
-            )}
-            <GroupedSection title={m(msg("Preview browser"))}>
-              {toggle(
-                "enableAgentBrowserAccess",
-                m(msg("Agent browser access")),
-                m(msg("Allow agents to use the in-app preview browser.")),
+              {choiceRow("defaultThreadEnvMode", m(msg("Workspace")), WORKSPACE_CHOICES)}
+              {choiceRow(
+                "defaultRuntimeMode",
+                m(msg("Permissions")),
+                RUNTIME_MODE_CHOICES,
+                (mode) =>
+                  displayTargets
+                    .map(({ environment }) =>
+                      managedRuntimeModeDenial(environment.serverConfig.managedPolicy, mode, m),
+                    )
+                    .find((denied) => denied !== undefined),
               )}
             </GroupedSection>
+            <GroupedSection
+              title={m(msg("Agents"))}
+              {...footerOf(
+                [
+                  projectSelected
+                    ? undefined
+                    : m(msg("Each suggested prompt costs an extra request on your plan.")),
+                  managed("responseStreamingMode"),
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined,
+              )}
+            >
+              {choiceRow(
+                "responseStreamingMode",
+                m(msg({ context: "when an agent's answer appears" })`Streaming`),
+                STREAMING_CHOICES,
+              )}
+              {projectSelected
+                ? null
+                : toggle("promptSuggestionsEnabled", m(msg("Suggest next prompt")))}
+              {toggle("enableAgentBrowserAccess", m(msg("Browser access")))}
+            </GroupedSection>
             {!projectSelected && autoSettleRef !== null ? (
-              <GroupedSection title={m(msg("Usage limits"))}>
-                {toggle(
-                  "autoResumeLimitedThreads",
-                  m(msg("Resume after usage limits")),
-                  m(
-                    msg(
-                      "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
-                    ),
-                  ),
-                )}
-                {toggle(
-                  "snoozeLimitedThreads",
-                  m(msg("Snooze until limits reset")),
-                  m(
-                    msg(
-                      "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
-                    ),
-                  ),
-                )}
+              <GroupedSection
+                title={m(msg("Usage limits"))}
+                footer={m(msg("Snoozing alone does not continue the agent."))}
+              >
+                {toggle("autoResumeLimitedThreads", m(msg("Resume after reset")))}
+                {toggle("snoozeLimitedThreads", m(msg("Snooze until reset")))}
               </GroupedSection>
             ) : null}
             {autoSettleRef !== null ? (
               <GroupedSection
                 title={m(msg("Auto-settle"))}
                 {...footerOf(
-                  offersKeepPullRequests && uniform("sidebarAutoSettleKeepPullRequests") === true
-                    ? m(msg("Threads with a pull request settle when it merges or closes."))
-                    : undefined,
+                  managed(
+                    "sidebarAutoSettleOnMerge",
+                    "sidebarAutoSettleAfterDays",
+                    "sidebarAutoSettleKeepPullRequests",
+                  ) ??
+                    (offersKeepPullRequests && uniform("sidebarAutoSettleKeepPullRequests") === true
+                      ? m(msg("Threads with a pull request settle when it merges or closes."))
+                      : undefined),
                 )}
               >
                 <ToggleRow
-                  title={m(msg("Auto-settle merged threads"))}
+                  title={m(msg("Merged threads"))}
                   value={autoSettleRef.settings.sidebarAutoSettleOnMerge}
                   disabled={disabledFor("sidebarAutoSettleOnMerge")}
                   onChange={(value) => write({ sidebarAutoSettleOnMerge: value })}
                 />
                 <ToggleRow
-                  title={m(msg("Auto-settle inactive threads"))}
+                  title={m(msg("Inactive threads"))}
                   value={afterDays !== null}
                   disabled={disabledFor("sidebarAutoSettleAfterDays")}
                   onChange={(value) =>
@@ -1002,7 +1030,9 @@ export function ServerSettingsScreen() {
                 ),
               )}
             </GroupedSection>
-            {choices("worktreeSubmodules", m(msg("Worktree submodules")), SUBMODULE_CHOICES, true)}
+            <GroupedSection {...footerOf(managed("worktreeSubmodules"))}>
+              {choiceRow("worktreeSubmodules", m(msg("Submodules")), SUBMODULE_CHOICES)}
+            </GroupedSection>
             <BranchNamingSettings
               key={targetsKey}
               mode={uniform("branchNamingMode")}
