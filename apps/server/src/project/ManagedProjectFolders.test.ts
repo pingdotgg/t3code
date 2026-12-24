@@ -426,6 +426,59 @@ it.effect("starts a named project as a committed repository, and suffixes a take
   ),
 );
 
+it.effect("starts a named project in a chosen folder without touching what is already there", () =>
+  withScratch(
+    ({ baseDir }) =>
+      withGitEnv(
+        TEST_IDENTITY,
+        Effect.gen(function* () {
+          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const parentDirectory = path.join(baseDir, "code");
+          const owned = path.join(parentDirectory, "pinball-stats", "notes.txt");
+          yield* fileSystem.makeDirectory(path.dirname(owned), { recursive: true });
+          yield* fileSystem.writeFileString(owned, "mine");
+
+          const created = yield* folders
+            .createNamedProject({ name: "Pinball Stats", parentDirectory: "~/code" })
+            .pipe(Effect.provideService(HostProcess.HomeDirectory, baseDir));
+          assert.equal(created.workspaceRoot, path.join(parentDirectory, "pinball-stats-2"));
+          assert.equal(
+            yield* gitOutput(created.workspaceRoot, ["log", "--format=%s"]),
+            "Initial commit",
+          );
+
+          const failed = yield* folders
+            .createNamedProject({ name: "Broken", parentDirectory })
+            .pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(failed));
+
+          for (const invalid of [path.join(baseDir, "missing"), owned, "code", "C:\\code"]) {
+            const error = yield* folders
+              .createNamedProject({ name: "Nowhere", parentDirectory: invalid })
+              .pipe(Effect.flip);
+            assert.equal(error._tag, "NamedProjectParentError", invalid);
+          }
+          assert.isFalse(yield* fileSystem.exists(path.join(baseDir, "missing")));
+          assert.isFalse(yield* fileSystem.exists(folders.namedProjectsRoot));
+          assert.sameMembers(yield* fileSystem.readDirectory(parentDirectory), [
+            "pinball-stats",
+            "pinball-stats-2",
+          ]);
+          assert.equal(yield* fileSystem.readFileString(owned), "mine");
+        }),
+      ),
+    {
+      projects: (real) => ({
+        ...real,
+        create: (input) =>
+          input.title === "Broken" ? Effect.die("create failed") : real.create(input),
+      }),
+    },
+  ),
+);
+
 it.effect("keeps a named project and reports why when Git cannot commit", () =>
   withScratch(({ baseDir }) =>
     withGitEnv(

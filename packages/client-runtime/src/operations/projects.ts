@@ -350,6 +350,20 @@ export function getNewProjectPathPreview(newProjectsRoot: string, name: string):
   return getCloneDestinationPath(newProjectsRoot, newProjectFolderName(name));
 }
 
+/** Parent folders picked for New project, by environment. Picking the default folder forgets one. */
+export function rememberNewProjectParent(
+  parents: Readonly<Record<string, string>>,
+  environmentId: EnvironmentId,
+  parentDirectory: string,
+  newProjectsRoot: string | null,
+): Record<string, string> {
+  const { [environmentId]: _previous, ...others } = parents;
+  return newProjectsRoot !== null &&
+    ensureBrowseDirectoryPath(parentDirectory) === ensureBrowseDirectoryPath(newProjectsRoot)
+    ? others
+    : { ...others, [environmentId]: parentDirectory };
+}
+
 export interface NewProjectPublishTarget {
   readonly definition: SourceControlDefinition;
   readonly owner: string | null;

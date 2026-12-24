@@ -165,6 +165,8 @@ export interface Preferences {
   readonly collapsedProjectGroups?: readonly string[];
   /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
+  /** Parent folders picked for New project, by environment. */
+  readonly newProjectParents?: Readonly<Record<string, string>>;
   readonly hostPressureDismissals?: HostPressureDismissals;
   /** The store release whose update notice was swiped away. */
   readonly dismissedStoreUpdate?: string;
@@ -294,6 +296,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
     collapsedProjectGroups?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
+    newProjectParents?: Readonly<Record<string, string>>;
     hostPressureDismissals?: HostPressureDismissals;
     dismissedStoreUpdate?: string;
     reviewPrompt?: ReviewPromptHistory;
@@ -447,6 +450,13 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.connectDevicesSeenThrough = Object.fromEntries(
       Object.entries(parsed.connectDevicesSeenThrough).filter(
         (entry): entry is [string, number] => typeof entry[1] === "number",
+      ),
+    );
+  }
+  if (typeof parsed.newProjectParents === "object" && parsed.newProjectParents !== null) {
+    preferences.newProjectParents = Object.fromEntries(
+      Object.entries(parsed.newProjectParents).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
       ),
     );
   }

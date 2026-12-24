@@ -2,7 +2,10 @@ import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSche
 import { GitCommandError, type GitManagerServiceError } from "@t3tools/contracts/git";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
+import { namedProjectId } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -22,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailableError>()(
@@ -103,7 +107,22 @@ export class NamedProjectCreateError extends Schema.TaggedError<NamedProjectCrea
   }
 }
 
-export type NamedProjectError = NamedProjectFolderError | NamedProjectCreateError;
+export class NamedProjectParentError extends Schema.TaggedError<NamedProjectParentError>()(
+  "NamedProjectParentError",
+  {
+    parentDirectory: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Cannot create a project in ${this.parentDirectory}. Choose an existing folder on this environment.`;
+  }
+}
+
+export type NamedProjectError =
+  | NamedProjectFolderError
+  | NamedProjectCreateError
+  | NamedProjectParentError;
 
 export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
@@ -122,6 +141,8 @@ export class ManagedProjectFolders extends Context.Service<
     /** Removes failed/cancelled creations' folders only while no project owns them. */
     readonly createNamedProject: (input: {
       readonly name: string;
+      /** An existing folder; defaults to `namedProjectsRoot`. */
+      readonly parentDirectory?: string;
       readonly scripts?: readonly ProjectScript[];
     }) => Effect.Effect<
       {
@@ -239,6 +260,7 @@ const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
+  const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
 
   // Non-recursive mkdir atomically claims a name; racers move on after AlreadyExists.
   const claimFreeFolder = Effect.fnUntraced(function* <E>(
@@ -412,28 +434,38 @@ const make = Effect.gen(function* () {
 
   const namedProjectsRoot = path.resolve(config.baseDir, "projects");
 
+  const resolveNamedProjectParent = Effect.fn("ManagedProjectFolders.resolveNamedProjectParent")(
+    function* (parentDirectory: string) {
+      // A relative path would resolve against the server's working directory.
+      if (!path.isAbsolute(expandHomePath(parentDirectory, yield* HostProcess.HomeDirectory))) {
+        return yield* new NamedProjectParentError({ parentDirectory });
+      }
+      return yield* workspacePaths
+        .normalizeWorkspaceRoot(parentDirectory)
+        .pipe(Effect.mapError((cause) => new NamedProjectParentError({ parentDirectory, cause })));
+    },
+  );
+
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
     name: string,
+    parentDirectory: string | undefined,
   ) {
-    yield* fileSystem
-      .makeDirectory(namedProjectsRoot, { recursive: true })
-      .pipe(
-        Effect.mapError(
-          (cause) => new NamedProjectFolderError({ folder: namedProjectsRoot, cause }),
-        ),
-      );
+    const root =
+      parentDirectory === undefined
+        ? namedProjectsRoot
+        : yield* resolveNamedProjectParent(parentDirectory);
+    if (parentDirectory === undefined) {
+      yield* fileSystem
+        .makeDirectory(root, { recursive: true })
+        .pipe(Effect.mapError((cause) => new NamedProjectFolderError({ folder: root, cause })));
+    }
     const folderName = newProjectFolderName(name);
     const claimed = yield* claimFreeFolder(
       (attempt) =>
         Effect.succeed(
           attempt > MAX_NAMED_FOLDER_ATTEMPTS
             ? Option.none()
-            : Option.some(
-                path.join(
-                  namedProjectsRoot,
-                  attempt === 1 ? folderName : `${folderName}-${attempt}`,
-                ),
-              ),
+            : Option.some(path.join(root, attempt === 1 ? folderName : `${folderName}-${attempt}`)),
         ),
       (folder, cause) => new NamedProjectFolderError({ folder, cause }),
       // A project whose folder was removed from disk still owns its path. Checked after the claim
@@ -446,7 +478,7 @@ const make = Effect.gen(function* () {
     );
     if (Option.isSome(claimed)) return claimed.value;
     return yield* new NamedProjectFolderError({
-      folder: path.join(namedProjectsRoot, folderName),
+      folder: path.join(root, folderName),
       cause: `Every folder name for "${folderName}" is taken.`,
     });
   });
@@ -498,7 +530,7 @@ const make = Effect.gen(function* () {
   const createNamedProject: ManagedProjectFolders["Service"]["createNamedProject"] = Effect.fn(
     "ManagedProjectFolders.createNamedProject",
   )(function* (input) {
-    const workspaceRoot = yield* claimNamedFolder(input.name);
+    const workspaceRoot = yield* claimNamedFolder(input.name, input.parentDirectory);
     const removeFolder = fileSystem
       .remove(workspaceRoot, { recursive: true })
       .pipe(Effect.ignoreCause);
@@ -514,7 +546,7 @@ const make = Effect.gen(function* () {
     const project = yield* projects
       .create({
         commandId: CommandId.make(`named-project:${id}`),
-        projectId: ProjectId.make(id),
+        projectId: namedProjectId(id),
         title: input.name,
         workspaceRoot,
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),

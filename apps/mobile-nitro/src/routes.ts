@@ -55,7 +55,11 @@ export type AddProjectRoutes = {
     /** Folder below the repository root the cloned project opens at. */
     readonly subdirectory?: string;
   };
-  AddProjectLocal: { readonly environmentId: EnvironmentId };
+  AddProjectLocal: {
+    readonly environmentId: EnvironmentId;
+    /** Picks where New project creates, starting in this folder ("" for the usual start). */
+    readonly newProjectParent?: string;
+  };
   AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
 };
 

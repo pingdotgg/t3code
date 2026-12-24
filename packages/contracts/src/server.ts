@@ -1257,6 +1257,8 @@ export const ServerConfig = Schema.Struct({
   pastedSecretReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** `projects.createNew` accepts `parentDirectory`; older servers drop it and use `newProjectsRoot`. */
+  newProjectParentDirectory: Schema.optionalKey(Schema.Boolean),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after
    * it. A client that reconnects reads it to say why the host stopped
