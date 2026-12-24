@@ -746,8 +746,7 @@ export function makeCheckpointSummariesSelector() {
 /** @public */
 export function makePendingRequestsSelector() {
   let previousDenied: ReadonlyArray<string> = [];
-  let previousSourceRequests: OrchestrationV2ThreadProjection["runtimeRequests"] | null = null;
-  let previousSourceTurnItems: OrchestrationV2ThreadProjection["turnItems"] | null = null;
+  let previousProjection: OrchestrationV2ThreadProjection | null = null;
   let pendingRequests: OrchestrationV2ThreadProjection["runtimeRequests"] = [];
   let pendingIds = new Set<string>();
   let previous: Pick<OrchestrationV2ThreadProjection, "runtimeRequests" | "turnItems"> | null =
@@ -756,43 +755,50 @@ export function makePendingRequestsSelector() {
   return (state: EnvironmentThreadState): PendingThreadRequests | null => {
     const projection = Option.getOrNull(state.data);
     if (projection === null) {
-      previousSourceRequests = null;
-      previousSourceTurnItems = null;
+      previousProjection = null;
       pendingRequests = [];
       pendingIds = new Set();
       previous = null;
       value = null;
       return value;
     }
+    const source = previousProjection;
+    previousProjection = projection;
+    if (
+      source !== null &&
+      projection.runtimeRequests === source.runtimeRequests &&
+      (pendingIds.size === 0 ||
+        (projection.turnItems === source.turnItems &&
+          projection.thread === source.thread &&
+          projection.nodes === source.nodes &&
+          projection.providerSessions === source.providerSessions &&
+          projection.providerThreads === source.providerThreads &&
+          projection.runs === source.runs))
+    )
+      return value;
     const denied = disconnectedRequestIds(projection);
     const changedDenial = !arrayElementsEqual(previousDenied, denied);
-    const sameRequests = !changedDenial && projection.runtimeRequests === previousSourceRequests;
-    if (sameRequests && previous !== null) {
-      if (pendingIds.size === 0 || projection.turnItems === previousSourceTurnItems) {
-        previousSourceTurnItems = projection.turnItems;
-        return value;
-      }
-      const replacedIndex =
-        previousSourceTurnItems === null
-          ? undefined
-          : getProjectionArrayReplacementIndex(previousSourceTurnItems, projection.turnItems);
+    const sameRequests = !changedDenial && projection.runtimeRequests === source?.runtimeRequests;
+    if (sameRequests && source !== null) {
+      if (projection.turnItems === source.turnItems) return value;
+      const replacedIndex = getProjectionArrayReplacementIndex(
+        source.turnItems,
+        projection.turnItems,
+      );
       if (
         replacedIndex !== undefined &&
-        !isPendingRequestItem(previousSourceTurnItems![replacedIndex]!, pendingIds) &&
+        !isPendingRequestItem(source.turnItems[replacedIndex]!, pendingIds) &&
         !isPendingRequestItem(projection.turnItems[replacedIndex]!, pendingIds)
       ) {
-        previousSourceTurnItems = projection.turnItems;
         return value;
       }
     }
     if (!sameRequests) {
-      previousSourceRequests = projection.runtimeRequests;
       pendingRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );
       pendingIds = new Set(pendingRequests.map((request) => request.id));
     }
-    previousSourceTurnItems = projection.turnItems;
     const turnItems =
       pendingIds.size === 0
         ? []

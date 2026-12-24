@@ -53,6 +53,15 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
+import {
+  makeProviderThread,
+  makeThread,
+  makeRun,
+  threadCreatedEvent,
+  providerThreadUpdatedEvent,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 
 declare module "node:sqlite" {
   interface StatementSync {
@@ -93,6 +102,65 @@ const makeTestLayer = (
     ),
   );
 const layerTest = makeTestLayer();
+it.effect("only a committed resume acknowledges existing denial holds", () =>
+  Effect.gen(function* () {
+    const changes = yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("queue-access");
+    const bindingId = ProviderThreadId.make("binding");
+    const binding = makeProviderThread(threadId, bindingId, now);
+    const thread = makeThread(threadId, now, { activeProviderThreadId: bindingId });
+    yield* store.apply(threadCreatedEvent("create", thread));
+    yield* store.apply(
+      providerThreadUpdatedEvent("binding", {
+        ...binding,
+        nativeThreadRef: { driver: binding.driver, nativeId: "original", strength: "strong" },
+      }),
+    );
+    yield* store.apply(
+      runEvent(
+        "active",
+        "run.created",
+        makeRun(threadId, RunId.make("active"), now, { status: "running", completedAt: null }),
+      ),
+    );
+    const run = makeRun(threadId, RunId.make("pending"), now, {
+      ordinal: 2,
+      status: "queued",
+      queuePosition: 1,
+      queueHeld: true,
+      queueHoldReason: "session_access_denied",
+    });
+    yield* store.apply(runEvent("pending", "run.created", run));
+    const deny = changes.publish(
+      { instanceId, nativeId: "original", isSessionAccessDenied: () => false },
+      Effect.succeed([run.id]),
+    );
+    yield* deny;
+    const held = changes.pendingHold(instanceId, "original", run);
+    yield* orchestrator
+      .dispatch({
+        type: "queued-run.start",
+        threadId,
+        runId: run.id,
+        commandId: CommandId.make("invalid"),
+      })
+      .pipe(Effect.flip);
+    assert.isTrue(yield* held);
+    const resume = orchestrator.dispatch({
+      type: "queue.resume",
+      threadId,
+      commandId: CommandId.make("resume"),
+    });
+    yield* resume;
+    assert.isFalse(yield* held);
+    yield* deny;
+    yield* resume;
+    assert.isTrue(yield* held);
+  }).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(ProviderSessionAccessChanges.layer)))),
+);
 const liveSessionAdapter: typeof adapter = {
   ...adapter,
   openSession: ({ providerSessionId, runtimePolicy }) =>

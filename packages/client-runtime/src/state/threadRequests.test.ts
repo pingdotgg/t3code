@@ -375,8 +375,8 @@ it("checks live answers against their binding and message answers against the ac
     })),
   };
   expect(disconnectedRequestIds(other)).toEqual([]);
-  const recovered = { ...other, runtimeRequests: projection.runtimeRequests };
-  const question = derivePendingThreadRequests(recovered, disconnectedRequestIds(recovered))
+  const deniedMessage = { ...other, runtimeRequests: projection.runtimeRequests };
+  const question = derivePendingThreadRequests(deniedMessage, disconnectedRequestIds(deniedMessage))
     .userInputs[0];
   expect(question).toMatchObject({ disconnected: true, dismissible: true });
   expect(disconnectedRequestIds(projection)).toEqual([]);

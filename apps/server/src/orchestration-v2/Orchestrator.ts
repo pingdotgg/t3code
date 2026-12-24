@@ -2049,12 +2049,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const accessChanges = yield* Effect.serviceOption(
     ProviderSessionAccessChanges.ProviderSessionAccessChanges,
   );
-  const pendingDenialHold = (binding: OrchestrationV2ProviderThread | undefined, runId: RunId) =>
+  const pendingDenialHold = (
+    binding: OrchestrationV2ProviderThread | undefined,
+    run: OrchestrationV2Run,
+  ) =>
     binding?.nativeThreadRef?.nativeId && Option.isSome(accessChanges)
       ? accessChanges.value.pendingHold(
           binding.providerInstanceId,
           binding.nativeThreadRef.nativeId,
-          runId,
+          run,
         )
       : Effect.succeed(false);
   const sessionSendError = Effect.fn("Orchestrator.sessionSendError")(function* (
@@ -3244,13 +3247,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const activeBinding = projection.providerThreads.find(
         (candidate) => candidate.id === projection.thread.activeProviderThreadId,
       );
-      if (!options?.userStarted && (yield* pendingDenialHold(activeBinding, queuedRun.id))) {
+      if (yield* pendingDenialHold(activeBinding, queuedRun)) {
         const held = yield* Effect.filter(
           projection.runs.filter((run) => run.status === "queued" && !run.queueHeld),
           (run) =>
-            run.id === queuedRun.id
-              ? Effect.succeed(true)
-              : pendingDenialHold(activeBinding, run.id),
+            run.id === queuedRun.id ? Effect.succeed(true) : pendingDenialHold(activeBinding, run),
         );
         const now = yield* DateTime.now;
         yield* writeSystemEvents(
@@ -19204,6 +19205,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly reason: string;
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
+      readonly acknowledgeResume?: Effect.Effect<void>;
     },
     OrchestratorV2Error
   > {
@@ -19223,6 +19225,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
+    let acknowledgeResume: Effect.Effect<void> | undefined;
     switch (command.type) {
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
@@ -19686,12 +19689,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const queued = runs.filter((run) => run.status === "queued");
-        yield* requireSessionAccess(
-          command,
-          providerThreads.find((candidate) => candidate.id === thread.activeProviderThreadId),
-          thread,
-          runs,
+        const binding = providerThreads.find(
+          (candidate) => candidate.id === thread.activeProviderThreadId,
         );
+        if (binding?.nativeThreadRef?.nativeId && Option.isSome(accessChanges)) {
+          acknowledgeResume = yield* accessChanges.value.prepareResume(
+            binding.providerInstanceId,
+            binding.nativeThreadRef.nativeId,
+            command.type === "queued-run.start" ? [command.runId] : queued.map((run) => run.id),
+          );
+        }
+        yield* requireSessionAccess(command, binding, thread, runs);
         const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
           messageIds: queued.map((run) => run.userMessageId),
           messageRoles: ["user"],
@@ -19902,6 +19910,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: yield* Ref.get(events),
       effects: yield* Ref.get(effects),
       ...(cancelUnsettledEffects === undefined ? {} : { cancelUnsettledEffects }),
+      ...(acknowledgeResume === undefined ? {} : { acknowledgeResume }),
       ...(updateDelegatedCompletionOnlyRunId === undefined
         ? {}
         : { updateDelegatedCompletionOnlyRunId }),
@@ -20270,6 +20279,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandThreadId: commandThreadId(command),
       });
     }
+    if (plan.acknowledgeResume) yield* plan.acknowledgeResume;
     // No run update follows a Stop that reaches a failed restart continuation before its retry
     // or a restart-cancelled run held open by a recovered question.
     if (command.type === "thread.stop" || command.type === "run.interrupt") {
@@ -20925,7 +20935,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (candidate) => candidate.id === thread.activeProviderThreadId,
             );
             for (const queued of pending) {
-              if (yield* pendingDenialHold(binding, queued.id)) continue;
+              if (yield* pendingDenialHold(binding, queued)) continue;
               yield* dispatchWithReceiptEffect({
                 type: "queued-message.promote-to-steer",
                 commandId: CommandId.make(

@@ -63,19 +63,27 @@ it.effect(
         status: "queued",
         queuePosition: 1,
       });
+      const resumed = makeRun(threadId, RunId.make("resumed"), now, {
+        ordinal: 2,
+        status: "queued",
+        queuePosition: 2,
+      });
       const drained = yield* Deferred.make<void>();
+      let failedReads = 0;
       const store = Layer.effect(
         ProjectionStore.ProjectionStoreV2,
         Effect.map(ProjectionStore.ProjectionStoreV2, (base) => ({
           ...base,
           findNativeSessionBindings: (instance, id) => {
             if (id === "next") return Deferred.succeed(drained, undefined).pipe(Effect.as([]));
-            if (offline)
+            if (offline) {
+              failedReads++;
               return Effect.fail(
                 new ProjectionStore.ProjectionStoreReadError({
                   threadId,
                 }),
               );
+            }
             return base.findNativeSessionBindings(instance, id);
           },
         })),
@@ -108,17 +116,39 @@ it.effect(
         }),
       );
       yield* projections.apply(runEvent("queued", "run.created", run));
+      yield* projections.apply(runEvent("resumed", "run.created", resumed));
       const read = { instanceId, nativeId: "original", isSessionAccessDenied: () => offline };
-      yield* changes.publish(read, Effect.succeed([run.id]));
+      yield* changes.publish(read, Effect.succeed([run.id, resumed.id]));
+      yield* changes.publish(read, Effect.succeed(null));
       yield* changes.publish({ ...read, nativeId: "next" });
-      yield* TestClock.adjust("6 seconds");
       yield* Deferred.await(drained);
-      assert.isTrue(yield* changes.pendingHold(instanceId, read.nativeId, run.id));
+      yield* TestClock.adjust("999 millis");
+      assert.strictEqual(failedReads, 1);
+      yield* TestClock.adjust("1 millis");
+      assert.strictEqual(failedReads, 2);
+      yield* TestClock.adjust("10 seconds");
+      assert.isTrue(yield* changes.pendingHold(instanceId, read.nativeId, run));
       offline = false;
+      const acknowledge = yield* changes.prepareResume(instanceId, read.nativeId, [resumed.id]);
+      assert.isTrue(yield* changes.pendingHold(instanceId, read.nativeId, resumed));
+      yield* acknowledge;
+      assert.isFalse(yield* changes.pendingHold(instanceId, read.nativeId, resumed));
+      const later = makeRun(threadId, RunId.make("later"), yield* DateTime.now, {
+        ordinal: 3,
+        status: "queued",
+        queuePosition: 3,
+      });
+      yield* projections.apply(runEvent("later", "run.created", later));
+      assert.isFalse(yield* changes.pendingHold(instanceId, read.nativeId, later));
       yield* TestClock.adjust("6 seconds");
-      assert.isFalse(yield* changes.pendingHold(instanceId, read.nativeId, run.id));
+      assert.isFalse(yield* changes.pendingHold(instanceId, read.nativeId, run));
       const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
-      assert.strictEqual(runs[0]?.queueHoldReason, "session_access_denied");
+      assert.deepEqual(
+        runs
+          .filter((item) => item.queueHoldReason === "session_access_denied")
+          .map((item) => item.id),
+        [run.id],
+      );
     }).pipe(Effect.scoped),
 );
 

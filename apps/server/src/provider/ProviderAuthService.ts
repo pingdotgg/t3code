@@ -1,4 +1,4 @@
-import type { ProviderSessionId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   ProviderSetupError,
@@ -19,7 +19,10 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import { PROVIDER_SESSION_ACCESS_DENIED_CODE } from "@t3tools/contracts/orchestrationV2";
+import {
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
+  type OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   holdRunForSessionDenial,
   latestExecutedRun,
@@ -98,7 +101,7 @@ export const makeRecordSessionRead = Effect.gen(function* () {
     instanceId: ProviderInstanceId,
     nativeId: string,
     currentDenial: Effect.Effect<boolean | undefined>,
-    queuedAtDenial: ReadonlySet<RunId> | "unavailable" | null = null,
+    queuedAtDenial: ((run: OrchestrationV2Run) => boolean) | null = null,
   ) {
     for (const { threadId, bindingId } of yield* projections.findNativeSessionBindings(
       instanceId,
@@ -125,9 +128,7 @@ export const makeRecordSessionRead = Effect.gen(function* () {
             runs.filter(
               (run) =>
                 run.queueHoldReason !== "session_access_denied" &&
-                (isDenied === true ||
-                  queuedAtDenial === "unavailable" ||
-                  (queuedAtDenial ? queuedAtDenial.has(run.id) : !_denial)),
+                (isDenied === true || (queuedAtDenial ? queuedAtDenial(run) : !_denial)),
             ),
             (run) =>
               Effect.gen(function* () {
