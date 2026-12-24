@@ -283,9 +283,6 @@ const RawWorkflowRunsSchema = Schema.Struct({
       name: Schema.optional(Schema.NullOr(Schema.String)),
       html_url: Schema.optional(Schema.NullOr(Schema.String)),
       event: Schema.optional(Schema.String),
-      workflow_id: Schema.optional(Schema.Int),
-      run_number: Schema.optional(Schema.Int),
-      display_title: Schema.optional(Schema.NullOr(Schema.String)),
       head_branch: Schema.optional(Schema.NullOr(Schema.String)),
       conclusion: Schema.optional(Schema.NullOr(Schema.String)),
       status: Schema.optional(Schema.NullOr(Schema.String)),
@@ -1389,37 +1386,15 @@ const UNFINISHED_WORKFLOW_RUN_STATUSES = new Set([
 export const workflowRunIdOf = (url: string | null) =>
   url?.match(/\/actions\/runs\/(\d+)(?:\/|$)/)?.[1] ?? null;
 
-type WorkflowRun = (typeof RawWorkflowRunsSchema.Type)["workflow_runs"][number];
-
-function latestManualResults(runs: ReadonlyArray<WorkflowRun>) {
-  const kept = new Map<number | string, WorkflowRun>();
-  for (const run of runs) {
-    if (
-      run.event !== "workflow_dispatch" ||
-      run.status !== "completed" ||
-      !run.conclusion ||
-      run.conclusion === "action_required" ||
-      run.workflow_id === undefined ||
-      run.run_number === undefined
-    ) {
-      kept.set(run.id, run);
-      continue;
-    }
-    // The request already pins the SHA. GitHub exposes the run title but not dispatch inputs.
-    const key = JSON.stringify([run.workflow_id, run.head_branch, run.display_title]);
-    if (run.run_number > (kept.get(key)?.run_number ?? 0)) kept.set(key, run);
-  }
-  return [...kept.values()];
-}
-
-/** GitHub may omit manually dispatched runs from the rollup even after completion. */
+// GitHub may omit manual runs from the rollup. A re-run updates the same run ID.
+// Separate dispatches can share a title even when their inputs differ.
 export function decodeWorkflowRunChecksJson(
   raw: string,
 ): Result.Result<ReadonlyArray<WorkflowRunCheckRead>, DecodeFailure> {
   const decoded = decodeWorkflowRuns(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
   return Result.succeed(
-    latestManualResults(decoded.success.workflow_runs).flatMap((run) => {
+    decoded.success.workflow_runs.flatMap((run) => {
       const manual = run.event === "workflow_dispatch";
       if (manual && !run.head_branch) return [];
       const pending = UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? "");
