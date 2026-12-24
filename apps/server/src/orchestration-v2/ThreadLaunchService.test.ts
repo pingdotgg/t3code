@@ -825,6 +825,29 @@ it.live("a chosen thread or task title names the branch without asking a model",
   ),
 );
 
+it.live("a worktree launch in a repository with no commits starts in the project folder", () =>
+  withGitRepo("launch-no-commits-", ({ tmp, git }) =>
+    Effect.gen(function* () {
+      const empty = (yield* Path.Path).join(tmp, "empty");
+      yield* (yield* FileSystem.FileSystem).makeDirectory(empty);
+      yield* git.execute({ operation: "launch-test", cwd: empty, args: ["init", "-b", "main"] });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:no-commits",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.isNull(settled.thread.worktreePath);
+      }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: empty }).layer));
+    }),
+  ),
+);
+
 it.live("a custom generated branch name that is taken gets a free suffix", () =>
   withGitRepo("launch-custom-taken-", ({ repo, git }) =>
     Effect.gen(function* () {
