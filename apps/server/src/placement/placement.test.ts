@@ -356,6 +356,7 @@ const harness = (input: {
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
         getInstance: () =>
           Effect.succeed({
+            enabled: true,
             textGeneration: {
               generateThreadTitle: (request: { readonly modelSelection: ModelSelection }) =>
                 Effect.sync(() => {

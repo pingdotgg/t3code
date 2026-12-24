@@ -1049,7 +1049,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         return;
       }
       const instance = yield* instances.getInstance(instanceId);
-      if (instance === undefined) return;
+      if (instance?.enabled !== true) return;
       yield* instance.textGeneration.generateThreadTitle({
         cwd: process.cwd(),
         message: "Hi",
