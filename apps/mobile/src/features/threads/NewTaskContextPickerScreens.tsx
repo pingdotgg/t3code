@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../lib/systemClock";
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
@@ -67,6 +69,9 @@ function EnvironmentPickerRow(props: {
   const gt = useGT();
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
+  const is24Hour = useSystemUses24HourClock();
+  const formatRetryTime = (at: number) =>
+    new Date(at).toLocaleTimeString(undefined, clockOptions(is24Hour));
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
   const { onReconnectEnvironment } = useRemoteConnections();
@@ -148,7 +153,7 @@ function EnvironmentPickerRow(props: {
           {state.retryAt ? (
             <Text className="text-sm text-foreground-muted">
               <T>
-                Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString()}</Var>
+                Next reconnect at <Var>{formatRetryTime(state.retryAt)}</Var>
               </T>
             </Text>
           ) : null}

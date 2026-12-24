@@ -1,3 +1,4 @@
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectLimitAccounts,
@@ -52,6 +53,8 @@ export interface SubscriptionUsageSnapshot {
   url?: string;
   text?: SubscriptionUsageText;
   checkedAt: number;
+  /** The phone's clock, which the widget's own runtime cannot read. */
+  hourCycle?: "h12" | "h23";
   providers: Array<{
     name: string;
     colors?: { light: string; dark: string };
@@ -107,8 +110,8 @@ function accountName(account: LimitAccount, resolve: MessageResolver) {
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
 }
 
-function clockLabel(at: number, from: number) {
-  const time = { hour: "numeric", minute: "2-digit" } as const;
+function clockLabel(at: number, from: number, is24Hour: boolean) {
+  const time = { hour: "numeric", minute: "2-digit", ...clockOptions(is24Hour) } as const;
   if (new Date(at).toDateString() === new Date(from).toDateString())
     return new Date(at).toLocaleTimeString(undefined, time);
   return new Date(at).toLocaleString(
@@ -117,7 +120,11 @@ function clockLabel(at: number, from: number) {
   );
 }
 
-function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): WidgetLimitAccount[] {
+function widgetAccounts(
+  window: LimitPoolWindow,
+  resolve: MessageResolver,
+  is24Hour: boolean,
+): WidgetLimitAccount[] {
   const bases = window.columns.map((column) => accountName(column.account, resolve));
   // Redacted initials can collide, and the widget keys segments by name.
   const taken = new Set(bases);
@@ -146,7 +153,7 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
       refill: reset ? column.refillPercent : 0,
       ...(reset && {
         resetsAt,
-        reset: clockLabel(resetsAt, checkedAt),
+        reset: clockLabel(resetsAt, checkedAt, is24Hour),
       }),
       ...(column.window.windowDurationMins && {
         durationMs: column.window.windowDurationMins * 60_000,
@@ -159,12 +166,13 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
 const isUpcoming = (reset: LimitPoolWindow["resets"][number]) =>
   reset.at > Date.parse(reset.member.account.limits.checkedAt);
 
-const resetTime = (at: number) =>
+const resetTime = (at: number, is24Hour: boolean) =>
   new Date(at).toLocaleString(undefined, {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    ...clockOptions(is24Hour),
   });
 
 function subscriptionUsageText(
@@ -217,6 +225,7 @@ function subscriptionUsageProps(
   configuredDrivers: ReadonlySet<string>,
   maxWindowsPerProvider: number,
   resolve: MessageResolver,
+  is24Hour: boolean,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
@@ -289,10 +298,10 @@ function subscriptionUsageProps(
                 remaining: Math.round(window.remainingPercent),
                 reset: window.resets[0]
                   ? isUpcoming(window.resets[0])
-                    ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at) }}`)
-                    : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at) }}`)
+                    ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at, is24Hour) }}`)
+                    : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at, is24Hour) }}`)
                   : resolve(msg("Reset time unavailable")),
-                accounts: widgetAccounts(window, resolve),
+                accounts: widgetAccounts(window, resolve, is24Hour),
               }))
             : [],
         };
@@ -303,6 +312,7 @@ function subscriptionUsageProps(
 export function buildSubscriptionUsageSnapshot(
   presentations: LimitPresentations,
   url: string,
+  is24Hour: boolean,
   maxWindowsPerProvider = 6,
   resolve: MessageResolver = mSource,
 ): SubscriptionUsageSnapshot {
@@ -325,9 +335,11 @@ export function buildSubscriptionUsageSnapshot(
     configuredDrivers,
     maxWindowsPerProvider,
     resolve,
+    is24Hour,
   );
   return {
     ...props,
+    ...clockOptions(is24Hour),
     url,
     // The Android widget counts hidden rows across providers, a note row included.
     text: subscriptionUsageText(

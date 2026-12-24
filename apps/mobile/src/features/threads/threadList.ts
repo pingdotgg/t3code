@@ -35,6 +35,7 @@ export function resolveThreadListSnoozePresetsByEnvironment(
   resolve: MessageResolver,
   // Keep the memo keyed to the catalog even if its resolver retains its identity.
   _locale: string,
+  is24Hour: boolean,
 ): ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePreset>> {
   const bySettings = new Map<
     ReadonlyArray<SnoozePresetSetting> | undefined,
@@ -45,7 +46,11 @@ export function resolveThreadListSnoozePresetsByEnvironment(
     Array.from(presetsByEnvironment, ([environmentId, settings]) => {
       let presets = bySettings.get(settings);
       if (!presets) {
-        presets = resolveSnoozePresets(date, settings ? { presets: settings } : {}, resolve);
+        presets = resolveSnoozePresets(
+          date,
+          { ...(settings ? { presets: settings } : {}), is24Hour },
+          resolve,
+        );
         bySettings.set(settings, presets);
       }
       return [environmentId, presets];

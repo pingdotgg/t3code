@@ -1,3 +1,4 @@
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -194,6 +195,7 @@ export function useThreadListSelection(input: {
     handleDismissSelectionCommand,
   );
 
+  const is24Hour = useSystemUses24HourClock();
   const snoozeEnvironmentId = plan.snooze[0]?.environmentId;
   const snoozePresetSettings =
     snoozeEnvironmentId === undefined
@@ -204,7 +206,7 @@ export function useThreadListSelection(input: {
       ? EMPTY_PRESETS
       : (input.resolvedSnoozePresets.get(snoozeEnvironmentId) ??
         resolveThreadListSnoozePresets(
-          { secondary: "snooze", now: input.now, presets: snoozePresetSettings },
+          { secondary: "snooze", now: input.now, presets: snoozePresetSettings, is24Hour },
           m,
         ));
 

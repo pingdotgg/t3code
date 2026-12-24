@@ -1,3 +1,4 @@
+import { systemUses24HourClock } from "../../platform/systemClock.ts";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -53,7 +54,12 @@ export function useThreadTitleMenu(
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id !== snooze.id || !menu.snooze) return;
-      const choices = threadTitleSnoozes(new Date(), config.settings.snoozePresets, m);
+      const choices = threadTitleSnoozes(
+        new Date(),
+        config.settings.snoozePresets,
+        m,
+        systemUses24HourClock(),
+      );
       const index = await chooseOption(snooze.title, [
         ...choices.map(({ title, subtitle }) => ({
           title: [title, subtitle].filter(Boolean).join(" · "),

@@ -1,3 +1,4 @@
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectLimitAccounts,
@@ -106,12 +107,23 @@ function accountName(account: LimitAccount, resolve: MessageResolver): string {
 }
 
 // toLocaleString builds a new ICU NSDateFormatter per call, which costs milliseconds on Hermes.
-let timeFormatter: Intl.DateTimeFormat | undefined;
-let weekdayTimeFormatter: Intl.DateTimeFormat | undefined;
-let monthDayFormatter: Intl.DateTimeFormat | undefined;
-let resetTimeFormatter: Intl.DateTimeFormat | undefined;
+const makeFormatters = (is24Hour: boolean) => {
+  const time = { hour: "numeric", minute: "2-digit", ...clockOptions(is24Hour) } as const;
+  return {
+    is24Hour,
+    time: new Intl.DateTimeFormat(undefined, time),
+    weekdayTime: new Intl.DateTimeFormat(undefined, { weekday: "short", ...time }),
+    monthDay: new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }),
+    resetTime: new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", ...time }),
+  };
+};
+let cachedFormatters: ReturnType<typeof makeFormatters> | undefined;
+function formatters(is24Hour: boolean) {
+  if (cachedFormatters?.is24Hour !== is24Hour) cachedFormatters = makeFormatters(is24Hour);
+  return cachedFormatters;
+}
 
-function clockLabel(at: number, from: number): string {
+function clockLabel(at: number, from: number, is24Hour: boolean): string {
   const atDate = new Date(at);
   const fromDate = new Date(from);
   if (
@@ -119,22 +131,19 @@ function clockLabel(at: number, from: number): string {
     atDate.getMonth() === fromDate.getMonth() &&
     atDate.getDate() === fromDate.getDate()
   ) {
-    timeFormatter ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-    return timeFormatter.format(atDate);
+    return formatters(is24Hour).time.format(atDate);
   }
   if (at - from < 6 * 86_400_000) {
-    weekdayTimeFormatter ??= new Intl.DateTimeFormat(undefined, {
-      weekday: "short",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-    return weekdayTimeFormatter.format(atDate);
+    return formatters(is24Hour).weekdayTime.format(atDate);
   }
-  monthDayFormatter ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-  return monthDayFormatter.format(atDate);
+  return formatters(is24Hour).monthDay.format(atDate);
 }
 
-function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): WidgetLimitAccount[] {
+function widgetAccounts(
+  window: LimitPoolWindow,
+  resolve: MessageResolver,
+  is24Hour: boolean,
+): WidgetLimitAccount[] {
   const bases = window.columns.map((column) => accountName(column.account, resolve));
   const taken = new Set(bases);
   const used = new Set<string>();
@@ -161,7 +170,7 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
       ...(reset
         ? {
             resetsAt,
-            reset: clockLabel(resetsAt, checkedAt),
+            reset: clockLabel(resetsAt, checkedAt, is24Hour),
           }
         : {}),
       ...(column.window.windowDurationMins
@@ -174,15 +183,8 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
 const isUpcoming = (reset: LimitPoolWindow["resets"][number]) =>
   reset.at > Date.parse(reset.member.account.limits.checkedAt);
 
-const resetTime = (at: number) => {
-  resetTimeFormatter ??= new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return resetTimeFormatter.format(new Date(at));
-};
+const resetTime = (at: number, is24Hour: boolean) =>
+  formatters(is24Hour).resetTime.format(new Date(at));
 
 function subscriptionUsageText(
   resolve: MessageResolver,
@@ -234,6 +236,7 @@ function subscriptionUsageProps(
   configuredDrivers: ReadonlySet<string>,
   maxWindowsPerProvider: number,
   resolve: MessageResolver,
+  is24Hour: boolean,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
@@ -307,10 +310,10 @@ function subscriptionUsageProps(
                 remaining: Math.round(window.remainingPercent),
                 reset: window.resets[0]
                   ? isUpcoming(window.resets[0])
-                    ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at) }}`)
-                    : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at) }}`)
+                    ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at, is24Hour) }}`)
+                    : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at, is24Hour) }}`)
                   : resolve(msg("Reset time unavailable")),
-                accounts: widgetAccounts(window, resolve),
+                accounts: widgetAccounts(window, resolve, is24Hour),
               }))
             : [],
         };
@@ -321,6 +324,7 @@ function subscriptionUsageProps(
 export function buildSubscriptionUsageSnapshot(
   presentations: LimitPresentations,
   url: string,
+  is24Hour: boolean,
   maxWindowsPerProvider = 6,
   resolve: MessageResolver = m,
 ): SubscriptionUsageSnapshot {
@@ -342,6 +346,7 @@ export function buildSubscriptionUsageSnapshot(
     configuredDrivers,
     maxWindowsPerProvider,
     resolve,
+    is24Hour,
   );
   return {
     ...props,

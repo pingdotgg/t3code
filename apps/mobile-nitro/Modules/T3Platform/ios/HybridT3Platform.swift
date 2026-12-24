@@ -342,6 +342,12 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func getSystemColorPalettesJson() throws -> String { "" }
 
+  // Resolves to the hour letter that the region and the 24-Hour Time switch pick.
+  func is24HourFormat() throws -> Bool {
+    let format = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .autoupdatingCurrent) ?? ""
+    return format.contains("H") || format.contains("k")
+  }
+
   func deviceManufacturer() throws -> String { "Apple" }
 
   private static let registeredFontAssetsLock = NSLock()

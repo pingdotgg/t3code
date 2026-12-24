@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../platform/systemClock.ts";
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -6,7 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { createMessageTimeFormatter } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -191,20 +193,28 @@ export interface TimelineRow {
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
-let shortDateTime: Intl.DateTimeFormat | undefined;
-function shortDateTimeFormat(): Intl.DateTimeFormat {
-  shortDateTime ??= new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return shortDateTime;
+const shortDateTimes = new Map<boolean, Intl.DateTimeFormat>();
+function shortDateTimeFormat(is24Hour: boolean): Intl.DateTimeFormat {
+  let format = shortDateTimes.get(is24Hour);
+  if (!format) {
+    format = new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      ...clockOptions(is24Hour),
+    });
+    shortDateTimes.set(is24Hour, format);
+  }
+  return format;
 }
 
+const formatMessageTime12 = createMessageTimeFormatter(false);
+const formatMessageTime24 = createMessageTimeFormatter(true);
+
 /** apps/mobile's message timestamp: time for today, with the day and month before that. */
-export function formatMessageTime(iso: string): string {
-  return formatMessageTimestamp(iso);
+function useMessageTimeFormatter() {
+  return useSystemUses24HourClock() ? formatMessageTime24 : formatMessageTime12;
 }
 
 // apps/mobile's workRowSymbolName.
@@ -650,6 +660,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   readonly expanded: boolean;
   readonly continuesSteer: boolean;
 }) {
+  const formatMessageTime = useMessageTimeFormatter();
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
@@ -773,6 +784,7 @@ const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly continuesSteer: boolean;
 }) {
+  const formatMessageTime = useMessageTimeFormatter();
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
@@ -958,6 +970,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly showMeta: boolean;
 }) {
+  const formatMessageTime = useMessageTimeFormatter();
   const theme = useTheme();
   const m = useMessages();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
@@ -1513,13 +1526,14 @@ function CommandOutputNotice({ path }: { path: string | null }) {
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const theme = useTheme();
   const m = useMessages();
+  const is24Hour = useSystemUses24HourClock();
   const { copyWorkRow } = useActions();
   const item = props.row.projectedItem.item;
   if (item.type !== "error") return null;
   const warning = item.failure.class === "usage_limit";
   const resetAt = item.failure.resetAt;
   const resetTime = resetAt
-    ? `${shortDateTimeFormat().format(new Date(resetAt))} (${shortDateTimeFormat().resolvedOptions().timeZone})`
+    ? `${shortDateTimeFormat(is24Hour).format(new Date(resetAt))} (${shortDateTimeFormat(is24Hour).resolvedOptions().timeZone})`
     : null;
   const label = warning
     ? resetTime
@@ -1542,7 +1556,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
           {label}
         </Text>
         <Text fontSize={12} color={theme.muted}>
-          {shortDateTimeFormat().format(new Date(props.row.createdAt))}
+          {shortDateTimeFormat(is24Hour).format(new Date(props.row.createdAt))}
         </Text>
       </View>
       {warning ? null : (

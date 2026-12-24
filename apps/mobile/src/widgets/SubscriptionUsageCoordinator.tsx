@@ -1,3 +1,4 @@
+import { useSystemUses24HourClock } from "../lib/systemClock";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { useLocale, useMessages } from "gt-react-native";
@@ -15,25 +16,27 @@ import { createWidgetTheme } from "./widgetTheme";
 import type { MessageResolver } from "../i18n/messages";
 
 // Isolate quota changes from the much busier thread/config presentation stream.
-// One atom per UI language, so a language switch republishes the widget's copy.
+// One atom per UI language and clock setting, so a switch of either republishes the widget's copy.
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
-function makeSnapshotAtom(resolve: MessageResolver) {
+function makeSnapshotAtom(resolve: MessageResolver, is24Hour: boolean) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
       get(environmentPresentations.presentationsWithProvidersAtom),
       Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
+      is24Hour,
       Platform.OS === "android" ? Infinity : 6,
       resolve,
     ),
   ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }
 
-function snapshotAtom(locale: string, resolve: MessageResolver) {
-  let atom = snapshotAtoms.get(locale);
+function snapshotAtom(locale: string, resolve: MessageResolver, is24Hour: boolean) {
+  const key = `${locale}:${is24Hour}`;
+  let atom = snapshotAtoms.get(key);
   if (atom === undefined) {
-    atom = makeSnapshotAtom(resolve);
-    snapshotAtoms.set(locale, atom);
+    atom = makeSnapshotAtom(resolve, is24Hour);
+    snapshotAtoms.set(key, atom);
   }
   return atom;
 }
@@ -52,7 +55,8 @@ function SubscriptionUsagePublisher({
     isReady: appearanceReady,
   } = useAppearancePreferences();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const snapshot = useAtomValue(snapshotAtom(locale, resolve));
+  const is24Hour = useSystemUses24HourClock();
+  const snapshot = useAtomValue(snapshotAtom(locale, resolve, is24Hour));
   const androidAppearance = Platform.OS === "android" ? themeAppearance : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes subscription usage and theme to the native home screen widget
   useEffect(() => {

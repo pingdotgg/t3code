@@ -54,6 +54,7 @@ describe("subscription widget snapshots", () => {
     const snapshot = buildSubscriptionUsageSnapshot(
       presentations([provider({ displayName: "private@example.com" })]),
       deepLink,
+      false,
     );
     expect(snapshot.checkedAt).toBe(now);
     expect(snapshot.providers[0]).toMatchObject({
@@ -79,7 +80,7 @@ describe("subscription widget snapshots", () => {
         ],
       },
     });
-    const snapshot = buildSubscriptionUsageSnapshot(input, deepLink);
+    const snapshot = buildSubscriptionUsageSnapshot(input, deepLink, false);
     expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
   });
@@ -128,6 +129,7 @@ describe("subscription widget snapshots", () => {
     const before = buildSubscriptionUsageSnapshot(
       makePresentations([initialProvider], [initialHub]),
       deepLink,
+      false,
     );
     expect(before.checkedAt).toBe(now);
     expect(before.providers.map((entry) => entry.expiresAt)).toEqual([
@@ -171,6 +173,7 @@ describe("subscription widget snapshots", () => {
     const after = buildSubscriptionUsageSnapshot(
       makePresentations(updatedProviders, updatedSources),
       deepLink,
+      false,
     );
     expect(after.checkedAt).toBe(tenMinutesLaterMs);
     expect(after.providers.map((entry) => entry.expiresAt)).toEqual([

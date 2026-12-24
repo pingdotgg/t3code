@@ -1,3 +1,4 @@
+import { systemUses24HourClock } from "../../platform/systemClock.ts";
 import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -201,7 +202,12 @@ export function ThreadGroupHeader(props: {
   const contextMenuItems = (): ReadonlyArray<MenuEntry> => {
     if (snoozed) return [...leadingEntries, wakeEntry, ...editEntries];
     const presets = resolveThreadListSnoozePresets(
-      { secondary: "snooze", now: new Date().toISOString(), presets: props.snoozePresetSettings },
+      {
+        secondary: "snooze",
+        now: new Date().toISOString(),
+        presets: props.snoozePresetSettings,
+        is24Hour: systemUses24HourClock(),
+      },
       m,
     );
     shownSnoozePresets.current = presets;

@@ -1,3 +1,4 @@
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -192,13 +193,14 @@ export function toggleWeekday(weekdays: ReadonlyArray<number>, day: number): Rea
 }
 
 // A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
-export function formatTime(value: string): string {
+export function formatTime(value: string, is24Hour: boolean): string {
   const [hours, minutes] = value.split(":").map(Number);
   if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
   return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString([], {
     hour: "numeric",
     minute: "2-digit",
     timeZone: "UTC",
+    ...clockOptions(is24Hour),
   });
 }
 
@@ -206,8 +208,12 @@ export function formatRunAtDate(value: Date): string {
   return value.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
 }
 
-export function formatRunAtTime(value: Date): string {
-  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+export function formatRunAtTime(value: Date, is24Hour: boolean): string {
+  return value.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    ...clockOptions(is24Hour),
+  });
 }
 
 export function describeSchedule(
@@ -215,12 +221,13 @@ export function describeSchedule(
   timeZone: string | undefined,
   resolve: MessageResolver,
   locale: string,
+  is24Hour: boolean,
 ): string {
   if (task.schedule.type === "webhook") return resolve(msg("On webhook"));
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);
     return resolve(
-      msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
+      msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt, is24Hour) }}`,
     );
   }
   if (task.schedule.type === "interval")
@@ -229,7 +236,7 @@ export function describeSchedule(
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
-  const time = formatTime(task.schedule.timeOfDay);
+  const time = formatTime(task.schedule.timeOfDay, is24Hour);
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)
     : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
@@ -309,6 +316,7 @@ const WEEKDAY_KEYS = [
 export function formatNextScheduledTaskRun(
   nextRunAt: string,
   now: number,
+  is24Hour: boolean,
   resolve: MessageResolver,
 ): string {
   const next = new Date(nextRunAt);
@@ -331,7 +339,11 @@ export function formatNextScheduledTaskRun(
     );
   }
 
-  const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = next.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    ...clockOptions(is24Hour),
+  });
   if (days === 1) return resolve(msg`Next run tomorrow at ${{ time }}`);
   if (days <= 7) {
     return resolve(

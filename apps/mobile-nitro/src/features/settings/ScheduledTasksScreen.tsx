@@ -1,3 +1,4 @@
+import { useSystemUses24HourClock } from "../../platform/systemClock.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -157,12 +158,13 @@ function taskSummary(
   now: number,
   resolve: MessageResolver,
   locale: string,
+  is24Hour: boolean,
 ): string {
-  const schedule = describeSchedule(task, timeZone, resolve, locale);
+  const schedule = describeSchedule(task, timeZone, resolve, locale, is24Hour);
   if (!task.enabled) return resolve(msg`${{ schedule }} · Paused`);
   return task.nextRunAt
     ? resolve(
-        msg`${{ schedule }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, resolve) }}`,
+        msg`${{ schedule }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, is24Hour, resolve) }}`,
       )
     : schedule;
 }
@@ -170,6 +172,7 @@ function taskSummary(
 function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now: number }) {
   const m = useMessages();
   const locale = useLocale();
+  const is24Hour = useSystemUses24HourClock();
   const theme = useTheme();
   const navigation = useNavigation<Navigation>();
   const environmentId = props.target.environmentId;
@@ -244,7 +247,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
               {task.title}
             </Text>
             <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-              {taskSummary(task, data?.timeZone, props.now, m, locale)}
+              {taskSummary(task, data?.timeZone, props.now, m, locale, is24Hour)}
             </Text>
             {task.blockedByPolicy ? (
               <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
@@ -467,6 +470,7 @@ function ScheduledTaskEditor(props: {
 }) {
   const m = useMessages();
   const locale = useLocale();
+  const is24Hour = useSystemUses24HourClock();
   const theme = useTheme();
   const navigation = useNavigation<Navigation>();
   const targets = useAtomValue(settingsTargetsAtom);
@@ -1204,7 +1208,7 @@ function ScheduledTaskEditor(props: {
             value={
               Number.isNaN(runAt.getTime())
                 ? ""
-                : `${formatRunAtDate(runAt)}, ${formatRunAtTime(runAt)}`
+                : `${formatRunAtDate(runAt)}, ${formatRunAtTime(runAt, is24Hour)}`
             }
             chevron="right"
             disabled={disabled}

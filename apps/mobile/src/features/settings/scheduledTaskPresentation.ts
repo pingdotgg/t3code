@@ -1,3 +1,4 @@
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { mSource, msg, plural, part, select } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -115,6 +116,7 @@ const WEEKDAY_KEYS = [
 export function formatNextScheduledTaskRun(
   nextRunAt: string,
   now: number,
+  is24Hour: boolean,
   resolve: MessageResolver = mSource,
 ): string {
   const next = new Date(nextRunAt);
@@ -149,7 +151,11 @@ export function formatNextScheduledTaskRun(
     );
   }
 
-  const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = next.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    ...clockOptions(is24Hour),
+  });
   if (days === 1) return resolve(msg`Next run tomorrow at ${{ time }}`);
   if (days <= 7) {
     return resolve(

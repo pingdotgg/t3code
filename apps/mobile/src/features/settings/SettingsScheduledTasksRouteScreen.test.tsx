@@ -21,6 +21,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     } | null,
   },
 }));
+vi.mock("../../lib/systemClock", () => ({ useSystemUses24HourClock: () => false }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: Children,

@@ -1,3 +1,4 @@
+import { systemUses24HourClock } from "../../platform/systemClock.ts";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -426,6 +427,7 @@ const snoozePresetsBySettings = new WeakMap<
   ReadonlyArray<SnoozePresetSetting>,
   {
     minute: string;
+    is24Hour: boolean;
     resolve: MessageResolver;
     presets: ReturnType<typeof resolveThreadListSnoozePresets>;
     entries: MenuEntry[];
@@ -439,9 +441,11 @@ function rowSnoozeMenu(
 ) {
   const key = settings ?? defaultSnoozePresets;
   const cached = snoozePresetsBySettings.get(key);
-  if (cached?.minute === minute && cached.resolve === resolve) return cached;
+  const is24Hour = systemUses24HourClock();
+  if (cached?.minute === minute && cached.is24Hour === is24Hour && cached.resolve === resolve)
+    return cached;
   const presets = resolveThreadListSnoozePresets(
-    { secondary: "snooze", now: minute, presets: settings },
+    { secondary: "snooze", now: minute, presets: settings, is24Hour },
     resolve,
   );
   const entries: MenuEntry[] = presets.map((preset) => ({
@@ -453,7 +457,7 @@ function rowSnoozeMenu(
     id: "snooze:custom",
     title: resolve(msg({ context: "custom snooze time" })`Custom…`),
   });
-  const result = { minute, resolve, presets, entries };
+  const result = { minute, is24Hour, resolve, presets, entries };
   snoozePresetsBySettings.set(key, result);
   return result;
 }

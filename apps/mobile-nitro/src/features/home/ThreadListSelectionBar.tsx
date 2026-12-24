@@ -1,3 +1,4 @@
+import { useSystemUses24HourClock } from "../../platform/systemClock.ts";
 import {
   resolveThreadListSnoozeMenuSelection,
   resolveThreadListSnoozePresets,
@@ -104,10 +105,11 @@ export function ThreadListSelectionBar(props: {
     ? m(msg`Delete (${{ count: plan.delete.length }})`)
     : m(msg({ context: "verb, thread action" })`Delete`);
 
+  const is24Hour = useSystemUses24HourClock();
   const displayedSnoozePresets =
     plan.snooze.length > 0
       ? resolveThreadListSnoozePresets(
-          { secondary: "snooze", now: props.now, presets: props.snoozePresetSettings },
+          { secondary: "snooze", now: props.now, presets: props.snoozePresetSettings, is24Hour },
           m,
         )
       : [];

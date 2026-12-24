@@ -309,6 +309,7 @@ function SubscriptionUsage(
                   minute: "2-digit",
                   month: "short",
                   day: "numeric",
+                  ...(props.hourCycle ? { hourCycle: props.hourCycle } : {}),
                 }),
               )
             : text.tapToConnect}

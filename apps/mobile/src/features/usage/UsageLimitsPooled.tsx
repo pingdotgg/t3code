@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../lib/systemClock";
+import { formatMediumDateTime } from "@t3tools/client-runtime/clock-format";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -770,6 +772,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
+  const is24Hour = useSystemUses24HourClock();
   const gt = useGT();
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
@@ -828,12 +831,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 <Text selectable className="text-sm text-foreground-muted">
                   <T>
                     Resets{" "}
-                    <Var>
-                      {new Date(window.resetsAt).toLocaleString(undefined, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      })}
-                    </Var>
+                    <Var>{formatMediumDateTime(new Date(window.resetsAt), { is24Hour })}</Var>
                   </T>
                 </Text>
               ) : null}

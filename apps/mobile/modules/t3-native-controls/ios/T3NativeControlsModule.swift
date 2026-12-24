@@ -60,6 +60,12 @@ public final class T3NativeControlsModule: Module {
       ViewName("ScrollEdgeBleed")
     }
 
+    // Resolves to the hour letter that the region and the 24-Hour Time switch pick.
+    Function("is24HourFormat") { () -> Bool in
+      let format = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .autoupdatingCurrent) ?? ""
+      return format.contains("H") || format.contains("k")
+    }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in

@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../../platform/systemClock.ts";
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import type { DiffRow } from "@t3tools/client-runtime/review-guide-tour";
 import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import { msg, plural, part } from "gt-i18n";
@@ -23,6 +25,7 @@ export function GuideNoticeCard(props: {
   readonly startedAt: string | null;
   readonly onAction: () => void;
 }) {
+  const is24Hour = useSystemUses24HourClock();
   const m = useMessages();
   const theme = useTheme();
   const { notice } = props;
@@ -81,6 +84,7 @@ export function GuideNoticeCard(props: {
                 time: new Date(props.startedAt).toLocaleTimeString([], {
                   hour: "2-digit",
                   minute: "2-digit",
+                  ...clockOptions(is24Hour),
                 }),
               }}`,
             )}

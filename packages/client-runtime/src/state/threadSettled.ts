@@ -6,6 +6,7 @@ import {
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
 
+import { clockOptions } from "../clockFormat.ts";
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -227,14 +228,24 @@ export interface SnoozePreset {
 export interface SnoozePresetOptions {
   readonly presets?: ReadonlyArray<SnoozePresetSetting>;
   readonly formatTime?: (date: Date) => string;
+  /** The phone's clock setting, for the default `formatTime`. */
+  readonly is24Hour?: boolean;
   readonly locale?: string | undefined;
 }
 
 // toLocaleTimeString builds a new ICU formatter per call, which is slow on Hermes.
-let timeOfDayFormat: Intl.DateTimeFormat | undefined;
-function snoozeTimeOfDayLabel(date: Date): string {
-  timeOfDayFormat ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-  return timeOfDayFormat.format(date);
+const timeOfDayFormats = new Map<boolean | undefined, Intl.DateTimeFormat>();
+function snoozeTimeOfDayLabel(date: Date, is24Hour?: boolean): string {
+  let format = timeOfDayFormats.get(is24Hour);
+  if (!format) {
+    format = new Intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+      ...(is24Hour === undefined ? {} : clockOptions(is24Hour)),
+    });
+    timeOfDayFormats.set(is24Hour, format);
+  }
+  return format.format(date);
 }
 
 // Build the local date and time in one constructor call: advancing a Date that sits
@@ -399,11 +410,12 @@ export function resolveSnoozePresets(
   // minute tie, and the stable sort keeps whichever comes first in settings.
   const wakeMinute = (preset: SnoozePreset) => Math.floor(Date.parse(preset.snoozedUntil) / 60_000);
   const seen = new Set<number>();
+  const formatTime =
+    options.formatTime ?? ((date: Date) => snoozeTimeOfDayLabel(date, options.is24Hour));
   return (
     (options.presets ?? DEFAULT_SNOOZE_PRESETS)
       .flatMap(
-        (setting) =>
-          resolveSnoozePreset(setting, now, options.formatTime, resolve, options.locale) ?? [],
+        (setting) => resolveSnoozePreset(setting, now, formatTime, resolve, options.locale) ?? [],
       )
       // flatMap returned a new array; Hermes has no `toSorted`.
       .sort((a, b) => wakeMinute(a) - wakeMinute(b))

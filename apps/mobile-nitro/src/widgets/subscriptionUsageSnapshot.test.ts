@@ -63,6 +63,7 @@ describe("subscriptionUsageSnapshot", () => {
         ],
       ]) as never,
       "t3nitro://settings/usage?tab=limits",
+      false,
     );
 
     expect(snapshot.providers).toHaveLength(1);

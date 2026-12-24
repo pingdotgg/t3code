@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../lib/systemClock";
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";
@@ -247,10 +249,11 @@ function EmptyState(props: {
 
 function CrashRow(props: { readonly record: StartupCrashRecord; readonly first: boolean }) {
   const { record } = props;
+  const is24Hour = useSystemUses24HourClock();
   return (
     <View className={props.first ? "gap-1.5 p-4" : "gap-1.5 border-t border-border-subtle p-4"}>
       <Text className="text-xs text-foreground-muted">
-        {new Date(record.timestamp).toLocaleString()}
+        {new Date(record.timestamp).toLocaleString(undefined, clockOptions(is24Hour))}
       </Text>
       <Text selectable className="text-base leading-snug text-danger-foreground">
         {record.description}

@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../lib/systemClock";
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -61,6 +63,7 @@ export function UsageLimitRecoveryCard({
       ? thread.snoozedUntil
       : resetAt;
   const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
+  const is24Hour = useSystemUses24HourClock();
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
   const code = thread.runtime?.lastErrorCode;
@@ -85,6 +88,7 @@ export function UsageLimitRecoveryCard({
         day: "numeric",
         hour: "numeric",
         minute: "2-digit",
+        ...clockOptions(is24Hour),
       })
     : null;
   const resetText = retryPending

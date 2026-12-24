@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../platform/systemClock.ts";
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
@@ -43,6 +45,7 @@ function EnvironmentRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
+  const is24Hour = useSystemUses24HourClock();
   const presentation = useAtomValue(environmentPresentations.presentationAtom(props.environmentId));
   const state = connectionState(useAtomValue(environmentCatalog.stateAtom(props.environmentId)));
   const diagnosis = connectionDiagnosis(presentation, state, m);
@@ -139,7 +142,9 @@ function EnvironmentRow(props: {
           )}
           {state.retryAt ? (
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>
-              {m(msg`Next reconnect at ${{ time: new Date(state.retryAt).toLocaleTimeString() }}`)}
+              {m(
+                msg`Next reconnect at ${{ time: new Date(state.retryAt).toLocaleTimeString(undefined, clockOptions(is24Hour)) }}`,
+              )}
             </Text>
           ) : null}
           {connection?.phase === "connected" ? null : (

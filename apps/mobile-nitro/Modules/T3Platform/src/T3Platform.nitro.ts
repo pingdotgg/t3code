@@ -218,6 +218,9 @@ export declare class T3Platform extends HybridObject {
   /** JSON `{ light, dark }` Material You palettes from Android system colors, or `""` when unavailable. */
   getSystemColorPalettesJson(): string;
 
+  /** Whether the phone shows times on a 24-hour clock. */
+  is24HourFormat(): boolean;
+
   /** Device manufacturer (e.g. `"Apple"`, `"samsung"`, `"Google"`). */
   deviceManufacturer(): string;
 

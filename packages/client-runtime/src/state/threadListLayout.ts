@@ -146,8 +146,13 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
   } as const;
 }
 
-export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
-  const shown = resolveSnoozePresets(now, { presets }, resolve);
+export function threadTitleSnoozes(
+  now: Date,
+  presets: readonly SnoozePresetSetting[],
+  resolve: M,
+  is24Hour: boolean,
+) {
+  const shown = resolveSnoozePresets(now, { presets, is24Hour }, resolve);
   return shown.map(({ id, label, whenLabel }) => ({
     id,
     title: label,
@@ -166,11 +171,16 @@ export function resolveThreadListSnoozePresets(
     readonly secondary: "snooze" | null;
     readonly now: string;
     readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
+    readonly is24Hour: boolean;
   },
   resolve: M = mSource,
 ): ReadonlyArray<SnoozePreset> {
   return input.secondary === "snooze"
-    ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets), resolve)
+    ? resolveSnoozePresets(
+        new Date(input.now),
+        { ...presetOptions(input.presets), is24Hour: input.is24Hour },
+        resolve,
+      )
     : [];
 }
 

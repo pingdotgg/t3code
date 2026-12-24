@@ -27,6 +27,7 @@ import { useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
@@ -50,10 +51,11 @@ export function useThreadListSnoozePresets(
 ) {
   const resolve = useMessages();
   const locale = useLocale();
+  const is24Hour = useSystemUses24HourClock();
   const minute = threadListMinute(now);
   const presetsByEnvironment = useMemo(
-    () => resolveThreadListSnoozePresetsByEnvironment(settings, minute, resolve, locale),
-    [settings, minute, resolve, locale],
+    () => resolveThreadListSnoozePresetsByEnvironment(settings, minute, resolve, locale, is24Hour),
+    [settings, minute, resolve, locale, is24Hour],
   );
   return { locale, minute, presetsByEnvironment };
 }

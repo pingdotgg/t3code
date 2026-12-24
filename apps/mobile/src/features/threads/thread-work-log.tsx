@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../lib/systemClock";
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -1127,6 +1129,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       ? environmentThreadDetails.reasoningTextAtom(props.detailRef, reasoning.id)
       : NO_STREAMING_TEXT,
   );
+  const is24Hour = useSystemUses24HourClock();
   const failureItem = row.projectedItem.item;
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
@@ -1139,6 +1142,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           day: "numeric",
           hour: "numeric",
           minute: "2-digit",
+          ...clockOptions(is24Hour),
         })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
     const label = warning
@@ -1180,7 +1184,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             ) : null}
             <Text
-              accessibilityLabel={timestamp.toLocaleString()}
+              accessibilityLabel={timestamp.toLocaleString(undefined, clockOptions(is24Hour))}
               className="shrink-0 text-xs text-foreground-muted"
             >
               {timestamp.toLocaleString(undefined, {
@@ -1188,6 +1192,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 day: "numeric",
                 hour: "numeric",
                 minute: "2-digit",
+                ...clockOptions(is24Hour),
               })}
             </Text>
           </View>

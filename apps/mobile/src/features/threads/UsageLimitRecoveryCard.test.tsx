@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 type ButtonProps = { label: string; disabled?: boolean; onPress: () => void };
 
+vi.mock("../../lib/systemClock", () => ({ useSystemUses24HourClock: () => false }));
 vi.mock("react-native", () => ({
   Linking: { openURL: vi.fn() },
   Pressable: ({ children, disabled, onPress }: ButtonProps & { children: ReactNode }) => (

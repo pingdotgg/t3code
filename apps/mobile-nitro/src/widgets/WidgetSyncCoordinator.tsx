@@ -1,3 +1,4 @@
+import { useSystemUses24HourClock } from "../platform/systemClock.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -47,22 +48,24 @@ const settledPresentationsAtom = environmentPresentations.presentationsWithProvi
 
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
-function makeSnapshotAtom(resolve: MessageResolver) {
+function makeSnapshotAtom(resolve: MessageResolver, is24Hour: boolean) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
       get(settledPresentationsAtom),
       "t3nitro://settings/usage?tab=limits",
+      is24Hour,
       Platform.OS === "android" ? Infinity : 6,
       resolve,
     ),
   ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }
 
-function snapshotAtom(locale: string, resolve: MessageResolver) {
-  let atom = snapshotAtoms.get(locale);
+function snapshotAtom(locale: string, resolve: MessageResolver, is24Hour: boolean) {
+  const key = `${locale}:${is24Hour}`;
+  let atom = snapshotAtoms.get(key);
   if (atom === undefined) {
-    atom = makeSnapshotAtom(resolve);
-    snapshotAtoms.set(locale, atom);
+    atom = makeSnapshotAtom(resolve, is24Hour);
+    snapshotAtoms.set(key, atom);
   }
   return atom;
 }
@@ -136,7 +139,8 @@ export function WidgetSyncCoordinator() {
   const preferences = useAtomValue(preferencesAtom);
   const resolve = useMessages();
   const locale = useLocale();
-  const snapshot = useAtomValue(snapshotAtom(locale, resolve));
+  const is24Hour = useSystemUses24HourClock();
+  const snapshot = useAtomValue(snapshotAtom(locale, resolve, is24Hour));
   const homeWidgetSources = useAtomValue(homeWidgetSourcesAtom);
   const hasPublishedOnceRef = useRef(false);
 

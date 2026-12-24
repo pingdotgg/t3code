@@ -14,6 +14,7 @@ const harness = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("../lib/systemClock", () => ({ useSystemUses24HourClock: () => false }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
 }));

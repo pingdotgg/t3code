@@ -481,6 +481,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun isSystemColorsAvailable(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
+  override fun is24HourFormat(): Boolean =
+    android.text.format.DateFormat.is24HourFormat(AndroidHost.context)
+
   override fun getSystemColorPalettesJson(): String {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return ""
     val ctx = AndroidHost.context

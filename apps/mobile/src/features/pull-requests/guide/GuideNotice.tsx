@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../../lib/systemClock";
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { Button } from "../../../components/ui/Button";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { View } from "react-native";
@@ -12,6 +14,7 @@ const NOTICE_ENTER = FadeIn.delay(180).duration(120).reduceMotion(ReduceMotion.S
 
 export function GuideNotice({ state }: { readonly state: ReturnType<typeof useReviewGuide> }) {
   const gt = useGT();
+  const is24Hour = useSystemUses24HourClock();
   const messages = useMessages();
   const notice = guideNoticeState(state, messages);
   if (notice.kind === "ready") return null;
@@ -66,6 +69,7 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
                 {new Date(state.data.run.startedAt).toLocaleTimeString([], {
                   hour: "2-digit",
                   minute: "2-digit",
+                  ...clockOptions(is24Hour),
                 })}
               </Var>
             </T>

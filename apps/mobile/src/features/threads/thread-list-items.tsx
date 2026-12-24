@@ -1,3 +1,4 @@
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import {
   threadGroupRowLayout,
   type ThreadGroupRow,
@@ -1785,6 +1786,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ? touchedSnoozeMinute
       : (listSnoozeMinute ?? snoozeGateNow);
   const snoozeSecondary = swipeActions.secondary;
+  const is24Hour = useSystemUses24HourClock();
   const sharedSnoozePresets =
     snoozeMinute === listSnoozeMinute ? props.resolvedSnoozePresets : undefined;
   const snoozePresetSettings = props.snoozePresets;
@@ -1793,10 +1795,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       snoozeSecondary === "snooze" && sharedSnoozePresets
         ? sharedSnoozePresets
         : resolveThreadListSnoozePresets(
-            { secondary: snoozeSecondary, now: snoozeMinute, presets: snoozePresetSettings },
+            {
+              secondary: snoozeSecondary,
+              now: snoozeMinute,
+              presets: snoozePresetSettings,
+              is24Hour,
+            },
             m,
           ),
-    [m, sharedSnoozePresets, snoozeMinute, snoozePresetSettings, snoozeSecondary],
+    [is24Hour, m, sharedSnoozePresets, snoozeMinute, snoozePresetSettings, snoozeSecondary],
   );
   const refreshSnoozeMinute = () => {
     if (snoozeSecondary !== "snooze") return;
@@ -2290,6 +2297,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               secondary: snoozeSecondary,
               now: threadListMinute(new Date().toISOString()),
               presets: snoozePresetSettings,
+              is24Hour,
             },
             m,
           );

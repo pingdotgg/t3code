@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../platform/systemClock.ts";
+import { formatMediumDateTime } from "@t3tools/client-runtime/clock-format";
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -178,6 +180,7 @@ export function UsageAccountScreen() {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const now = useNowMinuteMs();
   const [revealed, setRevealed] = useState(false);
+  const is24Hour = useSystemUses24HourClock();
   const selected = selectPresentations(
     presentations,
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id))),
@@ -240,10 +243,7 @@ export function UsageAccountScreen() {
               <Text fontSize={14} color={theme.secondary}>
                 {m(
                   msg`Resets ${{
-                    time: new Date(window.resetsAt).toLocaleString(undefined, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    }),
+                    time: formatMediumDateTime(new Date(window.resetsAt), { is24Hour }),
                   }}`,
                 )}
               </Text>

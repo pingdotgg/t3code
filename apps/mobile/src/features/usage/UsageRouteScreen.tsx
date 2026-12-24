@@ -1,3 +1,4 @@
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
@@ -536,6 +537,7 @@ function ChartCard(props: {
   /** Grows the chart past `height` to match a taller neighbouring column. */
   readonly fill?: boolean;
 }) {
+  const is24Hour = useSystemUses24HourClock();
   const { merged, metric } = props;
   const locale = useLocale();
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
@@ -577,12 +579,17 @@ function ChartCard(props: {
       <View className="flex-row items-center justify-between">
         <Text className="text-xs text-foreground-tertiary">
           {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
+            ? usageAxisHourLabel(props.days[0] ?? "", locale, is24Hour, props.timeZone)
             : usageAxisDayLabel(props.sinceDay, locale)}
         </Text>
         <Text className="text-xs text-foreground-tertiary">
           {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
+            ? usageAxisHourLabel(
+                props.days[props.days.length - 1] ?? "",
+                locale,
+                is24Hour,
+                props.timeZone,
+              )
             : usageAxisDayLabel(props.untilDay, locale)}
         </Text>
       </View>

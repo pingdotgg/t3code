@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../platform/systemClock.ts";
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { useAtomValue } from "@effect/atom-react";
 import { storeReviewUrl } from "@t3tools/client-runtime/app-store";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -503,7 +505,11 @@ function appIdentity() {
 function CrashRow(props: { readonly record: StartupCrashRecord }) {
   const theme = useTheme();
   const typography = useAppearanceTypography();
-  const timestamp = new Date(props.record.timestamp).toLocaleString();
+  const is24Hour = useSystemUses24HourClock();
+  const timestamp = new Date(props.record.timestamp).toLocaleString(
+    undefined,
+    clockOptions(is24Hour),
+  );
   return (
     <View layout={{ gap: 6, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
       <Text fontSize={12} color={theme.tertiary}>

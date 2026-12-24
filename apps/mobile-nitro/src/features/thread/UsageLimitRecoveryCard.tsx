@@ -1,3 +1,5 @@
+import { useSystemUses24HourClock } from "../../platform/systemClock.ts";
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -25,12 +27,13 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 
-const formatResetDate = (iso: string) =>
+const formatResetDate = (iso: string, is24Hour: boolean) =>
   new Date(iso).toLocaleString(undefined, {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    ...clockOptions(is24Hour),
   });
 
 /**
@@ -52,6 +55,7 @@ function UsageLimitRecoveryCardContent(props: {
   const theme = useTheme();
   const m = useMessages();
   const { thread, environmentId } = props;
+  const is24Hour = useSystemUses24HourClock();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -95,7 +99,7 @@ function UsageLimitRecoveryCardContent(props: {
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
   const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt ? formatResetDate(shownAt) : null;
+  const resetDate = shownAt ? formatResetDate(shownAt, is24Hour) : null;
   const resetText = retryPending
     ? m(msg("Waiting to retry."))
     : resetDate === null
