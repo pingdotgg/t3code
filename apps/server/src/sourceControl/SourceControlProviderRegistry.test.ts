@@ -406,66 +406,72 @@ it.effect("prefers a server that answers over a login for a server that does not
     assert.strictEqual(handle.provider.kind, "forgejo");
     assert.strictEqual(handle.offlineProvider, undefined);
     // The earlier host may still claim the server once it answers, so it is asked again.
-    yield* resolveUnknown(registry, "b");
+    yield* TestClock.adjust("5 seconds");
+    assert.strictEqual((yield* resolveUnknown(registry, "b")).provider.kind, "forgejo");
     assert.strictEqual(probes, 2);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
-it.effect("names an offline server's host without waiting on it again until it answers", () =>
-  Effect.gen(function* () {
-    let host: "down" | "stalled" | "up" = "down";
-    let probes = 0;
-    const stalled = yield* Deferred.make<void>();
-    const registry = yield* makeRegistry({
-      remotes: [],
-      discovery: [offlineClaimingCli("gitlab")],
-      run: (input) => {
-        if (input.args[0] === "config") return signedIn("unused");
-        probes += 1;
-        return (host === "stalled" ? Deferred.await(stalled) : Effect.void).pipe(
-          Effect.andThen(
-            Effect.suspend(() =>
-              host === "up" ? signedIn("git.example.internal") : timedOut(input),
+it.effect.each([
+  { name: "its CLI's files name", spec: offlineClaimingCli("gitlab"), named: "gitlab" },
+  { name: "nothing names", spec: claimingCli("gitlab"), named: undefined },
+] as const)(
+  "does not wait again on an unanswering server that $name until it answers",
+  ({ spec, named }) =>
+    Effect.gen(function* () {
+      let host: "down" | "stalled" | "up" = "down";
+      let probes = 0;
+      const stalled = yield* Deferred.make<void>();
+      const registry = yield* makeRegistry({
+        remotes: [],
+        discovery: [spec],
+        run: (input) => {
+          if (input.args[0] === "config") return signedIn("unused");
+          probes += 1;
+          return (host === "stalled" ? Deferred.await(stalled) : Effect.void).pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                host === "up" ? signedIn("git.example.internal") : timedOut(input),
+              ),
             ),
-          ),
-        );
-      },
-    });
-    const kinds = (
-      handle: SourceControlProviderRegistry.SourceControlProviderHandle,
-    ): ReadonlyArray<string | undefined> => [
-      handle.provider.kind,
-      handle.context?.provider.kind,
-      handle.offlineProvider?.kind,
-    ];
-    const offline = ["unknown", "unknown", "gitlab"];
+          );
+        },
+      });
+      const kinds = (
+        handle: SourceControlProviderRegistry.SourceControlProviderHandle,
+      ): ReadonlyArray<string | undefined> => [
+        handle.provider.kind,
+        handle.context?.provider.kind,
+        handle.offlineProvider?.kind,
+      ];
+      const unanswered = ["unknown", "unknown", named];
 
-    assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "a")), offline);
-    yield* TestClock.adjust("4 seconds");
-    assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "b")), offline);
-    assert.strictEqual(probes, 1);
+      assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "a")), unanswered);
+      yield* TestClock.adjust("4 seconds");
+      assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "b")), unanswered);
+      assert.strictEqual(probes, 1);
 
-    // Still offline: reads share one probe and stop waiting for it after a second.
-    yield* TestClock.adjust("1 second");
-    host = "stalled";
-    const reads = yield* Effect.forEach(["a", "b"], (name) => resolveUnknown(registry, name), {
-      concurrency: "unbounded",
-    }).pipe(Effect.forkChild);
-    yield* TestClock.adjust("1 second");
-    assert.deepStrictEqual((yield* Fiber.join(reads)).map(kinds), [offline, offline]);
-    assert.strictEqual(probes, 2);
+      // Still down: reads share one probe and wait only through its first second.
+      yield* TestClock.adjust("1 second");
+      host = "stalled";
+      const reads = yield* Effect.forEach(["a", "b"], (name) => resolveUnknown(registry, name), {
+        concurrency: "unbounded",
+      }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual((yield* Fiber.join(reads)).map(kinds), [unanswered, unanswered]);
+      assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "a")), unanswered);
+      assert.strictEqual(probes, 2);
 
-    // Back online: the read that sees the probe answer uses the host at once.
-    host = "up";
-    yield* Deferred.succeed(stalled, undefined);
-    assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "a")), [
-      "gitlab",
-      "gitlab",
-      undefined,
-    ]);
-    yield* resolveUnknown(registry, "b");
-    assert.strictEqual(probes, 2);
-  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+      // Back up: the next read uses the host, and a settled answer is not asked for again.
+      host = "up";
+      yield* Deferred.succeed(stalled, undefined);
+      yield* Effect.yieldNow;
+      const answered = ["gitlab", "gitlab", undefined];
+      assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "a")), answered);
+      yield* TestClock.adjust("10 seconds");
+      assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "b")), answered);
+      assert.strictEqual(probes, 2);
+    }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("asks again once Settings change", () =>

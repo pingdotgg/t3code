@@ -36,10 +36,10 @@ const PROVIDER_DETECTION_CACHE_CAPACITY = 2_048;
 const PROVIDER_DETECTION_CACHE_TTL = Duration.seconds(5);
 const UNKNOWN_REMOTE_CACHE_CAPACITY = 512;
 const UNKNOWN_REMOTE_CACHE_TTL = Duration.hours(1);
-// A host that did not answer is asked again at the pace detection is, by a read that waits
-// only this long for it.
-const OFFLINE_HOST_RECHECK_INTERVAL = PROVIDER_DETECTION_CACHE_TTL;
-const OFFLINE_HOST_RECHECK_WAIT = Duration.seconds(1);
+// A host that did not answer is asked again at the pace detection is, in the background. Reads
+// wait for that probe only through its first second.
+const UNANSWERED_RECHECK_INTERVAL = PROVIDER_DETECTION_CACHE_TTL;
+const UNANSWERED_RECHECK_WAIT = Duration.seconds(1);
 
 export interface SourceControlProviderRegistration {
   readonly kind: SourceControlProviderKind;
@@ -176,7 +176,8 @@ function claimingKind(remoteUrl: string): SourceControlProviderKind | undefined 
   return kind === "unknown" ? undefined : kind;
 }
 
-// Failed probes are not cached, so cwd is irrelevant; equality ignores lookup, unlike Data.Class.
+// An unanswered probe is asked again within seconds, so cwd is irrelevant; equality ignores
+// lookup, unlike Data.Class.
 class UnknownRemoteLookup {
   readonly key: string;
   readonly lookup: Effect.Effect<UnknownRemoteVerdict>;
@@ -299,39 +300,41 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
       })),
     {
       capacity: UNKNOWN_REMOTE_CACHE_CAPACITY,
-      timeToLive: (exit) =>
-        Exit.isSuccess(exit) && exit.value.verdict.settled
-          ? UNKNOWN_REMOTE_CACHE_TTL
-          : Duration.zero,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? UNKNOWN_REMOTE_CACHE_TTL : Duration.zero),
     },
   );
   const scope = yield* Effect.scope;
-  const offlineHostRechecks = new Map<
+  const unansweredRechecks = new Map<
     string,
-    Fiber.Fiber<{ readonly verdict: UnknownRemoteVerdict }>
+    {
+      readonly startedAtMs: number;
+      readonly probe: Fiber.Fiber<{ readonly verdict: UnknownRemoteVerdict }>;
+    }
   >();
-  // A remembered offline host costs a read no probe timeout. The probe that would notice the
-  // host answering again runs in the background, shared by every read that is waiting on it.
+  // A verdict some host did not answer for is remembered too, so a read does not sit through the
+  // probe's timeout again. The probe that would notice the host answering runs in the
+  // background, shared by the reads that arrive while it does.
   const unknownRemoteVerdict = Effect.fnUntraced(function* (request: UnknownRemoteLookup) {
     const known = yield* Cache.get(unknownRemoteCache, request);
+    const now = yield* Clock.currentTimeMillis;
     if (
-      known.verdict.offline !== true ||
-      (yield* Clock.currentTimeMillis) - known.checkedAtMs <
-        Duration.toMillis(OFFLINE_HOST_RECHECK_INTERVAL)
+      (known.verdict.settled && known.verdict.offline !== true) ||
+      now - known.checkedAtMs < Duration.toMillis(UNANSWERED_RECHECK_INTERVAL)
     ) {
       return known.verdict;
     }
-    let recheck = offlineHostRechecks.get(request.key);
+    let recheck = unansweredRechecks.get(request.key);
     if (recheck === undefined) {
-      recheck = yield* Cache.refresh(unknownRemoteCache, request).pipe(
-        Effect.ensuring(Effect.sync(() => offlineHostRechecks.delete(request.key))),
+      const probe = yield* Cache.refresh(unknownRemoteCache, request).pipe(
+        Effect.ensuring(Effect.sync(() => unansweredRechecks.delete(request.key))),
         Effect.forkIn(scope),
       );
-      offlineHostRechecks.set(request.key, recheck);
+      recheck = { startedAtMs: now, probe };
+      unansweredRechecks.set(request.key, recheck);
     }
-    const answered = yield* Fiber.join(recheck).pipe(
-      Effect.timeoutOption(OFFLINE_HOST_RECHECK_WAIT),
-    );
+    const waitMs = Duration.toMillis(UNANSWERED_RECHECK_WAIT) - (now - recheck.startedAtMs);
+    if (waitMs <= 0) return known.verdict;
+    const answered = yield* Fiber.join(recheck.probe).pipe(Effect.timeoutOption(waitMs));
     return Option.match(answered, {
       onNone: () => known.verdict,
       onSome: ({ verdict }) => verdict,
