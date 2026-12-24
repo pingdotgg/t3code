@@ -136,18 +136,18 @@ const readAccount = Effect.fnUntraced(function* (client: CopilotClientHandle, cw
   if (!auth.isAuthenticated) {
     return yield* new CopilotSdkError({ operation: "auth.status", reason: "not_signed_in" });
   }
-  const [models, autoTiers, quota, plan, skills, agents] = yield* Effect.all(
+  const [models, autoTiers, quota, account, skills, agents] = yield* Effect.all(
     [
       copilotCall("models.list", () => client.models()),
       optional("models.autoTiers", () => client.autoTiers()),
       optional("account.getQuota", () => client.quota()),
-      optional("account.plan", () => client.plan()),
+      optional("account.getCurrentAuth", () => client.account()),
       optional("skills.discover", () => client.skills(cwd)),
       optional("agents.discover", () => client.agents(cwd)),
     ],
     { concurrency: "unbounded" },
   );
-  return { auth, models, autoTiers, quota, plan, skills, agents };
+  return { auth, models, autoTiers, quota, account, skills, agents };
 });
 
 /** `models` holds the full catalog, and is absent when Copilot could not list it. */
@@ -211,9 +211,11 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
   }
   const found = result.success.value;
   if (found.broken !== undefined) return failed(found.broken);
-  const { auth, models, autoTiers, quota, plan, skills, agents } = found;
+  const { auth, models, autoTiers, quota, account, skills, agents } = found;
+  const plan = account?.plan;
   const label = plan === undefined ? undefined : PLAN_LABELS[plan];
-  const usageLimits = quota === undefined ? undefined : copilotUsageLimits(quota, checkedAt);
+  const usageLimits =
+    quota === undefined ? undefined : copilotUsageLimits(quota, checkedAt, account?.quotaReset);
   const probe: ProviderProbeResult = {
     installed: true,
     version,

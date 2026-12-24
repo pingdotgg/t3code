@@ -4,6 +4,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -14,7 +15,7 @@ import {
   makeFakeCopilotAdapter,
   type FakeCopilotSession,
 } from "./fakeCopilotSdk.ts";
-import type { CopilotMessageOptions } from "./sdk.ts";
+import { copilotInstanceEnvironment, type CopilotMessageOptions } from "./sdk.ts";
 
 const CWD = "/work/project";
 const MODEL = { instanceId: ProviderInstanceId.make("copilot-test"), model: "auto" };
@@ -56,7 +57,7 @@ const askToWrite = (session: FakeCopilotSession, file: string, humanOnly = false
   );
 };
 
-const startBackgroundAgent = (session: FakeCopilotSession, message: CopilotMessageOptions) => {
+const launchBackgroundAgent = (session: FakeCopilotSession, message: CopilotMessageOptions) => {
   session.readPrompt(message);
   session.emit("tool.execution_start", {
     toolCallId: "task-1",
@@ -73,6 +74,10 @@ const startBackgroundAgent = (session: FakeCopilotSession, message: CopilotMessa
     success: true,
     result: { content: "Agent started in background" },
   });
+};
+
+const startBackgroundAgent = (session: FakeCopilotSession, message: CopilotMessageOptions) => {
+  launchBackgroundAgent(session, message);
   session.say("Launched");
   session.idle();
 };
@@ -171,21 +176,62 @@ describe("CopilotAdapter", () => {
     );
 
     it.effect.each([
-      { name: "Copilot's own sign-in", instance: {}, expected: undefined },
+      { name: "Copilot's own sign-in", token: undefined, expected: undefined },
       {
         name: "an instance token",
-        instance: { COPILOT_GITHUB_TOKEN: "copilot-token" },
+        token: "copilot-token",
         expected: "repository-token",
       },
-    ])("a repository's GitHub login never replaces $name", ({ instance, expected }) =>
+    ])("a repository's GitHub login never replaces $name", ({ token, expected }) =>
       Effect.gen(function* () {
         const copilot = new FakeCopilotRuntime();
+        const instance = yield* copilotInstanceEnvironment(
+          token === undefined
+            ? []
+            : [{ name: "COPILOT_GITHUB_TOKEN", value: token, sensitive: true }],
+        ).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            GH_TOKEN: "server-token",
+            GITHUB_TOKEN: "server-token",
+            COPILOT_GITHUB_TOKEN: "server-token",
+          }),
+        );
         yield* AdapterHarness.open(yield* makeFakeCopilotAdapter(copilot, instance), {
           cwd: CWD,
           runtimePolicy: { environment: { GH_TOKEN: Redacted.make("repository-token") } },
         });
         assert.strictEqual(copilot.environment.GH_TOKEN, expected);
+        assert.strictEqual(copilot.environment.COPILOT_GITHUB_TOKEN, token);
+        assert.isUndefined(copilot.environment.GITHUB_TOKEN);
       }),
+    );
+
+    it.effect("interrupting the answer keeps its background agent and delivers the result", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: launchBackgroundAgent });
+          const turn = yield* thread.startTurn("Launch and keep working");
+          yield* harness.awaitEventOf(
+            "subagent.updated",
+            ({ subagent }) => subagent.status === "running",
+          );
+          yield* turn.interrupt();
+          const terminal = yield* turn.awaitTerminal();
+          assert.equal(terminal.status, "interrupted");
+          assert.isTrue(terminal.childTurnsContinue);
+          assert.isTrue(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(false));
+          assert.notInclude(copilot.session.calls, "cancelTask:agent-1");
+          finishBackgroundAgent(copilot.session);
+          yield* harness.awaitEventOf(
+            "subagent.updated",
+            ({ subagent }) => subagent.status === "completed",
+          );
+          yield* (yield* ProviderContinuationRequests).take;
+          const wake = yield* thread.turn("", { createdBy: "agent", creationSource: "provider" });
+          assert.include(harness.assistantText(wake.turn), "two files");
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
+        }),
+      ),
     );
 
     it.effect("Stop ends the agents a turn left running and shows no wake for them", () =>
@@ -210,38 +256,30 @@ describe("CopilotAdapter", () => {
     );
 
     it.effect.each([
-      { mode: "approval-required", file: `${CWD}/a.ts`, humanOnly: false, asks: true },
-      { mode: "auto-accept-edits", file: `${CWD}/a.ts`, humanOnly: false, asks: false },
-      { mode: "auto-accept-edits", file: "/work/project-other/a.ts", humanOnly: false, asks: true },
-      { mode: "auto-accept-edits", file: "../secrets/a.ts", humanOnly: false, asks: true },
-      { mode: "full-access", file: "/elsewhere/a.ts", humanOnly: false, asks: false },
-      { mode: "full-access", file: `${CWD}/a.ts`, humanOnly: true, asks: true },
-    ] as const)(
-      "$mode writing $file, human only: $humanOnly, asks: $asks",
-      ({ mode, file, humanOnly, asks }) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            let result: string | undefined;
-            const { harness, thread } = yield* open({
-              runtimeMode: mode,
-              onSend: (session, message) => {
-                session.readPrompt(message);
-                void askToWrite(session, file, humanOnly).then((answer) => {
-                  result = answer?.kind;
-                  session.idle();
-                });
-              },
-            });
-            const turn = yield* thread.startTurn("Write it");
-            if (asks) {
-              const pending = yield* turn.awaitRequest();
-              yield* turn.respond({ requestId: pending.id, decision: "decline" });
-            }
-            yield* turn.awaitTerminal();
-            assert.equal(harness.requests().length > 0, asks);
-            assert.equal(result, asks ? "reject" : "approve-once");
-          }),
-        ),
+      { mode: "approval-required", humanOnly: false },
+      { mode: "auto-accept-edits", humanOnly: false },
+      { mode: "full-access", humanOnly: true },
+    ] as const)("asks when Copilot still requests approval in $mode", ({ mode, humanOnly }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let result: string | undefined;
+          const { thread } = yield* open({
+            runtimeMode: mode,
+            onSend: (session, message) => {
+              session.readPrompt(message);
+              void askToWrite(session, `${CWD}/a.ts`, humanOnly).then((answer) => {
+                result = answer?.kind;
+                session.idle();
+              });
+            },
+          });
+          const turn = yield* thread.startTurn("Write it");
+          const pending = yield* turn.awaitRequest();
+          yield* turn.respond({ requestId: pending.id, decision: "decline" });
+          yield* turn.awaitTerminal();
+          assert.equal(result, "reject");
+        }),
+      ),
     );
 
     it.effect("asks for the consent an MCP server wants and passes the answer on", () =>
@@ -315,6 +353,14 @@ describe("CopilotAdapter", () => {
           const [first, second] = turns;
           assert.isDefined(first);
           assert.isDefined(second);
+
+          const missing = turns.map((turn) =>
+            turn.id === second.id ? { ...turn, nativeTurnRef: null } : turn,
+          );
+          yield* Effect.flip(
+            thread.fork({ providerTurnId: first.id, sourceProviderTurns: missing }),
+          );
+          assert.lengthOf(copilot.sessions, 1);
 
           yield* thread.fork({
             targetThreadId: ThreadId.make("thread:fork"),

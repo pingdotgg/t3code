@@ -132,7 +132,6 @@ export class FakeCopilotSession {
         await call(`selectAgent:${id}`);
         return id === undefined || this.runtime.agents.includes(id);
       },
-      applyRules: (rules) => call(`applyRules:${rules.deniedUrls.join()}`),
       loadHooksIfTrusted: () => call("loadHooksIfTrusted"),
       todos: async () => this.todos,
       tasks: async () => this.tasks,
@@ -189,7 +188,7 @@ export class FakeCopilotRuntime {
     },
     version: async () => "1.0.129",
     auth: async () => ({ isAuthenticated: true, login: "octocat" }),
-    plan: async () => "individual",
+    account: async () => ({ plan: "individual", quotaReset: undefined }),
     settings: async () => this.settings,
     models: async () => [],
     autoTiers: async () => [],

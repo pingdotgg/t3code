@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 
 import type { CopilotSettings } from "../settings.ts";
 import { copilotImages } from "./images.ts";
-import { copilotInference, copilotModel } from "./models.ts";
+import { copilotAutoTier, copilotInference, copilotModel } from "./models.ts";
 import { copilotCall, CopilotSdk, type CopilotSessionOptions } from "./sdk.ts";
 
 const TIMEOUT = "3 minutes";
@@ -65,12 +65,14 @@ export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
+      const autoTier = copilotAutoTier(modelSelection);
       const text = yield* copilotCall("complete", () =>
         client.complete(
           {
             ...ISOLATED,
             workingDirectory: request.cwd,
             model: copilotModel(modelSelection),
+            ...(autoTier === undefined ? {} : { github: { capi: { autoTier } } }),
             inference: copilotInference(modelSelection),
           },
           { prompt: request.prompt, ...(attachments.length === 0 ? {} : { attachments }) },

@@ -31,7 +31,7 @@ export interface CopilotApproval {
   readonly forSession?: SessionApproval | undefined;
 }
 
-/** Copilot has no edits-only mode, so T3 answers its write prompts for that one. */
+/** Edits-only adds a native write rule to manual mode. */
 export function copilotPermissionMode(mode: RuntimeMode): CopilotPermissionMode {
   switch (mode) {
     case "full-access":

@@ -1,5 +1,9 @@
 import type * as CopilotSdkModule from "@microsoft/copilot-sdk";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceEnvironment,
+} from "@t3tools/contracts/providerInstance";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";
@@ -116,9 +120,12 @@ export interface CopilotSessionHandle {
   readonly signInToMcp: (server: string) => Promise<string | undefined>;
   readonly events: () => Promise<ReadonlyArray<CopilotEvent>>;
   readonly disconnect: () => Promise<void>;
-  readonly setPermissionMode: (mode: CopilotPermissionMode) => Promise<void>;
+  readonly setPermissionMode: (
+    mode: CopilotPermissionMode,
+    rules: CopilotSessionRules | undefined,
+    editRoots: ReadonlyArray<string> | undefined,
+  ) => Promise<void>;
   readonly setAgentMode: (mode: "interactive" | "plan") => Promise<void>;
-  readonly applyRules: (rules: CopilotSessionRules) => Promise<void>;
   /** Loads a repository's own hooks when the user has trusted its folder in Copilot. */
   readonly loadHooksIfTrusted: (cwd: string) => Promise<void>;
   /** Without an id, returns to Copilot's own agent. False when the project has no such agent. */
@@ -143,7 +150,10 @@ export interface CopilotClientHandle {
     readonly isAuthenticated: boolean;
     readonly login?: string | undefined;
   }>;
-  readonly plan: () => Promise<string | undefined>;
+  readonly account: () => Promise<{
+    readonly plan: string | undefined;
+    readonly quotaReset: string | undefined;
+  }>;
   readonly settings: () => Promise<CopilotSettingsDocument>;
   readonly models: () => Promise<ReadonlyArray<CopilotModel>>;
   /** What the Auto model can be told to favor, for the tiers this account may use. */
@@ -275,6 +285,18 @@ const resolveCopilotExecutable = Effect.fn("CopilotSdk.resolveExecutable")(funct
   return yield* new CopilotSdkError({ operation: "resolve", reason: "not_installed" });
 });
 
+export const copilotInstanceEnvironment = Effect.fn("CopilotSdk.instanceEnvironment")(function* (
+  environment: ProviderInstanceEnvironment | undefined,
+) {
+  // A token inherited from the server would override the CLI login on every instance.
+  const baseEnv = Object.fromEntries(
+    Object.entries(yield* HostProcess.Environment).filter(
+      ([name]) => !/^(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN)$/iu.test(name),
+    ),
+  );
+  return yield* mergeProviderInstanceEnvironment(environment, baseEnv);
+});
+
 function runtimeEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(
     Object.entries(environment).flatMap(([name, value]) =>
@@ -295,8 +317,12 @@ function sessionHandle(session: SdkSession): CopilotSessionHandle {
       await session.rpc.interruptMainTurn({});
     },
     switchModel: async (model, options) => {
-      const { status } = await session.switchModel(model, {
+      const { status } = await session.rpc.model.switchTo({
+        modelId: model,
         ...options,
+        // Omitting these fields keeps the previous model's overrides.
+        reasoningEffort: options.reasoningEffort ?? null,
+        ...(model === "auto" ? { autoTier: options.autoTier ?? null } : {}),
         // Without a decision, a conversation too large for the new model stays on the old one.
         compactionDecision: "compact",
       });
@@ -316,14 +342,40 @@ function sessionHandle(session: SdkSession): CopilotSessionHandle {
         .authorizationUrl,
     events: () => session.getEvents(),
     disconnect: () => session.disconnect(),
-    setPermissionMode: async (mode) => {
-      await session.rpc.permissions.setMode({ mode });
-      if (mode === "allow-all") return;
-      // Reads inside the workspace never ask, as in Copilot's own CLI; other paths still do.
-      await session.rpc.permissions.configure({
-        approveAllReadPermissionRequests: true,
-        approveReadOnlyShellPermissionRequests: true,
+    setPermissionMode: async (mode, rules, editRoots) => {
+      const result = await session.rpc.permissions.setMode({ mode });
+      if (result.mode !== mode && result.mode !== "manual") {
+        throw new Error("GitHub Copilot could not apply the requested permission mode.");
+      }
+      const { success } = await session.rpc.permissions.configure({
+        ...(result.mode === "allow-all"
+          ? {}
+          : {
+              approveAllReadPermissionRequests: true,
+              approveReadOnlyShellPermissionRequests: true,
+            }),
+        // Copilot normally trusts all of the temp directory. Only workspace roots may inherit write.
+        ...(editRoots === undefined
+          ? {}
+          : {
+              paths: {
+                unrestricted: false,
+                includeTempDirectory: false,
+                additionalDirectories: [...editRoots],
+              },
+            }),
+        rules: {
+          approved: editRoots === undefined ? [] : [{ kind: "write", argument: null }],
+          denied: (rules?.deniedUrls ?? []).map((argument) => ({ kind: "url", argument })),
+        },
+        ...(rules?.allowedUrls.length ? { urls: { initialAllowed: [...rules.allowedUrls] } } : {}),
+        ...(rules?.assistedApprovalInstructions === undefined
+          ? {}
+          : {
+              assistedApprovalInstructions: rules.assistedApprovalInstructions,
+            }),
       });
+      if (!success) throw new Error("GitHub Copilot could not apply the session permission rules.");
     },
     setAgentMode: async (mode) => {
       await session.rpc.mode.set({ mode });
@@ -343,20 +395,6 @@ function sessionHandle(session: SdkSession): CopilotSessionHandle {
       }
       await session.rpc.agent.select({ name: id });
       return true;
-    },
-    applyRules: async ({ allowedUrls, deniedUrls, assistedApprovalInstructions }) => {
-      await session.rpc.permissions.configure({
-        ...(allowedUrls.length > 0 ? { urls: { initialAllowed: [...allowedUrls] } } : {}),
-        ...(deniedUrls.length > 0
-          ? {
-              rules: {
-                approved: [],
-                denied: deniedUrls.map((argument) => ({ kind: "url", argument })),
-              },
-            }
-          : {}),
-        ...(assistedApprovalInstructions === undefined ? {} : { assistedApprovalInstructions }),
-      });
     },
     loadHooksIfTrusted: async (cwd) => {
       const { trusted } = await session.rpc.permissions.folderTrust.isTrusted({ path: cwd });
@@ -423,11 +461,14 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
       const auth = await client.getAuthStatus();
       return { isAuthenticated: auth.isAuthenticated, login: auth.login };
     },
-    plan: async () => {
+    account: async () => {
       const { authInfo } = await client.rpc.account.getCurrentAuth();
-      return authInfo !== undefined && "copilotUser" in authInfo
-        ? authInfo.copilotUser?.copilot_plan
-        : undefined;
+      const user =
+        authInfo !== undefined && "copilotUser" in authInfo ? authInfo.copilotUser : undefined;
+      return {
+        plan: user?.copilot_plan,
+        quotaReset: user?.quota_reset_date_utc ?? user?.quota_reset_date,
+      };
     },
     settings: async () => (await client.rpc.user.settings.get()).settings,
     models: () => client.listModels(),

@@ -73,6 +73,7 @@ export interface CopilotLane {
 export interface CopilotSubagent {
   task: OrchestrationV2Subagent;
   readonly agentId: string;
+  readonly background: boolean;
   /** The lane whose run launched it, kept because a background agent outlives its turn. */
   readonly parent: CopilotLane;
   readonly lane: CopilotLane;
@@ -581,6 +582,7 @@ export function makeCopilotProjection(options: {
     readonly modelSelection: ModelSelection;
     readonly nativeThreadId: string;
     readonly agentId: string;
+    readonly background: boolean;
     readonly toolCallId: string;
     readonly title: string | null;
     readonly prompt: string;
@@ -601,6 +603,7 @@ export function makeCopilotProjection(options: {
     const ordinal = laneOrdinal(parent, nativeItemId);
     const subagent: CopilotSubagent = {
       agentId,
+      background: input.background,
       parent,
       ordinal,
       turnItemId: idAllocator.derive.turnItemFromProviderItem(derived(nativeItemId)),

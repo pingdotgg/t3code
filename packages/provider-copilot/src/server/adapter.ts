@@ -2,7 +2,6 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  isOrchestrationV2WorkActive,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
@@ -160,6 +159,8 @@ type RuntimeInput =
   | {
       readonly type: "tasks";
       readonly state: ThreadState;
+      readonly session: CopilotSessionHandle;
+      readonly revision: number;
       readonly tasks: ReadonlyArray<CopilotTask>;
     }
   | {
@@ -179,7 +180,7 @@ type RuntimeInput =
 interface ActiveTurn {
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   /** The id Copilot echoes on this turn's prompt, or the event that woke the agent. */
-  readonly nativeTurnId: string;
+  nativeTurnId: string;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly lane: CopilotLane & {
     readonly runId: ProviderAdapter.ProviderAdapterTurnInput["runId"];
@@ -209,6 +210,7 @@ interface ActiveTurn {
   /** A request Copilot is sending again, until the model answers. */
   retry: ModelRetry | undefined;
   interrupted: boolean;
+  preserveBackgroundAgents: boolean;
 }
 
 interface ModelRetry {
@@ -239,6 +241,7 @@ interface ThreadState {
   session: CopilotSessionHandle | null;
   sessionKey: symbol;
   configKey: string;
+  rules: CopilotUserSettings["rules"];
   applied: {
     model: string;
     permissionMode: string;
@@ -255,6 +258,7 @@ interface ThreadState {
   readonly agents: Map<string, CopilotSubagent>;
   /** The turn each agent reports under, which for a background agent may be over. */
   readonly agentTurns: Map<string, ActiveTurn>;
+  taskRevision: number;
   readonly shells: Map<string, BackgroundShell>;
   context: { readonly usedTokens: number; readonly maxTokens: number } | undefined;
 }
@@ -404,7 +408,8 @@ const expandCommands = Effect.fnUntraced(function* (session: CopilotSessionHandl
   return [text, ...prompts.filter((prompt) => prompt !== undefined)].join("\n\n");
 });
 
-const WAKE_TURN_PREFIX = "wake:";
+// Continuations and manual compactions have a stored event instead of a user prompt.
+const EVENT_TURN_PREFIX = "wake:";
 
 /** Root events that mean the agent is working, seen while no T3 run is. */
 const WORK_EVENTS: ReadonlySet<CopilotEvent["type"]> = new Set([
@@ -504,8 +509,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const permit = yield* Semaphore.make(1);
       let lost = false;
 
-      const hasRunningAgents = (state: ThreadState) =>
-        [...state.agents.values()].some(({ task }) => isOrchestrationV2WorkActive(task.status));
+      const hasRunningAgents = (state: ThreadState) => state.agents.size > 0;
       const isBusy = (state: ThreadState) =>
         state.turn !== null ||
         state.wake !== null ||
@@ -668,18 +672,30 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             ).pipe(Effect.forkIn(scope), Effect.asVoid);
       };
 
+      const finishAgent = Effect.fnUntraced(function* (
+        state: ThreadState,
+        agent: CopilotSubagent,
+        status: "completed" | "cancelled" | "interrupted" | "failed",
+        failure?: string,
+      ) {
+        state.agents.delete(agent.agentId);
+        state.agentTurns.delete(agent.agentId);
+        yield* projection.settleSubagent(agent, status, failure);
+      });
+
       const settleAgents = Effect.fnUntraced(function* (
         state: ThreadState,
         status: "interrupted" | "failed",
         lane?: CopilotLane,
+        preserveBackground = false,
       ) {
         const stopped: Array<string> = [];
         for (const agent of state.agents.values()) {
-          if (!isOrchestrationV2WorkActive(agent.task.status)) continue;
           if (lane !== undefined && agent.parent !== lane) continue;
+          if (preserveBackground && agent.background) continue;
           stopped.push(agent.agentId);
           yield* cancelRequests(agent.parent);
-          yield* projection.settleSubagent(agent, status);
+          yield* finishAgent(state, agent, status);
         }
         yield* cancelTasks(state, stopped);
       });
@@ -693,8 +709,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       ) {
         if (state.turn !== turn) return;
         yield* cancelRequests(turn.lane);
-        // A run stops listening to its subagents unless it completed.
-        if (status !== "completed") yield* settleAgents(state, "interrupted", turn.lane);
+        if (status !== "completed") {
+          yield* settleAgents(state, "interrupted", turn.lane, turn.preserveBackgroundAgents);
+        }
         yield* projection.settleLane(turn.lane, status);
         if (turn.compaction !== undefined) {
           yield* projection.emitCompaction(
@@ -745,7 +762,15 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   ? {}
                   : { retry: turn.retry.retry, retryStartedAt: turn.retry.startedAt }),
               }
-            : { ...terminal, status, failure: null },
+            : {
+                ...terminal,
+                status,
+                failure: null,
+                ...(turn.preserveBackgroundAgents &&
+                [...state.agents.values()].some((agent) => agent.parent === turn.lane)
+                  ? { childTurnsContinue: true as const }
+                  : {}),
+              },
         );
         state.turn = null;
         yield* Deferred.succeed(turn.completed, undefined);
@@ -859,10 +884,13 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 
       const readTasks = (state: ThreadState) => {
         const { session } = state;
+        const revision = ++state.taskRevision;
         return session === null
           ? Effect.void
           : copilotCall("tasks.list", () => session.tasks()).pipe(
-              Effect.flatMap((tasks) => Queue.offer(inputs, { type: "tasks", state, tasks })),
+              Effect.flatMap((tasks) =>
+                Queue.offer(inputs, { type: "tasks", state, session, revision, tasks }),
+              ),
               Effect.ignore({ log: true }),
               Effect.forkIn(scope),
               Effect.asVoid,
@@ -966,6 +994,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               modelSelection: turn.input.modelSelection,
               nativeThreadId: state.nativeId,
               agentId,
+              background:
+                (event.data.executionMode ?? args.mode) === "background" ||
+                (parentId !== undefined && state.agents.get(parentId)?.background === true),
               toolCallId: event.data.toolCallId,
               title: event.data.agentDisplayName || event.data.agentName,
               prompt:
@@ -975,15 +1006,16 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           );
           return;
         }
-        if (agent === undefined || !isOrchestrationV2WorkActive(agent.task.status)) return;
+        if (agent === undefined) return;
         switch (event.type) {
           case "subagent.completed":
-            return yield* projection.settleSubagent(
+            return yield* finishAgent(
+              state,
               agent,
               event.data.cancelled === true ? "cancelled" : "completed",
             );
           case "subagent.failed":
-            return yield* projection.settleSubagent(agent, "failed", event.data.error);
+            return yield* finishAgent(state, agent, "failed", event.data.error);
           case "tool.execution_start": {
             if (event.data.toolName !== "task") break;
             // Nested agents report under the run, which needs this call for their prompt.
@@ -1094,6 +1126,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           case "session.todos_changed":
             return yield* readTodos(state, turn);
           case "session.compaction_start": {
+            if (turn.compacting && !event.ephemeral)
+              turn.nativeTurnId = `${EVENT_TURN_PREFIX}${event.id}`;
             turn.compaction = { id: event.id, startedAt: yield* DateTime.now };
             return yield* projection.emitCompaction(turn.lane, turn.compaction, "running");
           }
@@ -1302,6 +1336,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             return;
           case "tasks": {
             const { state } = next;
+            // The list requests run concurrently. A late reply must not revive a finished shell.
+            if (state.session !== next.session || state.taskRevision !== next.revision) return;
             const running = new Map<string, BackgroundShell>();
             for (const task of next.tasks) {
               if (task.type !== "shell" || task.status !== "running") continue;
@@ -1412,19 +1448,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 
         const autoApproves = (invocation: CopilotPermissionInvocation) => {
           const { promptRequest } = invocation;
-          if (invocation.requiresHumanApproval === true) return false;
-          if (state.policy.runtimeMode === "full-access") return true;
-          if (promptRequest?.kind === "mcp") return promptRequest.serverName === T3_MCP_SERVER;
-          if (promptRequest?.kind !== "write") return false;
-          if (state.policy.runtimeMode !== "auto-accept-edits") return false;
-          const target = path.resolve(
-            config.cwd,
-            promptRequest.resolvedPath ?? promptRequest.fileName,
+          return (
+            invocation.requiresHumanApproval !== true &&
+            invocation.hostAutoApprovalAllowed !== false &&
+            promptRequest?.kind === "mcp" &&
+            promptRequest.serverName === T3_MCP_SERVER
           );
-          return [config.cwd, ...config.extraRoots].some((root) => {
-            const relative = path.relative(root, target);
-            return !relative.startsWith("..") && !path.isAbsolute(relative);
-          });
         };
 
         const autoTier = copilotAutoTier(selection);
@@ -1446,7 +1475,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             ...(config.user.sandbox === undefined ? {} : { sandbox: config.user.sandbox }),
             onRequest: async (_request, invocation) => {
               if (autoApproves(invocation)) return { kind: "approve-once" };
-              if (invocation.canAcceptAssistedApproval === true) return acceptAssistedApproval();
+              if (
+                invocation.requiresHumanApproval !== true &&
+                invocation.canAcceptAssistedApproval === true
+              )
+                return acceptAssistedApproval();
               const { promptRequest } = invocation;
               const approval = describeCopilotApproval(promptRequest);
               return ask<CopilotPermissionResult>(
@@ -1701,10 +1734,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               )
             : create
         ).pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
-        const { rules } = config.user;
-        if (rules !== undefined) {
-          yield* copilotCall("permissions.configure", () => session.applyRules(rules));
-        }
+        state.rules = config.user.rules;
         if (!config.trusted) {
           yield* copilotCall("hooks.load", () => session.loadHooksIfTrusted(config.cwd)).pipe(
             Effect.ignore({ log: true }),
@@ -1746,12 +1776,18 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           );
           state.applied.model = model;
         }
-        const permissionMode = copilotPermissionMode(policy.runtimeMode);
-        if (state.applied.permissionMode !== permissionMode) {
+        if (state.applied.permissionMode !== policy.runtimeMode) {
+          state.applied.permissionMode = "";
           yield* copilotCall("permissions.setMode", () =>
-            session.setPermissionMode(permissionMode),
+            session.setPermissionMode(
+              copilotPermissionMode(policy.runtimeMode),
+              state.rules,
+              policy.runtimeMode === "auto-accept-edits"
+                ? (policy.workspace?.extraRoots ?? [])
+                : undefined,
+            ),
           );
-          state.applied.permissionMode = permissionMode;
+          state.applied.permissionMode = policy.runtimeMode;
         }
         const agentMode = copilotAgentMode(policy.interactionMode);
         if (state.applied.agentMode !== agentMode) {
@@ -1789,6 +1825,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             session: null,
             sessionKey: Symbol(nativeId),
             configKey: "",
+            rules: undefined,
             applied: { model: "", permissionMode: "", agentMode: "", agent: null },
             policy: input.runtimePolicy,
             turn: null,
@@ -1797,6 +1834,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             droppedSteers: new Set(),
             agents: new Map(),
             agentTurns: new Map(),
+            taskRevision: 0,
             shells: new Map(),
             context: undefined,
           };
@@ -1910,7 +1948,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         );
         const nativeTurnId =
           adopts && wakeEvent?.type === "event"
-            ? `${WAKE_TURN_PREFIX}${wakeEvent.event.id}`
+            ? `${EVENT_TURN_PREFIX}${wakeEvent.event.id}`
             : turnInput.attemptId;
         const providerTurnId = idAllocator.derive.providerTurn({
           driver: COPILOT_PROVIDER,
@@ -1947,6 +1985,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           rateLimited: false,
           retry: undefined,
           interrupted: false,
+          preserveBackgroundAgents: false,
         };
         if (turnInput.onPromptOffer !== undefined) yield* turnInput.onPromptOffer;
         state.turn = turn;
@@ -2030,21 +2069,29 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const eventAfterTurn = (
         history: ReadonlyArray<CopilotEvent>,
         turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
-        keep: Pick<OrchestrationV2ProviderTurn, "id" | "ordinal">,
-      ): string | undefined => {
-        const starts = new Map<string, string>();
-        for (const event of history) {
-          if (event.agentId !== undefined) continue;
-          starts.set(`${WAKE_TURN_PREFIX}${event.id}`, event.id);
-          if (event.type === "user.message" && event.data.clientTurnId !== undefined) {
-            starts.set(event.data.clientTurnId, event.id);
-          }
-        }
-        return turns
-          .filter((turn) => turn.id !== keep.id && turn.ordinal > keep.ordinal)
-          .toSorted((left, right) => left.ordinal - right.ordinal)
-          .map((turn) => starts.get(turn.nativeTurnRef?.nativeId ?? ""))
-          .find((eventId) => eventId !== undefined);
+        keep: OrchestrationV2ProviderTurn,
+      ) => {
+        const next = turns
+          .filter(
+            (turn) =>
+              turn.providerThreadId === keep.providerThreadId && turn.ordinal > keep.ordinal,
+          )
+          .toSorted((left, right) => left.ordinal - right.ordinal)[0];
+        if (next === undefined) return Effect.undefined;
+        const id = next.nativeTurnRef?.nativeId;
+        const start = history.find(
+          (event) =>
+            event.agentId === undefined &&
+            id != null &&
+            (`${EVENT_TURN_PREFIX}${event.id}` === id ||
+              (event.type === "user.message" && event.data.clientTurnId === id)),
+        );
+        // An omitted boundary copies the entire session on fork and leaves rollback a no-op.
+        return start === undefined
+          ? Effect.fail(
+              protocolError("GitHub Copilot could not locate the next turn in its history."),
+            )
+          : Effect.succeed(start.id);
       };
 
       const stopBackgroundWork = Effect.fnUntraced(function* (state: ThreadState) {
@@ -2224,6 +2271,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   return undefined;
                 }
                 turn.interrupted = true;
+                turn.preserveBackgroundAgents = !stopsAll;
                 yield* cancelRequests(turn.lane);
                 return { state, turn, session };
               }),
@@ -2294,10 +2342,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           permit.withPermit(
             Effect.suspend(() => {
               const state = stateFor(providerThread);
-              const agent = state?.agents.get(nativeTaskId);
-              return state === undefined ||
-                agent === undefined ||
-                !isOrchestrationV2WorkActive(agent.task.status)
+              return state === undefined || !state.agents.has(nativeTaskId)
                 ? Effect.void
                 : cancelTasks(state, [nativeTaskId]);
             }),
@@ -2310,6 +2355,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               const { session } = state;
               threads.delete(state.nativeId);
               state.sessionKey = Symbol("unloaded");
+              state.session = null;
               if (session === null) return;
               yield* copilotCall("disconnect", () => session.disconnect()).pipe(
                 Effect.ignore({ log: true }),
@@ -2441,7 +2487,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                       ? history.find(
                           (event) => event.type === "user.message" && event.agentId === undefined,
                         )?.id
-                      : eventAfterTurn(history, rollback.providerThreadTurns, target.providerTurn);
+                      : yield* eventAfterTurn(
+                          history,
+                          rollback.providerThreadTurns,
+                          target.providerTurn,
+                        );
                   if (eventId !== undefined) {
                     yield* copilotCall("history.truncate", () => session.truncate(eventId));
                   }
@@ -2488,7 +2538,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             const toEventId =
               boundary === undefined
                 ? undefined
-                : eventAfterTurn(
+                : yield* eventAfterTurn(
                     yield* copilotCall("session.events", () => session.events()),
                     turns,
                     boundary,

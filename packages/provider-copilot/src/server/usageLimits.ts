@@ -1,6 +1,7 @@
 import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 
 import type { CopilotQuota } from "./sdk.ts";
 
@@ -14,22 +15,30 @@ const QUOTAS = [
 export function copilotUsageLimits(
   { quotaSnapshots }: CopilotQuota,
   checkedAt: string,
+  accountReset?: string,
 ): ServerProviderUsageLimits | undefined {
   const windows = QUOTAS.flatMap(({ id, label }) => {
     const quota = quotaSnapshots[id];
     if (quota === undefined || quota.isUnlimitedEntitlement) return [];
-    // Copilot can keep reporting a reset that has passed.
-    const resetsAt =
-      quota.resetDate !== undefined && Date.parse(quota.resetDate) > Date.parse(checkedAt)
-        ? DateTime.formatIso(DateTime.makeUnsafe(quota.resetDate))
-        : undefined;
+    // Older CLIs put the snapshot timestamp in resetDate.
+    const reset = [quota.resetDate, accountReset].find(
+      (date) => date !== undefined && Date.parse(date) > Date.parse(checkedAt),
+    );
+    const end = reset === undefined ? undefined : DateTime.makeUnsafe(reset);
     return [
       {
         id,
         kind: "monthly" as const,
         label,
         usedPercent: clampPercent(100 - quota.remainingPercentage),
-        ...(resetsAt === undefined ? {} : { resetsAt }),
+        ...(end === undefined
+          ? {}
+          : {
+              resetsAt: DateTime.formatIso(end),
+              windowDurationMins: Duration.toMinutes(
+                DateTime.distance(DateTime.subtract(end, { months: 1 }), end),
+              ),
+            }),
         ...(quota.usageAllowedWithExhaustedQuota || quota.overageAllowedWithExhaustedQuota
           ? { overageAllowed: true }
           : {}),

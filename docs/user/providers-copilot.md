@@ -8,7 +8,7 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 2. Run `copilot login` as the user running T3 Code. If you already use the GitHub CLI (`gh`), Copilot can use that login instead.
 3. Open **Settings → Providers**, select the environment, enable **GitHub Copilot** (set **Binary path** if `copilot` is not on `PATH`), and refresh provider status.
 
-- **Token**: To use another account for one instance, add `COPILOT_GITHUB_TOKEN` in that instance's **Environment** settings. It overrides the saved login.
+- **Token**: To use another account for one instance, add `COPILOT_GITHUB_TOKEN` in that instance's **Environment** settings. It overrides the saved login. T3 Code ignores GitHub tokens inherited from the server process.
 - **Repository accounts**: The [GitHub account you choose for a repository](./source-control.md) never changes the account Copilot runs on. An instance with its own `COPILOT_GITHUB_TOKEN` also gives the repository's account to `gh`; other instances leave `gh` on its own login.
 
 ## Models and context window
@@ -23,7 +23,7 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 - **Supervised**: Asks before edits and commands. Copilot reads files in the workspace, and runs commands it considers read-only, without asking.
 - **Auto-accept edits**: Accepts edits inside the thread's folders and asks for the rest.
 - **Auto**: Copilot reviews its own actions and asks about the ones it is unsure of.
-- **Full access**: Runs without approval prompts.
+- **Full access** lets Copilot approve ordinary actions. T3 Code shows any requests Copilot still sends for approval.
 
 ### Your Copilot settings
 

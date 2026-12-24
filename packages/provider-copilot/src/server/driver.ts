@@ -5,7 +5,6 @@ import {
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
@@ -39,7 +38,7 @@ import type { CopilotAdapterDriverEnv } from "./adapter.ts";
 import { CopilotProviderCapabilities } from "./capabilities.ts";
 import { CopilotMaintenanceResolver } from "./maintenance.ts";
 import { withCopilotAgents } from "./models.ts";
-import { COPILOT_PROVIDER, type CopilotModel } from "./sdk.ts";
+import { COPILOT_PROVIDER, copilotInstanceEnvironment, type CopilotModel } from "./sdk.ts";
 import {
   checkCopilotProvider,
   discoverCopilotWorkspace,
@@ -79,7 +78,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv> = 
     const host = yield* ProviderHost.ProviderHost;
     // Copilot scans its directory for skills; the server's own is $HOME on packaged desktop.
     const probeCwd = path.join(host.paths.providerStatusCacheDir, "copilot-status-probe");
-    const processEnv = yield* mergeProviderInstanceEnvironment(environment);
+    const processEnv = yield* copilotInstanceEnvironment(environment);
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: COPILOT_PROVIDER,
       instanceId,
