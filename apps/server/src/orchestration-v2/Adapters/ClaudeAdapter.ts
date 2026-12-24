@@ -1773,6 +1773,25 @@ export const makeClaudeQueryRunner = (
           Effect.orElseSucceed(() => []),
         );
     };
+    // Rootless containers share helpers (conmon, pasta, aardvark-dns) that outlive the command that
+    // started them. Each leads its own group in a user namespace mapping subordinate ids. A job left
+    // in a shell's group fails this, as does a sandbox, which maps one id.
+    const killUnlessContainerHelper = (rows: ReadonlyArray<ClaudeProcessRow>) => {
+      const readUidMap = (pid: number | "self") =>
+        platform === "linux" && rows.length > 0
+          ? fileSystem.readFileString(`/proc/${pid}/uid_map`).pipe(Effect.orElseSucceed(() => ""))
+          : Effect.succeed("");
+      return Effect.flatMap(readUidMap("self"), (own) =>
+        Effect.forEach(
+          rows,
+          (row) =>
+            Effect.map(readUidMap(row.pgid), (map) => {
+              if (map === own || map.trim().split("\n").length < 2) killClaudeDescendant(row);
+            }),
+          { concurrency: 16, discard: true },
+        ),
+      );
+    };
     const trackDescendants = (cliPid: number, marker: string) => {
       const tracker = descendantPoll.track(cliPid);
       const work = () => {
@@ -1783,13 +1802,10 @@ export const makeClaudeQueryRunner = (
       // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
       // shell's group, so what started since the CLI is also checked for the CLI's marker.
       const stop = tracker.leftovers.pipe(
-        Effect.flatMap(({ tracked, startedSince }) => {
-          for (const row of tracked) killClaudeDescendant(row);
-          return withMarker(startedSince, marker);
-        }),
-        Effect.map((rows) => {
-          for (const row of rows) killClaudeDescendant(row);
-        }),
+        Effect.flatMap(({ tracked, startedSince }) =>
+          killUnlessContainerHelper(tracked).pipe(Effect.andThen(withMarker(startedSince, marker))),
+        ),
+        Effect.flatMap(killUnlessContainerHelper),
       );
       return {
         refresh: tracker.refresh,
