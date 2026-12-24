@@ -1531,8 +1531,25 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           path.join(projectDir, "native-thread-saved.jsonl"),
           `{"type":"user","message":{"role":"user","content":"hello"},"sessionId":"native-thread-saved"}\n`,
         );
+        for (const other of ["-another-checkout", "-zz-checkout"]) {
+          yield* fileSystem.makeDirectory(path.join(configDir, "projects", other));
+        }
+        const lookups: Array<string> = [];
         const h = yield* makeClaudeHarness({
           environment: { CLAUDE_CONFIG_DIR: configDir },
+          fileSystem: {
+            ...fileSystem,
+            exists: (file) => Effect.suspend(() => (lookups.push(file), fileSystem.exists(file))),
+            // Another checkout's folder comes first, whatever order the disk lists them in.
+            readDirectoryEntries: (directory) =>
+              fileSystem
+                .readDirectoryEntries(directory)
+                .pipe(
+                  Effect.map((entries) =>
+                    entries.toSorted((left, right) => (left.name < right.name ? -1 : 1)),
+                  ),
+                ),
+          },
           query: { sessionId: "native-thread-empty" },
         });
         const withNative = (nativeId: string): OrchestrationV2ProviderThread => ({
@@ -1551,6 +1568,31 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           providerThread: withNative("native-thread-saved"),
         });
         assert.equal(saved.nativeThreadRef?.nativeId, "native-thread-saved");
+        // A copy without a conversation, or one nobody can read, does not hide a moved thread's own.
+        for (const [id, own] of [
+          ["native-thread-moved-empty", '{"type":"last-prompt"}\n'],
+          ["native-thread-moved-unreadable", undefined],
+        ] as const) {
+          const ownCopy = path.join(projectDir, `${id}.jsonl`);
+          yield* own === undefined
+            ? fileSystem.makeDirectory(ownCopy)
+            : fileSystem.writeFileString(ownCopy, own);
+          yield* fileSystem.writeFileString(
+            path.join(configDir, "projects", "-another-checkout", `${id}.jsonl`),
+            `{"type":"user","message":{"role":"user","content":"hello"},"sessionId":"${id}"}\n`,
+          );
+          // An imported session is refused when its transcript reads as unreadable.
+          const moved = yield* h.runtime.resumeThread({
+            providerThread: withNative(id),
+            importedNativeSession: true,
+          });
+          assert.equal(moved.nativeThreadRef?.nativeId, id);
+        }
+        // One folder per checkout: a saved session must not cost a look into every other one.
+        assert.deepEqual(
+          lookups.filter((file) => file.endsWith("native-thread-saved.jsonl")),
+          [path.join(projectDir, "native-thread-saved.jsonl")],
+        );
         const missing = yield* Effect.flip(
           h.runtime.resumeThread({ providerThread: withNative("native-thread-missing") }),
         );
