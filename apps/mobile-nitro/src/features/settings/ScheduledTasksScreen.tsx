@@ -1,7 +1,7 @@
 import {
-  scheduledTaskEnvironmentLine,
   scheduledTaskList,
   scheduledTaskListProblem,
+  scheduledTaskScheduleLine,
 } from "@t3tools/client-runtime/scheduled-task-list";
 import { scheduledTaskLastRun } from "@t3tools/client-runtime/scheduled-task-runs";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -367,16 +367,32 @@ function TaskRow(props: {
             </Text>
           )}
         </View>
-        <Text fontSize={14} color={theme.secondary} numberOfLines={1} ellipsizeMode="tail">
-          {props.environmentLabel !== null
-            ? scheduledTaskEnvironmentLine(
-                task,
-                props.environmentLabel,
-                describeSchedule(task, props.timeZone, m, locale),
-                m,
-              )
-            : (task.blockedByPolicy ?? taskSummary(task, props.timeZone, props.now, m, locale))}
-        </Text>
+        {props.environmentLabel !== null ? (
+          <View layout={{ flexDirection: "row", gap: 4 }}>
+            <Text
+              fontSize={14}
+              color={theme.secondary}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              layout={{ flexShrink: 1, minWidth: 0 }}
+            >
+              {props.environmentLabel}
+            </Text>
+            <Text
+              fontSize={14}
+              color={theme.secondary}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              layout={{ flexShrink: 0, maxWidth: "85%" }}
+            >
+              {`· ${scheduledTaskScheduleLine(task, describeSchedule(task, props.timeZone, m, locale), m)}`}
+            </Text>
+          </View>
+        ) : (
+          <Text fontSize={14} color={theme.secondary} numberOfLines={1} ellipsizeMode="tail">
+            {task.blockedByPolicy ?? taskSummary(task, props.timeZone, props.now, m, locale)}
+          </Text>
+        )}
       </Pressable>
       <EllipsisMenu
         accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}

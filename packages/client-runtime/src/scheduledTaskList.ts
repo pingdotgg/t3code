@@ -57,15 +57,12 @@ export function scheduledTaskListProblem(
     : atomCommandFailureMessage(failure, resolve);
 }
 
-/** A task's one line in a list of several environments. */
-export function scheduledTaskEnvironmentLine(
+/** What follows the environment's name on a task's line, in a list of several environments. */
+export function scheduledTaskScheduleLine(
   task: Pick<ScheduledTask, "blockedByPolicy" | "enabled">,
-  environment: string,
   schedule: string,
   resolve: M,
 ): string {
-  if (task.blockedByPolicy) return resolve(msg`${{ environment }} · Can't run`);
-  return task.enabled
-    ? `${environment} · ${schedule}`
-    : resolve(msg`${{ environment }} · Paused · ${{ schedule }}`);
+  if (task.blockedByPolicy) return resolve(msg("Can't run"));
+  return task.enabled ? schedule : resolve(msg`Paused · ${{ schedule }}`);
 }

@@ -1,7 +1,7 @@
 import {
-  scheduledTaskEnvironmentLine,
   scheduledTaskList,
   scheduledTaskListProblem,
+  scheduledTaskScheduleLine,
 } from "@t3tools/client-runtime/scheduled-task-list";
 import { scheduledTaskLastRun } from "@t3tools/client-runtime/scheduled-task-runs";
 import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
@@ -1822,16 +1822,25 @@ function TaskRow({
             </Text>
           )}
         </View>
-        <Text className="text-sm text-foreground-muted" numberOfLines={1}>
-          {environmentLabel !== null
-            ? scheduledTaskEnvironmentLine(task, environmentLabel, schedule, m)
-            : (task.blockedByPolicy ??
+        {environmentLabel !== null ? (
+          <View className="flex-row gap-1">
+            <Text className="shrink text-sm text-foreground-muted" numberOfLines={1}>
+              {environmentLabel}
+            </Text>
+            <Text className="max-w-[85%] shrink-0 text-sm text-foreground-muted" numberOfLines={1}>
+              {`· ${scheduledTaskScheduleLine(task, schedule, m)}`}
+            </Text>
+          </View>
+        ) : (
+          <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+            {task.blockedByPolicy ??
               (!task.enabled
                 ? gt`${{ schedule }} · Paused`
                 : task.nextRunAt
                   ? gt`${{ schedule }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m) }}`
-                  : schedule))}
-        </Text>
+                  : schedule)}
+          </Text>
+        )}
       </Pressable>
       <Menu
         actions={[
