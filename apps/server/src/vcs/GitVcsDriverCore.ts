@@ -213,6 +213,27 @@ const FETCHED_OBJECTS_REPACK_INTERVAL = Duration.hours(1);
 // As long as Git itself waits after a failed `gc --auto` (`gc.logExpiry`).
 const FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN = Duration.days(1);
 const FETCHED_OBJECTS_REPACK_TIMEOUT = Duration.minutes(5);
+// The background fetch's `reference-transaction` hook. Its directories come from the environment, so
+// the file never changes: macOS scans every script it has not seen before it lets it run.
+const STATUS_FETCH_HOOK = [
+  "#!/bin/sh",
+  'test "$1" = prepared || exit 0',
+  "read -r _ || exit 0",
+  "cat >/dev/null",
+  "from=${T3CODE_FETCHED_OBJECTS:?} to=${T3CODE_REPOSITORY_OBJECTS:?}",
+  ': > "$from/refs-moved" || exit 1',
+  'cd "$from" || exit 1',
+  // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
+  // copy, not a rename: Git for Windows may still hold the file open.
+  "for f in pack/pack-*.pack pack/pack-*.rev pack/pack-*.promisor [0-9a-f][0-9a-f]/* pack/pack-*.idx; do",
+  '  test -f "$f" || continue',
+  '  test -e "$to/$f" && continue',
+  '  t="$to/${f%/*}/tmp_t3code_${f##*/}"',
+  '  mkdir -p "$to/${f%/*}" || exit 1',
+  '  ln "$f" "$to/$f" 2>/dev/null || { cp "$f" "$t" && mv "$t" "$to/$f"; } || exit 1',
+  "done",
+  "",
+].join("\n");
 // Git's defaults for `gc.autoPackLimit` and `gc.auto`.
 const FETCHED_OBJECTS_PACK_LIMIT = 50;
 const FETCHED_OBJECTS_LOOSE_LIMIT = 6_700;
@@ -2814,6 +2835,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     (effect) => Effect.ignore(effect),
   );
 
+  // Every background fetch runs this one file. The directory is named after its contents, so another
+  // T3 version on the same state directory keeps its own.
+  const statusFetchHooks = Effect.gen(function* () {
+    const parent = path.join(stateDir, "fetch-hooks");
+    const hooks = path.join(parent, (yield* sha256Hex(STATUS_FETCH_HOOK)).slice(0, 16));
+    const hook = path.join(hooks, "reference-transaction");
+    const userId = yield* HostProcess.UserId;
+    const intact = yield* Effect.all([fileSystem.readFileString(hook), fileSystem.stat(hook)]).pipe(
+      Effect.map(
+        ([contents, info]) =>
+          contents === STATUS_FETCH_HOOK &&
+          (hostPlatform === "win32" ||
+            ((info.mode & 0o777) === 0o755 && Option.getOrUndefined(info.uid) === userId)),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+    if (intact) return hooks;
+    yield* fileSystem.makeDirectory(hooks, { recursive: true, mode: 0o700 });
+    // Renamed into place ready to run: Git skips a hook it may not execute and moves the refs all
+    // the same, and another fetch may be about to start this one.
+    const staging = yield* fileSystem.makeTempDirectoryScoped({ directory: parent });
+    const staged = path.join(staging, "hook");
+    yield* fileSystem.writeFileString(staged, STATUS_FETCH_HOOK);
+    yield* fileSystem.chmod(staged, 0o755);
+    yield* fileSystem.rename(staged, hook);
+    return hooks;
+  }).pipe(Effect.scoped);
+
   const fetchRemoteForStatus = Effect.fn("GitVcsDriver.fetchRemoteForStatus.wait")(function* (
     gitCommonDir: string,
     remoteName: string,
@@ -2873,52 +2922,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir))
             : Effect.sync(() => bumpListRefsGeneration(gitCommonDir)),
         );
-        // One fetch both downloads and moves the refs, so a remote that moves on in between
-        // cannot fail it. Its reference-transaction hook adopts the download once Git has locked
-        // the refs and before it moves them, so no ref points at an object the repository lacks.
-        // Later `-c` wins, so the repository's own hooks still do not run.
-        const hooks = path.join(privateObjects, "hooks");
-        const hook = path.join(hooks, "reference-transaction");
         // Each refs invalidation republishes status and resets idle poll backoff, so a fetch that
         // moved nothing must not cause one.
-        const refsMoved = path.join(hooks, "refs-moved");
+        const refsMoved = path.join(privateObjects, "refs-moved");
         // Git for Windows starts hooks with its own sh, which reads forward slashes.
-        const quoted = (directory: string) =>
-          `'${(hostPlatform === "win32" ? directory.replaceAll("\\", "/") : directory).replaceAll("'", "'\\''")}'`;
-        const target = quoted(objectsPath);
-        const writeHook = Effect.gen(function* () {
-          yield* fileSystem.makeDirectory(hooks);
-          yield* fileSystem.writeFileString(
-            hook,
-            [
-              "#!/bin/sh",
-              'test "$1" = prepared || exit 0',
-              "read -r _ || exit 0",
-              "cat >/dev/null",
-              `: > ${quoted(refsMoved)} || exit 1`,
-              `cd ${quoted(privateObjects)} || exit 1`,
-              // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
-              // copy, not a rename: Git for Windows may still hold the file open.
-              "for f in pack/pack-*.pack pack/pack-*.rev pack/pack-*.promisor [0-9a-f][0-9a-f]/* pack/pack-*.idx; do",
-              '  test -f "$f" || continue',
-              `  test -e ${target}/"$f" && continue`,
-              `  t=${target}/"\${f%/*}/tmp_t3code_\${f##*/}"`,
-              `  mkdir -p ${target}/"\${f%/*}" || exit 1`,
-              `  ln "$f" ${target}/"$f" 2>/dev/null || { cp "$f" "$t" && mv "$t" ${target}/"$f"; } || exit 1`,
-              "done",
-              "",
-            ].join("\n"),
-          );
-          yield* fileSystem.chmod(hook, 0o755);
-        });
+        const hookPath = (directory: string) =>
+          hostPlatform === "win32" ? directory.replaceAll("\\", "/") : directory;
         // Git skips a hook it may not execute (a noexec mount) and moves the refs all the same,
         // so the hook has to be seen to start first. Windows has no such permission.
-        const hookStarts =
+        const hookStarts = (hooks: string) =>
           hostPlatform === "win32"
             ? Effect.succeed(true)
             : commandSpawner
                 .spawn(
-                  ChildProcess.make(hook, [], {
+                  ChildProcess.make(path.join(hooks, "reference-transaction"), [], {
                     cwd: privateObjects,
                     env: {},
                     stdin: "ignore",
@@ -2933,17 +2950,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   Effect.map((exitCode) => Option.isSome(exitCode) && exitCode.value === 0),
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
-        const hookReady = Effect.gen(function* () {
-          if (!(yield* gitAtLeast(fetchCwd, 28))) return false;
-          yield* writeHook;
-          return yield* hookStarts;
+        // One fetch both downloads and moves the refs, so a remote that moves on in between
+        // cannot fail it. Its reference-transaction hook adopts the download once Git has locked
+        // the refs and before it moves them, so no ref points at an object the repository lacks.
+        // Later `-c` wins, so the repository's own hooks still do not run.
+        const readyHooks = Effect.gen(function* () {
+          if (!(yield* gitAtLeast(fetchCwd, 28))) return null;
+          const hooks = yield* statusFetchHooks.pipe(Effect.orElseSucceed(() => null));
+          return hooks !== null && (yield* hookStarts(hooks)) ? hooks : null;
         });
-        if (yield* hookReady) {
+        const hooks = yield* readyHooks;
+        if (hooks !== null) {
+          const { env, ...hookFetchOptions } = options(privateObjects);
           yield* executeGit(
             "GitVcsDriver.fetchRemoteForStatus",
             fetchCwd,
             ["-c", `core.hooksPath=${hooks}`, ...fetchArgs("--quiet")],
-            options(privateObjects),
+            {
+              ...hookFetchOptions,
+              env: {
+                ...env,
+                T3CODE_FETCHED_OBJECTS: hookPath(privateObjects),
+                T3CODE_REPOSITORY_OBJECTS: hookPath(objectsPath),
+              },
+            },
           ).pipe(
             // Keeps what a failed fetch finished downloading, so the next poll need not again.
             Effect.ensuring(
