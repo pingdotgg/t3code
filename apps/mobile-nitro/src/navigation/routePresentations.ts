@@ -58,6 +58,8 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   ProviderSecret: sheet(0.75),
   ProviderVariable: sheet(0.75),
   AddUsageSource: { presentation: "formSheet", sheetDetents: [1] },
+  TextGeneratorModels: sheet(0.75),
+  TextGeneratorForm: { presentation: "formSheet", sheetDetents: [1] },
   AddProvider: { presentation: "formSheet", sheetDetents: [1] },
   Legal: modal,
 };
