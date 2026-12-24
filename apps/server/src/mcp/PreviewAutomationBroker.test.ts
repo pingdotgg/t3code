@@ -734,9 +734,11 @@ const openReused: TabAsk = ["open", "tab-current"];
 const status: TabAsk = ["status", "tab-person"];
 const navigateNamed: TabAsk = ["navigate", "tab-named", "tab-named"];
 const navigateMissing: TabAsk = ["navigate", null];
+const statusMissing: TabAsk = ["status", null];
 const closeCurrent: TabAsk = ["close", "tab-current"];
 
-// Requests are sent in `asked` order and answered in `order`; a null answer means the tab is missing.
+// Requests are sent in `asked` order and answered in `order`; a null answer means the tab is missing,
+// which a status reports as a success and everything else as an error.
 it.effect.each<{
   name: string;
   asked: ReadonlyArray<TabAsk>;
@@ -775,6 +777,30 @@ it.effect.each<{
     order: [1, 0],
     expected: "tab-new",
   },
+  {
+    name: "status without a tab, open reusing the missing tab",
+    asked: [openReused, statusMissing],
+    order: [1, 0],
+    expected: undefined,
+  },
+  {
+    name: "status without a tab, open of a new tab",
+    asked: [openNew, statusMissing],
+    order: [1, 0],
+    expected: "tab-new",
+  },
+  {
+    name: "open of a new tab, status without a tab",
+    asked: [openNew, statusMissing],
+    order: [0, 1],
+    expected: "tab-new",
+  },
+  {
+    name: "status of another, missing tab",
+    asked: [["status", null, "tab-named"]],
+    order: [0],
+    expected: "tab-current",
+  },
 ])("keeps the agent's newest tab pick when answers land as $name", ({ asked, order, expected }) =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;
@@ -805,7 +831,7 @@ it.effect.each<{
       };
       const answer = broker
         .respond(
-          tabId === null
+          tabId === null && operation !== "status"
             ? {
                 ...reply,
                 ok: false,

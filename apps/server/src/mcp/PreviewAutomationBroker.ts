@@ -709,18 +709,16 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         return { ...current, assignments };
       });
     // The newest pick wins in any answer order; it also outdates every report asked before it landed.
-    const rememberCurrentTab = (tabId: PreviewTabId | null) =>
+    const rememberCurrentTab = (tabId: PreviewTabId) =>
       updateAssignment((assignment, nextSequence) => {
         const isPick =
-          tabId !== null &&
-          (input.operation === "open" ||
-            (input.tabId !== undefined && input.operation !== "status"));
+          input.operation === "open" || (input.tabId !== undefined && input.operation !== "status");
         const newest = isPick ? assignment.pickSequence : assignment.tabSequence;
-        const goneAt = tabId === null ? undefined : assignment.goneTabs?.get(tabId);
+        const goneAt = assignment.goneTabs?.get(tabId);
         if (Math.max(newest ?? 0, goneAt ?? 0) > requestSequence) return assignment;
         return {
           ...assignment,
-          tabId: tabId ?? undefined,
+          tabId,
           ...(isPick
             ? { tabSequence: nextSequence, pickSequence: requestSequence }
             : { tabSequence: requestSequence }),
@@ -746,13 +744,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       }),
     );
     if (input.updateCurrentTab === false) return result;
-    if (input.operation === "close") {
-      // A closed tab never becomes current; closing the current one leaves none.
+    const responseTabId = readResultTabId(result);
+    if (input.operation === "close" || responseTabId === null) {
+      // The tab is gone: it never becomes current again, and if it was current, none is.
       if (requestContext.tabId !== undefined) yield* forgetTab(requestContext.tabId);
       return result;
     }
-    const responseTabId = readResultTabId(result);
-    const resultTabId = responseTabId === undefined ? input.tabId : responseTabId;
+    const resultTabId = responseTabId ?? input.tabId;
     if (resultTabId !== undefined) yield* rememberCurrentTab(resultTabId);
     return result;
   });
