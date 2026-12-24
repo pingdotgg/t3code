@@ -10,6 +10,13 @@ import * as FileSystem from "effect/FileSystem";
 
 const APPS = ["apps/web", "apps/mobile", "apps/desktop"];
 const root = NodePath.resolve(import.meta.dirname, "..");
+// `vp run i18n:check apps/web` checks only that app; no arguments checks all of them.
+const requested = process.argv.slice(2);
+const unknown = requested.filter((app) => !APPS.includes(app));
+if (unknown.length > 0) {
+  throw new Error(`Unknown app: ${unknown.join(", ")}. Choose from ${APPS.join(", ")}.`);
+}
+const apps = requested.length > 0 ? requested : APPS;
 let failed = false;
 let drifted = false;
 
@@ -20,7 +27,7 @@ const gtCliExists = (cwd: string) =>
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-for (const app of APPS) {
+for (const app of apps) {
   const cwd = NodePath.join(root, app);
   if (!(await gtCliExists(cwd))) {
     failed = true;
@@ -54,5 +61,5 @@ if (failed) {
   }
   process.exitCode = 1;
 } else {
-  console.log(`i18n catalogs match the source in ${APPS.join(", ")}.`);
+  console.log(`i18n catalogs match the source in ${apps.join(", ")}.`);
 }
