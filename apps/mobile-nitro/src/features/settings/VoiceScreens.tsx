@@ -103,7 +103,7 @@ import {
   ValueRow,
 } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
-import { OpenRouterSignInRows } from "./OpenRouterSignInRows.tsx";
+import { OpenRouterSignInRows, useOpenRouterSignIn } from "./OpenRouterSignInRows.tsx";
 import { TestMicrophoneRow, TestModelRow } from "./VoiceTests.tsx";
 import {
   deviceSpeechLanguage,
@@ -1058,12 +1058,22 @@ export function CloudVoiceScreen() {
     setEditing({ provider, enable });
   };
 
+  const signIn = useOpenRouterSignIn(connection, () => {
+    reloadKeys();
+    if ((editing?.enable || model !== (activeModel ?? "")) && isModelId(model)) {
+      void commitGrant(pendingCloudVoiceChoice(environmentId, "openrouter", model));
+    }
+    navigation.goBack();
+  });
+  // Finishing a sign-in writes the key too, and the later of two writes would win.
+  const busy = saving || signIn.phase === "finishing";
+
   const changeKey = async (
     provider: CloudSpeechProvider,
     value: SettingsSecretValue | null,
     chosen?: CloudSpeechModelId,
   ) => {
-    if (!connection || !canManage || saving) return;
+    if (!connection || !canManage || busy) return;
     const commit =
       value !== null && (editing?.enable || (chosen !== undefined && chosen !== activeModel))
         ? pendingCloudVoiceChoice(environmentId, provider, chosen)
@@ -1246,7 +1256,7 @@ export function CloudVoiceScreen() {
             models={catalog}
             value={model}
             current={activeModel}
-            disabled={saving}
+            disabled={busy}
             onChange={setModel}
           />
         ) : (
@@ -1267,19 +1277,7 @@ export function CloudVoiceScreen() {
 
       {canManage ? (
         <GroupedSection title={m(msg("API key"))} footer={keyFooter}>
-          {routed ? (
-            <OpenRouterSignInRows
-              prepared={connection}
-              disabled={saving}
-              onSignedIn={() => {
-                reloadKeys();
-                if ((editing.enable || modelChanged) && isModelId(model)) {
-                  void commitGrant(pendingCloudVoiceChoice(environmentId, provider, model));
-                }
-                navigation.goBack();
-              }}
-            />
-          ) : null}
+          {routed ? <OpenRouterSignInRows signIn={signIn} disabled={saving} /> : null}
           {sources.length > 0 ? (
             <View
               layout={{
@@ -1343,7 +1341,7 @@ export function CloudVoiceScreen() {
                     ? m(msg("Replace saved API key"))
                     : m(msg("Enter API key"))
               }
-              disabled={saving}
+              disabled={busy}
               onPress={() =>
                 void promptSecret({
                   title: m(msg`${{ provider: label }} API key`),
@@ -1391,7 +1389,7 @@ export function CloudVoiceScreen() {
                     : m(msg("Save key"))
               }
               busy={saving}
-              disabled={routed ? !routedReady : !credential}
+              disabled={busy || (routed ? !routedReady : !credential)}
               onPress={submit}
             />
           )}
@@ -1403,7 +1401,7 @@ export function CloudVoiceScreen() {
                 msg`Remove the ${{ provider: label }} key from ${{ environment: envLabel }}?`,
               )}
               destructive
-              disabled={saving}
+              disabled={busy}
               onConfirm={() => void changeKey(provider, null)}
             />
           ) : null}
@@ -1414,7 +1412,7 @@ export function CloudVoiceScreen() {
         <ActionRow
           icon="chevron.left"
           title={m(msg("Back to providers"))}
-          disabled={saving}
+          disabled={busy}
           onPress={() => {
             setDraft("");
             setModel("");
