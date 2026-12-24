@@ -4401,21 +4401,38 @@ export const layerWithOptions = (
                 detachedProviderThreads = [...providerThreads.values()];
                 const { thread, providerTurns } = projection.value;
                 const deleted = thread.deletedAt !== null;
-                // A deletion has already recorded its running turn as cancelled, so the latest turn is
-                // stopped whatever its status, along with the background work it left.
-                const endsWithThread = (turn: (typeof providerTurns)[number]) =>
-                  deleted &&
-                  providerThreads.get(turn.providerThreadId)?.appThreadId === input.threadId &&
-                  !providerTurns.some(
-                    (other) =>
-                      other.providerThreadId === turn.providerThreadId &&
-                      other.ordinal > turn.ordinal,
-                  );
                 const activeTurns = providerTurns.filter(
-                  (turn) =>
-                    providerThreads.has(turn.providerThreadId) &&
-                    (turn.status === "running" || endsWithThread(turn)),
+                  (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
                 );
+                if (deleted) {
+                  const { runtime } = currentEntry;
+                  // Turns are read in ordinal order, so each provider thread keeps its latest.
+                  const latestTurns = new Map(
+                    providerTurns.map((turn) => [turn.providerThreadId, turn] as const),
+                  );
+                  for (const providerThread of detachedProviderThreads) {
+                    const turn = latestTurns.get(providerThread.id);
+                    if (
+                      turn === undefined ||
+                      turn.status === "running" ||
+                      providerThread.appThreadId !== input.threadId
+                    ) {
+                      continue;
+                    }
+                    // The deletion recorded a running turn as cancelled. A turn that ended before
+                    // it only needs stopping for the background work it left.
+                    if (
+                      turn.status === "cancelled" ||
+                      (yield* (
+                        runtime.hasPendingBackgroundWorkForThread?.(providerThread) ??
+                        runtime.hasPendingBackgroundWork ??
+                        Effect.succeed(false)
+                      ))
+                    ) {
+                      activeTurns.push(turn);
+                    }
+                  }
+                }
                 yield* Effect.forEach(
                   activeTurns,
                   (turn) =>
