@@ -1704,21 +1704,30 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               packageEnvironment,
             )
         : () => discoverUvGlobalPackage(agent, packageSpec, managerPath, packageEnvironment);
-    const existing = yield* discover();
+    const managerDirectory = yield* managerBinDirectory(managerPath);
+    // Runs beside discovery's two npm queries so that an install does not wait for a third. The
+    // managed prefix would hide the user's global npmrc from it.
+    const [existing, hasScriptPolicy] = yield* Effect.all(
+      [
+        discover(),
+        distribution === "npx"
+          ? npmHasInstallScriptPolicy(
+              managerPath,
+              withPreferredPath(environment, managerDirectory, platform),
+            )
+          : Effect.succeed(true),
+      ],
+      { concurrency: "unbounded" },
+    );
     if (Option.isSome(existing)) {
       yield* writePackageReceipt(existing.value);
       return existing.value;
     }
 
-    const managerDirectory = yield* managerBinDirectory(managerPath);
     const installEnvironment = withPreferredPath(packageEnvironment, managerDirectory, platform);
     if (distribution === "npx") {
       // npm 12 skips dependency install scripts by default and still exits 0, which leaves native
-      // modules unbuilt. The managed prefix would hide the user's global npmrc from this query.
-      const hasScriptPolicy = yield* npmHasInstallScriptPolicy(
-        managerPath,
-        withPreferredPath(environment, managerDirectory, platform),
-      );
+      // modules unbuilt.
       yield* runCommand(
         managerPath,
         [
