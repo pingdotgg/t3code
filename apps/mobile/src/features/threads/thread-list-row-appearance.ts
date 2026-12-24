@@ -3,13 +3,16 @@ import type { ViewStyle } from "react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
+import { flattenThemeColor, themeColorWithAlpha } from "../../lib/mobileTheme";
 
-export const THREAD_LIST_ROW_CONTENT_CLASS_NAME = "px-5 py-2.5";
+export const THREAD_LIST_ROW_CONTENT_CLASS_NAME = "min-h-14 justify-center px-5 py-2.5";
 export const THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[45px] pr-5";
 export const THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[38px] pr-3";
 export const THREAD_LIST_ROW_DIVIDERS = true;
 export const THREAD_LIST_SIDEBAR_ROW_STYLE = {
   borderRadius: 12,
+  minHeight: 56,
+  justifyContent: "center",
   paddingHorizontal: 12,
   paddingVertical: 10,
 } satisfies ViewStyle;
@@ -45,14 +48,27 @@ export function getThreadListRowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
+  hasUnsentDraft = false,
 ) {
   const selectedBackgroundColor = theme["--color-thread-selected"];
-  const style: ViewStyle | undefined = sidebarPane
-    ? {
-        backgroundColor: selected ? selectedBackgroundColor : theme["--color-drawer"],
-        borderRadius: THREAD_LIST_SIDEBAR_ROW_STYLE.borderRadius,
-      }
-    : undefined;
+  const surfaceColor = theme[sidebarPane ? "--color-drawer" : "--color-screen"];
+  const draft = hasUnsentDraft && !selected;
+  const backgroundColor =
+    sidebarPane && selected
+      ? selectedBackgroundColor
+      : draft
+        ? flattenThemeColor(
+            themeColorWithAlpha(theme["--color-warning-foreground"], 0.08),
+            surfaceColor,
+          )
+        : surfaceColor;
+  const style: ViewStyle | undefined =
+    sidebarPane || draft
+      ? {
+          backgroundColor,
+          ...(sidebarPane ? { borderRadius: THREAD_LIST_SIDEBAR_ROW_STYLE.borderRadius } : {}),
+        }
+      : undefined;
   const swipeContainerStyle: ViewStyle | undefined = sidebarPane
     ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE
     : undefined;
@@ -75,13 +91,10 @@ export function getThreadListRowAppearance(
       ? "accent-drawer-foreground-muted"
       : "accent-foreground-tertiary",
     style,
-    cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_SIDEBAR_ROW_STYLE } : undefined,
+    cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_SIDEBAR_ROW_STYLE } : style,
     swipeContainerStyle,
     swipeBackgroundColor: theme[sidebarPane ? "--color-drawer" : "--color-screen"],
-    providerIconSurfaceColor: sidebarPane
-      ? selected
-        ? selectedBackgroundColor
-        : theme["--color-drawer"]
-      : theme["--color-screen"],
+    // Provider badges blend into the surface beneath them.
+    providerIconSurfaceColor: backgroundColor,
   };
 }

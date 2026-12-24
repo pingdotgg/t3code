@@ -21,6 +21,9 @@ import {
 
 function setup() {
   return {
+    showPlanFollowUpPrompt: false,
+    promptHasText: false,
+    onImplementPlanInNewThread: vi.fn(),
     compact: true,
     canOperateThread: true,
     pendingAction: null,
@@ -217,7 +220,8 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
 it("previews the action the held modifier selects after paste resets shortcut state", async () => {
   const props = setup();
   await using screen = await render(<ComposerPrimaryActions {...props} hasSendableContent />);
-  const send = () => screen.getByRole("button", { name: /(Steer|Queue) message/ }).element();
+  const send = () =>
+    screen.getByRole("button", { name: /Steer message|Queue after current turn/ }).element();
   const modifier = navigator.platform.toLowerCase().includes("mac") ? "metaKey" : "ctrlKey";
   const key = modifier === "metaKey" ? "Meta" : "Control";
 
@@ -226,8 +230,33 @@ it("previews the action the held modifier selects after paste resets shortcut st
     window.dispatchEvent(new Event("paste"));
     send().dispatchEvent(new PointerEvent("pointermove", { bubbles: true, [modifier]: true }));
   });
-  expect(send()).toHaveAccessibleName("Queue message");
+  expect(send()).toHaveAccessibleName("Queue after current turn");
 
   await act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key })));
   expect(send()).toHaveAccessibleName("Steer message");
+});
+
+it("previews the alternate action only for the modifier that sends it on macOS", async () => {
+  using _platform = (() => {
+    const spy = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    return { [Symbol.dispose]: () => spy.mockRestore() };
+  })();
+  const props = { ...setup(), followUpBehavior: "steer" as const, hasSendableContent: true };
+  await using screen = await render(<ComposerPrimaryActions {...props} />);
+  const press = (type: "keydown" | "keyup", key: string) =>
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
+    });
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+
+  await press("keydown", "Control");
+  // Ctrl+Enter resolves no binding on macOS, so it steers; the button must not promise a queue.
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await press("keyup", "Control");
+
+  await press("keydown", "Meta");
+  await expect
+    .element(screen.getByRole("button", { name: "Queue after current turn" }))
+    .toBeVisible();
+  await press("keyup", "Meta");
 });

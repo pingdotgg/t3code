@@ -51,6 +51,7 @@ function agentDescriptor(input: {
     ],
     "synthetic-model",
     PROVIDER,
+    false,
   );
   return caps.optionDescriptors?.find((descriptor) => descriptor.id === "agent");
 }

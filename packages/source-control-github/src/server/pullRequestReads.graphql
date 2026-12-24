@@ -265,6 +265,23 @@ query PullRequestCore(
         compare(headRef: $headRef) {
           behindBy
         }
+        branchProtectionRule {
+          requiredStatusCheckContexts
+        }
+        requiredCheckRules: rules(first: 100) @include(if: $required) {
+          nodes {
+            parameters {
+              ... on RequiredStatusChecksParameters {
+                requiredStatusChecks {
+                  context
+                }
+              }
+            }
+          }
+          pageInfo {
+            hasNextPage
+          }
+        }
         rules(first: 100) @include(if: $branchRules) {
           ...PullRequestMergeRules
         }
@@ -344,6 +361,9 @@ query PullRequestCoreEnterprise(
       baseRef {
         compare(headRef: $headRef) {
           behindBy
+        }
+        branchProtectionRule {
+          requiredStatusCheckContexts
         }
       }
     }
@@ -430,6 +450,26 @@ query PullRequestCheckContexts(
     pullRequest(number: $number) {
       state
       headRefOid
+      # Required checks that have not reported are missing from the rollup.
+      baseRef @include(if: $workflowRuns) {
+        branchProtectionRule {
+          requiredStatusCheckContexts
+        }
+        requiredCheckRules: rules(first: 100) {
+          nodes {
+            parameters {
+              ... on RequiredStatusChecksParameters {
+                requiredStatusChecks {
+                  context
+                }
+              }
+            }
+          }
+          pageInfo {
+            hasNextPage
+          }
+        }
+      }
       commits(last: 1) {
         nodes {
           commit {

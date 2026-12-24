@@ -641,22 +641,22 @@ export const PullRequestParameters = Schema.Struct({
 export interface PullRequestParameters extends Schema.Struct.Type<typeof PullRequestParameters.fields> {}
 
 /** Types which can be parameters for `RepositoryRule` objects. */
-export const RuleParametersOther = Schema.Struct({
+export const PullRequestMergeRulesNodesParametersRuleParametersOther = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.RuleParameters>()(["PullRequestParameters"])
 })
-export interface RuleParametersOther extends Schema.Struct.Type<typeof RuleParametersOther.fields> {}
+export interface PullRequestMergeRulesNodesParametersRuleParametersOther extends Schema.Struct.Type<typeof PullRequestMergeRulesNodesParametersRuleParametersOther.fields> {}
 
 /** A repository rule. */
-export const RepositoryRule = Schema.Struct({
+export const PullRequestMergeRulesNodesRepositoryRule = Schema.Struct({
   /** The type of rule. */
   type: GraphQL.enumLiterals(Shared.RepositoryRuleType.literals),
   /** The parameters for this rule. */
   parameters: Schema.NullOr(Schema.Union([
     PullRequestParameters,
-    RuleParametersOther
+    PullRequestMergeRulesNodesParametersRuleParametersOther
   ]))
 })
-export interface RepositoryRule extends Schema.Struct.Type<typeof RepositoryRule.fields> {}
+export interface PullRequestMergeRulesNodesRepositoryRule extends Schema.Struct.Type<typeof PullRequestMergeRulesNodesRepositoryRule.fields> {}
 
 /**
  * `fragment PullRequestMergeRules on RepositoryRuleConnection`
@@ -665,7 +665,7 @@ export interface RepositoryRule extends Schema.Struct.Type<typeof RepositoryRule
  */
 export const PullRequestMergeRules = Schema.Struct({
   /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(RepositoryRule))),
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestMergeRulesNodesRepositoryRule))),
   /** Information to aid in pagination. */
   pageInfo: ContextsPageInfoPageInfo
 })
@@ -1163,10 +1163,71 @@ export const Comparison = Schema.Struct({
 })
 export interface Comparison extends Schema.Struct.Type<typeof Comparison.fields> {}
 
+/** A branch protection rule. */
+export const BranchProtectionRule = Schema.Struct({
+  /** List of required status check contexts that must pass for commits to be accepted to matching branches. */
+  requiredStatusCheckContexts: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.String)))
+})
+export interface BranchProtectionRule extends Schema.Struct.Type<typeof BranchProtectionRule.fields> {}
+
+/** Required status check */
+export const StatusCheckConfiguration = Schema.Struct({
+  /** The status check context name that must be present on the commit. */
+  context: Schema.String
+})
+export interface StatusCheckConfiguration extends Schema.Struct.Type<typeof StatusCheckConfiguration.fields> {}
+
+/**
+ * Choose which status checks must pass before the ref is updated. When enabled,
+ * commits must first be pushed to another ref where the checks pass.
+ */
+export const RequiredStatusChecksParameters = Schema.Struct({
+  __typename: Schema.Literal("RequiredStatusChecksParameters"),
+  /** Status checks that are required. */
+  requiredStatusChecks: Schema.Array(StatusCheckConfiguration)
+})
+export interface RequiredStatusChecksParameters extends Schema.Struct.Type<typeof RequiredStatusChecksParameters.fields> {}
+
+/** Types which can be parameters for `RepositoryRule` objects. */
+export const RequiredCheckRulesNodesParametersRuleParametersOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.RuleParameters>()(["RequiredStatusChecksParameters"])
+})
+export interface RequiredCheckRulesNodesParametersRuleParametersOther extends Schema.Struct.Type<typeof RequiredCheckRulesNodesParametersRuleParametersOther.fields> {}
+
+/** A repository rule. */
+export const RequiredCheckRulesNodesRepositoryRule = Schema.Struct({
+  /** The parameters for this rule. */
+  parameters: Schema.NullOr(Schema.Union([
+    RequiredStatusChecksParameters,
+    RequiredCheckRulesNodesParametersRuleParametersOther
+  ]))
+})
+export interface RequiredCheckRulesNodesRepositoryRule extends Schema.Struct.Type<typeof RequiredCheckRulesNodesRepositoryRule.fields> {}
+
+/** Information about pagination in a connection. */
+export const RequiredCheckRulesPageInfoPageInfo = Schema.Struct({
+  /** When paginating forwards, are there more items? */
+  hasNextPage: Schema.Boolean
+})
+export interface RequiredCheckRulesPageInfoPageInfo extends Schema.Struct.Type<typeof RequiredCheckRulesPageInfoPageInfo.fields> {}
+
+/** The connection type for RepositoryRule. */
+export const RepositoryRuleConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(RequiredCheckRulesNodesRepositoryRule))),
+  /** Information to aid in pagination. */
+  pageInfo: RequiredCheckRulesPageInfoPageInfo
+})
+export interface RepositoryRuleConnection extends Schema.Struct.Type<typeof RepositoryRuleConnection.fields> {}
+
 /** Represents a Git reference. */
 export const PullRequestCoreRepositoryPullRequestBaseRefRef = Schema.Struct({
   /** Compares the current ref as a base ref to another head ref, if the comparison can be made. */
   compare: Schema.NullOr(Comparison),
+  /** Branch protection rules for this ref */
+  branchProtectionRule: Schema.NullOr(BranchProtectionRule),
+  /** A list of rules from active Repository and Organization rulesets that apply to this ref. */
+  requiredCheckRules: Schema.optionalKey(Schema.NullOr(RepositoryRuleConnection)),
   /** A list of rules from active Repository and Organization rulesets that apply to this ref. */
   rules: Schema.optionalKey(Schema.NullOr(PullRequestMergeRules)),
   /** Branch protection rules that are viewable by non-admins */
@@ -1211,7 +1272,7 @@ export const PullRequestCore = GraphQL.query("PullRequestCore", {
       { name: "branchRules", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...RepositoryMergeMethods autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){...", "PullRequestCoreFields", " stack@include(if:$", "branchRules", "){baseRefName}baseRef{compare(headRef:$", "headRef", "){behindBy}rules(first:100)@include(if:$", "branchRules", "){...PullRequestMergeRules}...PullRequestLinearHistory@include(if:$", "branchRules", ")}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...RepositoryMergeMethods autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){...", "PullRequestCoreFields", " stack@include(if:$", "branchRules", "){baseRefName}baseRef{compare(headRef:$", "headRef", "){behindBy}branchProtectionRule{requiredStatusCheckContexts}requiredCheckRules:rules(first:100)@include(if:$", "required", "){nodes{parameters{__typename...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}pageInfo{hasNextPage}}rules(first:100)@include(if:$", "branchRules", "){...PullRequestMergeRules}...PullRequestLinearHistory@include(if:$", "branchRules", ")}}}"] }
     ],
     fragments: [
       { name: "RepositoryMergeMethods", body: ["on Repository{mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed}"] },
@@ -1382,7 +1443,9 @@ export declare namespace PullRequestMergeState {
 /** Represents a Git reference. */
 export const PullRequestCoreEnterpriseRepositoryPullRequestBaseRefRef = Schema.Struct({
   /** Compares the current ref as a base ref to another head ref, if the comparison can be made. */
-  compare: Schema.NullOr(Comparison)
+  compare: Schema.NullOr(Comparison),
+  /** Branch protection rules for this ref */
+  branchProtectionRule: Schema.NullOr(BranchProtectionRule)
 })
 export interface PullRequestCoreEnterpriseRepositoryPullRequestBaseRefRef extends Schema.Struct.Type<typeof PullRequestCoreEnterpriseRepositoryPullRequestBaseRefRef.fields> {}
 
@@ -1420,7 +1483,7 @@ export const PullRequestCoreEnterprise = GraphQL.query("PullRequestCoreEnterpris
       { name: "mergeQueue", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...RepositoryMergeMethods autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){...", "PullRequestCoreFields", " baseRef{compare(headRef:$", "headRef", "){behindBy}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...RepositoryMergeMethods autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){...", "PullRequestCoreFields", " baseRef{compare(headRef:$", "headRef", "){behindBy}branchProtectionRule{requiredStatusCheckContexts}}}}"] }
     ],
     fragments: [
       { name: "RepositoryMergeMethods", body: ["on Repository{mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed}"] },
@@ -1614,6 +1677,15 @@ export declare namespace PullRequestBaseMergeRules {
   export type Result = typeof PullRequestBaseMergeRules.result.Type
 }
 
+/** Represents a Git reference. */
+export const PullRequestCheckContextsRepositoryPullRequestBaseRefRef = Schema.Struct({
+  /** Branch protection rules for this ref */
+  branchProtectionRule: Schema.NullOr(BranchProtectionRule),
+  /** A list of rules from active Repository and Organization rulesets that apply to this ref. */
+  requiredCheckRules: Schema.NullOr(RepositoryRuleConnection)
+})
+export interface PullRequestCheckContextsRepositoryPullRequestBaseRefRef extends Schema.Struct.Type<typeof PullRequestCheckContextsRepositoryPullRequestBaseRefRef.fields> {}
+
 /** A workflow contains meta information about an Actions workflow file. */
 export const NodesWorkflowRunWorkflowWorkflow = Schema.Struct({
   /** The name of the workflow. */
@@ -1690,6 +1762,8 @@ export const PullRequestCheckContextsRepositoryPullRequestPullRequest = Schema.S
   state: GraphQL.enumLiterals(Shared.PullRequestState.literals),
   /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
   headRefOid: Shared.GitObjectID,
+  /** Identifies the base Ref associated with the pull request. */
+  baseRef: Schema.optionalKey(Schema.NullOr(PullRequestCheckContextsRepositoryPullRequestBaseRefRef)),
   /** A list of commits present in this pull request's head branch not present in the base branch. */
   commits: PullRequestCheckContextsRepositoryPullRequestCommitsPullRequestCommitConnection
 })
@@ -1714,7 +1788,7 @@ export const PullRequestCheckContexts = GraphQL.query("PullRequestCheckContexts"
       { name: "workflowRuns", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){state headRefOid commits(last:1){nodes{commit{checkSuites(first:100 filterBy:{appId:15368})@include(if:$", "workflowRuns", "){totalCount nodes{status conclusion workflowRun{id url workflow{name}}}}statusCheckRollup{state contexts(first:100 after:$", "after", "){nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}}}}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){state headRefOid baseRef@include(if:$", "workflowRuns", "){branchProtectionRule{requiredStatusCheckContexts}requiredCheckRules:rules(first:100){nodes{parameters{__typename...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}pageInfo{hasNextPage}}}commits(last:1){nodes{commit{checkSuites(first:100 filterBy:{appId:15368})@include(if:$", "workflowRuns", "){totalCount nodes{status conclusion workflowRun{id url workflow{name}}}}statusCheckRollup{state contexts(first:100 after:$", "after", "){nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}}}}}}}"] }
     ],
     fragments: [
       { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...CheckContextBase...on StatusContext{isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{pendingDeploymentRequest@include(if:$", "required", "){...DeploymentReviewers}isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}}"] },
@@ -2319,13 +2393,6 @@ export declare namespace SubjectPermissions {
   export type Result = typeof SubjectPermissions.result.Type
 }
 
-/** Information about pagination in a connection. */
-export const AssignableUsersPageInfoPageInfo = Schema.Struct({
-  /** When paginating forwards, are there more items? */
-  hasNextPage: Schema.Boolean
-})
-export interface AssignableUsersPageInfoPageInfo extends Schema.Struct.Type<typeof AssignableUsersPageInfoPageInfo.fields> {}
-
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
 export const AssignableUsersNodesUser = Schema.Struct({
   /** The username used to login. */
@@ -2340,7 +2407,7 @@ export interface AssignableUsersNodesUser extends Schema.Struct.Type<typeof Assi
 /** A list of users. */
 export const UserConnection = Schema.Struct({
   /** Information to aid in pagination. */
-  pageInfo: AssignableUsersPageInfoPageInfo,
+  pageInfo: RequiredCheckRulesPageInfoPageInfo,
   /** A list of nodes. */
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(AssignableUsersNodesUser)))
 })
@@ -2459,7 +2526,7 @@ export declare namespace ReviewerCandidatesLegacy {
 /** The connection type for Label. */
 export const LabelCandidatesRepositoryLabelsLabelConnection = Schema.Struct({
   /** Information to aid in pagination. */
-  pageInfo: AssignableUsersPageInfoPageInfo,
+  pageInfo: RequiredCheckRulesPageInfoPageInfo,
   /** A list of nodes. */
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestCoreFieldsBaseLabelsNodesLabel)))
 })
@@ -2535,7 +2602,7 @@ export interface RepositoryLabelsNodesLabel extends Schema.Struct.Type<typeof Re
 /** The connection type for Label. */
 export const RepositoryLabelsRepositoryLabelsLabelConnection = Schema.Struct({
   /** Information to aid in pagination. */
-  pageInfo: AssignableUsersPageInfoPageInfo,
+  pageInfo: RequiredCheckRulesPageInfoPageInfo,
   /** A list of nodes. */
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(RepositoryLabelsNodesLabel)))
 })
@@ -2589,7 +2656,7 @@ export interface SearchResultItemOther extends Schema.Struct.Type<typeof SearchR
  */
 export const SearchResultItemConnection = Schema.Struct({
   /** Information to aid in pagination. */
-  pageInfo: AssignableUsersPageInfoPageInfo,
+  pageInfo: RequiredCheckRulesPageInfoPageInfo,
   /** A list of nodes. */
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
     Issue,
@@ -2966,11 +3033,18 @@ export declare namespace PullRequestActionState {
   export type Result = typeof PullRequestActionState.result.Type
 }
 
+/** Represents a Git reference. */
+export const PullRequestActionStateEnterpriseRepositoryPullRequestBaseRefRef = Schema.Struct({
+  /** Compares the current ref as a base ref to another head ref, if the comparison can be made. */
+  compare: Schema.NullOr(Comparison)
+})
+export interface PullRequestActionStateEnterpriseRepositoryPullRequestBaseRefRef extends Schema.Struct.Type<typeof PullRequestActionStateEnterpriseRepositoryPullRequestBaseRefRef.fields> {}
+
 /** A repository pull request. */
 export const PullRequestActionStateEnterpriseRepositoryPullRequestPullRequest = Schema.Struct({
   ...PullRequestActionFields.fields,
   /** Identifies the base Ref associated with the pull request. */
-  baseRef: Schema.NullOr(PullRequestCoreEnterpriseRepositoryPullRequestBaseRefRef)
+  baseRef: Schema.NullOr(PullRequestActionStateEnterpriseRepositoryPullRequestBaseRefRef)
 })
 export interface PullRequestActionStateEnterpriseRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PullRequestActionStateEnterpriseRepositoryPullRequestPullRequest.fields> {}
 

@@ -17,6 +17,7 @@ import {
 import { threadSelectionDeferral } from "./deferred-navigation";
 import { uuidv4 } from "../../lib/uuid";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -269,6 +270,7 @@ export function AdaptiveWorkspaceLayout(props: {
       {...props}
       projectGroupingMode={groupingSettings.sidebarProjectGroupingMode}
       savedThreadListFilters={preferencesResult.value.threadListFilters}
+      lastNewThreadProjectRef={preferencesResult.value.lastNewThreadProjectRef}
     />
   );
 }
@@ -282,6 +284,7 @@ function AdaptiveWorkspaceLayoutContent(
   } & {
     readonly projectGroupingMode: SidebarProjectGroupingMode;
     readonly savedThreadListFilters?: ThreadListFilters | undefined;
+    readonly lastNewThreadProjectRef?: ScopedProjectRef | undefined;
   },
 ) {
   const gt = useGT();
@@ -665,10 +668,10 @@ function AdaptiveWorkspaceLayoutContent(
             filteredScope,
             listEnvironmentId,
             connectedEnvironmentIds,
-            saved?.lastThreadProject,
+            saved?.lastNewThreadProjectRef ?? saved?.lastThreadProject ?? undefined,
           )
         : undefined,
-      lastProject: saved?.lastThreadProject,
+      lastProject: saved?.lastNewThreadProjectRef ?? saved?.lastThreadProject ?? undefined,
       onReadyMachine: readNewThreadProject,
     });
     // Without a project the draft would only push the picker over itself a frame later; open it directly.

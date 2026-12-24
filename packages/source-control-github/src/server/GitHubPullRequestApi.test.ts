@@ -62,7 +62,8 @@ const branchRules = (nodes: ReadonlyArray<unknown>) => ({
   nodes,
   pageInfo: { hasNextPage: false, endCursor: null },
 });
-const noBranchRules = { rules: null, refUpdateRule: null };
+const noRequiredChecks = { branchProtectionRule: null, requiredCheckRules: null };
+const noBranchRules = { rules: null, refUpdateRule: null, ...noRequiredChecks };
 const branchMergeRules = (rules: ReturnType<typeof branchRules>) => ({
   data: { repository: { ...mergeMethods, ref: { rules, refUpdateRule: null } } },
 });
@@ -3584,7 +3585,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const response = coreResponse({
         baseRef: {
           compare: null,
-          refUpdateRule: null,
+          ...noBranchRules,
           rules: {
             nodes: [pullRequestRule("MERGE", "SQUASH")],
             pageInfo: { hasNextPage: true, endCursor: "next" },
@@ -3620,8 +3621,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
           stack: { baseRefName: "release" },
           baseRef: {
             compare: null,
+            ...noBranchRules,
             rules: branchRules([pullRequestRule("MERGE")]),
-            refUpdateRule: null,
           },
         });
         answer.data.repository.squashMergeAllowed = true;
@@ -3876,6 +3877,151 @@ layer("GitHubPullRequestApi.layer", (it) => {
       );
       expect(error._tag).toBe("GitHubApiResponseError");
       expect(variablesOf("query PullRequestCore")).toEqual([]);
+    }),
+  );
+
+  it.effect.each(["protection", "ruleset", "paginated", "wrong app", "no runs"])(
+    "keeps unstarted required checks pending: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const paginated = mode === "paginated";
+        const required = [
+          "e2e",
+          "lint",
+          "Release Note",
+          "Analyze (javascript-typescript)",
+          "Analyze (actions)",
+        ];
+        const checks = (mode === "no runs" ? [] : required)
+          .slice(1)
+          .map((name) =>
+            checkRun({ name, status: "COMPLETED", conclusion: "SUCCESS", isRequired: true }),
+          );
+        if (mode === "wrong app")
+          checks.push(
+            checkRun({
+              name: "e2e",
+              status: "COMPLETED",
+              conclusion: "SUCCESS",
+              isRequired: false,
+            }),
+          );
+        const response = coreResponse({
+          baseRef: {
+            ...noBranchRules,
+            compare: { behindBy: 0 },
+            branchProtectionRule:
+              mode === "ruleset" ? null : { requiredStatusCheckContexts: required },
+            requiredCheckRules: {
+              nodes:
+                mode === "ruleset"
+                  ? [
+                      {
+                        parameters: {
+                          __typename: "RequiredStatusChecksParameters",
+                          requiredStatusChecks: required.map((context) => ({ context })),
+                        },
+                      },
+                    ]
+                  : [],
+              pageInfo: { hasNextPage: false },
+            },
+          },
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  checkSuites: { totalCount: 0, nodes: [] },
+                  statusCheckRollup: {
+                    state: "PENDING",
+                    contexts: {
+                      nodes: checks,
+                      pageInfo: {
+                        hasNextPage: paginated,
+                        endCursor: paginated ? "checks-cursor" : null,
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        });
+        route(...detailRoutes(response));
+        const firstPage = mockedExecute.getMockImplementation()!;
+        mockedExecute.mockImplementation((call) =>
+          call.kind === "graphql" && call.variables?.["after"] === "checks-cursor"
+            ? Effect.succeed(output(checkContextsPage(checks, null)))
+            : firstPage(call),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+        // A watch reads the checks alone, and falls back to the detail when they are paginated.
+        const checksOnly = yield* cli.getPullRequestChecks(pullRequestInput);
+        expect(checksOnly === null).toBe(paginated);
+        for (const read of paginated ? [detail] : [detail, checksOnly!]) {
+          expect(read.checks.find((check) => check.name === "e2e")).toMatchObject({
+            status: "pending",
+            required: true,
+          });
+          expect(read.checks.filter((check) => check.required)).toHaveLength(5);
+        }
+        expect(detail.checksState).toBe("pending");
+        // Once the dependent job exists, its real result replaces the pending placeholder.
+        route(
+          ...detailRoutes(
+            coreResponse({
+              ...response.data.repository.pullRequest,
+              commits: {
+                nodes: [
+                  {
+                    commit: {
+                      statusCheckRollup: {
+                        state: "SUCCESS",
+                        contexts: {
+                          nodes: required.map((name) =>
+                            checkRun({ name, conclusion: "SUCCESS", isRequired: true }),
+                          ),
+                          pageInfo: lastPage,
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            }),
+          ),
+        );
+        const finished = yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(finished.checks).toHaveLength(5);
+        expect(finished.checks.every((check) => check.required && check.status === "success")).toBe(
+          true,
+        );
+        expect(finished.checksState).toBe("passing");
+      }),
+  );
+
+  it.effect("refuses a truncated requirements read instead of reporting readiness", () =>
+    Effect.gen(function* () {
+      const response = coreResponse({
+        baseRef: {
+          ...noBranchRules,
+          compare: null,
+          requiredCheckRules: { nodes: [], pageInfo: { hasNextPage: true } },
+        },
+        commits: {
+          nodes: [
+            {
+              commit: { checkSuites: { totalCount: 0, nodes: [] }, statusCheckRollup: null },
+            },
+          ],
+        },
+      });
+      route(...detailRoutes(response));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const error = yield* cli.getPullRequestDetail(pullRequestInput).pipe(Effect.flip);
+      expect(yield* cli.getPullRequestChecks(pullRequestInput)).toBeNull();
+      expect(error._tag).toBe("GitHubPullRequestReadError");
     }),
   );
 

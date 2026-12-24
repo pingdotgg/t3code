@@ -203,7 +203,7 @@ import {
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-type ShelfKind = "working" | "snoozed" | "settled";
+type ShelfKind = keyof typeof SHELF_PREFERENCE;
 
 const SELECTION_DISMISS_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "back",
@@ -264,9 +264,17 @@ const LIST_END_GAP = 16;
 
 const SHELF_PREFERENCE = {
   working: "threadListWorkingShelfExpanded",
+  watching: "threadListWatchingShelfExpanded",
   snoozed: "threadListSnoozedShelfExpanded",
   settled: "threadListSettledShelfExpanded",
 } as const;
+
+const SHELF_KIND = {
+  "list-working-shelf": "working",
+  "list-watching-shelf": "watching",
+  "list-snoozed-shelf": "snoozed",
+  "list-settled-shelf": "settled",
+} as const satisfies Record<string, ShelfKind>;
 
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
@@ -915,6 +923,7 @@ function ChatsContent() {
   ]);
   const {
     threadListWorkingShelfExpanded: workingShelfExpanded,
+    threadListWatchingShelfExpanded: watchingShelfExpanded,
     threadListSnoozedShelfExpanded: snoozedShelfExpanded,
     threadListSettledShelfExpanded: settledShelfExpanded,
     threadListToggledGroups,
@@ -973,6 +982,7 @@ function ChatsContent() {
         workingShelfEnabled,
         workingShelfExpanded,
         projectFolders,
+        watchingShelfExpanded,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded,
@@ -997,6 +1007,7 @@ function ChatsContent() {
       workingShelfEnabled,
       workingShelfExpanded,
       projectFolders,
+      watchingShelfExpanded,
       inbox,
       snoozedShelfExpanded,
       settledShelfExpanded,
@@ -1033,6 +1044,9 @@ function ChatsContent() {
         workingCount: layout.workingCount,
         workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+        watchingCount: layout.watchingCount,
+        watchingShelfExpanded,
+        watchingShelfHeaderIndex: layout.watchingShelfHeaderIndex,
         snoozedCount: layout.snoozedCount,
         snoozedShelfExpanded,
         snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
@@ -1048,6 +1062,7 @@ function ChatsContent() {
       layout,
       pendingTasks,
       workingShelfExpanded,
+      watchingShelfExpanded,
       snoozedShelfExpanded,
       settledShelfExpanded,
       snoozeLabelNow,
@@ -1560,13 +1575,8 @@ function ChatsContent() {
             onPress: () => toggleProjectFolderShowAll(entry.folderKey),
           },
         });
-      } else {
-        const kind: ShelfKind =
-          entry.type === "list-working-shelf"
-            ? "working"
-            : entry.type === "list-snoozed-shelf"
-              ? "snoozed"
-              : "settled";
+      } else if (entry.type !== "list-section") {
+        const kind = SHELF_KIND[entry.type];
         listRows.push({
           type: "shelf",
           key: entry.key,

@@ -2148,7 +2148,16 @@ export const make = Effect.gen(function* () {
       const result: PullRequestCore.Result = {
         repository: {
           ...overview.repository,
-          pullRequest: { ...pr, ...state, commits: head.commits },
+          pullRequest: {
+            ...pr,
+            ...state,
+            baseRef: pr.baseRef && {
+              ...pr.baseRef,
+              branchProtectionRule: head.baseRef?.branchProtectionRule ?? null,
+              requiredCheckRules: head.baseRef?.requiredCheckRules ?? null,
+            },
+            commits: head.commits,
+          },
         },
       };
       return { result, workflowRuns: toHeadWorkflowRuns(checks) };
@@ -2162,6 +2171,18 @@ export const make = Effect.gen(function* () {
         (yield* readRequestedReviewers(reviewerKey, 100, (requestedReviewers) =>
           readCore(detailedChecks, requestedReviewers),
         ));
+      const pullRequest = result.repository?.pullRequest;
+      if (
+        pullRequest &&
+        "viewerCanUpdateBranch" in pullRequest &&
+        pullRequest.baseRef?.requiredCheckRules?.pageInfo.hasNextPage
+      ) {
+        return yield* readError(
+          input.cwd,
+          target.operation,
+          new Error("Required checks read is incomplete."),
+        );
+      }
       let core = {
         ...(yield* found(target)(toPullRequestCore(result))),
         workflowRuns: parts?.workflowRuns,
@@ -2174,7 +2195,7 @@ export const make = Effect.gen(function* () {
         );
         core = {
           ...core,
-          ...pullRequestChecksFromContexts(all.contexts),
+          ...pullRequestChecksFromContexts(all.contexts, core.requiredCheckContexts),
           checksTruncated: all.truncated,
         };
       }
