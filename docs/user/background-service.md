@@ -18,6 +18,12 @@ Install the `agentvela` CLI first ([Command line](./install.md#command-line)), t
 
 - Pairing codes are never written to logs; run `agentvela pair` or `agentvela up` on the host to connect a device.
 
+## Use the desktop app on the same computer
+
+Only one server can use an AgentVela home directory at a time. If the service is already running when you open the desktop app, choose **Turn off and open**. This turns off **Settings → Environments → Local environment** and leaves the service running.
+
+If your projects don't appear, sign in to AgentVela Connect, or run `agentvela pair` and add the link in **Settings → Environments**. To go back to the app's own server, run `agentvela service uninstall`, then turn **Local environment** back on.
+
 ## Local network access
 
 New services bind to localhost only. Run `agentvela up --lan` (sets `T3CODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `agentvela up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `T3CODE_HOST` overrides `T3CODE_LAN`. Other devices can also reach it through AgentVela Connect.
