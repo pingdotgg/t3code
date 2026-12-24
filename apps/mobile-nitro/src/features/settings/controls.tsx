@@ -152,6 +152,7 @@ export function SwitchGlyph(props: {
   readonly classic?: boolean;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const classic = props.classic === true || Platform.OS !== "ios";
   const width = classic ? 51 : 63;
   const height = classic ? 31 : 28;
@@ -184,6 +185,18 @@ export function SwitchGlyph(props: {
         layout={{ width: thumbWidth, height: thumbHeight }}
         style={{ background: "#ffffff", cornerRadius: thumbHeight / 2 }}
       />
+      {/* A Nitro View takes no accessibility value, so clear text over the switch says it. */}
+      <Text
+        fontSize={12}
+        numberOfLines={1}
+        iosRenderer="label"
+        color="#00000000"
+        layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+      >
+        {props.on
+          ? m(msg({ context: "state on one environment" })`On`)
+          : m(msg({ context: "state on one environment" })`Off`)}
+      </Text>
     </View>
   );
 }
@@ -258,6 +271,7 @@ export function ScopedToggleRow(props: {
           {details === null ? null : (
             <Pressable
               onPress={() => alert(title, details)}
+              accessibilityTitle={m(msg`Details for ${{ setting: title }}`)}
               // The margins keep the 44 pt target from making the row taller.
               layout={{
                 width: 32,
