@@ -831,6 +831,7 @@ describe("AcpAdapter", () => {
         } as const;
         const failed = yield* Deferred.make<void>();
         const cancelled = yield* Deferred.make<void>();
+        const deadlinePassed = yield* Deferred.make<void>();
         const promptTexts: Array<string> = [];
         let checks = 0;
         const acp = yield* openAcpHarness({
@@ -853,11 +854,11 @@ describe("AcpAdapter", () => {
           },
           runtime: {
             onCancel: () => Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid),
-            onPrompt: (payload) =>
-              Effect.sync(() => {
-                promptTexts.push(promptText(payload));
-                return END_TURN;
-              }),
+            onPrompt: Effect.fn("resumeAfter.onPrompt")(function* (payload) {
+              promptTexts.push(promptText(payload));
+              if (promptTexts.length > 1) yield* Deferred.await(deadlinePassed);
+              return END_TURN;
+            }),
           },
         });
         const turn = yield* acp.thread.startTurn("turn 1");
@@ -872,6 +873,7 @@ describe("AcpAdapter", () => {
           yield* acp.controller().terminate(acpTransportError("exited"));
         }
         yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(deadlinePassed, undefined);
         const expected: Record<typeof ending, [status: string, resent: Array<string>]> = {
           waited: ["completed", ["continue"]],
           steered: ["completed", ["Use the blue one"]],
