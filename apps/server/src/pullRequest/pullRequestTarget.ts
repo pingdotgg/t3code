@@ -96,7 +96,7 @@ export interface ResolvedTarget {
  */
 export function proxyHostLink(
   links: ReadonlyArray<ThreadPullRequestLink>,
-  target: ResolvedTarget,
+  target: Pick<ResolvedTarget, "host" | "repository" | "number">,
   project: OrchestrationProjectShell | undefined,
 ): ThreadPullRequestLink | undefined {
   const identity = project?.repositoryIdentity;
@@ -121,6 +121,40 @@ export function linkedTarget(
   if (links.some((link) => threadPullRequestKeysEqual(link, target))) return target;
   const stored = proxyHostLink(links, target, project);
   return stored === undefined ? target : { ...target, host: stored.host };
+}
+
+/**
+ * A link or unlink a client names, under the key the server's own tools give that pull request:
+ * a client reads the host off the URL a person pasted, which for a proxy can be either host.
+ */
+export function clientLinkKey<
+  Key extends Pick<ResolvedTarget, "host" | "repository" | "number"> & { readonly url?: string },
+>(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  key: Key,
+  project: OrchestrationProjectShell | undefined,
+): Key {
+  const identity = project?.repositoryIdentity;
+  const publicHost =
+    identity != null && key.host.toLowerCase() === projectHostAndProvider(project).host
+      ? publicPullRequestHost(identity, key.repository)
+      : null;
+  const publicUrl =
+    publicHost === null || identity?.provider === undefined || key.url === undefined
+      ? null
+      : sourceControlDefinitions.get(identity.provider).changeRequestUrl({
+          host: publicHost,
+          repository: key.repository,
+          number: key.number,
+          webUrl: identity.webUrl,
+        });
+  const named =
+    publicHost === null
+      ? key
+      : { ...key, host: publicHost, ...(publicUrl === null ? {} : { url: publicUrl }) };
+  if (links.some((link) => threadPullRequestKeysEqual(link, named))) return named;
+  const stored = proxyHostLink(links, named, project);
+  return stored === undefined ? named : { ...named, host: stored.host };
 }
 
 function projectHostAndProvider(project: OrchestrationProjectShell | undefined): {

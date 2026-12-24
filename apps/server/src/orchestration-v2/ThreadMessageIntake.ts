@@ -12,6 +12,9 @@ import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import { clientLinkKey } from "../pullRequest/pullRequestTarget.ts";
+import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
@@ -133,6 +136,27 @@ export const withQueuedAttachmentsOnSignOutText = Effect.fn(
   return { ...command, attachments };
 });
 
+/** One pull request keeps one link, whichever of a proxy's two hosts the client named. */
+const withStoredPullRequestKey = Effect.fn("ThreadMessageIntake.withStoredPullRequestKey")(
+  function* <
+    Command extends Extract<
+      OrchestrationV2Command,
+      { readonly type: "thread.pull-request.link" | "thread.pull-request.unlink" }
+    >,
+  >(command: Command) {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const pullRequests = yield* PullRequestService.PullRequestService;
+    const thread = yield* threads
+      .getThreadShell(command.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (thread === null) return command;
+    const project = yield* pullRequests
+      .addressedProject(thread.projectId)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    return clientLinkKey(threadPullRequestsOf(thread), command, project);
+  },
+);
+
 /**
  * `sender.managesProviders` is whether the caller holds `providers:manage`. RPC authorization
  * has already checked every command whose payload shows a provider sign-out; a queued edit
@@ -147,7 +171,10 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       ? yield* withGuestAttachments(incoming)
       : incoming.type === "queued-run.edit" && !sender.managesProviders
         ? yield* withQueuedAttachmentsOnSignOutText(incoming)
-        : incoming;
+        : incoming.type === "thread.pull-request.link" ||
+            incoming.type === "thread.pull-request.unlink"
+          ? yield* withStoredPullRequestKey(incoming)
+          : incoming;
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;

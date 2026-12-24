@@ -19,6 +19,7 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -46,6 +47,7 @@ import {
   threadCreatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
 
 const dispatchCommand = (command: OrchestrationV2Command, sender = { managesProviders: true }) =>
   ThreadMessageIntake.dispatchCommand(command, sender);
@@ -55,6 +57,7 @@ const layerIntakeTest = ServerConfig.layerTest(process.cwd(), {
 }).pipe(
   Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provideMerge(pullRequestServiceTestLayer()),
 );
 
 function makeIntakeRuntime(captured: Array<OrchestrationV2ServerCommand>) {
@@ -251,6 +254,63 @@ it.effect("sends a guest message with the guest's files, never ones the client n
       expect((yield* send)._tag).toBe("AttachmentClaimError");
       expect(captured).toHaveLength(1);
     }).pipe(Effect.provide(makeIntakeRuntime(captured)));
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+// regression: #50540 the link dialog gave a number and the proxy's URL two different keys
+it.effect("links a proxied pull request under one key, whichever host the client named", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread-proxied");
+    const thread = makeThread(threadId, now);
+    const captured: Array<OrchestrationV2ServerCommand> = [];
+    const proxied = pullRequestServiceTestLayer({
+      addressedProject: (id) =>
+        Effect.succeed({
+          id,
+          title: "web",
+          workspaceRoot: "/web",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: DateTime.formatIso(now),
+          updatedAt: DateTime.formatIso(now),
+          repositoryIdentity: {
+            canonicalKey: "github.proxy.example/acme/web",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://github.proxy.example/acme/web.git",
+            },
+            provider: SourceControlProviderKind.make("github"),
+            displayName: "acme/web",
+            owner: "acme",
+            name: "web",
+            webUrl: "https://github.com/acme/web",
+          },
+        }),
+    });
+
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({ events: [threadCreatedEvent("intake:proxied:thread", thread, now)] });
+      const link = (host: string) =>
+        dispatchCommand({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make(`link-${host}`),
+          threadId,
+          host,
+          repository: "acme/web",
+          number: 9,
+          url: `https://${host}/acme/web/pull/9`,
+          source: "manual",
+        }).pipe(Effect.flip);
+
+      yield* link("github.com");
+      yield* link("github.proxy.example");
+
+      const linked = { host: "github.com", url: "https://github.com/acme/web/pull/9" };
+      expect(captured).toMatchObject([linked, linked]);
+    }).pipe(Effect.provide(Layer.merge(makeIntakeRuntime(captured), proxied)));
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 
