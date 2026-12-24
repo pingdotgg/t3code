@@ -81,10 +81,6 @@ const COMPLEX_CONTROL = /[\b\u0080-\u009f]|\u001b(?!\[[\d;]*m)/u;
 const stripEscStrings = (text: string) =>
   dropCanceledEscapes(replaceEscStrings(text, (before) => beforeCanceledEscapes(before, true)));
 
-// Drops control strings and unfinished escapes canceled by a later ESC.
-export const notebookStripEscStrings = (text: string) =>
-  COMPLEX_CONTROL.test(text) ? stripEscStrings(text) : text;
-
 export const notebookPlainText = (text: string) =>
   terminalOutputPlainText(COMPLEX_CONTROL.test(text) ? stripEscStrings(stripSavedOsc(text)) : text);
 
@@ -99,11 +95,9 @@ const NEXT_LINE = new RegExp(
   "gu",
 );
 
-export function notebookStreamText(
-  text: string,
-  stripControls: (text: string) => string = terminalOutputPlainText,
-): string {
-  if (!COMPLEX_CONTROL.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
+export function notebookStreamText(text: string): string {
+  if (!COMPLEX_CONTROL.test(text))
+    return terminalOutputCollapseRedraws(terminalOutputPlainText(text));
   // A payload that spans lines joins its first row, where replay hides it like any other.
   text = replaceEscStrings(
     stripSavedOsc(text),
@@ -113,7 +107,7 @@ export function notebookStreamText(
   // Drop escapes canceled by any later ESC before turning ESC E into a newline.
   text = dropCanceledEscapes(text).replace(NEXT_LINE, (match, payload) => (payload ? match : "\n"));
   if (!LINE_EDIT.test(text) && !CONTROL_STRING.test(text))
-    return terminalOutputCollapseRedraws(stripControls(text));
+    return terminalOutputCollapseRedraws(terminalOutputPlainText(text));
 
   // Replay horizontal edits, including cursor restores within a line. Keep each line
   // independent so a saved stream cannot overwrite previous rows.
@@ -123,8 +117,8 @@ export function notebookStreamText(
     // Replay also hides control strings that a new line split from the row's edits.
     lines[index] =
       LINE_EDIT.test(line) || CONTROL_STRING.test(line)
-        ? (terminalOutputReplayLineEdits(line) ?? stripControls(line))
-        : stripControls(line);
+        ? (terminalOutputReplayLineEdits(line) ?? terminalOutputPlainText(line))
+        : terminalOutputPlainText(line);
   }
   return terminalOutputCollapseRedraws(lines.join(""));
 }

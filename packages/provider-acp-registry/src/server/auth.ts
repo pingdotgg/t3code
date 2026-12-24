@@ -1,11 +1,7 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import {
-  ProviderSetupError,
-  type ProviderAuthMethod,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthMethod } from "@t3tools/contracts/providerSetup";
 import type { AcpRegistrySettings } from "../settings.ts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -102,7 +98,6 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
 }) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const random = yield* SecureRandom.SecureRandom;
   const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
   const coordinator = yield* Effect.serviceOption(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
@@ -150,14 +145,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
               terminal: false,
             },
             clientInfo: { name: "t3-code-provider-auth", version: "0.0.0" },
-          }).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Layer.succeed(SecureRandom.SecureRandom, random),
-              ),
-            ),
-          ),
+          }).pipe(Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner))),
         );
         return yield* Effect.service(AcpRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
       }).pipe(
