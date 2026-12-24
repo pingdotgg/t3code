@@ -136,7 +136,9 @@ function McpAppFullscreen({
   if (derived?.attachmentId !== app?.attachmentId) setApp(derived);
   const conversation = useThreadShell(scopeThreadRef(environmentId, conversationThreadId));
   const awaitingUser =
-    conversation?.hasPendingApprovals === true || conversation?.hasPendingUserInput === true;
+    conversation?.hasPendingApprovals === true ||
+    // Not hasPendingUserInput: that includes background waits, which have no card to cover.
+    conversation?.source.pendingRuntimeRequest?.kind === "user_input";
   // A request for the user is server state with no local handler to react in.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the focused screen through the navigator when the server asks the user for input or approval
   useEffect(() => {
