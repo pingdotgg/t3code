@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import {
   decodePreferences,
@@ -68,6 +68,7 @@ describe("decodePreferences", () => {
         controls: { "": { state: "all", involvement: "authored", filters: {}, sort: "oldest" } },
       },
       pullRequestMergeMethod: "rebase",
+      pullRequestNewestFirst: false,
       pullRequestSavedViews: [
         {
           id: "view-1",
@@ -133,6 +134,12 @@ describe("decodePreferences", () => {
           until: 1_800_000_000_000,
         },
       ],
+      dismissedStoreUpdate: "2.7.0",
+      reviewPrompt: {
+        startedAt: 1_750_000_000_000,
+        finishedRunIds: ["run-1"],
+        askedAt: null,
+      },
       connectDevicesSeenThrough: { "env-1": 1_750_000_000_000 },
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
       dictationEnabled: false,

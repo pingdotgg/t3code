@@ -12,16 +12,9 @@ import {
   CheckpointScopeId,
   ContextHandoffId,
   MessageId,
-  type ModelSelection,
-  type OrchestrationV2DelegatedFrom,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadShellSnapshot,
   NodeId,
   PlanId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -30,9 +23,17 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadShellSnapshot,
   isLiveSubagentShell,
   isListedThreadLineage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
@@ -11429,11 +11430,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
         );
 
-        const run1Items = yield* store.getProviderSwitchHistory(threadId, [run1]);
+        const traced = traceSqlStatements();
+        const run1Items = yield* store
+          .getProviderSwitchHistory(threadId, [run1])
+          .pipe(Effect.withTracer(traced.tracer));
         assert.lengthOf(run1Items, 2);
         assert.equal(run1Items[0]?.id, msgId);
         assert.isFalse("skipped" in run1Items[0]!);
         assert.deepEqual(run1Items[1], { id: reasoningId, skipped: true });
+        // Rows are picked on the index alone: measuring them here would read a long thread's pages.
+        const query = traced.statements.find((statement) => statement.includes("AS eligible"));
+        assert.isDefined(query);
+        const plan = (yield* (yield* SqlClient.SqlClient).unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${query}`,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(
+          plan,
+          "COVERING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
+        );
         assert.deepEqual(yield* store.getProviderSwitchHistory(threadId, []), []);
         // Exceeds SQLite's default 32,766 bound-parameter limit.
         const manyRunIds = [
@@ -11448,6 +11464,34 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(
           (yield* store.getTurnStartHistory(threadId, manyRunIds)).map((item) => item.id),
           [msgId],
+        );
+
+        // One command more than a handoff can hold: the oldest keeps its place, unread.
+        const run3 = RunId.make("run:provider-switch-history:3");
+        const commandIds = Array.from({ length: 257 }, (_, index) =>
+          TurnItemId.make(`item:provider-switch-history:command:${index}`),
+        );
+        yield* Effect.forEach(commandIds, (id, index) =>
+          store.apply(
+            turnItemUpdatedEvent(
+              `event:provider-switch-history:command:${index}`,
+              makeTurnItem(threadId, id, at, {
+                type: "command_execution",
+                runId: run3,
+                ordinal: 4 + index,
+                input: "true",
+              }),
+            ),
+          ),
+        );
+        const commands = yield* store.getProviderSwitchHistory(threadId, [null, run3]);
+        assert.deepEqual(
+          commands.map((item) => item.id),
+          commandIds,
+        );
+        assert.deepEqual(
+          commands.filter((item) => "unread" in item).map((item) => item.id),
+          commandIds.slice(0, 1),
         );
       }),
   );
@@ -11489,6 +11533,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const idleOldId = ThreadId.make("thread:awareness-catchup:idle-old");
         const exactCutoffId = ThreadId.make("thread:awareness-catchup:exact-cutoff");
         const recentCompletedId = ThreadId.make("thread:awareness-catchup:recent-completed");
+        const recentSideChatId = ThreadId.make("thread:awareness-catchup:recent-side-chat");
         const runningParentId = ThreadId.make("thread:awareness-catchup:running-parent");
         const liveChildId = ThreadId.make("thread:awareness-catchup:live-child");
         const idleChildId = ThreadId.make("thread:awareness-catchup:idle-child");
@@ -11501,8 +11546,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           at: DateTime.Utc,
           lineage: {
             readonly parentThreadId: ThreadId | null;
-            readonly relationshipToParent: "subagent" | null;
+            readonly relationshipToParent: "fork" | "subagent" | null;
             readonly rootThreadId: ThreadId;
+            readonly sideChat?: boolean;
           },
         ) =>
           store.apply(
@@ -11560,6 +11606,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           rootThreadId: runningParentId,
         });
         yield* createRun(runningParentId, "running", null);
+
+        yield* createThread(recentSideChatId, afterCutoff, {
+          parentThreadId: runningParentId,
+          relationshipToParent: "fork",
+          rootThreadId: runningParentId,
+          sideChat: true,
+        });
+        yield* createRun(recentSideChatId, "completed", afterCutoff);
 
         yield* createThread(liveChildId, beforeCutoff, {
           parentThreadId: runningParentId,
@@ -11729,6 +11783,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ThreadId.make("thread:awareness-catchup:pr-watched-first"),
             ThreadId.make("thread:awareness-catchup:pr-watched-second"),
             recentCompletedId,
+            recentSideChatId,
             runningParentId,
             liveChildId,
           ],
@@ -15089,6 +15144,98 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const trimmedSteps = countSteps();
         // Deleting 100 runs (600 items) should barely change vmStep (only 1-2 fewer coarse bucket rows).
         assert.isAtMost(fullSteps, trimmedSteps * 1.25);
+      }),
+  );
+
+  it.effect("threadTouch writes only updated_at and thread readers overlay it", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:column-only-touch");
+      const createdAt = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+      const touchedAt = DateTime.makeUnsafe("2026-12-01T00:05:00.000Z");
+      yield* store.apply(
+        threadCreatedEvent("event:column-only-touch:create", makeThread(threadId, createdAt)),
+      );
+      const [before] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+      `;
+      yield* store.apply(
+        runEvent(
+          "event:column-only-touch:run",
+          "run.created",
+          makeRun(threadId, RunId.make("run:column-only-touch"), touchedAt),
+        ),
+      );
+      const [after] = yield* sql<{ readonly updated_at: string; readonly payload_json: string }>`
+        SELECT updated_at, payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+      `;
+      const touchedIso = DateTime.formatIso(touchedAt);
+      assert.strictEqual(after?.updated_at, touchedIso);
+      assert.strictEqual(after?.payload_json, before?.payload_json);
+      assert.strictEqual(
+        DateTime.formatIso((yield* store.getThread(threadId)).updatedAt),
+        touchedIso,
+      );
+      assert.strictEqual(
+        DateTime.formatIso(
+          (yield* store.getShellSnapshot({ threadIds: [threadId] })).threads[0]!.updatedAt,
+        ),
+        touchedIso,
+      );
+      assert.strictEqual(
+        DateTime.formatIso(
+          (yield* store.getPullRequestSnapshot({ threadId })).threads[0]!.updatedAt,
+        ),
+        touchedIso,
+      );
+    }),
+  );
+
+  it.effect(
+    "scoped FTS thread triggers skip updated_at touches while tracking archive and delete",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const threadId = ThreadId.make("thread:scoped-fts-triggers");
+        const createdAt = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+        yield* store.apply(
+          threadCreatedEvent("event:scoped-fts-triggers:create", makeThread(threadId, createdAt)),
+        );
+        yield* store.apply({
+          id: EventId.make("event:scoped-fts-triggers:message"),
+          type: "message.updated",
+          threadId,
+          occurredAt: createdAt,
+          payload: makeMessage(threadId, MessageId.make("message:scoped-fts-triggers"), createdAt, {
+            role: "user",
+            text: "needle 東京検索",
+          }),
+        });
+        const touchExplain = yield* sql<{ readonly opcode: string }>`
+        EXPLAIN UPDATE orchestration_v2_projection_threads
+        SET updated_at = '2026-12-01T00:05:00.000Z' WHERE thread_id = ${threadId}
+      `;
+        assert.strictEqual(touchExplain.filter((row) => row.opcode === "Program").length, 0);
+        const countFts = Effect.gen(function* () {
+          const [trigram] = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM orchestration_v2_message_search
+          WHERE rowid IN (SELECT rowid FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId})
+        `;
+          const [cjk] = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM orchestration_v2_message_cjk_search
+          WHERE rowid IN (SELECT rowid FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId})
+        `;
+          return [trigram?.count ?? 0, cjk?.count ?? 0] as const;
+        });
+        assert.deepStrictEqual(yield* countFts, [1, 1]);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = '2026-12-01T00:06:00.000Z' WHERE thread_id = ${threadId}`;
+        assert.deepStrictEqual(yield* countFts, [0, 0]);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = NULL WHERE thread_id = ${threadId}`;
+        assert.deepStrictEqual(yield* countFts, [1, 1]);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-01T00:07:00.000Z' WHERE thread_id = ${threadId}`;
+        assert.deepStrictEqual(yield* countFts, [0, 0]);
       }),
   );
 });
