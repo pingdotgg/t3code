@@ -515,6 +515,15 @@ const CLAUDE_ROOT_REFUSAL =
   "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 // Claude Code's answer to a --resume whose session store is gone, as a result error and on stderr.
 const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
+// Startup failures Claude Code reports as a result on its own, which settles the turn. It reports the
+// others only when CLAUDE_CODE_STARTUP_FAILURE_RESULTS asks, and those stay process exits.
+const CLAUDE_UNREQUESTED_STARTUP_RESULTS: ReadonlySet<string> = new Set([
+  "config_file_invalid",
+  "org_config_refused",
+  "org_config_required_unavailable",
+  "resume_target_not_found",
+  "sandbox_required_unavailable",
+]);
 
 // fd 4 gates the launch until the server has recorded the process it is about to become.
 // The shell enters the cwd itself: as a native cwd, a mount that hangs chdir freezes the server.
@@ -1005,6 +1014,15 @@ const CLAUDE_PROCESS_EXIT_ERROR_CLASSES: ReadonlySet<unknown> = new Set([
   "process_killed_by_signal",
   "process_exited_nonzero",
 ]);
+
+function claudeStartupFailure(message: SDKMessage): string | undefined {
+  return message.type === "result" &&
+    message.subtype !== "success" &&
+    message.startup_failure_reason !== undefined &&
+    !CLAUDE_UNREQUESTED_STARTUP_RESULTS.has(message.startup_failure_reason)
+    ? message.errors[0]
+    : undefined;
+}
 
 // The SDK's exit Error appends Claude's stderr tail to `message`; `telemetryMessage` omits it.
 function claudeProcessExit(
@@ -1872,6 +1890,7 @@ export const makeClaudeQueryRunner = (
               }
             : {}),
           [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+          CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
           // Claude keys task lists by session, so /clear would start an empty one.
           CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
             sdkOptions.env ?? hostEnvironment,
@@ -1916,6 +1935,7 @@ export const makeClaudeQueryRunner = (
       let stderrClosed: Promise<void> = Promise.resolve();
       let answered = false;
       let conversationMissing = false;
+      let startupFailure: string | undefined;
       const appendStderr = (text: string) => {
         if (answered) return;
         stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
@@ -2211,6 +2231,10 @@ export const makeClaudeQueryRunner = (
           claudeQueryMessages(queryRuntime),
           (cause) => cause,
         ).pipe(
+          Stream.filter((message) => {
+            startupFailure ??= claudeStartupFailure(message);
+            return startupFailure === undefined;
+          }),
           Stream.catch((cause) =>
             Stream.fromEffect(
               Effect.gen(function* () {
@@ -2220,7 +2244,12 @@ export const makeClaudeQueryRunner = (
                   );
                 }
                 const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
-                const startupExit = answered ? undefined : claudeProcessExit(cause);
+                const startupExit =
+                  startupFailure !== undefined
+                    ? { status: "Claude Code exited" }
+                    : answered
+                      ? undefined
+                      : claudeProcessExit(cause);
                 if (startupExit !== undefined) {
                   // The turn failure omits this output, so the log is the only place it is kept.
                   yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
@@ -2238,7 +2267,10 @@ export const makeClaudeQueryRunner = (
                       : startupExit !== undefined
                         ? new ClaudeCodeStartupExitError({
                             status: startupExit.status,
-                            guidance: providerProcessExitGuidance(stderrTail),
+                            guidance: providerProcessExitGuidance(
+                              `${stderrTail}\n${startupFailure ?? ""}`,
+                              startupFailure,
+                            ),
                             cause,
                           })
                         : cause,
@@ -5923,8 +5955,9 @@ function providerFailureFromResult(
   const listedError = resultUserFacingError(message);
   const apiErrorMessage =
     message.subtype === "success" &&
+    message.is_error &&
     message.terminal_reason === "api_error" &&
-    message.result.trim().startsWith("API Error:")
+    message.result.trim().length > 0
       ? withoutTrailingHighSurrogate(
           makeProviderFailure({ message: message.result }).message.slice(0, 500),
         )
@@ -5978,9 +6011,15 @@ function providerFailureFromResult(
 }
 
 function providerFailureFromApiRetry(message: SDKAPIRetryMessage): OrchestrationV2ProviderFailure {
-  const errorName = message.error.replaceAll("_", " ");
+  // "unknown" and "server_error" are Claude Code's catch-alls, and a null status means no response arrived.
+  const detail =
+    message.error !== "unknown" && message.error !== "server_error"
+      ? message.error.replaceAll("_", " ")
+      : message.error_status === null
+        ? "connection error"
+        : `${message.error === "unknown" ? "error" : "server error"} (${Math.trunc(message.error_status)})`;
   return makeProviderFailure({
-    message: `Claude API ${errorName}.`,
+    message: `Claude API ${detail}.`,
     code:
       message.error_status === null
         ? message.error
