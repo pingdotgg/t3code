@@ -269,3 +269,101 @@ it.effect("a row an administrator's policy locks offers no Apply to all", () =>
     ),
   ),
 );
+
+const reviewGuideSettings = { ...codexModelSettings, reviewGuidesEnabled: true };
+
+it.effect(
+  "a review guide model is kept off an environment whose provider can't investigate a checkout, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const servers = yield* PlayServers;
+      yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+      yield* play.click(HtmlLocator.role("switch", { name: "Use a separate review guide model" }));
+      yield* play
+        .expect(Locator.text("Model unavailable on Studio. Kept the existing selection there."))
+        .toExist();
+      assert.isNull(servers.get(STUDIO).host.serverConfig.settings.reviewGuideModelSelection);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/source-control",
+            primary: { serverConfig: { settings: reviewGuideSettings } },
+            saved: [
+              {
+                environmentId: STUDIO,
+                label: "Studio",
+                serverConfig: {
+                  // The same driver and model, but this build can't look around a checkout.
+                  providers: [{ ...codex, investigatesCheckout: false }],
+                  settings: reviewGuideSettings,
+                },
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+const LOCAL_LLM = ProviderInstanceId.make("local-llm");
+// The server lists a saved text generator among its providers, with the models it serves.
+const localLlm = {
+  ...codex,
+  instanceId: LOCAL_LLM,
+  displayName: "Local LLM",
+  models: [{ slug: "qwen-coder", name: "Qwen Coder", isCustom: false, capabilities: null }],
+};
+const generatorSettings = (baseUrl: string) => ({
+  ...DEFAULT_SERVER_SETTINGS,
+  textGenerators: {
+    [LOCAL_LLM]: { kind: "openaiCompatible" as const, baseUrl, apiKey: "", enabled: true },
+  },
+  textGenerationModelSelection: { instanceId: LOCAL_LLM, model: "qwen-coder" },
+});
+
+it.effect(
+  "a text generator's model is kept off an environment whose generator of that id reaches another API, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const servers = yield* PlayServers;
+      yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+      yield* play.click(
+        HtmlLocator.role("switch", { name: "Use a separate source control writer model" }),
+      );
+      yield* play
+        .expect(Locator.text("Model unavailable on Studio. Kept the existing selection there."))
+        .toExist();
+      assert.isNull(
+        servers.get(STUDIO).host.serverConfig.settings.sourceControlWriterModelSelection,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/source-control",
+            primary: {
+              serverConfig: {
+                providers: [codex, localLlm],
+                settings: generatorSettings("http://127.0.0.1:1234/v1"),
+              },
+            },
+            saved: [
+              {
+                environmentId: STUDIO,
+                label: "Studio",
+                serverConfig: {
+                  providers: [codex, localLlm],
+                  settings: generatorSettings("http://studio.lan:1234/v1"),
+                },
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
