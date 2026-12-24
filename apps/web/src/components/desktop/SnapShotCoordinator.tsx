@@ -127,9 +127,10 @@ function dismissFailedSnapShot(
     dismissAllSnapShotAnimations();
   }
 }
-
 function resolveSnapShotTargetOnce(
-  resolutionRef: { current: Promise<CaptureTarget | null> | null },
+  resolutionRef: {
+    current: Promise<CaptureTarget | null> | null;
+  },
   resolveTarget: () => Promise<CaptureTarget | null>,
 ): Promise<CaptureTarget | null> {
   if (resolutionRef.current) return resolutionRef.current;
@@ -139,7 +140,6 @@ function resolveSnapShotTargetOnce(
   resolutionRef.current = resolution;
   return resolution;
 }
-
 export function resolveSnapShotDeliveryTarget(
   targets: Map<string, Promise<CaptureTarget | null>>,
   id: string,
@@ -154,7 +154,6 @@ export function resolveSnapShotDeliveryTarget(
   });
   return target;
 }
-
 async function afterNextPaint(): Promise<void> {
   await new Promise<void>((resolve) => {
     const fallback = window.setTimeout(resolve, NEXT_PAINT_FALLBACK_MS);
@@ -166,7 +165,6 @@ async function afterNextPaint(): Promise<void> {
     });
   });
 }
-
 export async function deliverSnapShot(
   bridge: DesktopBridge,
   item: DesktopPendingSnapShot,
@@ -295,6 +293,7 @@ function Active({
   const {
     activeDraftThread,
     activeThread,
+    preferredProjectRef,
     defaultProjectRef,
     defaultProjectFallbackReady,
     handleNewThread,
@@ -312,9 +311,11 @@ function Active({
     return settled && settled.routeTarget === routeTarget ? settled.target : routeTarget;
   };
   const settleTarget = (routeTarget: CaptureTarget | null, target: CaptureTarget | null) => {
-    settledTargetRef.current = { routeTarget, target };
+    settledTargetRef.current = {
+      routeTarget,
+      target,
+    };
   };
-
   const resolveTarget = async (): Promise<CaptureTarget | null> => {
     const routeTarget = readLastRouteTarget();
     const lastTarget = readSettledTarget(routeTarget);
@@ -329,6 +330,7 @@ function Active({
     const projectRef = resolveThreadActionProjectRef({
       activeDraftThread,
       activeThread: activeThread ?? undefined,
+      preferredProjectRef,
       defaultProjectRef,
       handleNewThread,
     });
@@ -338,9 +340,7 @@ function Active({
     settleTarget(routeTarget, created.draftId);
     return created.draftId;
   };
-
   const resolveCaptureTarget = () => resolveSnapShotTargetOnce(targetResolutionRef, resolveTarget);
-
   const playCaptureSound = (id: string) => {
     if (!captureSound || soundedCaptureIdsRef.current.has(id)) return;
     soundedCaptureIdsRef.current.add(id);
@@ -370,7 +370,6 @@ function Active({
       rerunRequestedRef.current = true;
       return drainingRef.current;
     }
-
     const operation = (async () => {
       do {
         rerunRequestedRef.current = false;
@@ -401,7 +400,6 @@ function Active({
             );
             continue;
           }
-
           try {
             // Pending captures may have arrived without a requested event; pin before reading.
             resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, target);

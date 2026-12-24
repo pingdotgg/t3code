@@ -18,6 +18,7 @@ export function Menu(props: MenuProps) {
         title={props.title}
         style={props.style}
         onPressAction={props.onPressAction}
+        renderActionIcon={props.renderActionIcon}
       >
         {(open) => {
           const { onPress } = child.props;
@@ -46,6 +47,7 @@ export function Menu(props: MenuProps) {
       title={props.title}
       style={props.style}
       onPressAction={props.onPressAction}
+      renderActionIcon={props.renderActionIcon}
     >
       {props.children}
     </AndroidAnchoredMenu>

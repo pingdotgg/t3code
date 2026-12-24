@@ -8,7 +8,7 @@ import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorksp
 import { submittedThreadParams } from "./thread-route-state";
 import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
 import { draftThreadShell } from "./draft-thread-shell";
-import { useRememberThreadProject } from "./useRememberThreadProject";
+import { useRememberNewThreadProject } from "./useRememberNewThreadProject";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -16,7 +16,6 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -50,6 +49,7 @@ import {
   composerAttachmentUploadsAtom,
 } from "../../state/composer-attachment-uploads";
 
+import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
@@ -182,7 +182,7 @@ export function NewTaskDraftScreen(props: {
   const hasExplicitProject =
     selectedProject !== null &&
     selectedProjectKey === scopedProjectKey(selectedProject.environmentId, selectedProject.id);
-  useRememberThreadProject(hasExplicitProject ? selectedProject : null);
+  useRememberNewThreadProject(hasExplicitProject ? selectedProject : null);
   const selectedProjectLabel = (() => {
     if (!selectedProject) return null;
     const scope = projectScopes.find((candidate) =>
@@ -828,10 +828,20 @@ export function NewTaskDraftScreen(props: {
             accessibilityRole="button"
             disabled={isComposerInteractionLocked}
             onPress={chooseProject}
-            className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
+            className="min-w-0 max-w-[250px] flex-row items-center gap-1.5 border-b border-foreground-muted active:opacity-65"
           >
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <ProjectFavicon
+                environmentId={selectedProject.environmentId}
+                projectTitle={selectedProject.title}
+                workspaceRoot={selectedProject.workspaceRoot}
+                faviconPath={selectedProject.faviconPath}
+                projectIcon={selectedProject.projectIcon}
+                size={20}
+              />
+            </View>
             <Text
-              className="text-2xl font-t3-medium tracking-tight text-foreground"
+              className="min-w-0 shrink text-2xl font-t3-medium tracking-tight text-foreground"
               numberOfLines={1}
             >
               {selectedProjectLabel ?? selectedProject.title}
@@ -1070,7 +1080,7 @@ export function NewTaskDraftScreen(props: {
       threadId: ThreadId.make(creationMetadata.threadId),
       modelSelection: flow.selectedModel,
       runtimeMode: flow.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      interactionMode: flow.interactionMode,
       branch: flow.selectedBranchName,
       worktreePath: flow.selectedWorktreePath,
       createdAt: creationMetadata.createdAt,
@@ -1149,6 +1159,7 @@ export function NewTaskDraftScreen(props: {
         onSendCommand={async () => null}
         onReconnectEnvironment={() => onReconnectEnvironment(selectedProject.environmentId)}
         canSwitchThreadProvider
+        onUpdateThreadInteractionMode={flow.planModeEnabled ? flow.setInteractionMode : undefined}
         onRespondToApproval={async () => {}}
         onSelectUserInputOption={() => {}}
         onChangeUserInputCustomAnswer={() => {}}

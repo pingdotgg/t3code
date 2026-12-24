@@ -6,6 +6,7 @@ import {
   markdownForNativeParsing,
   markdownForNativeRendering,
   markdownHasHtml,
+  markdownWithBlockImages,
   markdownWithFileEmbeds,
   markdownWithInlineFileLinks,
   markdownWithTableBreaks,
@@ -45,7 +46,10 @@ export function wholeNativeMarkdown(
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
   return {
-    markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), math),
+    markdown: markdownWithTextDirection(
+      markdownWithBlockImages(markdownWithTableBreaks(files.markdown)),
+      math,
+    ),
     fileHrefs: files.fileHrefs,
   };
 }

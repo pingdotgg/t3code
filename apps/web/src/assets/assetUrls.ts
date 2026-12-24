@@ -1,11 +1,12 @@
 import { useMessages } from "gt-react";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   type AssetUrlState as RuntimeAssetUrlState,
   assetUrlStateFromResult,
   blockedAssetUrlState,
   EMPTY_ASSET_URL_ATOM,
   isAssetUrlRefused,
+  isMutableAssetResource,
   makeRevisionedAssetUrlFamily,
   resolveAssetUrl,
   retainShownAssetUrl,
@@ -17,7 +18,7 @@ import { AssetResource } from "@t3tools/contracts/assets";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { useState } from "react";
+import { useContext, useEffect, useState } from "react";
 
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -40,18 +41,27 @@ export function useAssetUrlState(
   resource: AssetResource | null,
   revision?: string | null,
 ): AssetUrlState {
-  const blocked = blockedAssetUrlState(
-    resource,
-    useFilesystemReadAccess(environmentId, useMessages()),
-  );
+  const registry = useContext(RegistryContext);
+  const fileAccess = useFilesystemReadAccess(environmentId, useMessages());
+  const mutableResource = isMutableAssetResource(resource);
+  const blocked = blockedAssetUrlState(resource, fileAccess);
   const preparedConnection = usePreparedConnection(environmentId);
-  const result = useAtomValue(
+  const query =
     blocked !== null || environmentId === null || resource === null
       ? EMPTY_ASSET_URL_ATOM
       : revision === undefined
         ? assetEnvironment.createUrl({ environmentId, input: { resource } })
-        : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
-  );
+        : revisionedAssetUrl({ environmentId, input: { resource }, revision });
+  const result = useAtomValue(query);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A new mounted image occurrence must invalidate the external URL cache once.
+  useEffect(() => {
+    if (blocked !== null || !mutableResource || revision !== undefined) return;
+    const cached = registry.get(query);
+    // A new image occurrence must not inherit another message's cached file version.
+    // An in-flight request already supplies a fresh URL, so leave it alone.
+    if (cached._tag === "Success" && !cached.waiting) registry.refresh(query);
+  }, [blocked, mutableResource, query, registry, revision]);
   if (blocked !== null) return blocked;
   return {
     ...assetUrlStateFromResult(
@@ -102,12 +112,16 @@ export function useAssetUrlRefresh(
   });
   return async () => {
     if (environmentId === null || resource === null || httpBaseUrl === null) return null;
-    const result = await refresh({ environmentId, input: { resource } });
+    const result = await refresh({
+      environmentId,
+      input: {
+        resource,
+      },
+    });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
   };
 }
-
 export function useAssetUrls(
   environmentId: EnvironmentId,
   resources: ReadonlyArray<AssetResource>,

@@ -94,7 +94,7 @@ function setup() {
   state.openLink.mockReset().mockResolvedValue(undefined);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
-    pullRequestLinksOpenInApp: true,
+    pullRequestLinkTarget: "app",
     browserLinkTarget: "system",
   });
   useDiffPanelStore.setState({

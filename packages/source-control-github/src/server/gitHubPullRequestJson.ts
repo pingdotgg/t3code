@@ -1191,6 +1191,10 @@ export function toPullRequestWatchFingerprint(
       pr.reviews?.totalCount ?? 0,
       newestEdit(pr.reviews),
       pr.reviewThreads.totalCount,
+      (pr.reactionGroups ?? [])
+        .filter((group) => group.reactors.totalCount > 0)
+        .map((group) => `${group.content}:${group.reactors.totalCount}`)
+        .join(","),
     ].join(" "),
   };
 }
@@ -1207,6 +1211,34 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
   };
   readonly comparison: GitHubBaseComparison | null;
   readonly checksTruncated: boolean;
+  readonly requiredCheckContexts: ReadonlyArray<string>;
+}
+
+// The commit rollup omits dependent jobs until they start. Branch protection still requires
+// them, so materialize pending checks before deduplication and computing the rollup state.
+function withRequiredCheckContexts(
+  checks: ReadonlyArray<GitHubCheckContext> | null | undefined,
+  required: ReadonlyArray<string>,
+): ReadonlyArray<GitHubCheckContext> {
+  const requiredNames = new Set(required);
+  const present = new Set<string>();
+  const marked = (checks ?? []).map((check) => {
+    const name = trimmed(check.name) ?? trimmed(check.context);
+    if (name === null || !requiredNames.has(name) || check.isRequired === false) return check;
+    present.add(name);
+    return { ...check, isRequired: true };
+  });
+  return [
+    ...marked,
+    ...required
+      .filter((name) => !present.has(name))
+      .map((name) => ({
+        name,
+        status: "PENDING",
+        isRequired: true,
+        description: "Required check has not reported on this commit.",
+      })),
+  ];
 }
 
 type CoreResult = PullRequestCore.Result | PullRequestCoreLegacy.Result;
@@ -1251,6 +1283,17 @@ export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | n
   const rollup = nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
   const contexts = rollup?.contexts;
   const removal = "mergeQueueRemovals" in pr ? nodesOf(pr.mergeQueueRemovals).at(-1) : undefined;
+  const baseRef = "viewerCanUpdateBranch" in pr ? pr.baseRef : null;
+  const requiredCheckContexts = [
+    ...new Set([
+      ...(baseRef?.branchProtectionRule?.requiredStatusCheckContexts ?? []),
+      ...nodesOf(baseRef?.requiredCheckRules).flatMap((rule) =>
+        rule.parameters && "requiredStatusChecks" in rule.parameters
+          ? rule.parameters.requiredStatusChecks.map((check) => check.context)
+          : [],
+      ),
+    ]),
+  ].filter((name) => name !== null);
   return {
     ...(removal === undefined || !("id" in removal)
       ? {}
@@ -1296,7 +1339,7 @@ export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | n
                 targetUrl: `${pr.url}/checks`,
               },
             ]
-          : toCheckContexts(nodesOf(contexts)),
+          : withRequiredCheckContexts(toCheckContexts(nodesOf(contexts)), requiredCheckContexts),
     }),
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,
@@ -1330,6 +1373,7 @@ export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | n
             viewerCanUpdate: pr.viewerCanUpdateBranch,
           },
     checksTruncated: contexts?.pageInfo.hasNextPage === true,
+    requiredCheckContexts,
   };
 }
 
@@ -1506,11 +1550,15 @@ export function toPullRequestCheckContextsPage(
   };
 }
 
-export function pullRequestChecksFromContexts(contexts: ReadonlyArray<GitHubCheckContext>): {
+export function pullRequestChecksFromContexts(
+  contexts: ReadonlyArray<GitHubCheckContext>,
+  requiredCheckContexts: ReadonlyArray<string> = [],
+): {
   readonly checks: ReadonlyArray<PullRequestCheck>;
   readonly checksState: PullRequestChecksState | null;
 } {
-  return { checks: toChecks(contexts), checksState: rollupChecksState(contexts) };
+  const checks = withRequiredCheckContexts(contexts, requiredCheckContexts);
+  return { checks: toChecks(checks), checksState: rollupChecksState(checks) };
 }
 
 export interface GitHubReviewThreadComments {
