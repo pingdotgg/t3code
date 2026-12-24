@@ -16,6 +16,7 @@ import {
 import {
   type SubagentRequestAwareness,
   backgroundTaskWaitId,
+  backgroundWaitId,
   projectThreadAwarenessV2,
   subagentUserWait,
   turnItemCanChangeUserWait,
@@ -322,18 +323,12 @@ function describeThreadShellForAwareness(
 }
 
 interface PublishedAlert {
-  readonly identity: string;
   readonly updatedAt: string;
   readonly silent: boolean;
 }
 
-interface WaitingChild {
-  readonly topLevelThreadId: ThreadId;
-  alert?: PublishedAlert;
-}
-
 interface SubagentWait extends SubagentRequestAwareness {
-  readonly child: WaitingChild;
+  readonly child: AgentAwarenessThread;
 }
 
 const waitingUser = (thread: AgentAwarenessThread | null) =>
@@ -486,10 +481,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const heartbeatDueByWorkingThread = new Map<ThreadId, boolean>();
   // A project rename emits no thread event, so the sweep re-reads waiting threads. The thread's time
   // can move without a new wait, so a rename keeps the published time and Android does not re-alert.
-  const publishedAlerts = new Map<ThreadId, PublishedAlert>();
-  // Android keys alerts by phase and time. Keep each child's first alert time
-  // even when a sibling's newer request temporarily takes over the parent row.
-  const subagentRequests = new Map<ThreadId, WaitingChild>();
+  const publishedAlerts = new Map<ThreadId, Map<string, PublishedAlert>>();
+  const subagentRequests = new Map<ThreadId, ThreadId>();
   // Removals and terminal updates the relay has not confirmed. Persisted because a restart loses
   // the hold and retry timers, and nothing else re-sends them; the relay would show a live row
   // as running until its TTL.
@@ -706,18 +699,29 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       ) {
         const id = isWaitingPhase(state.phase) ? input.waitRequestId : threadShell?.latestRunId;
         const identity = `${state.phase}:${id ?? ""}`;
-        const child = input.subagentWait?.child;
-        const previous = child?.alert ?? publishedAlerts.get(threadId);
-        const same = previous?.identity === identity;
-        if (same) state = { ...state, updatedAt: previous.updatedAt };
+        const source = input.subagentWait?.child ?? threadShell;
+        const sourceId = source?.id ?? threadId;
+        const alerts = publishedAlerts.get(sourceId) ?? new Map<string, PublishedAlert>();
+        const previous = alerts.get(identity);
+        if (previous) state = { ...state, updatedAt: previous.updatedAt };
         const silent =
-          (same && previous.silent) ||
+          previous?.silent === true ||
           (pending !== undefined && pending.latest.updatedAt > state.updatedAt) ||
           (yield* desktopActive) ||
           visit.at >= Date.parse(state.updatedAt);
-        const alert = { identity, updatedAt: state.updatedAt, silent };
-        publishedAlerts.set(threadId, alert);
-        if (child) child.alert = alert;
+        if (alerts.size > 0) {
+          const open = new Set<string>();
+          for (const task of source?.pendingBackgroundTasks ?? []) {
+            if (task.needsUserAction) {
+              open.add(
+                `waiting_for_input:${backgroundWaitId(task.taskId, task.needsUserActionAt ?? "")}`,
+              );
+            }
+          }
+          for (const key of alerts.keys()) if (!open.has(key)) alerts.delete(key);
+        }
+        alerts.set(identity, { updatedAt: state.updatedAt, silent });
+        publishedAlerts.set(sourceId, alerts);
         if (silent) {
           state = { ...state, alertDisposition: "silent" };
         } else {
@@ -956,7 +960,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     } else {
       heartbeatDueByWorkingThread.delete(threadId);
     }
-    if (state === null || isHeartbeatPhase(state.phase)) publishedAlerts.delete(threadId);
+    if ((state === null || isHeartbeatPhase(state.phase)) && !subagentRequests.has(threadId)) {
+      publishedAlerts.delete(threadId);
+    }
     yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
       new Map(publishedStates).set(threadId, publishIdentity),
     );
@@ -995,13 +1001,13 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     if (threadShell === null || requestId === undefined) {
       if (previous === undefined) return;
       subagentRequests.delete(threadId);
-      yield* enqueueTopLevelPublish(previous.topLevelThreadId);
+      publishedAlerts.delete(threadId);
+      yield* enqueueTopLevelPublish(previous);
       return;
     }
-    const topLevelThreadId =
-      previous?.topLevelThreadId ?? (yield* findTopLevelThreadId(threadShell));
+    const topLevelThreadId = previous ?? (yield* findTopLevelThreadId(threadShell));
     if (topLevelThreadId === null) return;
-    if (previous === undefined) subagentRequests.set(threadId, { topLevelThreadId });
+    if (previous === undefined) subagentRequests.set(threadId, topLevelThreadId);
     yield* enqueueTopLevelPublish(topLevelThreadId);
   });
 
@@ -1009,18 +1015,19 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // unlinked, so each waiting child is re-read before its parent is published.
   const currentSubagentRequestFor = Effect.fnUntraced(function* (topLevelThreadId: ThreadId) {
     let pending: SubagentWait | null = null;
-    for (const [childId, entry] of subagentRequests) {
-      if (entry.topLevelThreadId !== topLevelThreadId) continue;
+    for (const [childId, parentId] of subagentRequests) {
+      if (parentId !== topLevelThreadId) continue;
       const child = yield* readAwarenessThread(childId);
       const wait = waitingUser(child);
       if (child === null || wait === null) {
         subagentRequests.delete(childId);
+        publishedAlerts.delete(childId);
         continue;
       }
       // The newest wait is the one to announce.
       if (pending === null || DateTime.isGreaterThan(child.updatedAt, pending.updatedAt)) {
         pending = {
-          child: entry,
+          child,
           requestId: wait.id,
           updatedAt: child.updatedAt,
           waitsForInput: wait.waitsForInput,

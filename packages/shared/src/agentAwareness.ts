@@ -88,6 +88,10 @@ export function subagentUserWait(
   return id === null ? null : { id, waitsForInput: true };
 }
 
+export function backgroundWaitId(taskId: string, at: string): string {
+  return at === "" ? `background:${taskId}` : `background:${taskId}@${at}`;
+}
+
 export function backgroundTaskWaitId(
   thread: Pick<OrchestrationV2ThreadShell, "pendingBackgroundTasks">,
 ): string | null {
@@ -102,7 +106,7 @@ export function backgroundTaskWaitId(
     }
   }
   if (task === null) return null;
-  return task.at === "" ? `background:${task.taskId}` : `background:${task.taskId}@${task.at}`;
+  return backgroundWaitId(task.taskId, task.at);
 }
 
 export interface AgentAwarenessState {
