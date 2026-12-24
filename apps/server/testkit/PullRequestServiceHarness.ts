@@ -239,6 +239,8 @@ export function makePullRequestServiceHarness(
       layerProjectEnrichment,
       layerObservedProjectService,
       layerServerSettings,
+      layerServerConfig,
+      NodeServices.layer,
       layerSourceControlRegistry,
       layerIdentityResolver,
       layerReadCache,

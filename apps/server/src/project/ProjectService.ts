@@ -25,7 +25,6 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import * as ServerConfig from "../config.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -44,13 +43,13 @@ import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { scratchFolderRoot } from "./ManagedProjectFolders.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
   discoverFolders,
   mergeProjectFolders,
+  projectFolders,
   sameProjectFolders,
 } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -219,7 +218,6 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { baseDir } = yield* ServerConfig.ServerConfig;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
     Effect.provide(ProcessRunner.layer),
@@ -251,23 +249,6 @@ export const make = Effect.gen(function* () {
     deletedAt: row.deletedAt,
   });
 
-  const scratchFolder = scratchFolderRoot(baseDir, path);
-  // Each No project thread has its own folder in the scratch root, so a repository cloned there
-  // is that thread's and not the project's. The project can be stored at a symlinked root's target.
-  const discoverProjectFolders = Effect.fn("ProjectService.discoverProjectFolders")(function* (
-    workspaceRoot: string,
-  ) {
-    const isScratch =
-      workspaceRoot === scratchFolder ||
-      workspaceRoot ===
-        (yield* fileSystem.realPath(scratchFolder).pipe(Effect.orElseSucceed(() => scratchFolder)));
-    if (isScratch) return [];
-    return yield* discoverFolders(workspaceRoot).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
-  });
-
   // Clients read `trackedFolders` off the project, so the stored list is brought back in step
   // with the disk when a project is read, at most this often. Server work reads the disk itself.
   const folderSyncDue = new Map<ProjectId, number>();
@@ -283,7 +264,9 @@ export const make = Effect.gen(function* () {
       return;
     scanningRoots.add(row.workspaceRoot);
     folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
-    const discovered = yield* discoverProjectFolders(row.workspaceRoot).pipe(
+    const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
       folderScans.withPermits(1),
       Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
     );
@@ -361,8 +344,9 @@ export const make = Effect.gen(function* () {
   });
   // A folder may be missing from disk: it shows as missing until it is restored or removed.
   const withDiscovered = (workspaceRoot: string, added: ReadonlyArray<ProjectTrackedFolder>) =>
-    discoverProjectFolders(workspaceRoot).pipe(
-      Effect.map((discovered) => mergeProjectFolders(discovered, added)),
+    projectFolders({ workspaceRoot, trackedFolders: added }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
     );
 
   const normalizeTrackedFolders = Effect.fn("ProjectService.normalizeTrackedFolders")(function* (

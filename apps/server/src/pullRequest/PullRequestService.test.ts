@@ -326,6 +326,88 @@ it.effect(
     }),
 );
 
+it.effect("leaves clones in No project threads out of listings but still reads through them", () =>
+  Effect.gen(function* () {
+    // The harness's T3 home is /tmp.
+    const clone = "/tmp/scratch/thread/app";
+    const cloneOfApp = "/tmp/scratch/thread/other";
+    const added = "/work/added";
+    const repositories: Record<string, string> = {
+      [clone]: "acme/clone",
+      [cloneOfApp]: "acme/app",
+      [added]: "acme/added",
+    };
+    const detailCwds: Array<string> = [];
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "scratch", title: "No project", workspaceRoot: "/tmp/scratch" }),
+          trackedFolders: [
+            { name: "app", path: clone, discovered: true },
+            { name: "other", path: cloneOfApp, discovered: true },
+            { name: "added", path: added },
+          ],
+        },
+        project({
+          id: "app",
+          title: "app",
+          workspaceRoot: "/work/app",
+          repository: "acme/app",
+          provider: "gitlab",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+          getChangeRequest: ({ cwd }) =>
+            Effect.sync(() => {
+              detailCwds.push(cwd);
+              return hostedChangeRequest("Body");
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(
+          repositories[cwd] === undefined
+            ? null
+            : project({
+                id: "x",
+                title: "x",
+                workspaceRoot: cwd,
+                repository: repositories[cwd],
+                provider: "gitlab",
+              }).repositoryIdentity!,
+        ),
+    });
+    const scratch = "scratch" as ProjectId;
+    const listed = (input: Partial<PullRequestListInput>) =>
+      service
+        .list({ state: "open", ...input })
+        .pipe(
+          Effect.map(({ entries }) =>
+            entries.map(({ projectId, repository }) => `${projectId} ${repository}`).toSorted(),
+          ),
+        );
+    // The user's own checkout of a repository is listed even though a thread cloned it too.
+    const expected = ["app acme/app", "scratch acme/added"];
+    assert.deepStrictEqual(yield* listed({}), expected);
+    assert.deepStrictEqual(yield* listed({ projectIds: [scratch, "app" as ProjectId] }), expected);
+    assert.isTrue(yield* service.servesProject(scratch));
+    yield* service.detail({
+      projectId: scratch,
+      host: "gitlab.com",
+      repository: "acme/clone",
+      number: 1,
+    });
+    assert.deepStrictEqual(detailCwds, [clone]);
+  }),
+);
+
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
