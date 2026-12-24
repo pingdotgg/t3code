@@ -15,6 +15,7 @@ import {
 import * as Duration from "effect/Duration";
 import { type M, mSource, msg, type Msg, part, plural } from "gt-i18n";
 
+import { idleCompactionModeLabel } from "./contractLabels.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import type { ChoiceTarget } from "./scopedChoice.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
@@ -193,3 +194,9 @@ export function idleCompactionOptions(
     value === "off" && !neverAvailable ? [] : [value],
   );
 }
+
+/** The mode in few enough words for a phone's row; that one is in beta is said under the list. */
+export const idleCompactionShortLabel = (mode: IdleCompactionMode, resolve: M = mSource): string =>
+  mode === "beforeCacheExpires"
+    ? resolve(msg("Before cache expires"))
+    : idleCompactionModeLabel(mode, resolve);

@@ -8226,7 +8226,6 @@
   "e057f123111a678b": [["count", "plural", { "one": ["Every ", ["count"], " minute"], "other": ["Every ", ["count"], " minutes"] }]],
   "f0dc72d44eabad5a": [["count", "plural", { "one": ["Every ", ["count"], " second"], "other": ["Every ", ["count"], " seconds"] }]],
   "7328ef5a5167c6e2": "Advanced",
-  "3da1d993be0e661e": "Compacting applies to Claude threads over 200,000 tokens.",
   "488894c9b68517b1": "Automatic updates",
   "0636e5ba7d87a000": "While no agent is working",
   "47df001126c2c3d8": "Status checks",
@@ -8559,5 +8558,7 @@
   "abf353ad9fc0ef97": "Unknown",
   "addc78bb457301d6": "Storage bytes",
   "dbcb24b060cb8669": "Logical bytes",
-  "002cdca641ce0cb6": "All I/O bytes"
+  "002cdca641ce0cb6": "All I/O bytes",
+  "bed764f3d7060bcc": "Before cache expires",
+  "85a695899f0fee37": "For Claude threads over 200,000 tokens. “Before cache expires” is in beta."
 }

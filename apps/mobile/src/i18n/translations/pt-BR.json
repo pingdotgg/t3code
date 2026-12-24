@@ -8682,7 +8682,6 @@
   "e057f123111a678b": [["count", "plural", { "one": ["A cada ", ["count"], " minuto"], "other": ["A cada ", ["count"], " minutos"] }]],
   "f0dc72d44eabad5a": [["count", "plural", { "one": ["A cada ", ["count"], " segundo"], "other": ["A cada ", ["count"], " segundos"] }]],
   "7328ef5a5167c6e2": "Avançado",
-  "3da1d993be0e661e": "A compactação vale para threads do Claude com mais de 200.000 tokens.",
   "488894c9b68517b1": "Atualizações automáticas",
   "0636e5ba7d87a000": "Enquanto nenhum agente trabalha",
   "47df001126c2c3d8": "Verificações de status",
@@ -9015,5 +9014,7 @@
   "abf353ad9fc0ef97": "Desconhecido",
   "addc78bb457301d6": "Bytes de armazenamento",
   "dbcb24b060cb8669": "Bytes lógicos",
-  "002cdca641ce0cb6": "Todos os bytes de E/S"
+  "002cdca641ce0cb6": "Todos os bytes de E/S",
+  "bed764f3d7060bcc": "Antes de expirar o cache",
+  "85a695899f0fee37": "Threads do Claude com mais de 200.000 tokens. “Antes de expirar o cache”: beta."
 }

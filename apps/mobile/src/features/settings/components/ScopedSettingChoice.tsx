@@ -7,10 +7,9 @@ import { type ChoiceTarget, scopedChoice } from "@t3tools/client-runtime/scoped-
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
-import { AppText as Text } from "../../../components/ui/AppText";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { Menu } from "../../../components/ui/Menu";
 import { useReasonAlert } from "./ProblemRow";
@@ -61,7 +60,9 @@ export function ScopedSettingChoice<
   const shown = pending?.value ?? state.value;
   const text =
     shown === null ? m(msg({ context: "values differ across targets" })`Mixed`) : props.text(shown);
-  const note = pending?.busy === true ? m(msg("Saving…")) : state.note;
+  // Under the title: beside it, a label and its value don't both fit on a small phone.
+  const line =
+    pending?.busy === true ? m(msg("Saving…")) : [text, state.note].filter(Boolean).join(" · ");
   const disabled = state.disabled || pending?.busy === true;
   const pick = (id: string) => {
     const value = props.options.find((option) => String(option) === id);
@@ -72,21 +73,16 @@ export function ScopedSettingChoice<
   const row = (
     <ListRowLayout
       label={props.label}
-      {...(note === null ? {} : { description: note })}
+      description={line}
       oneLine
       disabled={disabled}
       accessory={
-        <View className="max-w-[50%] shrink flex-row items-center gap-2">
-          <Text textRole="footnote" className="shrink text-foreground-muted" numberOfLines={1}>
-            {text}
-          </Text>
-          <SymbolView
-            name="chevron.down"
-            size={14}
-            tintColorClassName="accent-chevron"
-            type="monochrome"
-          />
-        </View>
+        <SymbolView
+          name="chevron.down"
+          size={14}
+          tintColorClassName="accent-chevron"
+          type="monochrome"
+        />
       }
     />
   );
@@ -103,7 +99,7 @@ export function ScopedSettingChoice<
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt`${{ label: props.label }}, ${{ value: text }}`}
+        accessibilityLabel={gt`${{ label: props.label }}, ${{ value: line }}`}
         className="active:opacity-60"
       >
         {row}

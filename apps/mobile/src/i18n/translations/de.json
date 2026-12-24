@@ -8878,7 +8878,6 @@
   "e057f123111a678b": [["count", "plural", { "one": ["Jede Minute"], "other": ["Alle ", ["count"], " Minuten"] }]],
   "f0dc72d44eabad5a": [["count", "plural", { "one": ["Jede Sekunde"], "other": ["Alle ", ["count"], " Sekunden"] }]],
   "7328ef5a5167c6e2": "Erweitert",
-  "3da1d993be0e661e": "Komprimiert werden Claude-Threads mit über 200.000 Tokens.",
   "488894c9b68517b1": "Automatische Updates",
   "0636e5ba7d87a000": "Während kein Agent arbeitet",
   "47df001126c2c3d8": "Statusprüfungen",
@@ -9211,5 +9210,7 @@
   "abf353ad9fc0ef97": "Unbekannt",
   "addc78bb457301d6": "Speicher-Bytes",
   "dbcb24b060cb8669": "Logische Bytes",
-  "002cdca641ce0cb6": "Alle I/O-Bytes"
+  "002cdca641ce0cb6": "Alle I/O-Bytes",
+  "bed764f3d7060bcc": "Vor Ablauf des Caches",
+  "85a695899f0fee37": "Für Claude-Threads mit über 200.000 Tokens. „Vor Ablauf des Caches“ ist Beta."
 }

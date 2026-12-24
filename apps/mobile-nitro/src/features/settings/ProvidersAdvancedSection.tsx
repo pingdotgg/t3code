@@ -1,13 +1,13 @@
 import {
   autoUpdateTargets,
   idleCompactionOptions,
+  idleCompactionShortLabel,
   idleCompactionTargets,
   statusCheckLabel,
   statusCheckOptions,
   statusCheckPatch,
   statusCheckTargets,
 } from "@t3tools/client-runtime/provider-advanced";
-import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { idleCompactionPatch, type ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -45,7 +45,7 @@ export function ProvidersAdvancedSection({
     <GroupedSection
       title={m(msg({ context: "settings section" })`Advanced`)}
       separated
-      footer={m(msg("Compacting applies to Claude threads over 200,000 tokens."))}
+      footer={m(msg("For Claude threads over 200,000 tokens. “Before cache expires” is in beta."))}
     >
       <ScopedSettingSwitch
         title={m(msg("Automatic updates"))}
@@ -66,7 +66,7 @@ export function ProvidersAdvancedSection({
         label={m(msg("Compact idle threads"))}
         targets={idleCompactionTargets(online)}
         options={idleCompactionOptions(online)}
-        text={(mode) => idleCompactionModeLabel(mode, m)}
+        text={(mode) => idleCompactionShortLabel(mode, m)}
         write={(environment, mode) =>
           update(environment, idleCompactionPatch(current(environment), mode))
         }

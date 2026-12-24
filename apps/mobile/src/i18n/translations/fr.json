@@ -8738,7 +8738,6 @@
   "e057f123111a678b": [["count", "plural", { "one": ["Toutes les ", ["count"], " minutes"], "other": ["Toutes les ", ["count"], " minutes"] }]],
   "f0dc72d44eabad5a": [["count", "plural", { "one": ["Toutes les ", ["count"], " secondes"], "other": ["Toutes les ", ["count"], " secondes"] }]],
   "7328ef5a5167c6e2": "Avancé",
-  "3da1d993be0e661e": "Seuls les fils Claude de plus de 200 000 tokens sont compactés.",
   "488894c9b68517b1": "Mises à jour automatiques",
   "0636e5ba7d87a000": "Quand aucun agent ne travaille",
   "47df001126c2c3d8": "Vérifications d’état",
@@ -9071,5 +9070,7 @@
   "abf353ad9fc0ef97": "Inconnu",
   "addc78bb457301d6": "Octets de stockage",
   "dbcb24b060cb8669": "Octets logiques",
-  "002cdca641ce0cb6": "Tous les octets d’E/S"
+  "002cdca641ce0cb6": "Tous les octets d’E/S",
+  "bed764f3d7060bcc": "Avant expiration du cache",
+  "85a695899f0fee37": "Fils Claude de plus de 200 000 tokens. « Avant expiration du cache » : bêta."
 }

@@ -9360,7 +9360,6 @@
   "e057f123111a678b": [["count", "plural", { "few": ["Co ", ["count"], " minuty"], "many": ["Co ", ["count"], " minut"], "one": ["Co ", ["count"], " minutę"], "other": ["Co ", ["count"], " minuty"] }]],
   "f0dc72d44eabad5a": [["count", "plural", { "few": ["Co ", ["count"], " sekundy"], "many": ["Co ", ["count"], " sekund"], "one": ["Co ", ["count"], " sekundę"], "other": ["Co ", ["count"], " sekundy"] }]],
   "7328ef5a5167c6e2": "Zaawansowane",
-  "3da1d993be0e661e": "Kompaktowane są wątki Claude powyżej 200 000 tokenów.",
   "488894c9b68517b1": "Automatyczne aktualizacje",
   "0636e5ba7d87a000": "Gdy żaden agent nie pracuje",
   "47df001126c2c3d8": "Sprawdzanie stanu",
@@ -9704,5 +9703,7 @@
   "abf353ad9fc0ef97": "Nieznane",
   "addc78bb457301d6": "Bajty pamięci masowej",
   "dbcb24b060cb8669": "Bajty logiczne",
-  "002cdca641ce0cb6": "Wszystkie bajty we/wy"
+  "002cdca641ce0cb6": "Wszystkie bajty we/wy",
+  "bed764f3d7060bcc": "Przed wygaśnięciem cache",
+  "85a695899f0fee37": "Wątki Claude powyżej 200 000 tokenów. „Przed wygaśnięciem cache” to beta."
 }
