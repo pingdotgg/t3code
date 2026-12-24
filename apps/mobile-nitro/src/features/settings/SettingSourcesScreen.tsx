@@ -1,14 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   clearProjectsQuestion,
-  clearSettingInProjects,
+  clearSettingsInProjects,
   createProjectFilesAtom,
   isLongSettingValue,
   mobileSettingSources,
   noteSavedSettings,
   type OverridingProject,
   resetSettingQuestion,
-  resetSettingWrites,
+  resetSettingsWrites,
+  restoreDefaults,
   type SettingSource,
   settingSourcesSummary,
   withProjectFiles,
@@ -33,7 +34,7 @@ import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { alert, confirm } from "../../ui/uikit.ts";
-import { Note, SettingsPage } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { resolveMobileSettingsTargets } from "./scopedServerSettings.ts";
@@ -41,8 +42,8 @@ import { resolveMobileSettingsTargets } from "./scopedServerSettings.ts";
 const projectFilesAtom = createProjectFilesAtom(projectEnvironment.readFile);
 
 type WritePlan = (
-  targets: Parameters<typeof resetSettingWrites>[0],
-) => ReturnType<typeof resetSettingWrites>;
+  targets: Parameters<typeof resetSettingsWrites>[0],
+) => ReturnType<typeof resetSettingsWrites>;
 
 function useSettingSources(page: ServerSettingsPage) {
   const m = useMessages();
@@ -177,8 +178,42 @@ export function SettingSourcesScreen() {
         ) : (
           <SourceDetails key="details" {...state} source={source} />
         )}
+        {setting === undefined ? <RestoreDefaults key="restore" {...state} /> : null}
       </SettingsPage>
     </View>
+  );
+}
+
+/** Resets every setting of the page that the selection has a value of its own for. */
+function RestoreDefaults({
+  sources,
+  targets,
+  project,
+  projectSelected,
+  canWrite,
+  save,
+}: ReturnType<typeof useSettingSources>) {
+  const m = useMessages();
+  const restore = restoreDefaults(
+    sources,
+    targets,
+    projectSelected ? (project ?? m(msg("This project"))) : null,
+    m,
+  );
+  if (restore === null) return null;
+  const ask = async () => {
+    if (await confirm({ ...restore.question, destructive: true })) await save(restore.plan);
+  };
+  return (
+    <GroupedSection>
+      <ActionRow
+        icon="arrow.uturn.backward"
+        destructive
+        title={m(msg("Restore defaults"))}
+        disabled={!canWrite}
+        onPress={() => void ask()}
+      />
+    </GroupedSection>
   );
 }
 
@@ -217,10 +252,10 @@ function SourceDetails({
   };
   const clear = (entries: ReadonlyArray<OverridingProject>) =>
     void ask(clearProjectsQuestion(source, entries, m), (current) =>
-      clearSettingInProjects(
+      clearSettingsInProjects(
         current.map(({ environment }) => environment),
         entries,
-        key,
+        [key],
       ),
     );
   const inUse = m(msg({ context: "the value that applies" })`In use`);
@@ -274,7 +309,7 @@ function SourceDetails({
                   environments.map(({ label }) => label),
                   m,
                 ),
-                (current) => resetSettingWrites(current, key),
+                (current) => resetSettingsWrites(current, [key]),
               )
             }
           />

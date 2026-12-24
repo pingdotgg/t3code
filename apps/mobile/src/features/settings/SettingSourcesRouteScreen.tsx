@@ -1,6 +1,6 @@
 import {
   clearProjectsQuestion,
-  clearSettingInProjects,
+  clearSettingsInProjects,
   createProjectFilesAtom,
   isLongSettingValue,
   type MobileSourcesPage,
@@ -8,7 +8,8 @@ import {
   noteSavedSettings,
   type OverridingProject,
   resetSettingQuestion,
-  resetSettingWrites,
+  resetSettingsWrites,
+  restoreDefaults,
   type SettingSource,
   settingSourcesSummary,
   withProjectFiles,
@@ -24,6 +25,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { projectEnvironment } from "../../state/projects";
@@ -40,8 +42,8 @@ import { useSettingsWriter } from "./useSettingsWriter";
 const projectFilesAtom = createProjectFilesAtom(projectEnvironment.readFile);
 
 type WritePlan = (
-  targets: Parameters<typeof resetSettingWrites>[0],
-) => ReturnType<typeof resetSettingWrites>;
+  targets: Parameters<typeof resetSettingsWrites>[0],
+) => ReturnType<typeof resetSettingsWrites>;
 
 function useSettingSources(page: MobileSourcesPage) {
   const m = useMessages();
@@ -146,26 +148,66 @@ export function SettingSourcesRouteScreen({
                 : gt`Use the filter above to select a connected environment.`}
           </Text>
         ) : source === undefined ? (
-          <SettingsSection separated>
-            {state.sources.map(({ key, title: label, value, note }) => (
-              <MatrixListRow
-                key={key}
-                title={label}
-                note={{ tone: "muted", text: note }}
-                oneLine
-                value={value ?? gt`Mixed`}
-                chevron
-                onPress={() =>
-                  pushSettingsPage(navigation, "SettingsSources", { page, setting: key })
-                }
-              />
-            ))}
-          </SettingsSection>
+          <>
+            <SettingsSection separated>
+              {state.sources.map(({ key, title: label, value, note }) => (
+                <MatrixListRow
+                  key={key}
+                  title={label}
+                  note={{ tone: "muted", text: note }}
+                  oneLine
+                  value={value ?? gt`Mixed`}
+                  chevron
+                  onPress={() =>
+                    pushSettingsPage(navigation, "SettingsSources", { page, setting: key })
+                  }
+                />
+              ))}
+            </SettingsSection>
+            <RestoreDefaults {...state} />
+          </>
         ) : (
           <SourceDetails {...state} source={source} />
         )}
       </ScreenScrollView>
     </SettingsScreen>
+  );
+}
+
+/** Resets every setting of the page that the selection has a value of its own for. */
+function RestoreDefaults({
+  sources,
+  targets,
+  project,
+  projectSelected,
+  canWrite,
+  save,
+}: ReturnType<typeof useSettingSources>) {
+  const gt = useGT();
+  const m = useMessages();
+  const restore = restoreDefaults(
+    sources,
+    targets,
+    projectSelected ? (project ?? gt`This project`) : null,
+    m,
+  );
+  if (restore === null) return null;
+  return (
+    <SettingsSection>
+      <ListActionRow
+        icon="arrow.uturn.backward"
+        tone="danger"
+        label={gt`Restore defaults`}
+        disabled={!canWrite}
+        onPress={() =>
+          void Dialog.confirm({
+            ...restore.question,
+            destructive: true,
+            onConfirm: () => void save(restore.plan),
+          })
+        }
+      />
+    </SettingsSection>
   );
 }
 
@@ -201,10 +243,10 @@ function SourceDetails({
   };
   const clear = (entries: ReadonlyArray<OverridingProject>) =>
     ask(clearProjectsQuestion(source, entries, m), (current) =>
-      clearSettingInProjects(
+      clearSettingsInProjects(
         current.map(({ environment }) => environment),
         entries,
-        key,
+        [key],
       ),
     );
   const rows: ReadonlyArray<ComponentProps<typeof MatrixListRow> & { readonly id: string }> =
@@ -263,7 +305,7 @@ function SourceDetails({
                   environments.map(({ label }) => label),
                   m,
                 ),
-                (current) => resetSettingWrites(current, key),
+                (current) => resetSettingsWrites(current, [key]),
               )
             }
           />
