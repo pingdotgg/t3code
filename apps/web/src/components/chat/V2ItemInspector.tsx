@@ -1,11 +1,12 @@
-import { T, Var, useGT } from "gt-react";
+import { T, Var, useGT, useMessages } from "gt-react";
+import { providerErrorPresentation } from "@t3tools/client-runtime/work-log/presentation";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   fileReadExcerpt,
   fileSearchFailureText,
@@ -36,7 +37,11 @@ import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { FileReadResult } from "./FileReadResult";
 import { FileSearchResults } from "./FileSearchResults";
-import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
+import {
+  CommandOutputNotice,
+  CommandOutputPanel,
+  useCommandOutputStreaming,
+} from "./CommandOutputPanel";
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
@@ -139,7 +144,6 @@ function useFetchedTurnItem(
   source: TurnItemSource | undefined,
   skip = false,
 ) {
-  const gt = useGT();
   const wireItem = projectedItem.item;
   const fetches = !skip && turnItemNeedsDetailFetch(wireItem);
   const detail = useTurnItemDetail(
@@ -162,12 +166,8 @@ function useFetchedTurnItem(
       images: turnItemOutputImages(item),
       environmentId,
       pending: item === wireItem && detail.isPending,
-      error:
-        item !== wireItem
-          ? null
-          : detail.data?.item === null
-            ? gt`Output is no longer available.`
-            : detail.error,
+      unavailable: item === wireItem && detail.data?.item === null,
+      error: item === wireItem ? detail.error : null,
       empty: fetches && item !== wireItem,
     },
   };
@@ -178,6 +178,7 @@ interface ToolOutputState {
   readonly images: ReturnType<typeof turnItemOutputImages>;
   readonly environmentId: EnvironmentId;
   readonly pending: boolean;
+  readonly unavailable: boolean;
   readonly error: string | null;
   readonly empty: boolean;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
@@ -230,12 +231,15 @@ export function TurnItemDetailStatus(props: {
 }
 
 function ToolOutput(props: ToolOutputState) {
+  const gt = useGT();
   return props.output ? (
     <StructuredValue value={props.output} highlightJson />
   ) : props.pending ? (
     <div className="text-muted-foreground italic">
       <T>Loading output…</T>
     </div>
+  ) : props.unavailable ? (
+    <div className="text-muted-foreground italic">{gt`Output is no longer available.`}</div>
   ) : props.error ? (
     <div className="text-destructive">
       <T>
@@ -331,19 +335,13 @@ function WebSearchResultLink(props: {
 
 function ToolCallBody(
   props: ToolOutputState & {
-    readonly command?: string;
-    readonly args?: unknown;
-    readonly tool?: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
-    readonly exitCode?: number | undefined;
-    /** Replaces fetched output. */
-    readonly outputSlot?: ReactNode;
+    readonly tool: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
   },
 ) {
-  const call = toolCallLines({ command: props.command, args: props.args });
+  const call = toolCallLines({ args: props.tool.input });
   return (
     <div className={cn("space-y-1.5", monoClassName)}>
       <ToolOutputImages {...props} />
-      {call.command ? <ShellCommandBlock command={call.command} /> : null}
       {call.args ? (
         <div className="text-foreground/85">
           {call.args.map((argument) => {
@@ -363,21 +361,16 @@ function ToolCallBody(
         </div>
       ) : null}
       {call.argsText ? <StructuredValue value={call.argsText} highlightJson /> : null}
-      {props.outputSlot ?? <ToolOutput {...props} />}
-      {props.exitCode !== undefined && props.exitCode !== 0 ? (
-        <div className="text-destructive">
-          <T>
-            exit <Var>{props.exitCode}</Var>
-          </T>
-        </div>
-      ) : null}
+      <ToolOutput {...props} />
     </div>
   );
 }
 
 export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspectorProps) {
   const gt = useGT();
-  const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const formatDiffCount = new Intl.NumberFormat(locale).format;
   // Command rows stream their output, including the final output, from the server.
   const environmentStreamsOutput = useCommandOutputStreaming(props.environmentId);
   const streamsOutput =
@@ -400,9 +393,14 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
     filePaths?.filePath != null && labelNamesFile(props.rowLabel ?? "", filePaths.filePath);
   const fileSearchFailure = item.type === "file_search" ? fileSearchFailureText(item) : null;
   const outputState = fetched.output;
+  const showsOutputStatus =
+    outputState.pending || outputState.unavailable || outputState.error !== null;
   return (
-    <div className="space-y-2 text-xs" data-v2-item-inspector={item.type}>
-      {item.type === "reasoning" && (item.text || outputState.pending || outputState.error) ? (
+    <div
+      className={cn("space-y-2 text-xs", item.type === "command_execution" && "pt-1")}
+      data-v2-item-inspector={item.type}
+    >
+      {item.type === "reasoning" && (item.text || showsOutputStatus) ? (
         <div className="space-y-1.5">
           {item.text ? (
             <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
@@ -417,29 +415,40 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
               />
             </div>
           ) : null}
-          {outputState.pending || outputState.error ? (
-            <ToolOutput {...outputState} output={null} empty={false} />
-          ) : null}
+          {showsOutputStatus ? <ToolOutput {...outputState} output={null} empty={false} /> : null}
         </div>
       ) : null}
 
       {item.type === "command_execution" ? (
-        <ToolCallBody
+        <ShellCommandBlock
           command={item.input}
-          exitCode={item.exitCode}
-          {...outputState}
-          onImageExpand={props.onImageExpand}
-          outputSlot={
-            streamsOutput ? (
-              <CommandOutputPanel
-                environmentId={props.environmentId}
-                threadId={props.projectedItem.sourceThreadId}
-                itemId={props.projectedItem.sourceItemId}
-                source={props.source?.commandOutput}
-              />
-            ) : undefined
+          status={
+            item.exitCode !== undefined && item.exitCode !== 0 ? (
+              <span className="shrink-0 font-mono text-destructive">
+                <T>
+                  exit <Var>{item.exitCode}</Var>
+                </T>
+              </span>
+            ) : null
           }
-        />
+        >
+          {streamsOutput ? (
+            <CommandOutputPanel
+              environmentId={props.environmentId}
+              threadId={props.projectedItem.sourceThreadId}
+              itemId={props.projectedItem.sourceItemId}
+              source={props.source?.commandOutput}
+              resizable="full"
+            />
+          ) : (
+            <>
+              <ToolOutput {...outputState} />
+              {item.savedOutputPath !== undefined ? (
+                <CommandOutputNotice path={item.savedOutputPath} />
+              ) : null}
+            </>
+          )}
+        </ShellCommandBlock>
       ) : null}
 
       {item.type === "file_change" && filePaths ? (
@@ -545,12 +554,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "dynamic_tool" ? (
-        <ToolCallBody
-          tool={item}
-          args={item.input}
-          {...outputState}
-          onImageExpand={props.onImageExpand}
-        />
+        <ToolCallBody tool={item} {...outputState} onImageExpand={props.onImageExpand} />
       ) : null}
 
       {item.type === "approval_request" ? <StructuredValue value={item.prompt} /> : null}
@@ -572,7 +576,9 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         />
       ) : null}
       {item.type === "system_notice" ? <StructuredValue value={item.message} /> : null}
-      {item.type === "error" ? <StructuredValue value={item.failure.message} /> : null}
+      {item.type === "error" ? (
+        <StructuredValue value={providerErrorPresentation(item, m, locale).detail} />
+      ) : null}
       {item.type === "todo_list" ? (
         <StructuredValue
           value={item.steps

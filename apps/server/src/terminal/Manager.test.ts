@@ -2,26 +2,23 @@ import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceReg
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
-  EventId,
   TERMINAL_BRACKETED_PASTE_START,
   TERMINAL_BRACKETED_PASTE_END,
-  type TerminalWriteInput,
-  ProjectId,
-  ThreadId,
   TerminalCwdNotFoundError,
   TerminalAttachStreamEvent,
-  type TerminalEvent,
-  type TerminalOpenInput,
-  ProviderDriverKind,
-  ProviderInstanceId,
   retainedTerminalHistory,
-  SecretProviderId,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
-} from "@t3tools/contracts";
+  type TerminalWriteInput,
+  type TerminalEvent,
+  type TerminalOpenInput,
+} from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FfiRs from "ffi-rs";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -257,6 +254,7 @@ interface CreateManagerOptions {
   >[0]["resolveProviderInstanceEnvironment"];
   managedBinaryCacheDir?: string;
   managedBinaryToolsDir?: string;
+  browserCommand?: string;
 }
 
 interface ManagerFixture {
@@ -317,6 +315,7 @@ const createManager = (
               managedBinaryCacheDir: options.managedBinaryCacheDir,
               managedBinaryToolsDir: options.managedBinaryToolsDir,
             }),
+        ...(options.browserCommand === undefined ? {} : { browserCommand: options.browserCommand }),
       }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
       const eventsRef = yield* Ref.make<ReadonlyArray<TerminalEvent>>([]);
       const unsubscribe = yield* manager.subscribe((event) =>
@@ -472,7 +471,7 @@ it("stops holding a control sequence that outgrows its limit", () => {
       history: `\u001b\\${lineBreaks}\n\u001b[31m`,
     },
   ]) {
-    let held = "";
+    let held: TerminalManager.PendingHistorySequence = "";
     let visible = "";
     const feed = (data: string) => {
       const sanitized = TerminalManager.sanitizeTerminalHistoryChunk(held, data);
@@ -2201,6 +2200,44 @@ it.layer(
     }),
   );
 
+  it.effect("opens pages in T3's browser unless BROWSER is already set", () =>
+    Effect.gen(function* () {
+      const browserCommand = "/home/me/.t3/userdata/bin/t3-browser";
+      const parentEnv = { BROWSER: "firefox" };
+      for (const [env, terminalEnv, providerUnset, expected] of [
+        [{}, undefined, undefined, browserCommand],
+        [parentEnv, undefined, undefined, "firefox"],
+        [{}, { BROWSER: "" }, undefined, ""],
+        [parentEnv, undefined, ["BROWSER"], undefined],
+      ] as const) {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env,
+          browserCommand,
+          ...(providerUnset === undefined
+            ? {}
+            : {
+                resolveProviderInstanceEnvironment: () =>
+                  Effect.succeed({ env: {}, unset: providerUnset }),
+              }),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        yield* manager.open(
+          openInput({
+            ...(terminalEnv === undefined ? {} : { env: terminalEnv }),
+            ...(providerUnset === undefined
+              ? {}
+              : { providerInstanceId: ProviderInstanceId.make("codex_work") }),
+          }),
+        );
+        expect
+          .soft(
+            ptyAdapter.spawnInputs[0]!.env.BROWSER,
+            JSON.stringify({ env, terminalEnv, providerUnset }),
+          )
+          .toBe(expected);
+      }
+    }),
+  );
+
   it.effect("filters app runtime env variables from terminal sessions", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5, {
@@ -2403,6 +2440,85 @@ it.layer(
     ),
   );
 
+  it.effect.each([
+    { name: "keeps an inherited SQLite home", host: { CODEX_SQLITE_HOME: "/db" }, expected: "/db" },
+    { name: "points a shadow home at the shared databases", host: {}, expected: "shared" },
+  ])("$name in a Codex shadow terminal", ({ host, expected }) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: host,
+        resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
+          TerminalManager.resolveProviderInstanceTerminalEnvironment({
+            deriveProviderInstanceConfigMap,
+            serverSettings,
+            path,
+            rawProviderInstanceId,
+            env,
+          }).pipe(Effect.provideService(HostProcess.Environment, host)),
+      });
+
+      yield* manager.open(
+        openInput({ providerInstanceId: ProviderInstanceId.make("codex_shadow") }),
+      );
+
+      const env = ptyAdapter.spawnInputs[0]?.env;
+      expect(env?.CODEX_HOME).toBe(path.resolve("/shadow"));
+      expect(env?.CODEX_SQLITE_HOME).toBe(
+        expected === "shared" ? path.resolve("/shared") : expected,
+      );
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("codex_shadow")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { homePath: "/shared", shadowHomePath: "/shadow" },
+            },
+          },
+        }),
+      ),
+    ),
+  );
+
+  it.effect("passes an inherited relative CODEX_HOME through to a direct Codex terminal", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const host = { CODEX_HOME: "./.codex" };
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: host,
+        resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
+          TerminalManager.resolveProviderInstanceTerminalEnvironment({
+            deriveProviderInstanceConfigMap,
+            serverSettings,
+            path,
+            rawProviderInstanceId,
+            env,
+          }).pipe(Effect.provideService(HostProcess.Environment, host)),
+      });
+
+      yield* manager.open(
+        openInput({ providerInstanceId: ProviderInstanceId.make("codex_direct") }),
+      );
+
+      expect(ptyAdapter.spawnInputs[0]?.env.CODEX_HOME).toBe("./.codex");
+      expect(ptyAdapter.spawnInputs[0]?.env).not.toHaveProperty("CODEX_SQLITE_HOME");
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("codex_direct")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: {},
+            },
+          },
+        }),
+      ),
+    ),
+  );
+
   it.effect(
     "keeps a running terminal when only the order of unset provider variables changes",
     () =>
@@ -2457,7 +2573,7 @@ it.layer(
         ["linux", "/bin/bash", undefined],
         ["win32", "C:\\Program Files\\Git\\bin\\bash.exe", ["--login", "-i"]],
         ["win32", "C:/Program Files/Git/bin/bash.exe", ["--login", "-i"]],
-        ["darwin", "/bin/zsh", ["-o", "nopromptsp"]],
+        ["darwin", "/bin/zsh", ["-l", "-o", "nopromptsp"]],
         ["linux", "/bin/zsh", ["-o", "nopromptsp"]],
         ["linux", "/opt/team\\zsh", undefined],
         ["win32", "pwsh.exe", POWERSHELL_ARGS],
@@ -2467,6 +2583,20 @@ it.layer(
         }).pipe(Effect.provide(layerWithHostPlatform(platform)));
         yield* manager.open(openInput());
         expect.soft(ptyAdapter.spawnInputs[0]?.args, `${platform} ${shell}`).toEqual(args);
+      }
+    }),
+  );
+
+  it.effect("starts zsh as a login shell on macOS so ~/.zprofile is read", () =>
+    Effect.gen(function* () {
+      for (const shell of ["/bin/zsh", "/opt/homebrew/bin/zsh"]) {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          shellResolver: () => shell,
+        }).pipe(Effect.provide(layerWithHostPlatform("darwin")));
+        yield* manager.open(openInput());
+        const args = ptyAdapter.spawnInputs[0]?.args ?? [];
+        expect.soft(args, shell).toContain("-l");
+        expect.soft(args, shell).toEqual(expect.arrayContaining(["-o", "nopromptsp"]));
       }
     }),
   );

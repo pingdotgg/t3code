@@ -47,6 +47,12 @@ function flattenFragments(children: ReactNode, prefix = ""): ReactNode[] {
   );
 }
 
+function createScrollPageDataSource() {
+  return new ListDataSource<Blocks>({
+    isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
+  });
+}
+
 /**
  * A vertically scrolling page whose children are stacked with `gap`. Alpha.17's layout measures
  * a ScrollView's content against the screen's height, so anything longer overflows a screen-tall
@@ -68,26 +74,35 @@ export function ScrollPage(props: {
    * text fields, since a List is the only scroller KeyboardInset lifts above the keyboard.
    */
   readonly lazy?: boolean;
+  /** Scrolls a `lazy` page to the child with this key, once for each new object. */
+  readonly scrollTo?: { readonly key: string } | null;
 }) {
   const safeInsets = useSafeArea("left", "right");
   const insets = props.safeArea === false ? { left: 0, right: 0 } : safeInsets;
-  const [rows] = useState(
-    () =>
-      new ListDataSource<Blocks>({
-        isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
-      }),
-  );
-  const blocks = flattenFragments(props.children);
-  const gap = props.gap ?? 0;
-  const inset = props.paddingHorizontal ?? 0;
-
   // A ScrollView renders the whole page in the screen's own commit. A List renders each block
   // later, one synchronous bind at a time, which holds the push until the blocks are drawn.
   const eager = props.refreshControl === undefined && props.lazy !== true;
+  const [rows, setRows] = useState<ListDataSource<Blocks> | null>(() =>
+    eager ? null : createScrollPageDataSource(),
+  );
+  if (!eager && rows === null) {
+    setRows(createScrollPageDataSource());
+  }
+  const { scrollTo = null } = props;
+  const [reached, setReached] = useState(scrollTo);
+  // The list holds an anchored row in place, which would fight the keyboard, so let go of it.
+  useEffect(() => {
+    if (scrollTo === reached) return;
+    const timer = setTimeout(() => setReached(scrollTo), 400);
+    return () => clearTimeout(timer);
+  }, [scrollTo, reached]);
+  const gap = props.gap ?? 0;
+  const inset = props.paddingHorizontal ?? 0;
 
   // The native List owns its rows outside React, so each render hands it the current children.
   useEffect(() => {
-    if (eager) return;
+    if (eager || rows === null) return;
+    const blocks = flattenFragments(props.children);
     rows.replaceData(
       blocks.map((node, index) => ({
         type: "block",
@@ -97,7 +112,7 @@ export function ScrollPage(props: {
     );
   });
 
-  if (eager) {
+  if (eager || rows === null) {
     return (
       <KeyboardInset layout={{ flex: 1 }}>
         <ScrollView
@@ -113,7 +128,7 @@ export function ScrollPage(props: {
               paddingRight: insets.right + inset,
             }}
           >
-            {blocks}
+            {props.children}
           </ScrollViewContent>
         </ScrollView>
         <View layout={{ height: 0 }} />
@@ -134,6 +149,10 @@ export function ScrollPage(props: {
           bottom: props.paddingBottom ?? 0,
         }}
         layout={{ flex: 1 }}
+        {...(scrollTo === null || scrollTo === reached
+          ? {}
+          : // Children.toArray prefixes the keys it is given.
+            { anchorItem: { type: "block" as const, key: `.$${scrollTo.key}` } })}
         {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
         {...(props.background === undefined ? {} : { style: { background: props.background } })}
       />

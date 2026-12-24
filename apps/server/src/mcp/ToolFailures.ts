@@ -1,7 +1,8 @@
 // The MCP result of a failed tool call keeps the failure's message and drops its code. So the
 // code travels beside the result: the handler leaves it in the call's cell for analytics, and the
 // latest one per thread and tool stays in memory for a feedback report to name.
-import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

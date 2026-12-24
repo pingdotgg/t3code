@@ -1,12 +1,9 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ServerProvider,
-  ThreadId,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts/composerContext";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   type ComposerEnvironmentCandidate,
   type ComposerProjectCandidate,
@@ -14,27 +11,34 @@ import {
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
-import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   isInsideMarkdownCode,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { environmentComposerContext } from "../../lib/composerContext";
+import {
+  assistantCitationDraftWithinLimit,
+  environmentComposerContext,
+} from "../../lib/composerContext";
 import { uuidv4 } from "../../lib/uuid";
 import {
   type ComposerDraftInsertion,
   getComposerDraftSnapshot,
+  composerContextImportsAtom,
+  setComposerContextImporting,
   setComposerDraftContext,
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
+import { foldSearchText } from "@t3tools/shared/path";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   detectComposerTrigger,
@@ -49,6 +53,8 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import {
+  providerSkillHasFile,
+  providerSkillInstructions,
   dedupeProviderSkillsByName,
   dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
@@ -63,7 +69,7 @@ import {
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { useAtomRefresh } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 
@@ -74,10 +80,17 @@ import {
   useComposerPullRequestSearch,
   useThreadSearch,
 } from "../../state/queries";
+import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
+import { awaitAtomResult, settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
+import * as Effect from "effect/Effect";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { projectEnvironment } from "../../state/projects";
+import { useStableCallback } from "../../lib/useStableCallback";
+import { startComposerDraftOperation } from "../../state/composerDraftOperations";
 
 const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(undefined).pipe(
   Atom.withLabel("mobile:provider-workspace-snapshot-refresh:idle"),
@@ -128,12 +141,14 @@ export function buildComposerSlashCommandItems(
     readonly offersUsageLimits?: boolean;
     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
     readonly offersFreshSession?: boolean;
+    readonly offersFork?: boolean;
     readonly offersSideChat?: boolean;
+    readonly offersSecret?: boolean;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
   },
   resolve: MessageResolver = mSource,
 ): ComposerCommandItem[] {
-  const query = input.query.toLowerCase();
+  const query = foldSearchText(input.query);
   const items: ComposerCommandItem[] = "model".includes(query)
     ? [
         {
@@ -146,8 +161,17 @@ export function buildComposerSlashCommandItems(
       ]
     : [];
 
-  // Providers expand commands only at the start of a message. T3 commands
-  // change local state and do not have this restriction, except `/clear`.
+  if (input.offersSecret && "secret".includes(query)) {
+    items.push({
+      id: "cmd:secret",
+      type: "slash-command",
+      command: "secret",
+      label: "/secret",
+      description: resolve(msg("Add a key or password, kept out of chat")),
+    });
+  }
+
+  // Only the model picker and /secret work inside a message.
   if (!input.atMessageStart) return items;
   if (input.offersSideChat) {
     for (const [command, description] of [
@@ -164,6 +188,15 @@ export function buildComposerSlashCommandItems(
       });
     }
   }
+  if (input.offersFork && "fork".includes(query)) {
+    items.push({
+      id: "cmd:fork",
+      type: "slash-command",
+      command: "fork",
+      label: "/fork",
+      description: resolve(msg("Fork from the last response")),
+    });
+  }
   if (input.offersFreshSession && "clear".includes(query)) {
     items.push({
       id: "cmd:clear",
@@ -174,7 +207,8 @@ export function buildComposerSlashCommandItems(
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
-    if (!command.name.toLowerCase().includes(query)) continue;
+    if (!foldSearchText(command.name).includes(query)) continue;
+    if (command.name.toLowerCase() === "fork") continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
@@ -287,7 +321,9 @@ export function useComposerCommandMenu({
   modelOptions,
   modelProviders,
   onFreshSession,
+  onForkLatest,
   offersSideChat = false,
+  onAddSecret,
 }: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -315,7 +351,10 @@ export function useComposerCommandMenu({
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
+  /** `/secret` opens the add-secret sheet, which inserts where the command was typed. */
+  readonly onAddSecret?: (target: ComposerDraftInsertion) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -423,8 +462,10 @@ export function useComposerCommandMenu({
           hasThread,
           hasCompactableConversation,
           offersUsageLimits,
+          offersFork: onForkLatest !== undefined,
           offersFreshSession: onFreshSession !== undefined,
           offersSideChat,
+          offersSecret: onAddSecret !== undefined,
           selectedProviderStatus: selectedProviderStatus
             ? {
                 ...selectedProviderStatus,
@@ -457,7 +498,9 @@ export function useComposerCommandMenu({
     }
 
     if (trigger.kind === "skill") {
-      const enabledSkills = dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable));
+      const enabledSkills = dedupeProviderSkillsByName(
+        skills.filter(isProviderSkillUserInvocable),
+      ).filter((skill) => draftMessage[trigger.rangeStart] !== ":" || providerSkillHasFile(skill));
       const normalizedQuery = providerSkillSearchText(
         normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
       );
@@ -549,6 +592,7 @@ export function useComposerCommandMenu({
               excludeThreadId: currentThreadId,
               query: trigger.query,
               now,
+              threadOpens,
             },
             messages,
           )
@@ -577,7 +621,7 @@ export function useComposerCommandMenu({
           return {
             id: `path:${entry.path}`,
             type: "path" as const,
-            path: entry.path,
+            path: projectPanelPath(entry.path),
             kind: entry.kind,
             label: parts[parts.length - 1] ?? entry.path,
             description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
@@ -589,6 +633,45 @@ export function useComposerCommandMenu({
     return [];
   })();
 
+  const insertSkillText = useStableCallback(
+    (input: {
+      ownerKey: string;
+      workspaceKey: string;
+      prompt: string;
+      trigger: ComposerTrigger;
+      instructions: string | null;
+    }) => {
+      if (
+        ownerKey !== input.ownerKey ||
+        input.workspaceKey !== `${environmentId}:${projectCwd}` ||
+        draftMessage !== input.prompt ||
+        getComposerDraftSnapshot(input.ownerKey).text !== input.prompt ||
+        selection.start !== input.trigger.rangeEnd ||
+        selection.end !== input.trigger.rangeEnd
+      )
+        return;
+      if (input.instructions === null) {
+        Dialog.alert(
+          gt`Couldn't insert skill instructions. Choose a complete, readable local skill file.`,
+        );
+        return;
+      }
+      const next = replaceTextRange(
+        input.prompt,
+        input.trigger.rangeStart,
+        input.trigger.rangeEnd,
+        `${input.instructions}\n`,
+      );
+      if (!assistantCitationDraftWithinLimit(next.text)) {
+        Dialog.alert(
+          gt`These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.`,
+        );
+        return;
+      }
+      setSelection({ start: next.cursor, end: next.cursor });
+      onChangeDraftMessage(next.text);
+    },
+  );
   const onSelect = (item: ComposerCommandItem, live?: ComposerDraftInsertion) => {
     if (!trigger) return;
     const text = live?.text ?? draftMessage;
@@ -610,10 +693,48 @@ export function useComposerCommandMenu({
       active = mapped;
       if (
         (item.type === "provider-slash-command" ||
-          (item.type === "slash-command" && item.command !== "model")) &&
+          (item.type === "slash-command" &&
+            item.command !== "model" &&
+            item.command !== "secret")) &&
         !isTriggerAtPromptStart(text, active)
       )
         return;
+    }
+    if (item.type === "skill" && text[active.rangeStart] === ":") {
+      if (!environmentId || !projectCwd || !ownerKey) return;
+      if (appAtomRegistry.get(composerContextImportsAtom)[ownerKey]) return;
+      const operation = startComposerDraftOperation(ownerKey);
+      const skillTrigger = active;
+      setComposerContextImporting(ownerKey, true);
+      void settleAsyncResult(() =>
+        Effect.runPromiseExit(
+          awaitAtomResult(
+            appAtomRegistry,
+            projectEnvironment.readFile({
+              environmentId,
+              input: { cwd: projectCwd, relativePath: item.skill.path },
+            }),
+            { refresh: true },
+          ).pipe(Effect.timeout("15 seconds")),
+          { signal: operation.signal },
+        ),
+      )
+        .then((result) => {
+          if (operation.signal.aborted) return;
+          insertSkillText({
+            ownerKey,
+            workspaceKey: `${environmentId}:${projectCwd}`,
+            prompt: text,
+            trigger: skillTrigger,
+            instructions:
+              result._tag === "Success" ? providerSkillInstructions(result.value) : null,
+          });
+        })
+        .finally(() => {
+          operation.finish();
+          setComposerContextImporting(ownerKey, false);
+        });
+      return;
     }
     if (item.type === "environment") {
       if (!ownerKey || active.kind !== "path") return;
@@ -713,18 +834,41 @@ export function useComposerCommandMenu({
       return;
     }
 
-    const clearTriggerThen = (action: () => void) => {
+    const clearTrigger = () => {
       const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
       setSelection({ start: cleared.cursor, end: cleared.cursor });
       onChangeDraftMessage(cleared.text);
-      action();
+      return true;
     };
     if (item.type === "slash-command" && item.command === "model") {
-      clearTriggerThen(onOpenModelPicker);
+      clearTrigger();
+      onOpenModelPicker();
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "secret" && onAddSecret) {
+      const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
+      setSelection({ start: cleared.cursor, end: cleared.cursor });
+      onChangeDraftMessage(cleared.text);
+      onAddSecret({ text: cleared.text, start: cleared.cursor, end: cleared.cursor });
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "fork" && onForkLatest) {
+      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+      void onForkLatest(() => {
+        if (!ownerKey) return false;
+        const draft = getComposerDraftSnapshot(ownerKey);
+        return (
+          draft.text === text &&
+          draft.attachments.length === 0 &&
+          draft.context === undefined &&
+          clearTrigger()
+        );
+      });
       return;
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {
-      clearTriggerThen(onFreshSession);
+      clearTrigger();
+      onFreshSession();
       return;
     }
     if (
@@ -732,7 +876,8 @@ export function useComposerCommandMenu({
       item.command.name === USAGE_LIMITS_COMMAND.name &&
       onUsageLimits
     ) {
-      clearTriggerThen(onUsageLimits);
+      clearTrigger();
+      onUsageLimits();
       return;
     }
 

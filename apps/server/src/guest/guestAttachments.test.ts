@@ -1,6 +1,7 @@
+import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { describe, expect, it } from "vite-plus/test";
 
-import { guestHostImageType, repliesShowImage } from "./guestAttachments.ts";
+import { classifyGuestUploads, guestHostImageType, repliesShowImage } from "./guestAttachments.ts";
 
 describe("guest host images", () => {
   it.each([
@@ -15,7 +16,24 @@ describe("guest host images", () => {
     ["![a](//host/s/x.png)", "//host/s/x.png", null],
     ["![a](/w/a.svg)", "/w/a.svg", null],
   ])("%j serves %j as %j", (text, path, type) => {
-    const served = guestHostImageType(path) !== null && repliesShowImage(path, [{ text }]);
+    const served =
+      guestHostImageType(path) !== null &&
+      repliesShowImage(path, [{ text }], (reply) => chatMarkdownImageSources(reply.text));
     expect(served ? guestHostImageType(path) : null).toBe(type);
   });
+});
+
+describe("classifyGuestUploads", () => {
+  it.each(["image/jpeg", "image/jpg"])(
+    "records a JPEG labelled %s as image/jpeg",
+    (contentType) => {
+      const header = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+      expect(
+        classifyGuestUploads([{ name: "photo.jpg", contentType, sizeBytes: 4, header }]),
+      ).toEqual({
+        ok: true,
+        attachments: [{ type: "image", name: "photo.jpg", mimeType: "image/jpeg", sizeBytes: 4 }],
+      });
+    },
+  );
 });

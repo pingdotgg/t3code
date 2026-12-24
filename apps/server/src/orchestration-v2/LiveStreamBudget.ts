@@ -27,7 +27,37 @@ export interface RetainedLiveItem<A> {
 // Escapes grow a string past its UTF-8 length: newlines double, control characters and lone surrogates take six bytes.
 const JSON_STRING_ESCAPE = /["\\\u0000-\u001f]/;
 
-function jsonStringBytes(value: string): number {
+export function jsonStringBytes(value: string): number {
+  const len = value.length;
+  // Short strings (object keys, IDs, statuses) avoid regex + native Buffer.byteLength FFI overhead;
+  // longer payloads use V8's SIMD-accelerated regex/Buffer/JSON.stringify paths.
+  if (len <= 64) {
+    let bytes = 2;
+    for (let i = 0; i < len; i += 1) {
+      const code = value.charCodeAt(i);
+      if (code >= 0x20 && code <= 0x7f) {
+        bytes += code === 0x22 || code === 0x5c ? 2 : 1;
+      } else if (code < 0x20) {
+        bytes +=
+          code === 0x0a || code === 0x0d || code === 0x09 || code === 0x08 || code === 0x0c ? 2 : 6;
+      } else if (code < 0x800) {
+        bytes += 2;
+      } else if (code >= 0xd800 && code <= 0xdfff) {
+        if (code <= 0xdbff && i + 1 < len) {
+          const next = value.charCodeAt(i + 1);
+          if (next >= 0xdc00 && next <= 0xdfff) {
+            bytes += 4;
+            i += 1;
+            continue;
+          }
+        }
+        bytes += 6;
+      } else {
+        bytes += 3;
+      }
+    }
+    return bytes;
+  }
   return JSON_STRING_ESCAPE.test(value) || !value.isWellFormed()
     ? Buffer.byteLength(JSON.stringify(value))
     : 2 + Buffer.byteLength(value);
@@ -35,12 +65,25 @@ function jsonStringBytes(value: string): number {
 
 const MAX_ESTIMATE_DEPTH = 32;
 
-function estimateJsonBytes(value: unknown, depth: number): number {
+export function estimateJsonBytes(value: unknown, depth = 0): number {
   switch (typeof value) {
     case "string":
       return jsonStringBytes(value);
-    case "number":
-      return Number.isFinite(value) ? String(value).length : 4;
+    case "number": {
+      if (!Number.isFinite(value)) return 4;
+      if (Number.isInteger(value) && value >= 0 && value < 1_000_000_000) {
+        if (value < 10) return 1;
+        if (value < 100) return 2;
+        if (value < 1_000) return 3;
+        if (value < 10_000) return 4;
+        if (value < 100_000) return 5;
+        if (value < 1_000_000) return 6;
+        if (value < 10_000_000) return 7;
+        if (value < 100_000_000) return 8;
+        return 9;
+      }
+      return String(value).length;
+    }
     case "boolean":
       return value ? 4 : 5;
     case "object": {
@@ -237,7 +280,10 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
           release(inFlight);
           inFlight = [];
           yield* check;
-          const items = yield* Effect.raceFirst(source.pull, Deferred.await(failed));
+          const items = yield* Effect.raceFirst(source.pull, Deferred.await(failed)).pipe(
+            // Closing the source on overflow can interrupt its pull before `failed` settles the race.
+            Effect.tapCause(() => check),
+          );
           inFlight = items;
           yield* check;
           return Arr.map(items, (item) => item.value);
