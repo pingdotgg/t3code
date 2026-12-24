@@ -12,7 +12,7 @@ import { useEnvironmentsWithScope } from "../../state/session";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import {
   managedSettingReason,
-  planMobileScopedSettingsPatch,
+  planServerSettingsWrites,
   resolveMobileSettingsTargets,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
@@ -76,7 +76,7 @@ export function useScopedServerSettings() {
     const done = await save(
       targets,
       changes.flatMap(({ target, patch }) =>
-        planMobileScopedSettingsPatch([target], projectSelected, patch),
+        planServerSettingsWrites([target], projectSelected, patch),
       ),
     );
     setUnsaved((current) => new Map([...current].filter(([, pending]) => pending.write !== id)));

@@ -17,7 +17,7 @@ import { alert } from "../../ui/uikit.ts";
 import { type SettingsTarget, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import {
   managedSettingReason,
-  planMobileScopedSettingsPatch,
+  planServerSettingsWrites,
   resolveMobileSettingsTargets,
   type ScopedMobileSettingsTarget,
 } from "./scopedServerSettings.ts";
@@ -81,7 +81,7 @@ export function useScopedServerSettings() {
     const failures = await Promise.all(
       changes
         .flatMap(({ target, patch }) =>
-          planMobileScopedSettingsPatch([target], projectSelected, patch).map((entry) => ({
+          planServerSettingsWrites([target], projectSelected, patch).map((entry) => ({
             ...entry,
             label: target.environment.label,
           })),
