@@ -260,7 +260,7 @@ export type AcpParsedSessionEvent =
 const boundedContentMetadata = (value: string | null | undefined, maximumLength: number): string =>
   value?.trim().slice(0, maximumLength) ?? "";
 
-export const MAX_ACP_CONTENT_TEXT_LENGTH = 65_536;
+const MAX_ACP_CONTENT_TEXT_LENGTH = 65_536;
 
 export const boundedContentText = (value: string): string =>
   value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);

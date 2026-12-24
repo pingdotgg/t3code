@@ -112,7 +112,6 @@ import {
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
   boundedContentText,
-  MAX_ACP_CONTENT_TEXT_LENGTH,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
   findModelConfigOption,
@@ -13118,26 +13117,33 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 nativeTurnKept: Effect.fn("AcpAdapter.nativeTurnKept")(function* (turn: {
                   readonly providerThread: OrchestrationV2ProviderThread;
                   readonly nativeTurnId: string;
-                  readonly requestText?: string | undefined;
+                  readonly requestTexts?: ReadonlyArray<string>;
                 }) {
                   const squash = (text: string) => text.replace(/\s+/gu, " ").trim();
-                  const request = squash(turn.requestText ?? "").slice(0, 200);
+                  const sent = (turn.requestTexts ?? []).map(squash);
+                  const request = sent.pop()?.slice(0, 200) ?? "";
+                  const nativeId = turn.providerThread.nativeThreadRef?.nativeId;
                   if (
-                    turn.providerThread.nativeThreadRef?.nativeId !== replayedSessionId ||
+                    nativeId !== replayedSessionId ||
+                    nativeId !== (yield* Ref.get(activeSessionId)) ||
                     request === "" ||
                     // Agents replay a command as the prompt it stands for.
                     request.startsWith("/")
                   )
                     return true;
+                  yield* runtime.drainEvents;
                   const { messages, uncutUserText } = yield* Ref.get(snapshot);
                   const replayed = [...messages].flatMap(([key, message]) =>
-                    message.role === "user" ? [uncutUserText.get(key)?.text ?? message.text] : [],
+                    message.role === "user"
+                      ? [squash(unwrapLoadedUserText(message.text, uncutUserText.get(key)))]
+                      : [],
                   );
-                  // With earlier turns, an empty replay says nothing about this one.
-                  if (replayed.length === 0) return !turn.nativeTurnId.endsWith(":turn:1");
-                  return replayed.some(
-                    (text) =>
-                      text.length >= MAX_ACP_CONTENT_TEXT_LENGTH || squash(text).includes(request),
+                  // An agent that replays nothing despite earlier requests may not replay at all.
+                  if (messages.size === 0) return sent.length > 0;
+                  // Otherwise only a replay that ends at an earlier request proves this one is missing.
+                  const last = replayed.at(-1);
+                  return (
+                    !last || !sent.includes(last) || replayed.some((text) => text.includes(request))
                   );
                 }),
               }

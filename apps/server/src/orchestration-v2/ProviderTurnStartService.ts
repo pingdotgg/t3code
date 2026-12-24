@@ -1748,19 +1748,33 @@ export const layer: Layer.Layer<
       // A cut turn the provider did not keep may itself have carried an earlier stopped request,
       // which is lost with it, so keep asking back to a turn the provider kept.
       const droppedCutTurns: Array<NonNullable<typeof cutTurn>> = [];
-      const requestKept = Effect.fnUntraced(
-        function* ({ run: cutRun, nativeTurnId }: NonNullable<typeof cutTurn>) {
-          if (session.nativeTurnKept === undefined) return true;
-          const messages = yield* projectionStore.getMessagesById(threadId, [cutRun.userMessageId]);
-          return yield* session.nativeTurnKept({
-            providerThread,
-            nativeTurnId,
-            requestText: messages.get(cutRun.userMessageId)?.text,
-          });
-        },
+      const requestKept = Effect.fnUntraced(function* (cut: NonNullable<typeof cutTurn>) {
+        if (session.nativeTurnKept === undefined) return true;
+        const messageIds = projection.runs.flatMap((sent) =>
+          sent.ordinal <= cut.run.ordinal &&
+          sent.providerThreadId === providerThread.id &&
+          deliveredRunIds().has(sent.id)
+            ? [sent.userMessageId]
+            : [],
+        );
+        const messages = yield* projectionStore
+          .getMessagesById(threadId, messageIds)
+          .pipe(Effect.orElseSucceed(() => new Map<MessageId, typeof message>()));
         // As when the turn ends: an unknown answer resends the request rather than losing it.
-        Effect.orElseSucceed(() => false),
-      );
+        return yield* session
+          .nativeTurnKept({
+            providerThread,
+            nativeTurnId: cut.nativeTurnId,
+            requestTexts: messageIds.map((id) => {
+              const sent = messages.get(id);
+              return projectComposerContextForProvider({
+                text: sent?.text ?? "",
+                records: sent?.context?.records ?? [],
+              });
+            }),
+          })
+          .pipe(Effect.orElseSucceed(() => false));
+      });
       for (
         let candidate = cutTurn;
         candidate !== undefined && !(yield* requestKept(candidate));
