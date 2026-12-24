@@ -158,6 +158,12 @@ const resolveStartup = Effect.fn("cloud.service_launcher_client.resolve_startup"
   },
 );
 
+/** Whether the launcher runs this server as the trial of an update, which it may roll back on a deadline. */
+export const isUpdateTrial = resolveStartup().pipe(
+  Effect.map(({ context }) => context?.update?.status === "pending"),
+  Effect.orElseSucceed(() => true),
+);
+
 export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_client.resolve_mode")(
   function* () {
     const { managed } = yield* resolveStartup();

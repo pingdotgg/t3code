@@ -43,9 +43,11 @@ export async function isNoCopyOnWrite(file: string): Promise<boolean> {
   return (await onBtrfs(file)) && ((await hasNoCopyOnWriteFlag(file)) ?? false);
 }
 
-/** False when the flag cannot be read, so a missing lsattr never asks for a rewrite. */
-export async function isCopyOnWrite(file: string): Promise<boolean> {
-  return (await onBtrfs(file)) && (await hasNoCopyOnWriteFlag(file)) === false;
+/** False off btrfs. Undefined when the flag cannot be read, which must never ask for a rewrite. */
+export async function readCopyOnWrite(file: string): Promise<boolean | undefined> {
+  if (!(await onBtrfs(file))) return false;
+  const flag = await hasNoCopyOnWriteFlag(file);
+  return flag === undefined ? undefined : !flag;
 }
 
 /** Copies into a new No_COW file. False when the flag or the copy failed; the caller removes the file. */
