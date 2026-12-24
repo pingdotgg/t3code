@@ -255,16 +255,16 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
               <span>
                 {offlinePendingCount > 0 && offlineFailedCount > 0
                   ? gt`${plural(
-                      { count: offlinePendingCount },
+                      { pendingCount: offlinePendingCount },
                       {
-                        one: part`${{ count: offlinePendingCount }} message queued until reconnected`,
-                        other: part`${{ count: offlinePendingCount }} messages queued until reconnected`,
+                        one: part`${{ pendingCount: offlinePendingCount }} message queued until reconnected`,
+                        other: part`${{ pendingCount: offlinePendingCount }} messages queued until reconnected`,
                       },
                     )}; ${plural(
-                      { count: offlineFailedCount },
+                      { failedCount: offlineFailedCount },
                       {
-                        one: part`${{ count: offlineFailedCount }} needs retry.`,
-                        other: part`${{ count: offlineFailedCount }} need retry.`,
+                        one: part`${{ failedCount: offlineFailedCount }} needs retry.`,
+                        other: part`${{ failedCount: offlineFailedCount }} need retry.`,
                       },
                     )}`
                   : offlinePendingCount > 0
