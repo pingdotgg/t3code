@@ -414,8 +414,9 @@ export const make = Effect.gen(function* () {
               projection.nodes.some((node) => node.id === request.nodeId && node.runId === run.id),
           ),
       );
+      const preparingRuns = runs.filter((run) => run.status === "preparing");
       const queuedRuns = projection.runs.filter((run) => run.status === "queued");
-      const pendingRuns = [...unstartedRuns, ...queuedRuns];
+      const pendingRuns = [...unstartedRuns, ...preparingRuns, ...queuedRuns];
       const queuedMessages =
         pendingRuns.length === 0
           ? []
@@ -460,8 +461,35 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
+      const belongsToStep = (run: OrchestrationV2ThreadProjection["runs"][number]) =>
+        adoptStepTurn({
+          messageId: run.userMessageId,
+          threadId: projection.thread.id,
+          turnId: run.id,
+        }).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({
+                operation: "reconcile",
+                threadId: projection.thread.id,
+                cause,
+              }),
+          ),
+        );
+      const readFailed = (cause: unknown) =>
+        new ProviderRuntimeRecoveryError({
+          operation: "read-projections",
+          threadId: projection.thread.id,
+          cause,
+        });
+      const stopRequested = (run: OrchestrationV2ThreadProjection["runs"][number]) =>
+        restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
+          Effect.mapError(readFailed),
+        );
       const resendCandidates = continueAfterRestart
-        ? unstartedRuns.filter((run) => {
+        ? [...unstartedRuns, ...preparingRuns].filter((run) => {
+            if (run.status === "preparing") return systemMessageIds.has(run.userMessageId);
             if (retryableMessageIds.has(run.userMessageId)) {
               // Only the first send, before even a speculative start that recovery rewound.
               return (
@@ -489,19 +517,7 @@ export const make = Effect.gen(function* () {
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of resendCandidates) {
-        if (
-          restartContinuationBlocked(projection, run, now, false) ||
-          (yield* restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "read-projections",
-                  threadId: projection.thread.id,
-                  cause,
-                }),
-            ),
-          ))
-        )
+        if (restartContinuationBlocked(projection, run, now, false) || (yield* stopRequested(run)))
           continue;
         const resendCommandId = CommandId.make(`command:restart-resend:${run.id}`);
         const earlierResends = yield* outbox.listByCommandId(resendCommandId).pipe(
@@ -527,34 +543,21 @@ export const make = Effect.gen(function* () {
           )
         )
           continue;
-        // A prompt whose start keeps crashing the server would otherwise be sent forever.
-        if (earlierResends.filter((effect) => effect.attemptCount > 0).length >= MAX_RESENDS) {
+        // A prompt whose start or setup keeps crashing the server would otherwise be sent forever.
+        if (
+          earlierResends.filter((effect) => effect.attemptCount > 0 || run.status === "preparing")
+            .length >= MAX_RESENDS
+        ) {
           yield* Effect.logWarning("Not resending a prompt that restarts cut too many times", {
             threadId: projection.thread.id,
             runId: run.id,
           });
           continue;
         }
-        if (
-          systemMessageIds.has(run.userMessageId) &&
-          !(yield* adoptStepTurn({
-            messageId: run.userMessageId,
-            threadId: projection.thread.id,
-            turnId: run.id,
-          }).pipe(
-            Effect.provideService(SqlClient.SqlClient, sql),
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "reconcile",
-                  threadId: projection.thread.id,
-                  cause,
-                }),
-            ),
-          ))
-        )
-          continue;
+        if (systemMessageIds.has(run.userMessageId) && !(yield* belongsToStep(run))) continue;
         resentRuns.push(run);
+        // While a step's setup runs again, this start does nothing and only counts the restart.
+        if (run.status === "preparing" && trigger === "shutdown") continue;
         resends.push({
           id: `effect:restart-resend:${run.id}:${commandId}`,
           commandId: resendCommandId,
@@ -644,16 +647,69 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
+      const continuationRun =
+        continueAfterRestart && trigger === "startup"
+          ? restartContinuationRun(
+              { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
+              now,
+            )
+          : undefined;
+      // A later completed run releases a hold. With none to come, a workflow step would wait forever.
+      let stepWaits =
+        continuationRun === undefined && keptRuns.length === 0
+          ? queuedRuns.filter((run) => systemMessageIds.has(run.userMessageId))
+          : [];
+      let captureReleases = false;
+      if (stepWaits.length > 0) {
+        // The recovery projection leaves out ended runs.
+        const latestRun = (yield* projections
+          .getThreadRecords(projection.thread.id, ["runs"], {
+            runStatuses: [],
+            includeLatestExecutedRun: true,
+          })
+          .pipe(Effect.mapError(readFailed))).runs[0];
+        // After a Stop or a failure, a hold waits for a person.
+        const holdEnds =
+          latestRun !== undefined &&
+          latestRun.status !== "failed" &&
+          latestRun.status !== "interrupted" &&
+          !(yield* stopRequested(latestRun));
+        // A planned stop prepares the continuation before this pass, and a completed run
+        // releases the queue once its checkpoint is captured.
+        const [continues, captures] = yield* Effect.all([
+          outbox.hasPendingRestartContinuation(projection.thread.id),
+          outbox.hasUnsettledCheckpointCapture(projection.thread.id),
+        ]).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({
+                operation: "reconcile",
+                threadId: projection.thread.id,
+                cause,
+              }),
+          ),
+        );
+        captureReleases = captures && holdEnds && latestRun.status === "completed";
+        stepWaits =
+          captureReleases || (continues && continueAfterRestart)
+            ? []
+            : stepWaits.filter((run) => run.queueHeld !== true || holdEnds);
+      }
       const heldRuns = [
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
       for (const [index, run] of heldRuns.entries()) {
-        if (bufferedMessageIds.has(run.userMessageId)) {
+        if (
+          bufferedMessageIds.has(run.userMessageId) ||
+          (stepWaits.includes(run) && (yield* belongsToStep(run)))
+        ) {
           runs.push(run);
           continue;
         }
         if (run.queueHeld === true && retryableRuns.length === 0) continue;
+        // Recovery skips held queues, so a hold here would hide the step from the next restart.
+        if (captureReleases && systemMessageIds.has(run.userMessageId)) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -979,7 +1035,7 @@ export const make = Effect.gen(function* () {
           payload: { ...task, completionWake: "always", updatedAt: now },
         });
       }
-      const recoveredNonterminalRunIds = new Set(runs.map((run) => run.id));
+      const recoveredNonterminalRunIds = new Set([...runs, ...preparingRuns].map((run) => run.id));
       // Past this point nothing belongs to a run this pass cut: the rest ends leftover state.
       const cutRunEventCount = events.length;
       const cancelledStaleNodeIds = new Set<string>();
@@ -1125,13 +1181,6 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const continuationRun =
-        continueAfterRestart && trigger === "startup"
-          ? restartContinuationRun(
-              { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
-              now,
-            )
-          : undefined;
       let processLossCount = 1;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
       if (
