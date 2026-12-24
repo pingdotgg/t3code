@@ -119,6 +119,8 @@ const make = Effect.gen(function* () {
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
+    // Every tracker's keys are numbers, shown as #7, or case-insensitive like ENG-7; links store them
+    // canonical.
     const key = input.key
       .trim()
       .replace(/^#(?=\d+$)/, "")
@@ -126,7 +128,6 @@ const make = Effect.gen(function* () {
     const scope = yield* requireProjectScope(input.projectId, { key });
     return {
       ...scope,
-      // Every tracker's keys are numbers or case-insensitive like ENG-7; links store them canonical.
       key,
       url: null,
       writable: true,
