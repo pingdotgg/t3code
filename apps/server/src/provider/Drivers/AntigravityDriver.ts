@@ -26,7 +26,7 @@ import {
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -65,10 +65,12 @@ import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
   ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+  ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
   AntigravityHelperResourceError,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravitySignInUnverified,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -407,6 +409,7 @@ export const AntigravityDriver: ProviderDriver<
     const digest = yield* Digest.Digest;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const random = yield* SecureRandom.SecureRandom;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
     const selfInvocation = yield* resolveSelfInvocation();
@@ -624,12 +627,13 @@ export const AntigravityDriver: ProviderDriver<
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
-      profileMcpLogFile?: string,
+      launchLogFile?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
         readonly spawn: AcpSessionRuntime.AcpSpawnInput;
         readonly profileMcpNames: ReadonlyArray<string>;
+        readonly logFile: string | undefined;
       },
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
@@ -688,17 +692,16 @@ export const AntigravityDriver: ProviderDriver<
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
       const logFile =
-        profileMcpLogFile === undefined
+        launchLogFile === undefined
           ? undefined
-          : yield* fileSystem
-              .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
-              .pipe(
-                Effect.as(profileMcpLogFile),
-                Effect.orElseSucceed(() => undefined),
-              );
+          : yield* fileSystem.makeDirectory(path.dirname(launchLogFile), { recursive: true }).pipe(
+              Effect.as(launchLogFile),
+              Effect.orElseSucceed(() => undefined),
+            );
       return {
         executable,
         profileMcpNames,
+        logFile,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
@@ -761,6 +764,23 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
+    const explainSignInFailure = Effect.fnUntraced(
+      function* (
+        cause: AcpErrors.AcpError,
+        logFile: string | undefined,
+      ): Effect.fn.Return<never, AcpErrors.AcpError, FileSystem.FileSystem> {
+        if (logFile === undefined || !(yield* antigravitySignInUnverified(logFile))) {
+          return yield* cause;
+        }
+        const detail = ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE;
+        return yield* new AcpErrors.AcpTransportError({
+          detail,
+          cause: new ProviderSetupError({ instanceId, operation: "runtime", detail, cause }),
+        });
+      },
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
     ): Effect.fn.Return<
@@ -771,12 +791,21 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
-      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
+      // Launches overlap, so each one needs its own log to explain its own sign-in failure.
+      const launchLogFile =
+        profileMcpLogFile ??
+        (yield* random.uuidV4().pipe(
+          Effect.map((id) =>
+            path.join(profileDirectory, "antigravity-acp", "log", `acp-server-t3-${id}.log`),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        ));
+      const { executable, spawn, profileMcpNames, logFile } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
-        profileMcpLogFile,
+        launchLogFile,
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({
@@ -815,6 +844,9 @@ export const AntigravityDriver: ProviderDriver<
           ),
         start: () =>
           startCompatible().pipe(
+            Effect.catchIf(isAntigravitySignInRequiredError, (cause) =>
+              explainSignInFailure(cause, logFile),
+            ),
             Effect.tapError((cause): Effect.Effect<void> =>
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)

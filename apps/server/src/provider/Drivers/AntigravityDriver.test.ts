@@ -39,6 +39,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import {
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
+  ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
   resolveAntigravityInstanceDirectories,
 } from "../antigravityAuthSupport.ts";
 import {
@@ -172,6 +173,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     name: string,
     options: {
       readonly loginRequired?: boolean;
+      /** What the agent writes to its `--log-file` before it answers. */
+      readonly launchLog?: string;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
@@ -193,6 +196,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
+        ...(options.launchLog === undefined
+          ? []
+          : [
+              `for arg; do [ "$previous" != --log-file ] || printf '%s\\n' ${shellQuote(options.launchLog)} > "$arg"; previous=$arg; done`,
+            ]),
         ...(options.newSessionErrorData === undefined
           ? []
           : [
@@ -477,6 +485,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             h.profileDirectory,
             "--app-data-dir",
             "antigravity-acp",
+            "--log-file",
+            expect.stringContaining(h.path.join(h.profileDirectory, "antigravity-acp", "log")),
           ]);
           expect(launch.profileDirectory).toBe(h.profileDirectory);
           expect(launch.forceFileStorage).toBe("1");
@@ -807,6 +817,48 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* h.assertClosed;
       }),
   );
+
+  // Captured from agy 1.6.3, which gives `authenticate` the same error in all three cases.
+  for (const [reason, verdict] of [
+    [
+      "the network fails",
+      'W1224 17:28:05.388068     310 keyring.go:71] keyringAuth: token validation failed due to network error (token may still be valid): Post "https://oauth2.googleapis.com/token": dial tcp [2a00:1450:4025:401::5f]:443: connect: network is unreachable',
+    ],
+    [
+      "Google does not answer",
+      "W1224 17:27:49.663897      84 keyring.go:117] keyringAuth: timed out after 15s, skipping keyring auth",
+    ],
+  ] as const) {
+    it.effect.skipIf(windowsHost)(
+      `keeps the Google sign-in and models when ${reason} during a token refresh (#41384)`,
+      () =>
+        Effect.gen(function* () {
+          const loaded =
+            "I1224 17:28:05.387501     310 keyring.go:60] keyringAuth: loaded token, expiry=2026-12-24 16:32:05.113 +0000 UTC expired=false";
+          const h = yield* makeHarness();
+          yield* h.refresh();
+          const before = yield* h.instance.snapshot.getSnapshot;
+          h.controls.selected = yield* h.makeExecutable("runtime offline", {
+            loginRequired: true,
+            launchLog: `${loaded}\n${verdict}`,
+          });
+          expect((yield* h.refresh().pipe(Effect.flip)).detail).toBe(
+            ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
+          );
+          const kept = yield* h.instance.snapshot.getSnapshot;
+          expect(kept.auth).toEqual(before.auth);
+          expect(kept.models).toEqual(before.models);
+
+          h.controls.selected = yield* h.makeExecutable("runtime rejected", {
+            loginRequired: true,
+            launchLog: `${loaded}\nI1224 17:27:26.791243     343 keyring.go:73] keyringAuth: saved token invalid: oauth2: "invalid_grant" "Bad Request"`,
+          });
+          yield* h.refresh().pipe(Effect.flip);
+          expect((yield* h.instance.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
+          yield* h.assertClosed;
+        }),
+    );
+  }
 
   it.effect.skipIf(windowsHost)(
     "reports an outdated managed runtime as a provider update (#43402)",

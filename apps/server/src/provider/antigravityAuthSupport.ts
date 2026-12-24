@@ -194,6 +194,28 @@ export function isAntigravitySignInRequiredError(error: unknown): boolean {
   );
 }
 
+export const ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE =
+  "Antigravity could not reach Google to verify your sign-in. Check the connection on the machine running T3 Code, then try again.";
+
+/**
+ * agy gives `authenticate` the same error when it has no sign-in, when Google rejected the saved
+ * one, and when it could not reach Google to refresh it. Only its log says which.
+ */
+export const antigravitySignInUnverified = Effect.fn("antigravitySignInUnverified")(
+  function* (logFile: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const log = yield* fs.readFileString(logFile);
+    // Without a loaded token, a timeout is a blocked keyring and not a failed refresh.
+    return (
+      /^I.* keyring\.go:\d+\] keyringAuth: loaded token\b/m.test(log) &&
+      /^W.* keyring\.go:\d+\] keyringAuth: (?:token validation failed due to network error|timed out after )/m.test(
+        log,
+      )
+    );
+  },
+  Effect.orElseSucceed(() => false),
+);
+
 export interface AntigravityInstanceDirectories {
   readonly profile: string;
   /** Per-process temp folders from earlier releases; the driver only sweeps leftovers here. */
