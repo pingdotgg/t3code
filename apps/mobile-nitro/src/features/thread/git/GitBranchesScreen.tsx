@@ -116,7 +116,12 @@ export function GitBranchesScreen() {
       <ScrollPage lazy gap={24} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
         <View key="branch" layout={{ gap: 12 }}>
           <GroupedSection title={m(msg("New branch"))}>
-            <FieldRow placeholder="feature/mobile-polish" defaultValue="" onChange={setNewBranch} />
+            <FieldRow
+              verbatim
+              placeholder="feature/mobile-polish"
+              defaultValue=""
+              onChange={setNewBranch}
+            />
           </GroupedSection>
           <Button
             label={m(msg("Create & checkout"))}
@@ -141,6 +146,7 @@ export function GitBranchesScreen() {
               onChange={setBaseOverride}
             />
             <FieldRow
+              verbatim
               placeholder="feature/mobile-thread"
               defaultValue=""
               onChange={setWorktreeBranch}

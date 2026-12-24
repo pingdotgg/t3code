@@ -94,6 +94,8 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
           value={newBranchName}
           onChangeText={setNewBranchName}
           placeholder="feature/mobile-polish"
+          autoCapitalize="none"
+          autoCorrect={false}
           accessibilityLabel={gt`New branch name`}
         />
         <SheetActionButton
@@ -126,6 +128,8 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
           value={worktreeBranchName}
           onChangeText={setWorktreeBranchName}
           placeholder="feature/mobile-thread"
+          autoCapitalize="none"
+          autoCorrect={false}
           accessibilityLabel={gt`Worktree branch name`}
         />
         <SheetActionButton
