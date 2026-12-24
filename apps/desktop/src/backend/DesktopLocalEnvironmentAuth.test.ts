@@ -365,7 +365,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
       yield* TestClock.adjust(Duration.minutes(58));
       assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-1");
 
-      yield* TestClock.adjust(Duration.minutes(2));
+      yield* TestClock.adjust(Duration.minutes(1));
       assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-2");
       assert.strictEqual(yield* Ref.get(requestCount), 2);
     }).pipe(Effect.provide(TestClock.layer())),

@@ -1,10 +1,12 @@
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { readDesktopPrimaryBearerToken, refreshDesktopPrimaryBearerToken } from "./desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "./target";
@@ -20,6 +22,18 @@ function isSameOriginBrowserPrimary(): boolean {
 
   return new URL(resolvePrimaryEnvironmentHttpUrl("/")).origin === window.location.origin;
 }
+
+const CREDENTIAL_EXCHANGE_PATH = /\/(?:oauth\/token|api\/auth\/browser-session)(?:\?|$)/;
+
+// Connect routes also answer 401 for a rejected relay credential, and credential exchanges for a
+// bad pairing code. Refreshing then would replace a healthy session and close its socket.
+const isBearerRejected = (response: HttpClientResponse.HttpClientResponse) =>
+  response.status !== 401 || CREDENTIAL_EXCHANGE_PATH.test(response.request.url)
+    ? Effect.succeed(false)
+    : response.json.pipe(
+        Effect.map(Predicate.isTagged("EnvironmentAuthInvalidError")),
+        Effect.orElseSucceed(() => false),
+      );
 
 function withPrimaryBearerToken(client: HttpClient.HttpClient): HttpClient.HttpClient {
   const loadBearerToken = (
@@ -43,12 +57,16 @@ function withPrimaryBearerToken(client: HttpClient.HttpClient): HttpClient.HttpC
             ? HttpClientRequest.bearerToken(request, bearerToken)
             : request;
           const response = yield* client.execute(authorizedRequest);
-          if (response.status !== 401 || !bearerToken || request.body._tag === "Stream") {
+          if (
+            !bearerToken ||
+            request.body._tag === "Stream" ||
+            !(yield* isBearerRejected(response))
+          ) {
             return response;
           }
           const refreshedToken = yield* loadBearerToken(request, () =>
             refreshDesktopPrimaryBearerToken(bearerToken),
-          );
+          ).pipe(Effect.orElseSucceed(() => null));
           if (!refreshedToken || refreshedToken === bearerToken) {
             return response;
           }

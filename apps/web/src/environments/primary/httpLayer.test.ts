@@ -87,7 +87,12 @@ describe("primary environment HTTP layer", { concurrent: false }, () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       const accepted = request.headers.get("authorization") === "Bearer desktop-bearer-token-2";
-      return Promise.resolve(new Response(null, { status: accepted ? 200 : 401 }));
+      const _tag = request.url.endsWith("/api/connect/preferences")
+        ? "EnvironmentHttpUnauthorizedError"
+        : "EnvironmentAuthInvalidError";
+      return Promise.resolve(
+        accepted ? new Response(null, { status: 200 }) : Response.json({ _tag }, { status: 401 }),
+      );
     });
     vi.stubGlobal("fetch", fetchMock);
     Object.defineProperty(globalThis, "window", {
@@ -107,6 +112,12 @@ describe("primary environment HTTP layer", { concurrent: false }, () => {
     });
 
     return Effect.gen(function* () {
+      for (const path of ["/api/connect/preferences", "/api/auth/browser-session"]) {
+        expect((yield* HttpClient.get(`http://127.0.0.1:3773${path}`)).status).toBe(401);
+      }
+      expect(rejections).toEqual([]);
+      fetchMock.mockClear();
+
       const response = yield* HttpClient.get("http://127.0.0.1:3773/api/connect/link-state");
       expect(response.status).toBe(200);
       expect(rejections).toEqual(["desktop-bearer-token-1"]);
