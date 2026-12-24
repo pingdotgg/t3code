@@ -2,6 +2,7 @@ import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestration
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -9,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
+  threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
 import { publicPullRequestHost, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
@@ -88,6 +90,39 @@ export interface ResolvedTarget {
   readonly url: string;
 }
 
+/**
+ * The thread's link to `target` saved under the host of the project's remote, before that remote
+ * was known to be a proxy. Such a link keeps its key, so calls must name it by that key.
+ */
+export function proxyHostLink(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  target: ResolvedTarget,
+  project: OrchestrationProjectShell | undefined,
+): ThreadPullRequestLink | undefined {
+  const identity = project?.repositoryIdentity;
+  if (identity == null || publicPullRequestHost(identity, target.repository) !== target.host) {
+    return undefined;
+  }
+  const host = projectHostAndProvider(project).host?.toLowerCase();
+  return links.find(
+    (link) =>
+      link.source !== "stack-dismissed" &&
+      link.host.toLowerCase() === host &&
+      threadPullRequestKeysEqual({ ...link, host: target.host }, target),
+  );
+}
+
+/** `target` under the key the thread already links it by. */
+export function linkedTarget(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  target: ResolvedTarget,
+  project: OrchestrationProjectShell | undefined,
+): ResolvedTarget {
+  if (links.some((link) => threadPullRequestKeysEqual(link, target))) return target;
+  const stored = proxyHostLink(links, target, project);
+  return stored === undefined ? target : { ...target, host: stored.host };
+}
+
 function projectHostAndProvider(project: OrchestrationProjectShell | undefined): {
   readonly host: string | null;
   readonly kind: SourceControlProviderKind | null;
@@ -134,10 +169,28 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
         url: input.url,
       } satisfies ResolvedTarget;
     }
-    return {
+    const named = {
       ...normalizeThreadPullRequestKey(parsed),
       url: canonicalizeGitCafePullRequestUrl(input.url),
     } satisfies ResolvedTarget;
+    // A URL on the proxy's own host names the pull request its public URL does.
+    const identity = project?.repositoryIdentity;
+    const publicHost =
+      identity != null && named.host === projectHostAndProvider(project).host?.toLowerCase()
+        ? publicPullRequestHost(identity, named.repository)
+        : null;
+    const publicUrl =
+      publicHost === null || identity?.provider === undefined
+        ? null
+        : sourceControlDefinitions.get(identity.provider).changeRequestUrl({
+            host: publicHost,
+            repository: named.repository,
+            number: named.number,
+            webUrl: identity.webUrl,
+          });
+    return publicHost === null || publicUrl === null
+      ? named
+      : ({ ...named, host: publicHost, url: publicUrl } satisfies ResolvedTarget);
   }
   // A bare number names a PR in the project's own repository.
   const projectHost = projectHostAndProvider(project);

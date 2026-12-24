@@ -613,6 +613,45 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    // regression: #50540 a link saved under the proxy's host keeps that key after the upgrade
+    it.effect("names a proxied pull request by the key the thread already links it under", () =>
+      Effect.gen(function* () {
+        const project = makeProject({
+          canonicalKey: "github.proxy.example/acme/web",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://github.proxy.example/acme/web.git",
+          },
+          provider: SourceControlProviderKind.make("github"),
+          displayName: "acme/web",
+          owner: "acme",
+          name: "web",
+          webUrl: "https://github.com/acme/web",
+        });
+        const link = (host: string) =>
+          makeLink(9, { host, repository: "acme/web", url: "https://github.com/acme/web/pull/9" });
+
+        const saved = yield* makeHarness({
+          project,
+          thread: makeThread([link("github.proxy.example")]),
+        });
+        expect((yield* saved.call("unlink_pull_request", { number: 9 })).wasLinked).toBe(true);
+        expect(yield* Ref.get(saved.commands)).toMatchObject([
+          { type: "thread.pull-request.unlink", host: "github.proxy.example", number: 9 },
+        ]);
+
+        const fresh = yield* makeHarness({ project, thread: makeThread([link("github.com")]) });
+        const result = yield* fresh.call("link_pull_requests", {
+          urls: ["https://github.proxy.example/acme/web/pull/9"],
+        });
+        expect(result.alreadyLinked).toEqual([
+          { host: "github.com", repository: "acme/web", numbers: [9] },
+        ]);
+        expect(yield* Ref.get(fresh.commands)).toEqual([]);
+      }),
+    );
+
     it.effect("unlinks a PR named by number alone in the project's repository", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({ thread: makeThread([makeLink(5)]) });

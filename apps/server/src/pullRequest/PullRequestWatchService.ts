@@ -18,6 +18,7 @@ import * as PullRequestService from "./PullRequestService.ts";
 import {
   namesPullRequest,
   resolveBranchTarget,
+  proxyHostLink,
   resolveTarget,
   type PullRequestBranchHasNoneError,
   type PullRequestTarget,
@@ -160,7 +161,8 @@ const make = Effect.gen(function* () {
       visibleLinks.find((link) => {
         const named = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
         return named !== undefined && threadPullRequestKeysEqual(named, target);
-      });
+      }) ??
+      proxyHostLink(visibleLinks, target, project);
     const key = before ?? target;
     const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(key)}`;
     if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));

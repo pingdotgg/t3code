@@ -550,7 +550,7 @@ const REPOSITORY_ID_TTL = Duration.minutes(10);
 const REPOSITORY_ID_FAILURE_TTL = Duration.seconds(30);
 const PUBLIC_WEB_URL_CACHE_CAPACITY = 512;
 const PUBLIC_WEB_URL_WAIT = Duration.seconds(3);
-const PUBLIC_WEB_URL_RETRY = Duration.minutes(1);
+const PUBLIC_WEB_URL_RETRY = Duration.minutes(10);
 
 /** 50 lookups keeps responses near 0.5s at the same one-point cost as 100. */
 const HEAD_LOOKUPS_PER_DOCUMENT = 50;
@@ -898,15 +898,25 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  /** The repository a reference names, on the host the checkout reaches it through. */
-  const repositoryOf = Effect.fn("GitHubSourceControlProvider.repositoryOf")(function* (
-    input: Parameters<typeof resolveRepository>[0],
-    reference: ReturnType<typeof parsePullRequestReference>,
+  /**
+   * `named` on the host the checkout reaches it through: the checkout's own remote, when that is
+   * a proxy to the github.com repository `named` is. Only such a checkout is asked anything.
+   */
+  const throughCheckout = Effect.fn("GitHubSourceControlProvider.throughCheckout")(function* (
+    input: Pick<Parameters<typeof resolveRepository>[0], "cwd" | "context">,
+    named: GitHubRepositoryLocator,
   ) {
-    if (reference.kind !== "url") return yield* resolveRepository(input);
-    const named = reference.locator;
-    if (named.host !== GitHubClient.definition.publicHost) return named;
-    const own = yield* resolveRepository(input).pipe(Effect.orElseSucceed(() => named));
+    const checkoutHost = contextHost(input.context)?.toLowerCase();
+    if (
+      named.host !== GitHubClient.definition.publicHost ||
+      checkoutHost === undefined ||
+      checkoutHost === named.host
+    ) {
+      return named;
+    }
+    const own = yield* resolveRepository({ cwd: input.cwd, context: input.context }).pipe(
+      Effect.orElseSucceed(() => named),
+    );
     if (
       own.host === named.host ||
       `${own.owner}/${own.name}`.toLowerCase() !== `${named.owner}/${named.name}`.toLowerCase()
@@ -917,6 +927,16 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => null),
     );
     return webUrl === null ? named : own;
+  });
+
+  /** The repository a reference names, on the host the checkout reaches it through. */
+  const repositoryOf = Effect.fn("GitHubSourceControlProvider.repositoryOf")(function* (
+    input: Parameters<typeof resolveRepository>[0],
+    reference: ReturnType<typeof parsePullRequestReference>,
+  ) {
+    return reference.kind === "url"
+      ? yield* throughCheckout(input, reference.locator)
+      : yield* resolveRepository(input);
   });
 
   /** Records the public address of a repository whose HTTP(S) remote names another server. */
@@ -1403,6 +1423,16 @@ export const make = Effect.gen(function* () {
             detail,
             new GitHubRepositoryLookupError({ userFacingDetail: detail }),
           );
+        }
+        // The proxy would name github.com's clone URLs, which this machine cannot reach.
+        const reached = yield* throughCheckout(input, locator);
+        if (reached !== locator) {
+          const path = `${reached.owner}/${reached.name}`;
+          return {
+            nameWithOwner: path,
+            url: `https://${reached.host}/${path}.git`,
+            sshUrl: `git@${reached.host}:${path}.git`,
+          };
         }
         return repositoryCloneUrls(
           yield* readRepository(locator).pipe(

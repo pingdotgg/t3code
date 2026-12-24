@@ -339,6 +339,42 @@ describe("GitHubSourceControlProvider repository resolution", () => {
     }),
   );
 
+  // regression: #64468 a worktree for a github.com PR URL asked github.com for the head's remote
+  it.effect.each([
+    ["https://github.com/acme/web", "github.proxy.example", ["github.proxy.example"]],
+    ["https://github.proxy.example/acme/web", "github.com", ["github.proxy.example", "github.com"]],
+  ] as const)(
+    "names the checkout's own remote for a github.com repository it proxies (%s)",
+    ([htmlUrl, cloneHost, hosts]) => {
+      const asked: string[] = [];
+      const { layer } = harness({
+        remotes: remotesOutput(["origin", "https://github.proxy.example/acme/web.git"]),
+        api: {
+          rest: (input) =>
+            Effect.sync(() => {
+              asked.push(input.host);
+              return restResponse({
+                full_name: "acme/web",
+                html_url: input.host === "github.com" ? "https://github.com/acme/web" : htmlUrl,
+                ssh_url: `git@${input.host}:acme/web.git`,
+              });
+            }),
+        },
+      });
+      return Effect.gen(function* () {
+        const gh = yield* GitHubSourceControlProvider.make;
+        const urls = yield* gh.getRepositoryCloneUrls({
+          cwd: "/repo",
+          context: githubContext("github.proxy.example"),
+          repository: "acme/web",
+          host: "github.com",
+        });
+        assert.strictEqual(URL.parse(urls.url)?.host, cloneHost);
+        assert.deepStrictEqual(asked, [...hosts]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect("reads the repository gh would pick from the remotes", () => {
     const paths: string[] = [];
     const { layer } = harness({

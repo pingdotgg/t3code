@@ -124,6 +124,7 @@ function makeLink(
 
 interface HarnessOptions {
   readonly thread?: OrchestrationV2AppThread;
+  readonly project?: OrchestrationProjectShell;
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
@@ -172,7 +173,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   });
 
   const prHarness = yield* makePullRequestServiceHarness({
-    projects: [makeProject()],
+    projects: [options.project ?? makeProject()],
     providers: [
       fakePullRequestProvider("github", {
         getChangeRequestSummary: ({ number, repository }) =>
@@ -399,6 +400,47 @@ describe("PullRequestWatchService", () => {
             watching: true,
           },
         ]);
+      }),
+    ),
+  );
+
+  // regression: #50540 a proxy's own URL and its github.com URL name one pull request
+  it.effect.each([
+    ["github.com", "https://github.proxy.example/acme/web/pull/9"],
+    ["github.proxy.example", undefined],
+  ] as const)("watches a proxied PR on its existing %s link", ([host, url]) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const base = makeProject();
+        const project = {
+          ...base,
+          repositoryIdentity: {
+            ...base.repositoryIdentity!,
+            canonicalKey: "github.proxy.example/acme/web",
+            locator: {
+              source: "git-remote" as const,
+              remoteName: "origin",
+              remoteUrl: "https://github.proxy.example/acme/web.git",
+            },
+            displayName: "acme/web",
+            owner: "acme",
+            name: "web",
+            webUrl: "https://github.com/acme/web",
+          },
+        };
+        const linked = makeLink(9, {
+          host,
+          repository: "acme/web",
+          url: "https://github.com/acme/web/pull/9",
+          source: "agent",
+          headBranch: "feature",
+        });
+        const harness = yield* makeHarness({ thread: makeThread([linked]), project });
+        yield* harness.setWatching(true, url === undefined ? { number: 9 } : { url });
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.pull-request.watch", host, repository: "acme/web", number: 9 },
+        ]);
+        expect((yield* harness.getThread())?.pullRequests).toHaveLength(1);
       }),
     ),
   );

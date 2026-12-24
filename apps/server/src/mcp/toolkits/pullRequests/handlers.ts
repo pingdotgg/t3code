@@ -48,6 +48,7 @@ import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchS
 import {
   namesPullRequest,
   resolveBranchTarget,
+  linkedTarget,
   resolveTarget,
   type ResolvedTarget,
 } from "../../../pullRequest/pullRequestTarget.ts";
@@ -1109,8 +1110,10 @@ const make = Effect.gen(function* () {
 
   const linkToThread = Effect.fn("PullRequestsToolkit.linkToThread")(function* (
     thread: OrchestrationV2ThreadShell,
-    target: ResolvedTarget,
+    created: ResolvedTarget,
+    project: OrchestrationProjectShell | undefined,
   ) {
+    const target = linkedTarget(threadPullRequestsOf(thread), created, project);
     if (
       threadPullRequestsOf(thread).some(
         (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
@@ -1141,7 +1144,11 @@ const make = Effect.gen(function* () {
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
             : {};
         const project = yield* projectOf(thread, PullRequestLinkFailedError);
-        const target = yield* resolveTarget(input, project);
+        const target = linkedTarget(
+          threadPullRequestsOf(thread),
+          yield* resolveTarget(input, project),
+          project,
+        );
         const existing = threadPullRequestsOf(thread).find((link) =>
           threadPullRequestKeysEqual(link, target),
         );
@@ -1174,8 +1181,15 @@ const make = Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestLinkFailedError, input.threadId);
         const targets: Array<ResolvedTarget> = [];
         const invalidUrls: Array<string> = [];
+        // Only the project says that a URL on its remote's host names a github.com pull request.
+        const project = yield* projectOf(thread, PullRequestLinkFailedError).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
         for (const url of input.urls) {
-          const target = yield* resolveTarget({ url }, undefined).pipe(Effect.option);
+          const target = yield* resolveTarget({ url }, project).pipe(
+            Effect.map((named) => linkedTarget(threadPullRequestsOf(thread), named, project)),
+            Effect.option,
+          );
           if (Option.isNone(target)) invalidUrls.push(url);
           else if (!targets.some((seen) => threadPullRequestKeysEqual(seen, target.value)))
             targets.push(target.value);
@@ -1223,7 +1237,11 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestUnlinkFailedError, input.threadId);
         const project = yield* projectOf(thread, PullRequestUnlinkFailedError);
-        const target = yield* resolveTarget(input, project);
+        const target = linkedTarget(
+          threadPullRequestsOf(thread),
+          yield* resolveTarget(input, project),
+          project,
+        );
         if (
           !threadPullRequestsOf(thread).some(
             (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
@@ -1611,7 +1629,7 @@ const make = Effect.gen(function* () {
           });
         }
         const target = yield* resolveTarget({ url: created.url }, project);
-        yield* linkToThread(thread, target);
+        yield* linkToThread(thread, target, project);
         // Best effort: the PR is open either way, and a plain chain still merges layer by layer.
         // A PR just opened into the default branch has nothing below it to stack on.
         const stacked =
