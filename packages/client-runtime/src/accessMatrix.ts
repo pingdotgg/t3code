@@ -26,7 +26,6 @@ import {
   type AccessPairingLink,
   canRevokeOtherClients,
   clientSessionName,
-  connectDeviceReturnsWarning,
   type EnvironmentAccessLists,
   environmentAccessLists,
   isClientSessionLive,
@@ -40,6 +39,7 @@ import {
   type MatrixEnvironment,
   type MatrixRow,
   type MatrixState,
+  matrixStateLabel,
   writeToEnvironments,
 } from "./environmentMatrix.ts";
 import { errorDisplayMessage } from "./errors/index.ts";
@@ -58,7 +58,7 @@ export interface AccessEnvironment extends MatrixEnvironment {
   /** The host's setting, undefined on older servers. */
   readonly approvalRequired: boolean | undefined;
   /** What this client's own session may do there, null until the environment has said. */
-  readonly permissions: "full" | "limited" | null;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope> | null;
 }
 
 /** Who can reach each environment that is switched on, whatever the Settings filter shows. */
@@ -124,12 +124,12 @@ export function createAccessEnvironmentsAtom(input: {
           canWrite && managedCapabilityDenial(config?.managedPolicy, "remoteClients") === undefined,
         lists,
         approvalRequired: config?.settings.requireConnectDeviceApproval,
-        permissions:
+        scopes:
           session === null
             ? null
-            : AUTH_SCOPE_OPTIONS.every(({ scope }) => sessionGrantsScope(session, scope))
-              ? "full"
-              : "limited",
+            : AUTH_SCOPE_OPTIONS.flatMap(({ scope }) =>
+                sessionGrantsScope(session, scope) ? [scope] : [],
+              ),
       };
     }).pipe(Atom.withLabel(`access-environment:${environmentId}`)),
   );
@@ -790,8 +790,15 @@ export function deviceRevocationCopy(
   row: Pick<AccessClientRow, "places">,
   resolve: M,
 ): { readonly title: string; readonly message: string; readonly confirm: string } {
-  const offline = unknown.filter(({ online }) => !online);
-  const unread = unknown.filter(({ online }) => online);
+  const kept = [...unknown, ...locked];
+  const lookAlike = targets.some(({ lists }) =>
+    lists?.clientSessions.some(
+      (session) =>
+        !session.current &&
+        session.proofKeyThumbprint === undefined &&
+        clientSessionName(session) === name,
+    ),
+  );
   const returns = targets.filter(({ approvalRequired }) => approvalRequired !== true);
   const usesConnect = row.places.some(
     ({ approved, sessions }) => approved !== null || sessions.some(isConnectClientSession),
@@ -802,35 +809,18 @@ export function deviceRevocationCopy(
       ? resolve(msg`Revoke ${{ name }} on ${{ environment: targets[0]!.label }}?`)
       : resolve(msg`Revoke ${{ name }} on ${{ count: targets.length }} environments?`),
     message: [
-      resolve(
-        msg`This signs this client out of ${{ environments: labels(targets) }}. If it's also listed as a separate client, revoke that one too.`,
-      ),
-      ...(offline.length === 0
+      resolve(msg`This signs this client out of ${{ environments: labels(targets) }}.`),
+      ...(lookAlike
+        ? [resolve(msg`If the other ${{ name }} is the same device, revoke that one too.`)]
+        : []),
+      ...(kept.length === 0
         ? []
-        : [
-            resolve(
-              msg`Any access it has to ${{ environments: labels(offline) }} stays, because T3 Code can't reach that now.`,
-            ),
-          ]),
-      ...(unread.length === 0
-        ? []
-        : [
-            resolve(
-              msg`Its access to ${{ environments: labels(unread) }} couldn't be checked and doesn't change.`,
-            ),
-          ]),
-      ...(locked.length === 0
-        ? []
-        : [
-            resolve(
-              msg`It keeps its access to ${{ environments: labels(locked) }}, where you can't revoke clients.`,
-            ),
-          ]),
+        : [resolve(msg`It may keep its access to ${{ environments: labels(kept) }}.`)]),
       ...(usesConnect && returns.length > 0
         ? [
-            returns.length === targets.length
-              ? connectDeviceReturnsWarning(resolve)
-              : `${labels(returns)}: ${connectDeviceReturnsWarning(resolve)}`,
+            resolve(
+              msg`On ${{ environments: labels(returns) }} it can sign back in through T3 Connect, because approval is off.`,
+            ),
           ]
         : []),
     ].join("\n\n"),
@@ -868,10 +858,9 @@ function writeFailure(
   };
 }
 
-/** Shown before one session is revoked. `others` counts the sessions beside it. */
+/** Shown before one session is revoked. */
 export function sessionRevocationCopy(
   { environment, sessions }: AccessPlace,
-  others: number,
   deviceKey: string | null,
   formatDate: (iso: string) => string,
   resolve: M,
@@ -887,20 +876,6 @@ export function sessionRevocationCopy(
         ? resolve(msg`${{ name }}, paired ${{ date: paired }}.`)
         : resolve(msg`${{ name }} at ${{ address }}, paired ${{ date: paired }}.`),
       revokeClientConsequence(session, deviceKey, environment.approvalRequired, resolve),
-      // A key the server doesn't name can cover the other sessions too.
-      ...(others === 0 || session.method === "dpop-access-token"
-        ? []
-        : [
-            resolve(
-              msg`${plural(
-                { count: others },
-                {
-                  one: part`The other session keeps its access.`,
-                  other: part`The other ${{ count: others }} sessions keep their access.`,
-                },
-              )}`,
-            ),
-          ]),
     ].join("\n\n"),
   };
 }
@@ -917,15 +892,43 @@ export const accessFailureMessage = (
 
 /** What this client may do on the environments in view, or null until one has said. */
 export function permissionsSummary(
-  environments: ReadonlyArray<Pick<AccessEnvironment, "permissions">>,
+  environments: ReadonlyArray<Pick<AccessEnvironment, "scopes">>,
 ): string | Msg | null {
-  const [first, ...others] = new Set(environments.flatMap(({ permissions }) => permissions ?? []));
+  const [first, ...others] = environments.flatMap(({ scopes }) =>
+    scopes === null ? [] : [scopes],
+  );
   if (first === undefined) return null;
-  if (others.length > 0) return msg({ context: "values differ across targets" })`Mixed`;
-  return first === "full"
-    ? msg({ context: "a client with every permission" })`Full`
-    : msg({ context: "a client with few permissions" })`Limited`;
+  const key = (scopes: ReadonlyArray<string>) => scopes.join();
+  return others.some((scopes) => key(scopes) !== key(first))
+    ? msg({ context: "values differ across targets" })`Mixed`
+    : grantedPermissionsLabel(first);
 }
+
+/** Every permission once, with the environments that grant it to this client. */
+export const permissionRows = (
+  environments: ReadonlyArray<AccessEnvironment>,
+  resolve: M,
+): ReadonlyArray<MatrixRow> =>
+  AUTH_SCOPE_OPTIONS.map(({ scope, title }): MatrixRow => {
+    const states = environments.map(
+      ({ environmentId, scopes, read }): [EnvironmentId, MatrixState] => [
+        environmentId,
+        scopes === null
+          ? { kind: "unknown", failed: read === "failed" }
+          : scopes.includes(scope)
+            ? { kind: "on", text: msg({ context: "a permission a client has" })`Allowed` }
+            : { kind: "none", text: msg({ context: "a permission a client lacks" })`Not granted` },
+      ],
+    );
+    const added = new Set(states.flatMap(([id, { kind }]) => (kind === "on" ? [id] : [])));
+    return {
+      key: scope,
+      name: resolve(title),
+      ...(states.length === 1 ? { count: matrixStateLabel(states[0]![1]) } : {}),
+      states: new Map(states),
+      added,
+    };
+  });
 
 /** What a set of scopes amounts to, in a word. */
 export function grantedPermissionsLabel(scopes: ReadonlyArray<AuthEnvironmentScope>): string | Msg {

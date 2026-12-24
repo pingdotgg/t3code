@@ -644,7 +644,7 @@ function ClientDetails(props: {
   const revokeSession = (place: AccessPlace) => {
     setStep({
       step: {
-        ...sessionRevocationCopy(place, row.places.length - 1, deviceKey, formatDate, m),
+        ...sessionRevocationCopy(place, deviceKey, formatDate, m),
         ...offerApproval([place.environment], isConnectClientSession(place.sessions[0]!), m),
         confirm: gt`Revoke`,
         failed: false,

@@ -19,27 +19,22 @@ export function SessionPermissions({
   environmentId,
   connected,
   routeContext = false,
-  label,
-  initiallyOpen = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly connected: boolean;
   readonly routeContext?: boolean;
-  /** Replaces "Your permissions", such as where several environments each have them. */
-  readonly label?: string;
-  readonly initiallyOpen?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const session = AsyncResult.getOrElse(sessionResult, () => null);
   const failed = sessionResult._tag === "Failure";
-  const [open, setOpen] = useState(initiallyOpen);
+  const [open, setOpen] = useState(false);
   return (
     <>
       <ListActionRow
         icon="checkmark.circle"
-        label={label ?? gt`Your permissions`}
+        label={gt`Your permissions`}
         onPress={() => setOpen((value) => !value)}
       />
       {open ? (

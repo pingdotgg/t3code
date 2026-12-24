@@ -68,10 +68,7 @@ export function AccessClientScreen() {
             : m(msg("This client isn't listed by any connected environment."))}
         </Note>
       ) : (
-        <>
-          {row.kind === "link" ? <OpenLink row={row} /> : <Client row={row} {...access} />}
-          <GrantedScopes row={row} />
-        </>
+        <>{row.kind === "link" ? <OpenLink row={row} /> : <Client row={row} {...access} />}</>
       )}
     </AccessPage>
   );
@@ -85,13 +82,14 @@ function Client({
 }: Omit<ReturnType<typeof useAccessClients>, "rows"> & { readonly row: AccessClientRow }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const [busy, setBusy] = useState(false);
+  /** The place being revoked, or "all". */
+  const [busy, setBusy] = useState<string | null>(null);
   const revocation = deviceRevocation(row, environments, deviceKey);
 
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
+  const run = async (id: string, work: () => Promise<void>) => {
+    setBusy(id);
     await work();
-    setBusy(false);
+    setBusy(null);
   };
   const leave = () => {
     if (navigation.isFocused()) navigation.goBack();
@@ -101,7 +99,7 @@ function Client({
     const confirmed = { ...device, targets };
     const { title, message, confirm } = deviceRevocationCopy(confirmed, row, m);
     if (!(await confirmAlert({ title, message, confirmTitle: confirm, destructive: true }))) return;
-    await run(() =>
+    await run(targets.length === 1 ? targets[0]!.environmentId : "all", () =>
       runDeviceRevoke(confirmed, targets, () => {
         if (targets.length === row.places.length) leave();
       }),
@@ -111,12 +109,12 @@ function Client({
     const session = place.sessions[0]!;
     const { environmentId } = place.environment;
     const confirmed = await confirmAlert({
-      ...sessionRevocationCopy(place, row.places.length - 1, deviceKey, formatDate, m),
+      ...sessionRevocationCopy(place, deviceKey, formatDate, m),
       confirmTitle: m(msg("Revoke")),
       destructive: true,
     });
     if (!confirmed || !readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
-    await run(async () => {
+    await run(session.sessionId, async () => {
       const result = await runAtomCommand(
         appAtomRegistry,
         authEnvironment.revokeClient,
@@ -163,40 +161,39 @@ function Client({
               key={sessions[0]?.sessionId ?? environment.environmentId}
               leading={<MachineIcon environment={environment} />}
               title={environment.label}
-              note={summary === null ? null : { tone: "muted", text: summary }}
-              value={accessPlaceLabel(place, nowMs, m)}
+              oneLine
               {...(revoke === undefined
-                ? {}
+                ? {
+                    note: summary === null ? null : { tone: "muted" as const, text: summary },
+                    value: accessPlaceLabel(place, nowMs, m),
+                  }
                 : {
-                    menu: {
-                      items: [
-                        {
-                          id: "revoke",
-                          title: m(msg`Revoke on ${{ environment: environment.label }}`),
-                          group: "",
-                          on: false,
-                          destructive: true,
-                          disabled: busy,
-                        },
-                      ],
-                      onSelect: () => void revoke(),
+                    note: {
+                      tone: "muted" as const,
+                      text: [accessPlaceLabel(place, nowMs, m), summary]
+                        .filter(Boolean)
+                        .join(" · "),
                     },
+                    action:
+                      busy === environment.environmentId || busy === sessions[0]?.sessionId
+                        ? m(msg("Revoking…"))
+                        : m(msg("Revoke")),
+                    disabled: busy !== null,
+                    onPress: () => void revoke(),
                   })}
             />
           );
         })}
       </GroupedSection>
-      {revocation !== null && revocation.targets.length > 0 ? (
+      <GrantedScopes row={row} />
+      {revocation !== null && revocation.targets.length > 1 ? (
         <GroupedSection>
           <ActionRow
             icon="xmark.circle"
             destructive
-            title={
-              revocation.targets.length === 1
-                ? m(msg`Revoke on ${{ environment: revocation.targets[0]!.label }}`)
-                : m(msg`Revoke on ${{ count: revocation.targets.length }} environments`)
-            }
-            busy={busy}
+            title={m(msg`Revoke on ${{ count: revocation.targets.length }} environments`)}
+            busy={busy === "all"}
+            disabled={busy !== null}
             busyTitle={m(msg("Revoking…"))}
             onPress={() => void revokeOn(revocation, revocation.targets)}
           />
@@ -257,6 +254,7 @@ function OpenLink({ row }: { readonly row: AccessClientRow }) {
               })}
         />
       </GroupedSection>
+      <GrantedScopes row={row} />
       {environment.canWrite ? (
         <GroupedSection>
           <ActionRow
@@ -275,10 +273,11 @@ function OpenLink({ row }: { readonly row: AccessClientRow }) {
 
 /** What the client may do, in a word that opens to the list. */
 function GrantedScopes({ row }: { readonly row: AccessClientRow }) {
+  const m = useMessages();
   const groups = grantedScopes(row);
   if (groups.length === 0) return null;
   return (
-    <GroupedSection>
+    <GroupedSection {...(groups.length === 1 ? {} : { title: m(msg("Permissions")) })}>
       {groups.map(({ environments, scopes }) => (
         <PermissionsRow
           key={environments[0]!.environmentId}
@@ -301,8 +300,7 @@ function PermissionsRow(props: {
   return (
     <View>
       <GroupedRow
-        title={m(msg("Permissions"))}
-        {...(props.environment === null ? {} : { subtitle: props.environment })}
+        title={props.environment ?? m(msg("Permissions"))}
         detail={m(grantedPermissionsLabel(props.scopes))}
         accessory={<DisclosureIcon open={open} />}
         onPress={() => setOpen((value) => !value)}

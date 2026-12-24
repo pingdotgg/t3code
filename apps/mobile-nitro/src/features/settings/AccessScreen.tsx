@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   type AccessClientRow,
   accessColumns,
@@ -8,16 +7,11 @@ import {
   offlineAccessNote,
   pairingLinksDeniedNote,
   otherClientsTargets,
+  permissionRows,
   permissionsSummary,
 } from "@t3tools/client-runtime/access-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { sessionGrantsScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  AUTH_SCOPE_OPTIONS,
-  sessionPermissionsUnavailableMessage,
-} from "@t3tools/shared/authScopeOptions";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -26,7 +20,6 @@ import { type ComponentProps, type ReactNode, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { environmentSession } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -40,7 +33,7 @@ import {
   reviewAccessRequest,
   useAccessClients,
 } from "./accessClients.ts";
-import { ActionRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
@@ -74,7 +67,6 @@ export function AccessScreen() {
         <>
           <UnreadAccess environments={environments} />
           <Clients {...access} />
-          <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
           <GroupedSection title={m(msg("Settings"))}>
             <GroupedRow
               icon="person.crop.circle"
@@ -84,6 +76,7 @@ export function AccessScreen() {
               onPress={() => navigation.push("AccessPermissions")}
             />
           </GroupedSection>
+          <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
         </>
       )}
     </AccessPage>
@@ -100,62 +93,14 @@ export function AccessPermissionsScreen() {
       {online.length === 0 ? (
         <Note>{m(msg("Use the filter above to select a connected environment."))}</Note>
       ) : (
-        <GroupedSection>
-          {online.map(({ environmentId, label }) => (
-            <SessionPermissions
-              key={environmentId}
-              environmentId={environmentId}
-              label={label}
-              initiallyOpen={online.length === 1}
-            />
-          ))}
-        </GroupedSection>
+        <EnvironmentMatrix
+          rows={permissionRows(online, m)}
+          environments={online}
+          renderIcon={() => null}
+          note={() => null}
+        />
       )}
     </AccessPage>
-  );
-}
-
-function SessionPermissions(props: {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly initiallyOpen: boolean;
-}) {
-  const m = useMessages();
-  const [open, setOpen] = useState(props.initiallyOpen);
-  const result = useAtomValue(environmentSession.sessionStateAtom(props.environmentId));
-  const session = AsyncResult.getOrElse(result, () => null);
-  const failed = result._tag === "Failure";
-  return (
-    <View>
-      <GroupedRow
-        icon="checkmark.circle"
-        title={props.label}
-        accessory={<DisclosureIcon open={open} />}
-        onPress={() => setOpen((value) => !value)}
-      />
-      {!open ? null : !failed && !result.waiting && session?.authenticated ? (
-        <TextBlock
-          lines={AUTH_SCOPE_OPTIONS.map(({ scope, title }) =>
-            sessionGrantsScope(session, scope)
-              ? m(msg`${{ scope: m(title) }}: Allowed`)
-              : m(msg`${{ scope: m(title) }}: Not granted`),
-          )}
-        />
-      ) : (
-        <TextBlock
-          lines={[
-            sessionPermissionsUnavailableMessage(
-              {
-                connected: true,
-                failed,
-                rejected: !failed && !result.waiting && session?.authenticated === false,
-              },
-              m,
-            ),
-          ]}
-        />
-      )}
-    </View>
   );
 }
 

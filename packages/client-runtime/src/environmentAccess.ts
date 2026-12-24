@@ -228,38 +228,22 @@ export function revokeClientConsequence(
   // The host never ends the asking session. It keeps this device's others too, but only when the
   // asking one is signed with the same key.
   if (proofKeyThumbprint !== undefined && proofKeyThumbprint === deviceKey) {
-    return resolve(msg("This session of your device ends. The one you're using now stays."));
+    return resolve(msg("The session you're using now stays."));
   }
-  const otherDevice = proofKeyThumbprint !== undefined && deviceKey !== null;
-  const scope = otherDevice
-    ? resolve(msg("This also ends any other sessions here that T3 Code recognizes as this client."))
-    : session.method === "dpop-access-token"
-      ? // An older host doesn't say which sessions share a device.
-        resolve(msg("If it is another device, its other sessions here can end too."))
-      : null;
-  let returns: string;
-  if (!isConnectClientSession(session)) {
-    returns = resolve(msg("It disconnects now and needs a new pairing link to connect again."));
-  } else if (approvalRequired !== true) {
-    returns = connectDeviceReturnsWarning(resolve);
-  } else {
-    returns = otherDevice
-      ? resolve(msg("It has to be approved here before it can connect again."))
-      : resolve(
-          msg(
-            "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
-          ),
-        );
-  }
-  return scope === null ? returns : `${scope}\n\n${returns}`;
+  const scope =
+    proofKeyThumbprint !== undefined && deviceKey !== null
+      ? [resolve(msg("Its other sessions here end too."))]
+      : session.method === "dpop-access-token"
+        ? // An older host doesn't say which sessions share a device.
+          [resolve(msg("Its other sessions here can end too."))]
+        : [];
+  const returns = !isConnectClientSession(session)
+    ? msg("It needs a new pairing link to connect again.")
+    : approvalRequired === true
+      ? msg("It needs approval to connect again.")
+      : msg("It can sign back in through T3 Connect, because approval is off.");
+  return [...scope, resolve(returns)].join(" ");
 }
-
-export const connectDeviceReturnsWarning = (resolve: M) =>
-  resolve(
-    msg(
-      "Approval for new devices is off, so a revoked device signed in to your T3 Connect account can connect again on its own.",
-    ),
-  );
 
 /** Why an environment's access cannot be shown or changed from here, or null when it can. */
 export function accessUnavailableMessage(

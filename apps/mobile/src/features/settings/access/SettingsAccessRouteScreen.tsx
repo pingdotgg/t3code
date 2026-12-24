@@ -8,6 +8,7 @@ import {
   offlineAccessNote,
   pairingLinksDeniedNote,
   otherClientsTargets,
+  permissionRows,
   permissionsSummary,
 } from "@t3tools/client-runtime/access-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -39,7 +40,6 @@ import {
   reviewAccessRequest,
   useAccessClients,
 } from "./accessClients";
-import { SessionPermissions } from "./SessionPermissions";
 
 /**
  * Settings → Sharing & access: who can reach the environments the Settings filter shows. `scope`
@@ -87,15 +87,15 @@ export function SettingsAccessRouteScreen({
         <>
           <UnreadAccess environments={environments} />
           <Clients {...access} />
-          <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
           <SettingsSection title={gt`Settings`}>
             <ListRow
               icon="person.crop.circle"
               label={gt`Your permissions`}
-              {...(summary === null ? {} : { value: messages(summary) })}
+              {...(summary === null ? {} : { detail: messages(summary) })}
               onPress={() => pushSettingsPage(navigation, "SettingsAccessPermissions")}
             />
           </SettingsSection>
+          <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
         </>
       )}
     </AccessPage>
@@ -105,6 +105,7 @@ export function SettingsAccessRouteScreen({
 /** What this phone's own session may do on each environment in view. */
 export function SettingsAccessPermissionsRouteScreen() {
   const gt = useGT();
+  const messages = useMessages();
   const menu = useSettingsEnvironmentMenu();
   const online = useAccessClients().environments.filter((environment) => environment.online);
   return (
@@ -114,17 +115,12 @@ export function SettingsAccessPermissionsRouteScreen() {
           {gt`Use the filter above to select a connected environment.`}
         </Text>
       ) : (
-        <SettingsSection>
-          {online.map(({ environmentId, label }) => (
-            <SessionPermissions
-              key={environmentId}
-              environmentId={environmentId}
-              connected
-              label={label}
-              initiallyOpen={online.length === 1}
-            />
-          ))}
-        </SettingsSection>
+        <EnvironmentMatrix
+          rows={permissionRows(online, messages)}
+          environments={online}
+          renderIcon={() => null}
+          note={() => null}
+        />
       )}
     </AccessPage>
   );

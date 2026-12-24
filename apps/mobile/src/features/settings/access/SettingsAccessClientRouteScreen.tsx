@@ -27,14 +27,13 @@ import { AuthAccessWriteScope, type AuthEnvironmentScope } from "@t3tools/contra
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 
 import { EnvironmentMachineSymbol } from "../../../components/EnvironmentMachineSymbol";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
-import { Menu } from "../../../components/ui/Menu";
 import { RowPressable } from "../../../components/ui/RowPressable";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { authEnvironment } from "../../../state/auth";
@@ -74,10 +73,7 @@ export function SettingsAccessClientRouteScreen({
             : gt`This client isn't listed by any connected environment.`}
         </Text>
       ) : (
-        <>
-          {row.kind === "link" ? <OpenLink row={row} /> : <Client row={row} {...access} />}
-          <GrantedScopes row={row} />
-        </>
+        <>{row.kind === "link" ? <OpenLink row={row} /> : <Client row={row} {...access} />}</>
       )}
     </AccessPage>
   );
@@ -92,13 +88,14 @@ function Client({
   const gt = useGT();
   const messages = useMessages();
   const navigation = useNavigation();
-  const [busy, setBusy] = useState(false);
+  /** The place being revoked, or "all". */
+  const [busy, setBusy] = useState<string | null>(null);
   const revocation = deviceRevocation(row, environments, deviceKey);
 
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
+  const run = async (id: string, work: () => Promise<void>) => {
+    setBusy(id);
     await work();
-    setBusy(false);
+    setBusy(null);
   };
   const leave = () => {
     if (navigation.isFocused()) navigation.goBack();
@@ -113,7 +110,7 @@ function Client({
       confirmText: copy.confirm,
       destructive: true,
       onConfirm: () =>
-        void run(() =>
+        void run(targets.length === 1 ? targets[0]!.environmentId : "all", () =>
           runDeviceRevoke(confirmed, targets, () => {
             if (targets.length === row.places.length) leave();
           }),
@@ -124,11 +121,11 @@ function Client({
     const session = place.sessions[0]!;
     const { environmentId } = place.environment;
     void Dialog.confirm({
-      ...sessionRevocationCopy(place, row.places.length - 1, deviceKey, formatDate, messages),
+      ...sessionRevocationCopy(place, deviceKey, formatDate, messages),
       confirmText: gt`Revoke`,
       destructive: true,
       onConfirm: () =>
-        void run(async () => {
+        void run(session.sessionId, async () => {
           if (!readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
           const result = await runAtomCommand(
             appAtomRegistry,
@@ -176,25 +173,26 @@ function Client({
               environment={environment}
               details={accessPlaceSummary(place, row.kind, formatDate, messages)}
               value={accessPlaceLabel(place, nowMs, messages)}
-              busy={busy}
+              revoking={busy === environment.environmentId || busy === sessions[0]?.sessionId}
+              disabled={busy !== null}
               onRevoke={revoke}
             />
           );
         })}
       </SettingsSection>
-      {revocation !== null && revocation.targets.length > 0 ? (
+      <GrantedScopes row={row} />
+      {revocation !== null && revocation.targets.length > 1 ? (
         <SettingsSection>
           <ListActionRow
             icon="xmark.circle"
             tone="danger"
             label={
-              busy
+              busy === "all"
                 ? gt`Revoking…`
-                : revocation.targets.length === 1
-                  ? gt`Revoke on ${{ environment: revocation.targets[0]!.label }}`
-                  : gt`Revoke on ${{ count: revocation.targets.length }} environments`
+                : gt`Revoke on ${{ count: revocation.targets.length }} environments`
             }
-            loading={busy}
+            loading={busy === "all"}
+            disabled={busy !== null}
             onPress={() => revokeOn(revocation, revocation.targets)}
           />
         </SettingsSection>
@@ -242,10 +240,10 @@ function OpenLink({ row }: { readonly row: AccessClientRow }) {
             toServerClock(environmentId, nowMs),
             messages,
           )}
-          busy={busy}
           onRevoke={undefined}
         />
       </SettingsSection>
+      <GrantedScopes row={row} />
       {environment.canWrite ? (
         <SettingsSection>
           <ListActionRow
@@ -271,10 +269,11 @@ function OpenLink({ row }: { readonly row: AccessClientRow }) {
 
 /** What the client may do, in a word that opens to the list. */
 function GrantedScopes({ row }: { readonly row: AccessClientRow }) {
+  const gt = useGT();
   const groups = grantedScopes(row);
   if (groups.length === 0) return null;
   return (
-    <SettingsSection>
+    <SettingsSection {...(groups.length === 1 ? {} : { title: gt`Permissions` })}>
       {groups.map(({ environments, scopes }) => (
         <PermissionsRow
           key={environments[0]!.environmentId}
@@ -295,20 +294,20 @@ function PermissionsRow(props: {
   const gt = useGT();
   const messages = useMessages();
   const [open, setOpen] = useState(false);
-  const label = gt`Permissions`;
+  const label = props.environment ?? gt`Permissions`;
   const granted = messages(grantedPermissionsLabel(props.scopes));
   return (
     <View>
       <RowPressable
         accessibilityRole="button"
-        accessibilityLabel={[label, props.environment, granted].filter(Boolean).join(", ")}
+        accessibilityLabel={[label, granted].join(", ")}
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen((value) => !value)}
         className="bg-grouped-card active:opacity-60"
       >
         <MatrixListRow
           title={label}
-          note={props.environment === null ? null : { tone: "muted", text: props.environment }}
+          oneLine
           value={granted}
           trailing={
             <View className="min-h-11 justify-center pr-3">
@@ -342,13 +341,15 @@ function PlaceRow(props: {
   readonly environment: AccessEnvironment;
   readonly details: string | null;
   readonly value: string;
-  readonly busy: boolean;
+  readonly revoking?: boolean;
+  readonly disabled?: boolean;
   readonly onRevoke: (() => void) | undefined;
 }) {
   const gt = useGT();
   const { environment, details, value, onRevoke } = props;
-  const content = (
+  return (
     <MatrixListRow
+      oneLine
       leading={
         <EnvironmentMachineSymbol
           kind={environment.machine}
@@ -357,44 +358,14 @@ function PlaceRow(props: {
         />
       }
       title={environment.label}
-      note={details === null ? null : { tone: "muted", text: details }}
-      value={value}
       {...(onRevoke === undefined
-        ? {}
+        ? { note: details === null ? null : { tone: "muted" as const, text: details }, value }
         : {
-            trailing: (
-              <View className="min-h-11 justify-center pr-3">
-                <SymbolView
-                  name="chevron.down"
-                  size={14}
-                  tintColorClassName="accent-chevron"
-                  type="monochrome"
-                />
-              </View>
-            ),
+            note: { tone: "muted" as const, text: [value, details].filter(Boolean).join(" · ") },
+            action: props.revoking ? gt`Revoking…` : gt`Revoke`,
+            disabled: props.disabled === true,
+            onPress: onRevoke,
           })}
     />
-  );
-  if (onRevoke === undefined) return content;
-  return (
-    <Menu
-      actions={[
-        {
-          id: "revoke",
-          title: gt`Revoke on ${{ environment: environment.label }}`,
-          attributes: { destructive: true, disabled: props.busy },
-        },
-      ]}
-      onPressAction={onRevoke}
-    >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={[environment.label, details, value].filter(Boolean).join(", ")}
-        accessibilityState={{ busy: props.busy }}
-        className="active:opacity-60"
-      >
-        {content}
-      </Pressable>
-    </Menu>
   );
 }
