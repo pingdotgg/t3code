@@ -10,14 +10,12 @@ import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 
 const mockedExecute = vi.fn<GitLabCli.GitLabCli["Service"]["execute"]>();
-let sshRemotePaths: ReadonlyArray<string> = [];
 
 const layer = it.layer(
   GitLabPullRequestCli.layer.pipe(
     Layer.provide(
       Layer.mock(GitLabCli.GitLabCli)({
         execute: mockedExecute,
-        sshRemotePaths: () => Effect.succeed(sshRemotePaths),
       }),
     ),
     Layer.provide(NodeCrypto.layerDigest),
@@ -155,7 +153,6 @@ function graphqlRequestOf(index: number) {
 
 afterEach(() => {
   mockedExecute.mockReset();
-  sshRemotePaths = [];
 });
 
 layer("GitLabPullRequestCli.layer", (it) => {
@@ -2300,9 +2297,9 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
-  // `subfolder: gitlab` on a host where a group is named `gitlab` too, so both projects exist:
-  // `team/project` with !9 open, and `gitlab/team/project` with !9 merged.
-  const prefixedHost = (host: string) => {
+  // `subfolder: gitlab`. Both `team/project`, with !9 open, and `gitlab/team/project`, with !9
+  // merged, answer, so a request shows which of the two it reached.
+  const prefixedHost = (host: string, prefixIsNamespace: boolean) => {
     const sent: Array<string> = [];
     const notFound = (cwd: string) =>
       Effect.fail(
@@ -2356,6 +2353,9 @@ layer("GitLabPullRequestCli.layer", (it) => {
         return Effect.succeed(output("gitlab\n"));
       }
       if (command.startsWith("config get")) return Effect.succeed(output("\n"));
+      if (command === "api namespaces/gitlab/exists") {
+        return Effect.succeed(output(JSON.stringify({ exists: prefixIsNamespace })));
+      }
       if (command === `repo view https://${host}/gitlab/team/project --output json`) {
         return Effect.succeed(
           output(
@@ -2370,15 +2370,18 @@ layer("GitLabPullRequestCli.layer", (it) => {
         return Effect.succeed(output(mergeRequestJson({ iid: 9, state: "opened" })));
       }
       if (command.startsWith("mr close 9")) return Effect.succeed(output(""));
+      if (command.startsWith("api projects/gitlab%2Fteam%2Fproject/merge_requests/9/commits")) {
+        return Effect.succeed(output("[]"));
+      }
       return notFound(request.cwd);
     });
     return sent;
   };
 
-  it.effect("reads the linked project where another project's path reads like the link", () =>
+  it.effect("reads a link's project below a prefix no namespace is named like", () =>
     Effect.gen(function* () {
       const host = "linked.example.com";
-      const sent = prefixedHost(host);
+      const sent = prefixedHost(host, false);
       const link = definition.parseChangeRequestUrl(
         new URL(`https://${host}/gitlab/team/project/-/merge_requests/9`),
       );
@@ -2392,32 +2395,28 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
       expect(fingerprint?.status).toContain("opened");
       expect(detail.state).toBe("open");
-      // glab is asked once which project the link names; nothing goes to the look-alike after.
-      expect(sent.slice(4).filter((command) => command.includes("gitlab"))).toEqual([]);
+      // glab is asked once which project the link names; nothing goes to the path as written after.
+      expect(sent.slice(5).filter((command) => command.includes("gitlab"))).toEqual([]);
       expect(sent.filter((command) => command.startsWith("repo view"))).toHaveLength(1);
       expect(sent.at(-1)).toBe("mr close 9 --repo Team/Project");
     }),
   );
 
-  it.effect("reports a missing merge request in a project an SSH remote names", () =>
+  it.effect("keeps a path as written where a namespace is named like the prefix", () =>
     Effect.gen(function* () {
-      const host = "remote.example.com";
-      const sent = prefixedHost(host);
-      sshRemotePaths = ["gitlab/team/project"];
+      const host = "shared.example.com";
+      const sent = prefixedHost(host, true);
+      // Named outright from a checkout of another project, with no link to say what was meant.
+      const target = { cwd: "/other", host, repository: "gitlab/team/project", number: 9 };
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
 
-      const error = yield* cli
-        .listCommits({ cwd: "/w", host, repository: "gitlab/team/project", number: 9 })
-        .pipe(Effect.flip);
-      const fingerprint = yield* cli.getMergeRequestWatchFingerprint({
-        cwd: "/w",
-        host,
-        repository: "gitlab/team/project",
-        number: 9,
-      });
+      yield* cli.runMergeRequestAction({ ...target, action: "close" });
+      const fingerprint = yield* cli.getMergeRequestWatchFingerprint(target);
+      const missing = yield* cli.getMergeRequestDetail({ ...target, number: 10 }).pipe(Effect.flip);
 
-      expect(error._tag).toBe("GitLabCliCommandError");
+      expect(sent).toContain("mr close 9 --repo gitlab/team/project");
       expect(fingerprint?.status).toContain("merged-head");
+      expect(missing._tag).toBe("GitLabCliCommandError");
       expect(sent.filter((command) => /Team|repo view/u.test(command))).toEqual([]);
     }),
   );

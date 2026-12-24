@@ -313,31 +313,6 @@ layer("GitLabCli.layer", (it) => {
     }),
   );
 
-  it.effect("names the project paths of SSH remotes only", () =>
-    Effect.gen(function* () {
-      mockedRun.mockReturnValueOnce(
-        Effect.succeed(
-          processOutput(
-            [
-              "origin\tgit@code.example.com:GitLab/Team/Project.git (fetch)",
-              "origin\tgit@code.example.com:GitLab/Team/Project.git (push)",
-              "upstream\tssh://git@code.example.com:2222/team/project.git (fetch)",
-              "mirror\thttps://code.example.com/gitlab/team/other.git (fetch)",
-            ].join("\n"),
-          ),
-        ),
-      );
-
-      const glab = yield* GitLabCli.GitLabCli;
-
-      expect(yield* glab.sshRemotePaths({ cwd: "/repo" })).toEqual([
-        "gitlab/team/project",
-        "gitlab/team/project",
-        "team/project",
-      ]);
-    }),
-  );
-
   it.effect.each([
     { host: "gitlab.com", withheld: {} },
     {

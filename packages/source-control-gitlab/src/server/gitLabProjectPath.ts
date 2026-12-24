@@ -13,6 +13,9 @@ import * as GitLabCli from "./GitLabCli.ts";
 
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 const isCommandError = Schema.is(GitLabCli.GitLabCliCommandError);
+const decodeNamespaceExists = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ exists: Schema.Boolean })),
+);
 const decodeProject = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({ path_with_namespace: Schema.String, web_url: Schema.String }),
@@ -56,12 +59,12 @@ function isNotFound(error: GitLabCli.GitLabCliError): boolean {
 }
 
 /**
- * Below a URL prefix (glab's `subfolder`, or a path in `api_host`) a link or an HTTP remote names
- * a project by its browser path, prefix included, and an SSH remote by its API path. A group named
- * like the prefix makes the two read alike, so glab resolves the browser URL.
+ * Below a URL prefix (glab's `subfolder`, or a path in `api_host`) a link names a project by its
+ * browser path, prefix included. Nothing says whether a path came from a link, so the prefix is
+ * taken off only where no namespace is named like it: there the path as written names no project.
  */
 export const make = Effect.fnUntraced(function* (
-  gitlab: Pick<GitLabCli.GitLabCli["Service"], "execute" | "sshRemotePaths">,
+  gitlab: Pick<GitLabCli.GitLabCli["Service"], "execute">,
 ) {
   const configValue = (lookup: HostLookup, name: string) =>
     gitlab
@@ -85,7 +88,25 @@ export const make = Effect.fnUntraced(function* (
       const prefix =
         withoutOuterSlashes(subfolder ?? "") ||
         withoutOuterSlashes((apiHost ?? "").replace(/^(?:[a-z][a-z0-9+.-]*:\/\/)?[^/]*/iu, ""));
-      return { prefix, read: subfolder !== null && apiHost !== null };
+      const read = subfolder !== null && apiHost !== null;
+      if (prefix.length === 0) return { prefix: null, read };
+      // Unlike a project read, this also answers for namespaces the account cannot see.
+      const taken = yield* gitlab
+        .execute({
+          cwd: lookup.cwd,
+          host: lookup.host,
+          args: ["api", `namespaces/${encodeURIComponent(prefix.split("/")[0]!)}/exists`],
+        })
+        .pipe(
+          Effect.map((result) =>
+            Option.match(decodeNamespaceExists(result.stdout.trim()), {
+              onNone: () => null,
+              onSome: (namespace) => namespace.exists,
+            }),
+          ),
+          Effect.catch((error) => Effect.succeed(isNotFound(error) ? false : null)),
+        );
+      return { prefix: taken === false ? prefix : null, read: read && taken !== null };
     }),
     {
       capacity: 64,
@@ -97,7 +118,6 @@ export const make = Effect.fnUntraced(function* (
     Effect.fnUntraced(function* (key: string) {
       const [host = "", cwd = "", repository = ""] = key.split("\n");
       const written = repository.toLowerCase();
-      if ((yield* gitlab.sshRemotePaths({ cwd })).includes(written)) return repository;
       const view = yield* gitlab
         .execute({
           cwd,
@@ -106,7 +126,7 @@ export const make = Effect.fnUntraced(function* (
         })
         .pipe(Effect.result);
       if (Result.isFailure(view)) {
-        // No project is served at that URL, which leaves the path as written, as before.
+        // No project is served at that URL, which leaves the path as written.
         return isNotFound(view.failure) ? repository : yield* view.failure;
       }
       return Option.match(decodeProject(view.success.stdout.trim()), {
@@ -143,7 +163,7 @@ export const make = Effect.fnUntraced(function* (
     const written = target.repository.trim();
     const apiPath = Cache.get(prefixes, lookup).pipe(
       Effect.flatMap(({ prefix }) =>
-        prefix.length > 0 && written.toLowerCase().startsWith(`${prefix.toLowerCase()}/`)
+        prefix !== null && written.toLowerCase().startsWith(`${prefix.toLowerCase()}/`)
           ? Cache.get(apiPaths, `${lookup.host}\n${target.cwd}\n${written}`)
           : Effect.succeed(written),
       ),
