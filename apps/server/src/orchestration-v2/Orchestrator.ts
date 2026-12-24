@@ -572,7 +572,7 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
   }) => Effect.Effect<void, OrchestratorV2Error>;
-  /** Recheck explicit unsettle and new PR watches under the thread lock before settling or archiving. */
+  /** Recheck explicit unsettle, new PR watches and queued runs under the thread lock before settling or archiving. */
   readonly closeThreadIfUnchanged: (input: {
     readonly action: "settle" | "archive";
     readonly commandId: CommandId;
@@ -5741,6 +5741,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       const queuedRuns = projection.runs.filter((run) => run.status === "queued");
+      // A queued run can be older than the latest one, so expectedLatestRunId does not cover it.
       if (origin === "self-settle" && queuedRuns.length > 0) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
