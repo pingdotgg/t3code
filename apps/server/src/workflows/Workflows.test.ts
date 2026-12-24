@@ -52,6 +52,7 @@ import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_Wo
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
+import * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import {
   Issue,
   PullRequest,
@@ -2025,58 +2026,57 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect(
-  "a step the server crashed in twice pauses its run, and planned restarts do not count",
-  () =>
-    Effect.gen(function* () {
-      const started = yield* Queue.unbounded<void>();
-      const release = yield* Deferred.make<void>();
-      const long = workflow("long", { version: 1, payload: Schema.Struct({}) }, () =>
-        Effect.asVoid(
-          step(
-            "hold",
-            { returns: Schema.Void },
-            Effect.andThen(Queue.offer(started, undefined), Deferred.await(release)),
-          ),
+it.effect("runs in the middle of a step wait for a person after two starts that ended early", () =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<void>();
+    const release = yield* Deferred.make<void>();
+    const long = workflow("long", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.asVoid(
+        step(
+          "hold",
+          { returns: Schema.Void },
+          Effect.andThen(Queue.offer(started, undefined), Deferred.await(release)),
         ),
+      ),
+    );
+    const { boot, database } = yield* harness();
+    // `boot` alone ends without saying that the stop was planned, as a server that crashed does.
+    const boots = <A, E>(use: Effect.Effect<A, E, Workflows.Workflows>) =>
+      Effect.flatMap(WorkflowStore.make, WorkflowRuntime.startCounted).pipe(
+        Effect.provide(database),
+        Effect.andThen(boot(use, [long])),
       );
-      const { boot, database } = yield* harness();
-      // A planned stop takes the start it cut off back out of this count; a crash leaves it.
-      const crashed = (runId: string, starts: number) =>
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql`
-            INSERT OR REPLACE INTO workflow_marks (run_id, name, count)
-            VALUES (${runId}, 'engine/open/step/hold', ${starts})
-          `,
-        ).pipe(Effect.provide(database));
-      const start = Effect.gen(function* () {
-        const workflows = yield* Workflows.Workflows;
-        const { runId } = yield* workflows.start("long", {}, { idempotencyKey: "long" });
-        yield* Queue.take(started);
-        return runId;
-      });
-      for (let restart = 0; restart < 2; restart++) yield* boot(start, [long]);
-      const runId = yield* boot(start, [long]);
-      yield* crashed(runId, 1);
-      yield* boot(start, [long]);
-      yield* crashed(runId, 2);
-      yield* boot(
-        Effect.gen(function* () {
-          const workflows = yield* Workflows.Workflows;
-          const paused = yield* workflows.waitFor(runId, status("paused"));
-          assert.include(paused.detail ?? "", "stopped unexpectedly more than once");
-          // Resuming by itself would crash the server again: a person decides that.
-          assert.isNull(paused.resumesAt);
-          assert.equal(yield* Queue.size(started), 0);
-          yield* workflows.resume(runId);
-          yield* Queue.take(started);
-          yield* Deferred.succeed(release, undefined);
-          yield* workflows.waitFor(runId, status("completed"));
-        }),
-        [long],
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+    const midStep = Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const { runId } = yield* workflows.start("long", {}, { idempotencyKey: "long" });
+      yield* Queue.take(started);
+      return runId;
+    });
+    const runId = yield* boots(midStep);
+    const heldThenResumed = Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const { run, steps } = yield* workflows.get(runId);
+      assert.equal(run.status, "paused");
+      assert.include(run.detail ?? "", "stopped unexpectedly more than once");
+      // Resuming by itself would end the server again: a person decides that.
+      assert.isNull(run.resumesAt);
+      assert.equal(steps[0]?.status, "failed");
+      assert.equal(yield* Queue.size(started), 0);
+      yield* workflows.resume(runId);
+      yield* Queue.take(started);
+    });
+    // Resumed, it may end the server twice again and no more.
+    for (let round = 0; round < 2; round++) {
+      yield* boots(midStep);
+      yield* boots(heldThenResumed);
+    }
+    yield* Deferred.succeed(release, undefined);
+    yield* boots(
+      Effect.flatMap(Workflows.Workflows, (workflows) =>
+        workflows.waitFor(runId, status("completed")),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("a stalled cancellation cleanup retry does not stop another run's timeout", () =>

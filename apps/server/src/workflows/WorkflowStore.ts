@@ -74,8 +74,6 @@ export interface RunRow extends RunSummaryRow {
   readonly input_json: string | null;
 }
 const CANCEL_STOP_PASS = "engine/cancel-stop-pass";
-/** Starts the mark that counts the starts in a row of an action that the server may have died in. */
-export const OPEN = "engine/open/";
 
 interface RunningThread {
   readonly name: string;
@@ -390,8 +388,6 @@ export class WorkflowStore extends Context.Service<
     /** Counts one more arrival at `name` in this run and returns the count. */
     readonly mark: (runId: string, name: string) => Effect.Effect<number>;
     readonly unmark: (runId: string, name: string) => Effect.Effect<void>;
-    /** A planned stop is no crash, so the starts it cuts off are not counted. */
-    readonly engineStopping: Effect.Effect<void>;
     /** The runs this one directly invoked. */
     readonly children: (
       runId: string,
@@ -979,7 +975,6 @@ export const make = Effect.gen(function* () {
               SET status = 'paused', detail = ${reason}, pauses = pauses + 1,
                 held = ${held === undefined ? sql`held` : held ? 1 : 0}, updated_at = ${at}
               WHERE run_id = ${runId} AND ended_at IS NULL
-                -- A step beside it may have paused the run for a while only.
                 AND (status != 'paused' OR (${held === true ? 1 : 0} = 1 AND held = 0))
                 AND (${current === undefined ? 1 : 0} = 1
                   OR (pauses = ${current?.pauses ?? 0}
@@ -1073,9 +1068,6 @@ export const make = Effect.gen(function* () {
                 `;
               }
               yield* sql`DELETE FROM workflow_pool_places WHERE run_id = ${runId}`;
-              yield* sql`
-                DELETE FROM workflow_marks WHERE run_id = ${runId} AND name LIKE ${`${OPEN}%`}
-              `;
             }
             return { ended: rows.length > 0, closed };
           }),
@@ -1168,7 +1160,7 @@ export const make = Effect.gen(function* () {
             sql`
               UPDATE workflow_steps
               SET status = ${status}, detail = ${detail === null ? null : detailCut(detail)}, ended_at = ${at}
-                -- A crash can come between a result and the end of its action.
+                -- A crash can come between a result and the engine storing it.
                 ${status === "failed" ? sql`, result_json = NULL, said = NULL` : sql``}
               WHERE run_id = ${runId} AND name = ${name}
             `,
@@ -1426,9 +1418,6 @@ export const make = Effect.gen(function* () {
         Effect.orDie,
       );
     }),
-    engineStopping: sql`
-      UPDATE workflow_marks SET count = count - 1 WHERE name LIKE ${`${OPEN}%`} AND count > 0
-    `.pipe(Effect.orDie, Effect.asVoid),
     children: Effect.fn("WorkflowStore.children")(function* (runId, state, result) {
       const columns = result === "preview" ? previewColumns : summaryColumns;
       const rows = yield* sql<RunSummaryRow>`

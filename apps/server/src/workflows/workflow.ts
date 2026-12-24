@@ -193,12 +193,6 @@ const untypedResult = (value: unknown): Effect.Effect<Schema.Json> => {
   );
 };
 
-// A script runs inside the server, so an error it throws in a late callback ends the server, and
-// running its step again at each start would keep it down.
-const CRASHES_ALLOWED = 2;
-// A server that lives this long is up long enough for a person to cancel the run.
-const CRASHES_WITHIN = Duration.minutes(2);
-
 /**
  * One journaled action of the step `name`: it happens once, and a replay returns what it stored.
  * A failure marks the step failed and pauses the run here; resuming the run executes it again.
@@ -221,17 +215,6 @@ export const journaled = <A, I, E>(
       ? Effect.fail(new StepFailed({ step: name, reason: "The run is paused." }))
       : Effect.void,
   );
-  const open = `${WorkflowStore.OPEN}${action}`;
-  const pausing = (error: StepFailed, hold: boolean) =>
-    Effect.all(
-      [
-        run.store.stepEnded(run.runId, name, "failed", error.reason),
-        run.store.runPaused(run.runId, error.message, hold),
-        run.placesFreed,
-        run.store.unmark(run.runId, open),
-      ],
-      { discard: true },
-    );
   return Activity.make({
     name: action,
     success: returns,
@@ -247,25 +230,13 @@ export const journaled = <A, I, E>(
           ? Effect.failCause(cause as Cause.Cause<never>)
           : Effect.fail(new StepFailed({ step: name, reason: text(Cause.squash(cause)) })),
       ),
-      Effect.tapError((error) => pausing(error, held)),
-      (attempt) =>
-        Effect.gen(function* () {
-          yield* unlessPaused;
-          // A success leaves its count: until the engine has stored it, a crash runs this again.
-          if ((yield* run.store.mark(run.runId, open)) > CRASHES_ALLOWED) {
-            const crashed = new StepFailed({
-              step: name,
-              reason:
-                "The server stopped unexpectedly more than once while this step was running, so it was not run again.",
-            });
-            // Held: resuming by itself would take the server down again.
-            yield* pausing(crashed, true);
-            return yield* crashed;
-          }
-          yield* Effect.forkChild(Effect.delay(run.store.unmark(run.runId, open), CRASHES_WITHIN));
-          // An interrupted attempt is tried again by the engine, with the server still up.
-          return yield* Effect.onInterrupt(attempt, () => run.store.unmark(run.runId, open));
-        }),
+      Effect.tapError((error) =>
+        Effect.andThen(
+          run.store.stepEnded(run.runId, name, "failed", error.reason),
+          Effect.andThen(run.store.runPaused(run.runId, error.message, held), run.placesFreed),
+        ),
+      ),
+      (attempt) => Effect.andThen(unlessPaused, attempt),
     ),
   });
 };
@@ -1164,6 +1135,10 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       const currentRun = yield* store.run(runId);
       if (currentRun === undefined || currentRun.status === "cancelled") {
         return { outcome: "stopped" as const, value: null };
+      }
+      // Its code outside a step would run too, and may be what ended the server.
+      if (currentRun.status === "paused") {
+        return yield* new StepFailed({ step: "run", reason: "The run is paused." });
       }
       const input = (yield* Effect.orDie(decodePayload(payload.input))) as never;
       const body = definition.body(input, { id: runId });
