@@ -1,5 +1,6 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -946,6 +947,54 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.awaitPhase(setupTimeoutBox, "offline"),
         Connection.setOAuthTokenBehavior(setupTimeoutBox, "ok"),
         Story.Network.setStatus("online"),
+      );
+    },
+  );
+
+  it.effect(
+    "[#33089] returning to a web tab replaces a T3 Connect reconnect that stalled while it was hidden",
+    () => {
+      const box = Story.Host.define("env-hidden-tab", {
+        label: "Hidden Tab",
+        httpBaseUrl: "https://hidden-tab.example.test",
+        dpopEnabled: true,
+      });
+      let phaseAfterReturn: string | undefined;
+
+      return Story.make({
+        name: "hidden-tab-stalled-reconnect",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        // The reconnect that starts while the tab is hidden never gets an answer.
+        Auth.setRelayDpop(box, null),
+        Connection.setOAuthTokenBehavior(box, "hang"),
+        Connection.remember(box),
+        Story.Host.dropSockets(box),
+        Story.advance("2 seconds"),
+        Story.Client.awaitPhase(box, "connecting"),
+        Connection.expectTransport(box, {
+          httpRequests: { pathname: "/oauth/token", minIncrease: 1 },
+        }),
+
+        // The network is healthy again when the tab returns.
+        Connection.setOAuthTokenBehavior(box, "ok"),
+        Story.Network.wakeup("application-active"),
+        Story.advance("5 seconds"),
+        Story.do("record the phase after the tab returned", (state) =>
+          Effect.map(state.currentState(box.environmentId), (current) => {
+            phaseAfterReturn = current?.phase;
+          }),
+        ),
+        // Let the unanswered request expire so a failure reports the phase instead of hanging.
+        Story.advance("40 seconds"),
+        Story.do("the return replaced the stalled reconnect", () => {
+          expect(phaseAfterReturn).toBe("connected");
+        }),
       );
     },
   );
