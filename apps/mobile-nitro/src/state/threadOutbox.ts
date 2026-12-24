@@ -21,10 +21,7 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import {
-  remapComposerContextAttachments,
-  restoreAttachmentOnlyBootstrapPrompt,
-} from "@t3tools/shared/composerContextReferences";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -37,7 +34,11 @@ import { OutboxPairings } from "../connection/storage.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
-import { unsentAttachmentsAtom, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import {
+  unsentAttachmentsAtom,
+  uploadAttachmentsForSend,
+  uploadedDraftContext,
+} from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -368,11 +369,7 @@ async function deliver(chat: QueuedNewChat) {
       else await fail(chat, uploaded.message);
       return;
     }
-    const context = remapComposerContextAttachments(
-      chat.context,
-      chat.attachments,
-      uploaded.references,
-    );
+    const context = uploadedDraftContext(chat.context, chat.attachments, uploaded.references);
     const workspace = await pullRequestWorkspace(chat, signal);
     if (workspace === null || signal.aborted) return;
     const isWorktree = workspace.workspaceMode === "worktree";

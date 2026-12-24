@@ -150,6 +150,8 @@ function sizeDetail(
 export interface ComposerChipInputs {
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  /** A queued message being edited keeps its own attachments' records outside the draft. */
+  readonly queuedRecords?: ReadonlyArray<ComposerContextRecord> | undefined;
   /** The provider's user-invocable skills by name, to their display label. */
   readonly skillLabels: ReadonlyMap<string, string>;
   /** `model:` mention sources the composer can run, to their label. */
@@ -236,7 +238,8 @@ export function composerChips(input: ComposerChipInputs): {
         : chip(token, fileDisplayName(token.value), PRESENTATIONS.mention, "", token.value),
     ),
     ...references.map((reference) => {
-      const record = input.records.find((entry) => entry.contextId === reference.contextId);
+      const named = (entry: ComposerContextRecord) => entry.contextId === reference.contextId;
+      const record = input.records.find(named) ?? input.queuedRecords?.find(named);
       const known = knownRecord(record);
       return chip(
         reference,

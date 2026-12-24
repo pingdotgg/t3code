@@ -47,7 +47,6 @@ import {
 import {
   collectComposerContextReferences,
   isInsideMarkdownCode,
-  remapComposerContextAttachments,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -113,6 +112,8 @@ import {
   takeDraftAttachments,
   trackDraftImport,
   uploadAttachmentsForSend,
+  uploadedDraftContext,
+  hasRecording,
   useAttachmentUploadStatuses,
   useDraftAttachments,
   useDraftImportsPending,
@@ -759,8 +760,8 @@ export const Composer = memo(function Composer(props: {
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,
-      // A queued message's own attachments keep their records on the edit, not in its draft.
-      records: [...readComposerDraft(draftKey).records, ...(queuedEdit?.context?.records ?? [])],
+      records: readComposerDraft(draftKey).records,
+      queuedRecords: queuedEdit?.context?.records,
       skillLabels,
       modelLabels,
       theme,
@@ -1362,7 +1363,7 @@ export const Composer = memo(function Composer(props: {
     // The draft keeps its own ids for a failed send to restore; only what is sent names the uploads.
     const uploadedContext = (sent: ReadonlyArray<ComposerContextRecord>) =>
       sent.length > 0
-        ? remapComposerContextAttachments({ version: 1, records: sent }, sending, references)
+        ? uploadedDraftContext({ version: 1, records: sent }, sending, references)
         : undefined;
     const context: OrchestrationMessageContext | undefined =
       records.length > 0 ? { version: 1, records } : undefined;
@@ -1425,7 +1426,7 @@ export const Composer = memo(function Composer(props: {
       const declined = await declineForSend(
         props.threadRef,
         approvals,
-        withoutVoiceReferences(text, context, sending),
+        hasRecording(sending) ? withoutVoiceReferences(text, context, sending) : text,
       );
       // Feedback answered the request with the text alone, so the attachments stay for later.
       if (declined === "responded") {
@@ -1491,10 +1492,10 @@ export const Composer = memo(function Composer(props: {
       if (freshContext) setFreshSessionPending(composerKey, false);
       // A toggle made while this send was in flight belongs to the next message.
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
-      armLiveActivityForThread(
-        props.threadRef,
-        reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
-      );
+      const shownText = hasRecording(sending)
+        ? withoutVoiceReferences(reviewComments.text, context, sending)
+        : reviewComments.text;
+      armLiveActivityForThread(props.threadRef, shownText.split("\n")[0]?.slice(0, 60) ?? "");
     }
     settle(failure, failure !== null ? reviewComments.restore : undefined);
   };

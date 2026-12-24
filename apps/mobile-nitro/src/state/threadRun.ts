@@ -33,7 +33,6 @@ import type {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   collectComposerContextReferences,
-  remapComposerContextAttachments,
   replaceComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -55,6 +54,7 @@ import {
   moveDraftAttachments,
   readDraftAttachments,
   uploadAttachmentsForSend,
+  uploadedDraftContext,
 } from "./composerAttachments.ts";
 import {
   clearComposerDraft,
@@ -537,11 +537,8 @@ export async function saveQueuedRunEdit(
       attachments.some((attachment) => attachment.id === record.attachmentId),
   );
   const uploadedRecords =
-    remapComposerContextAttachments(
-      { version: 1, records: addedRecords },
-      added,
-      uploaded.references,
-    )?.records ?? [];
+    uploadedDraftContext({ version: 1, records: addedRecords }, added, uploaded.references)
+      ?.records ?? [];
   const recordsChanged =
     addedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {

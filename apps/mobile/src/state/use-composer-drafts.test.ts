@@ -23,7 +23,10 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
+} from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ThreadShell,
@@ -670,6 +673,36 @@ describe("mobile composer drafts", () => {
     expect(migrateLegacyNewTaskDraft(key, draft, "2026-12-24T00:00:00.000Z")[1].text).toBe(
       draft.text,
     );
+  });
+
+  it("keeps a raw voice recording when the draft has no room for its reference", async () => {
+    const { attachVoiceRecording } = await import("../features/voice-input/rawAudio");
+    const key = "environment-1:voice-full-context";
+    const records = Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS }, (_, index) => ({
+      version: 1 as const,
+      kind: "mention" as const,
+      contextId: ComposerContextId.make(`mention-${index}`),
+      label: `File ${index}`,
+      path: `file-${index}.ts`,
+    }));
+    const text = records.map(formatComposerContextReference).join(" ");
+    appAtomRegistry.set(composerDraftsAtom, {
+      [key]: { text, attachments: [], context: { version: 1, records } },
+    });
+    await attachVoiceRecording({
+      draftKey: key,
+      uri: "file:///recording.wav",
+      driver: "codex",
+      selectableModels: [],
+      capabilities: undefined,
+      durationMillis: 1_000,
+      signal: new AbortController().signal,
+      maxBytes: 1_000_000,
+      readExistingCount: () => 0,
+    });
+    const draft = getComposerDraftSnapshot(key);
+    expect(draft.attachments).toHaveLength(1);
+    expect(draft.text).toBe(text);
   });
 
   describe("image chips without prompt text", () => {

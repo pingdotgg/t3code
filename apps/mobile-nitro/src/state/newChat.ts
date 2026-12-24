@@ -342,7 +342,7 @@ export async function startNewChat(input: {
   readonly tracksGitRepositories: boolean;
 }): Promise<
   | { readonly failure: string; readonly discardDraft?: boolean }
-  | { readonly failure: null; readonly queued: boolean }
+  | { readonly failure: null; readonly queued: boolean; readonly title: string }
 > {
   const { draft, text } = input;
   if (draft.environmentId === null || draft.projectId === null) {
@@ -433,7 +433,7 @@ export async function startNewChat(input: {
       void savePreferences({ lastThreadProject: { environmentId, projectId: project.id } });
     }
   }
-  return { failure: null, queued: outcome.queued };
+  return { failure: null, queued: outcome.queued, title };
 }
 
 /** Starts the next draft once the sent one has left the screen, so it never shows blank. */

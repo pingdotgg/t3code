@@ -25,6 +25,7 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import {
   encodeSpeechWav,
@@ -43,7 +44,10 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
-import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import type {
+  ComposerContextRecord,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
@@ -571,6 +575,20 @@ export async function uploadAttachmentsForSend(
     { signal },
   );
 }
+
+/** The context to send: a recording's record names its upload. Other drafts' records name no file. */
+export function uploadedDraftContext(
+  context: OrchestrationMessageContext | undefined,
+  attachments: ReadonlyArray<DraftAttachment>,
+  references: ReadonlyArray<{ readonly id: string }>,
+): OrchestrationMessageContext | undefined {
+  return hasRecording(attachments)
+    ? remapComposerContextAttachments(context, attachments, references)
+    : context;
+}
+
+export const hasRecording = (attachments: ReadonlyArray<DraftAttachment>) =>
+  attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
 
 let picker: T3UIKit | undefined;
 

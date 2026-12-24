@@ -1669,8 +1669,15 @@ export function appendComposerDraftAttachments(
     const skipImageReferences =
       options?.skipImageReferencesWithoutText === true &&
       replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
+    // A recording cannot be picked again, so without room for its record it stays, unreferenced.
+    const recordingLacksRoom = (attachment: DraftComposerAttachment) =>
+      options?.restore !== true &&
+      voiceMessageDuration(attachment) !== null &&
+      (draftWithoutInsertionSelection(draftKey, existing, options?.insertion).context?.records
+        .length ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS;
     const needsReference = (attachment: DraftComposerAttachment) =>
       options?.appendReference === true &&
+      !recordingLacksRoom(attachment) &&
       !(skipImageReferences && isImageDraftAttachment(attachment));
     const plan = (retained: ComposerDraft, allowReferences: boolean) => {
       const seen = [...retained.attachments];

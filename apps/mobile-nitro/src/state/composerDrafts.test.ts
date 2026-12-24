@@ -5,6 +5,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   formatComposerContextReference,
@@ -43,11 +44,7 @@ vi.mock("../platform/native.ts", () => ({
             context: { version: 1, records: [threadContextRecord(ref, "Build")] },
           },
           "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
-          // The app closed with this draft's recording, whose file is not saved.
-          "env:typing": {
-            text: "Unsent [Voice](t3-context://v1/file/clip) draft",
-            context: { version: 1, records: [lostRecording] },
-          },
+          "env:typing": { text: "Unsent draft" },
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
@@ -58,16 +55,6 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
-const lostRecording = {
-  version: 1,
-  kind: "file",
-  contextId: "clip",
-  attachmentId: "clip",
-  label: "Voice",
-  name: "recording-1734300000000.wav",
-  mimeType: "audio/wav",
-  sizeBytes: 32_044,
-};
 const savedNewChat = (text: string, id: string) => ({
   text,
   newChatPicks: {
@@ -146,6 +133,26 @@ it("writes an edit at once when the app leaves the foreground", async () => {
   setComposerDraftText("env:backgrounded", "Pasted just now");
   await flushComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
+});
+
+it("saves a thread's draft without the reference to its recording, whose file is not saved", async () => {
+  const recording = {
+    version: 1,
+    kind: "file",
+    contextId: ComposerContextId.make("clip"),
+    attachmentId: "clip",
+    label: "Voice",
+    name: "recording-1734300000000.wav",
+    mimeType: "audio/wav",
+    sizeBytes: 32_044,
+  } as const;
+  const text = `Unsent ${formatComposerContextReference(recording)} words`;
+  addComposerDraftRecord("env:recorded", recording);
+  setComposerDraftText("env:recorded", text);
+  await flushComposerDrafts();
+  const saved = JSON.parse(writeCacheFile.mock.lastCall![1]).drafts["env:recorded"];
+  expect(saved).toEqual({ text: "Unsent words" });
+  expect(readComposerDraft("env:recorded").text).toBe(text);
 });
 
 it("merges a draft it can read again into the new chat typed since, files included", async () => {
