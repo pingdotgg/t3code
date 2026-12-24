@@ -22,6 +22,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "./runtime.ts";
+import { usageProviderForDriver } from "./usageProviders.ts";
 
 export function resolveUsageAccess(
   input: {
@@ -94,7 +95,7 @@ export const mayAskForUsageAccess = (
   config?.providers.some(
     ({ driver, enabled, instanceId }) =>
       enabled &&
-      usageAccessReadsSentence(driver) !== null &&
+      usageProviderForDriver(driver) !== null &&
       config.settings.providerInstances[instanceId]?.usageAccess === undefined,
   ) ?? false;
 
@@ -127,14 +128,12 @@ export function usageAccessReadsSentence(driver: string, resolve: M = mSource): 
       return resolve(msg("Reads its usage database and Go key."));
     case "cursor":
       return resolve(msg("Reads your account's usage from Cursor."));
-    case "codex":
-    case "pi":
-    case "muse":
-      return resolve(msg("Reads its session history."));
     case "acpRegistry":
       return resolve(msg("Counts turns run in T3 Code."));
     default:
-      return null;
+      return usageProviderForDriver(driver) === null
+        ? null
+        : resolve(msg("Reads its session history."));
   }
 }
 
