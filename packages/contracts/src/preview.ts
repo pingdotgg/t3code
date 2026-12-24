@@ -205,6 +205,8 @@ export const PreviewOpenInput = Schema.Struct({
   colorScheme: Schema.optional(PreviewAppearancePreference),
   zoomFactor: Schema.optional(PreviewZoomFactor),
   reveal: Schema.optional(Schema.Boolean),
+  /** The tab whose page opened this one. An agent that owns it also owns the new tab. */
+  openerTabId: Schema.optional(PreviewTabId),
 });
 export type PreviewOpenInput = typeof PreviewOpenInput.Type;
 

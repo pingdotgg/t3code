@@ -4197,6 +4197,39 @@ it.effect("a popup opens in its opener's appearance and names its opener", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("an agent lists and closes a tab a client opened from the agent's tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const threadId = scope.thread.threadId;
+      const events = yield* manager.subscribeEvents;
+      const { tabId: linkTabId } = yield* manager.open({
+        threadId,
+        runtime: "server",
+        openerTabId: tabId,
+      });
+      // Marked headless while starting. Wait for that first: attaching would start the tab itself.
+      let event = yield* PubSub.take(events);
+      while (event.type !== "resized" || event.tabId !== linkTabId)
+        event = yield* PubSub.take(events);
+      yield* browser.attachViewer(viewerInput(linkTabId, false));
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId: linkTabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabs).toContainEqual(
+        expect.objectContaining({ tabId: linkTabId, openerTabId: tabId, ownedByCaller: true }),
+      );
+      yield* broker.invoke({ scope, tabId: linkTabId, operation: "close", input: {} });
+      const { sessions } = yield* manager.list({ threadId });
+      expect(sessions.map((session) => session.tabId)).toEqual([tabId]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a popup that loaded before it was adopted reports success", () =>
   Effect.scoped(
     Effect.gen(function* () {

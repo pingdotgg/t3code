@@ -35,7 +35,6 @@ export class PreviewManager extends Context.Service<
     readonly open: (
       input: PreviewOpenInput & {
         readonly automationOwner?: string;
-        readonly openerTabId?: string;
         /** Runs before the `opened` event publishes, so subscribers find state keyed by the tab. */
         readonly beforePublish?: (snapshot: PreviewSessionSnapshot) => void;
       },
@@ -179,6 +178,13 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       // Persisted client surfaces must not bind to a different tab after a server restart.
       const tabId = `${newPreviewTabId()}${runtime === "server" ? `_${serverEpoch}` : ""}`;
       const updatedAt = yield* currentIsoTimestamp;
+      const opener =
+        input.openerTabId === undefined
+          ? undefined
+          : (yield* SynchronizedRef.get(stateRef)).sessions.get(
+              compositeKey(input.threadId, input.openerTabId),
+            );
+      const automationOwner = input.automationOwner ?? opener?.automationOwner;
       const snapshot: PreviewSessionSnapshot = {
         threadId: input.threadId,
         tabId,
@@ -192,11 +198,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         ...(runtime === undefined ? {} : { runtime }),
         ...(input.colorScheme === undefined ? {} : { colorScheme: input.colorScheme }),
         ...(input.zoomFactor === undefined ? {} : { zoomFactor: input.zoomFactor }),
-        ...(runtime === "server" && input.automationOwner !== undefined
-          ? { automationOwner: input.automationOwner }
-          : {}),
+        ...(runtime === "server" && automationOwner !== undefined ? { automationOwner } : {}),
         ...(input.reveal === undefined ? {} : { reveal: input.reveal }),
-        ...(input.openerTabId === undefined ? {} : { openerTabId: input.openerTabId }),
+        ...(opener === undefined ? {} : { openerTabId: opener.tabId }),
         updatedAt,
       };
       yield* SynchronizedRef.modifyEffect(stateRef, (state) =>

@@ -634,10 +634,9 @@ const make = Effect.gen(function* () {
   >();
 
   const closedPendingTabs = new Set<string>();
-  const adoptedPages = new Map<
-    string,
-    { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
-  >();
+  /** Tabs `openTab` opened, until their `opened` event arrives. */
+  const openTabKeys = new Set<string>();
+  const adoptedPages = new Map<string, { readonly page: Page; readonly desktopMissed: boolean }>();
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
@@ -1324,7 +1323,7 @@ const make = Effect.gen(function* () {
       desktop: desktop === null ? null : { close: desktop.close },
       desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
-      openerTabId: adopted?.openerTabId,
+      openerTabId: snapshot.openerTabId,
       downloads: [],
       fileChooser: null,
       dialog: null,
@@ -1944,7 +1943,6 @@ const make = Effect.gen(function* () {
         beforePublish: (snapshot) =>
           adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
             page: popup,
-            openerTabId: opener.tabId,
             desktopMissed: opener.desktopMissed,
           }),
       }),
@@ -2085,6 +2083,7 @@ const make = Effect.gen(function* () {
               pendingTabs.delete(key);
               key = tabKey(snapshot.threadId, snapshot.tabId);
               pendingTabs.set(key, reservation);
+              openTabKeys.add(key);
               input.beforePublish?.(snapshot);
             },
           })
@@ -3425,7 +3424,8 @@ const make = Effect.gen(function* () {
     Effect.promise(async () => {
       if (event.type === "opened" && event.snapshot.runtime === "server") {
         const key = tabKey(event.snapshot.threadId, event.snapshot.tabId);
-        if (event.snapshot.automationOwner === undefined || pendingTabs.has(key) || tabs.has(key))
+        // When `openTab` fails to launch its own tab, starting it here would launch it again.
+        if (!openTabKeys.delete(key) || pendingTabs.has(key) || tabs.has(key))
           await ensureTab(event.snapshot).catch(Function.constVoid);
         return;
       }
