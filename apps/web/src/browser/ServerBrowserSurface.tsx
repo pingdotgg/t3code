@@ -514,12 +514,14 @@ export function ServerBrowserSurface(props: {
     };
   }, [followSize]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the control bar's rendered height for owners that size themselves around the page
+  // The bar has no button until the stream reports control, so its height before that is not final.
+  const measuresControlBar = onControlBarHeight !== undefined && control !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the control bar's rendered height for an owner that sizes itself around the page
   useEffect(() => {
     const bar = controlBarRef.current;
-    if (!bar) return;
+    if (!bar || !measuresControlBar) return;
     return observeResize(bar, () => controlBarResized(bar.getBoundingClientRect().height));
-  }, []);
+  }, [measuresControlBar]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the preview stream client and paints its frames onto the canvas while visible
   useEffect(() => {

@@ -67,12 +67,12 @@ import {
   resolveDeviceMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
 import {
-  forgetStreamedSource,
   miniPlayerDeviceViewId,
-  reportStreamedSource,
   streamedSourceKey,
   useBrowserMiniPlayerSource,
+  useControlBarHeight,
   useHeldSourceSize,
+  useStreamedSourceSize,
 } from "./threadPreviewMiniPlayerState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
@@ -136,12 +136,10 @@ function BrowserMiniPlayer({
   const serverSurfaceRef = useRef<ServerBrowserHandle | null>(null);
   const serverPictureInPicture =
     useServerPictureInPictureKey() === serverPictureInPictureKey(threadRef.threadId, tabId);
-  const streamedKey = streamedSourceKey(
+  const viewportKey = streamedSourceKey(
     threadRef,
     previewMiniPlayerSourceKey(browserMiniPlayerSource(tabId)),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops this player's measurements from the shared store on unmount
-  useEffect(() => () => forgetStreamedSource(streamedKey), [streamedKey]);
 
   const openInPanel = () => {
     usePreviewMiniPlayerStore.getState().close(hostRef);
@@ -229,8 +227,18 @@ function BrowserMiniPlayer({
               visible
               followSize={false}
               controlPosition="bottom"
-              onViewport={(viewport) => reportStreamedSource(streamedKey, { viewport })}
-              onControlBarHeight={(barHeight) => reportStreamedSource(streamedKey, { barHeight })}
+              onViewport={(viewport) =>
+                useStreamedSourceSize.setState(
+                  (state) =>
+                    state?.key === viewportKey &&
+                    state.viewport.width === viewport.width &&
+                    state.viewport.height === viewport.height
+                      ? state
+                      : { key: viewportKey, viewport },
+                  true,
+                )
+              }
+              onControlBarHeight={(height) => useControlBarHeight.setState(height, true)}
               onPopup={(popupTabId) =>
                 foreign
                   ? whenPreviewTabKnown(threadRef, popupTabId, () =>

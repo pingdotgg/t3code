@@ -29,35 +29,24 @@ import {
 } from "./previewMiniPlayerLayout";
 
 // What the stream reports about its source. It lives outside the player so the
-// chat canvas lays out the frame from the same source size the player uses. Keyed,
-// since a popped-out thread renders a player beside the main window's; a player
-// removes its entry when it unmounts.
-interface StreamedSource {
-  readonly viewport: PreviewStreamViewport | null;
-  readonly barHeight: number;
-}
-const useStreamedSources = create<Readonly<Record<string, StreamedSource>>>(() => ({}));
+// chat canvas lays out the frame from the same source size the player uses. One
+// slot is enough, since only the shown thread renders a player, and it keeps the
+// store from collecting an entry for every tab a session ever streamed.
+export const useStreamedSourceSize = create<{
+  readonly key: string;
+  readonly viewport: PreviewStreamViewport;
+} | null>(() => null);
+
+// The control bar's last measured height. Kept across players and threads, since it rarely differs:
+// a player that opens again starts at the right size, and an unchanged report renders nothing.
+export const useControlBarHeight = create<number>(() => 0);
 
 // The source size a resize in progress lays the frame out from, so a source that changes shape
-// under a held handle cannot resize the player by itself. One slot: one handle is held at a time.
+// under a held handle cannot resize the player by itself. Same single slot as the streamed size.
 export const useHeldSourceSize = create<{
   readonly key: string;
   readonly source: PreviewMiniPlayerSourceSize;
 } | null>(() => null);
-
-export const reportStreamedSource = (key: string, report: Partial<StreamedSource>) =>
-  useStreamedSources.setState((state) => {
-    const current = state[key];
-    const next = { viewport: null, barHeight: 0, ...current, ...report };
-    return current?.barHeight === next.barHeight &&
-      current.viewport?.width === next.viewport?.width &&
-      current.viewport?.height === next.viewport?.height
-      ? state
-      : { ...state, [key]: next };
-  }, true);
-
-export const forgetStreamedSource = (key: string) =>
-  useStreamedSources.setState(({ [key]: _, ...rest }) => rest, true);
 
 const NO_DEVICE_SCREEN_ATOM = Atom.make<DeviceScreenSize | null>(null).pipe(
   Atom.withLabel("device-stream-screen:none"),
@@ -95,22 +84,24 @@ export function useBrowserMiniPlayerSource(
     threadRef !== null &&
     snapshot?.runtime === "server" &&
     !rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, snapshot);
-  const streamed = useStreamedSources((state) =>
-    threadRef && tabId !== null
-      ? state[
-          streamedSourceKey(threadRef, previewMiniPlayerSourceKey(browserMiniPlayerSource(tabId)))
-        ]
-      : undefined,
+  const streamViewport = useStreamedSourceSize((state) =>
+    threadRef &&
+    tabId !== null &&
+    state?.key ===
+      streamedSourceKey(threadRef, previewMiniPlayerSourceKey(browserMiniPlayerSource(tabId)))
+      ? state.viewport
+      : null,
   );
-  const sourceSize: PreviewMiniPlayerSourceSize = {
-    ...((serverTab ? streamed?.viewport : null) ??
-      resolvePreviewMiniPlayerSourceSize(
-        snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT,
-        fittedSourceContent,
-        layoutZoomFactor,
-      )),
-    barHeight: serverTab ? (streamed?.barHeight ?? 0) : 0,
-  };
+  const barHeight = useControlBarHeight((height) => (serverTab ? height : 0));
+  const pageSize =
+    serverTab && streamViewport
+      ? streamViewport
+      : resolvePreviewMiniPlayerSourceSize(
+          snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT,
+          fittedSourceContent,
+          layoutZoomFactor,
+        );
+  const sourceSize: PreviewMiniPlayerSourceSize = { ...pageSize, barHeight };
   return { serverEpoch: previewState.serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize };
 }
 
