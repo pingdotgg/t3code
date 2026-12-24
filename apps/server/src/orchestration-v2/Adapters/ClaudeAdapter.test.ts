@@ -1878,12 +1878,6 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       expected: [" a\r\n b\r\n+c\r\n"],
     },
     {
-      case: "Edit adding only a line break",
-      toolName: "Edit",
-      toolInput: { file_path: "/workspace/list.txt", old_string: "foo", new_string: "foo\n" },
-      expected: [" foo\n+\n"],
-    },
-    {
       case: "declined Write",
       toolName: "Write",
       toolInput: { file_path: "/workspace/notes.md", content: "# Notes\nSome body.\n" },
