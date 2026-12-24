@@ -387,6 +387,58 @@ describe("tailscale", () => {
       }),
   );
 
+  // regression: #64479 - Serve routes belong to the active Tailscale account, so a switch looks
+  // like a lost route.
+  it.effect("manageTailscaleServe does not publish on a tailnet switched to later", () =>
+    Effect.gen(function* () {
+      let tailnet = "home";
+      const roots = new Map<string, string>();
+      const layer = Layer.mergeAll(
+        layerMockSpawner((_command, args) => {
+          const host = `desktop.${tailnet}.ts.net`;
+          if (args[0] === "status") {
+            return {
+              stdout: JSON.stringify({
+                BackendState: "Running",
+                CurrentTailnet: { Name: tailnet, MagicDNSSuffix: `${tailnet}.ts.net` },
+                Self: { DNSName: `${host}.`, CapMap: { https: null } },
+              }),
+            };
+          }
+          if (args[1] === "status") {
+            const root = roots.get(tailnet);
+            return {
+              stdout:
+                root === undefined
+                  ? "{}"
+                  : JSON.stringify({
+                      TCP: { "8443": { HTTPS: true } },
+                      Web: { [`${host}:8443`]: { Handlers: { "/": { Proxy: root } } } },
+                    }),
+            };
+          }
+          if (args.at(-1) === "off") roots.delete(tailnet);
+          else roots.set(tailnet, args.at(-1)!);
+          return { stdout: "" };
+        }),
+        Layer.mock(NetService.NetService, {
+          hasListenerOnHost: (port) => Effect.succeed(port === 3773),
+        }),
+      );
+      const scope = yield* Scope.make("sequential");
+      yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+      );
+      assert.deepEqual([...roots.keys()], ["home"]);
+
+      tailnet = "work";
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.deepEqual([...roots.keys()], ["home"]);
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
   // regression: #51110 - a clean restart leaves the Serve port empty, so a failed
   // startup read or configure must not leave it off for good.
   const layerEmptyServePort = (input: {
