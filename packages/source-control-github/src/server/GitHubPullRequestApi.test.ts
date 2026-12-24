@@ -2379,46 +2379,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
-  it.effect.each([
-    { viewerPermission: "WRITE", isMergeQueueEnabled: false, read: true },
-    { viewerPermission: "WRITE", isMergeQueueEnabled: true, read: false },
-    { viewerPermission: "READ", isMergeQueueEnabled: false, read: false },
-  ])(
-    "hands a plain merge its target from the permission read only without a queue ($viewerPermission, queue: $isMergeQueueEnabled)",
-    ({ viewerPermission, isMergeQueueEnabled, read }) =>
-      Effect.gen(function* () {
-        const answer = actionState({
-          isMergeQueueEnabled,
-          viewerCanUpdate: true,
-          viewerDidAuthor: false,
-          headRepository: null,
-          stack: null,
-          baseRef: { rules: branchRules([pullRequestRule("SQUASH")]), refUpdateRule: null },
-        });
-        route([
-          "query MergePermissions",
-          { data: { repository: { ...answer.data.repository, viewerPermission } } },
-        ]);
-        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-        const { mergeTarget } = yield* cli.getViewerAccess({ ...pullRequestInput, forMerge: true });
-        expect(mergeTarget !== undefined).toBe(read);
-        if (mergeTarget === undefined) return;
-
-        const merge = { ...pullRequestInput, action: "merge", mergeTarget } as const;
-        const refused = yield* Effect.flip(
-          cli.runPullRequestAction({ ...merge, mergeMethod: "rebase" }),
-        );
-        expect(refused._tag).toBe("GitHubMergeMethodUnavailableError");
-        expect(mockedExecute).toHaveBeenCalledTimes(1);
-
-        yield* cli.runPullRequestAction({ ...merge, expectedHeadSha: "reviewed" });
-        expect(mockedExecute).toHaveBeenCalledTimes(2);
-        expect(variablesOf("mergePullRequest(")).toEqual([
-          { input: { pullRequestId: "PR_7", mergeMethod: "SQUASH", expectedHeadOid: "reviewed" } },
-        ]);
-      }),
-  );
-
   it.effect("enqueues the reviewed head when the repository disallows auto-merge", () =>
     Effect.gen(function* () {
       const answer = coreResponse({

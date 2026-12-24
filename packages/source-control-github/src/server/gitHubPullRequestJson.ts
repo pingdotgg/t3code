@@ -43,10 +43,7 @@ import {
   dedupeChecks,
   rollupCheckStatuses,
 } from "@t3tools/source-control-core/server/pullRequestChecks";
-import type {
-  ProviderChangeRequestSummary,
-  ProviderMergeTarget,
-} from "@t3tools/source-control-core/server/PullRequestProvider";
+import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 import type * as GitHubSchema from "../../schema/github.graphql.ts";
 import type {
@@ -2021,7 +2018,6 @@ export interface GitHubViewerAccess {
   readonly canMergeNow?: boolean;
   readonly approvalAdvisory?: boolean;
   readonly headSha?: string | undefined;
-  readonly mergeTarget?: ProviderMergeTarget | undefined;
 }
 
 export function toViewerPermissions(result: ViewerPermissions.Result): GitHubViewerAccess | null {

@@ -1581,7 +1581,6 @@ const make = Effect.gen(function* () {
     ref: PullRequestRef,
     operation: string,
     includeUpdateBranch = false,
-    forMerge = false,
   ) =>
     project.api
       .getViewerPermissions({
@@ -1590,7 +1589,6 @@ const make = Effect.gen(function* () {
         host: project.host,
         number: ref.number,
         includeUpdateBranch,
-        ...(forMerge ? { forMerge } : {}),
       })
       .pipe(Effect.mapError(toPullRequestError(operation)));
 
@@ -2813,7 +2811,6 @@ const make = Effect.gen(function* () {
           input,
           "runAction",
           input.action === "update-branch",
-          input.action === "merge" && input.stackNumber === undefined,
         ).pipe(
           Effect.flatMap((viewer): Effect.Effect<ActionOutcome, PullRequestError> => {
             const stackRebase = input.stackNumber !== undefined && input.action === "update-branch";
@@ -2878,9 +2875,6 @@ const make = Effect.gen(function* () {
                       ? {}
                       : { expectedStackHeads: input.expectedStackHeads }),
                     ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
-                    ...(viewer.mergeTarget === undefined
-                      ? {}
-                      : { mergeTarget: viewer.mergeTarget }),
                     ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
                     ...(input.updateMethod === undefined
                       ? {}
