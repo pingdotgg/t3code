@@ -173,20 +173,6 @@ export function matrixCount(
     : msg("{count} of {total}", { count: added.length, total: online.length });
 }
 
-/** Where a row waits for a sign-in, or null when nowhere does. */
-export function matrixSignInNote(
-  row: Pick<MatrixRow, "states">,
-  online: ReadonlyArray<MatrixEnvironment>,
-): string | null {
-  const waiting = online.filter((environment) => matrixState(row, environment).kind === "sign-in");
-  if (waiting.length === 0) return null;
-  return online.length === 1
-    ? matrixStateLabel({ kind: "sign-in" })
-    : waiting.length === 1
-      ? msg("Needs sign-in on {environment}", { environment: waiting[0]!.label })
-      : msg("Needs sign-in on {count} environments", { count: waiting.length });
-}
-
 /** What a write to several environments left behind. */
 export interface EnvironmentWriteOutcome<Environment extends MatrixEnvironment> {
   readonly saved: ReadonlyArray<Environment>;

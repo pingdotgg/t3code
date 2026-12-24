@@ -906,6 +906,18 @@
     "./acp-agents": {
       "types": "./src/acpAgents.ts",
       "default": "./src/acpAgents.ts"
+    },
+    "./provider-page-text": {
+      "types": "./src/providerPageText.ts",
+      "default": "./src/providerPageText.ts"
+    },
+    "./provider-update": {
+      "types": "./src/providerUpdate.ts",
+      "default": "./src/providerUpdate.ts"
+    },
+    "./chatgpt-accounts": {
+      "types": "./src/chatGptAccounts.ts",
+      "default": "./src/chatGptAccounts.ts"
     }
   },
   "scripts": {

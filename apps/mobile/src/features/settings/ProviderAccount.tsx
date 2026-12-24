@@ -1,4 +1,12 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  CHATGPT_ACCOUNT_HINT,
+  CHATGPT_SIGN_OUT_HINT,
+  chatGptSignInHint,
+  chatGptSignOutWarning,
+  savedChatGptAccounts,
+  signInChoices,
+} from "@t3tools/client-runtime/chatgpt-accounts";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -33,6 +41,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { ProblemRow } from "./components/ProblemRow";
 import { SettingsSection } from "./components/SettingsSection";
 import type { SettingsTarget } from "./settings-environment-filter";
 
@@ -89,6 +98,8 @@ export function ProviderAccount({
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  // The account chosen here, so the status can name it while OpenAI waits for it.
+  const [requestedMethod, setRequestedMethod] = useState<string | null>(null);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
   const interaction = state?.interaction;
@@ -157,7 +168,8 @@ export function ProviderAccount({
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
-  const methods = state?.methods ?? [];
+  const methods = signInChoices(state?.methods ?? []);
+  const hasSavedAccounts = savedChatGptAccounts(methods).length > 0;
   // The status line says why a provider that is missing or turned off can't sign in.
   const canSignIn =
     !active &&
@@ -175,9 +187,15 @@ export function ProviderAccount({
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
   const sharesEnterpriseSignIn =
     provider.driver === "antigravity" && provider.auth.type === "oauth-business";
+  const signInHint = chatGptSignInHint(state, requestedMethod);
+  const signInFailure = state?.phase === "failed" ? state.message : null;
+  const installFailure = install?.kind === "offer" ? install.problem : null;
+  const failure = error ?? auth.error ?? installation.error ?? installFailure ?? signInFailure;
   const status =
-    active || state?.phase === "failed" || state?.phase === "cancelled"
-      ? state.message
+    active || state?.phase === "cancelled"
+      ? signInHint === null
+        ? state.message
+        : m(signInHint)
       : !provider.enabled
         ? gt("Turned off")
         : signedIn
@@ -185,7 +203,7 @@ export function ProviderAccount({
           : isDiscovering
             ? gt("Discovering sign-in methods…")
             : needsExternalSetup
-              ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
+              ? gt("Sign in outside {product}", { product: "AgentVela" })
               : install !== null && install.kind !== "offer"
                 ? install.status
                 : isProviderCheckPending(provider)
@@ -216,6 +234,7 @@ export function ProviderAccount({
       ]
     : [];
   function startSignIn(methodId?: string) {
+    setRequestedMethod(methodId ?? null);
     void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
   }
   function signOut() {
@@ -266,9 +285,21 @@ export function ProviderAccount({
     else if (signInDisabled) return;
     else if (id.startsWith("remove:")) {
       if (active || !canRemoveMethod) return;
-      const methodId = id.slice("remove:".length);
-      if (!removableMethods.some((method) => method.id === methodId)) return;
-      void run(() => removeMethod({ environmentId, input: { instanceId, methodId } }));
+      const method = removableMethods.find((entry) => `remove:${entry.id}` === id);
+      if (method === undefined) return;
+      void Dialog.confirm({
+        title: gt("Remove this incomplete connection?"),
+        message: gt(
+          "{connection} is removed from {environment}. You can sign in with that account again.",
+          { connection: method.name, environment: environment.label },
+        ),
+        confirmText: gt("Remove"),
+        destructive: true,
+        onConfirm: () =>
+          void run(() =>
+            removeMethod({ environmentId, input: { instanceId, methodId: method.id } }),
+          ),
+      });
     } else if (id.startsWith("method:")) startSignIn(id.slice("method:".length));
     else if (id === "change") changeAccount();
   }
@@ -398,19 +429,16 @@ export function ProviderAccount({
     <SettingsSection
       title={title ?? gt("Account")}
       separated
-      problem={
-        error ??
-        auth.error ??
-        installation.error ??
-        (install?.kind === "offer" ? install.problem : null) ??
-        undefined
-      }
       footer={
         showCallback
           ? gt("After signing in, paste the address of the page your browser ends on.")
           : install?.kind === "offer"
             ? install.note
-            : undefined
+            : chatGptSignOutWarning(state) !== null
+              ? m(CHATGPT_SIGN_OUT_HINT)
+              : hasSavedAccounts && canSignIn
+                ? m(CHATGPT_ACCOUNT_HINT)
+                : undefined
       }
     >
       <View
@@ -435,6 +463,19 @@ export function ProviderAccount({
         </View>
         {trailing}
       </View>
+      {failure === null ? null : (
+        <ProblemRow
+          key="problem"
+          title={
+            failure === installFailure
+              ? gt("Installation failed")
+              : failure === signInFailure
+                ? gt("Sign-in failed")
+                : gt("Something went wrong")
+          }
+          reason={failure}
+        />
+      )}
       {install?.kind === "running" ? (
         <Progress
           className="px-4 py-3"
@@ -565,7 +606,12 @@ function ProviderAccountSummary({
       <Text textRole="body" className="text-foreground" numberOfLines={1}>
         {name}
       </Text>
-      <Text accessibilityLiveRegion="polite" textRole="footnote" className="text-foreground-muted">
+      <Text
+        accessibilityLiveRegion="polite"
+        textRole="footnote"
+        className="text-foreground-muted"
+        numberOfLines={1}
+      >
         {email ? `${status} · ${revealed ? email : "••••••@••••••"}` : status}
       </Text>
     </>

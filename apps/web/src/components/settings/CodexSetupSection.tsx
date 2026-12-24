@@ -8,7 +8,6 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { isProviderInstallActive } from "@t3tools/client-runtime/provider-install";
 import type {
   ChatGptHandoffInput,
   ChatGptTransferredProfile,
@@ -16,6 +15,18 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
+import {
+  isProviderInstallActive,
+  managedCodexStatus,
+  managedCodexUpdateAvailable,
+} from "@t3tools/client-runtime/provider-install";
+import {
+  CHATGPT_METHOD,
+  chatGptSignInHint,
+  chatGptSignOutWarning,
+  OTHER_CHATGPT_ACCOUNT_METHOD,
+  savedChatGptAccounts,
+} from "@t3tools/client-runtime/chatgpt-accounts";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { isLoopbackHost } from "@t3tools/shared/preview";
@@ -309,12 +320,12 @@ function ManagedCodexSetup({
   );
   const auth = handoffQuery.data?.phase === "auth" ? handoffQuery.data.state : authQuery.data;
   const [accountPickerOpen, setAccountPickerOpen] = useState(false);
-  const [requestedMethodId, setRequestedMethodId] = useState("chatgpt");
-  const reconnectEmail = auth?.methods?.find((method) => method.id === "chatgpt")?.accountEmail;
-  const requestedAccountEmail = auth?.methods?.find(
-    (method) => method.id === requestedMethodId,
+  const [requestedMethodId, setRequestedMethodId] = useState(CHATGPT_METHOD);
+  const reconnectEmail = auth?.methods?.find(
+    (method) => method.id === CHATGPT_METHOD,
   )?.accountEmail;
-  const hasSavedAccount = auth?.methods?.some((method) => method.id.startsWith("chatgpt-profile:"));
+  const signInHint = chatGptSignInHint(auth, requestedMethodId);
+  const hasSavedAccount = savedChatGptAccounts(auth?.methods).length > 0;
   const url = auth?.interaction?.type === "browser" ? auth.interaction.url : auth?.authorizationUrl;
   const installation = installQuery.data;
   const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
@@ -365,11 +376,7 @@ function ManagedCodexSetup({
   const [autoStartHandled, setAutoStartHandled] = useState(false);
   const installed = installation?.installedVersion != null;
   const authenticated = provider?.auth.status === "authenticated";
-  const updateAvailable =
-    installed &&
-    installation?.source !== "local" &&
-    installation?.version != null &&
-    installation.version !== installation.installedVersion;
+  const updateAvailable = managedCodexUpdateAvailable(installation);
   const finishingSignIn =
     awaitingProvider !== null &&
     !authenticated &&
@@ -582,7 +589,7 @@ function ManagedCodexSetup({
     );
   };
 
-  const setup = async (methodId = "chatgpt") => {
+  const setup = async (methodId = CHATGPT_METHOD) => {
     if (unavailable || busy) return;
     const signal = beginOperation();
     if (installed && !updateAvailable) {
@@ -633,40 +640,13 @@ function ManagedCodexSetup({
     };
   }, [clientCallback, url]);
 
-  const runtimeDescription =
-    installation?.phase === "downloading"
-      ? installation.totalBytes === null
-        ? gt("Downloading {downloaded} MB.", {
-            downloaded: megabytes.format(installation.downloadedBytes / 1_000_000),
-          })
-        : gt("Downloading {downloaded} of {total} MB.", {
-            downloaded: megabytes.format(installation.downloadedBytes / 1_000_000),
-            total: megabytes.format(installation.totalBytes / 1_000_000),
-          })
-      : installation?.phase === "extracting"
-        ? gt("Installing Codex.")
-        : installation?.phase === "verifying"
-          ? gt("Checking Codex.")
-          : installed
-            ? installation?.installedVersion
-              ? installation?.source === "local"
-                ? gt("Using your installed Codex · v{version}.", {
-                    version: installation.installedVersion,
-                  })
-                : gt("Managed by AgentVela · v{version}.", {
-                    version: installation.installedVersion,
-                  })
-              : installation?.source === "local"
-                ? gt("Using your installed Codex.")
-                : gt("Managed by AgentVela.")
-            : (installation?.message ?? gt("AgentVela downloads and manages Codex for you."));
   const accountDescription = finishingSignIn ? (
     gt("Finishing sign-in...")
   ) : installActive ? (
-    runtimeDescription
+    managedCodexStatus(installation, megabytes, resolveMessage)
   ) : authActive || auth?.phase === "failed" || auth?.phase === "cancelled" ? (
-    auth?.phase === "waiting" && requestedAccountEmail ? (
-      gt("Continue as {email} on OpenAI.", { email: requestedAccountEmail })
+    signInHint !== null ? (
+      resolveMessage(signInHint)
     ) : (
       (auth?.message ?? gt("Finish signing in in your browser."))
     )
@@ -838,14 +818,13 @@ function ManagedCodexSetup({
         void setup(
           auth?.methods?.some((method) => method.id === methodId)
             ? methodId
-            : "chatgpt-change-account",
+            : OTHER_CHATGPT_ACCOUNT_METHOD,
         );
       }}
     />
   );
 
-  const logoutWarning =
-    auth?.phase === "idle" && auth.message?.startsWith("Signed out locally.") ? auth.message : null;
+  const logoutWarning = chatGptSignOutWarning(auth);
 
   if (presentation === "onboarding") {
     const setupError =
@@ -863,7 +842,7 @@ function ManagedCodexSetup({
           title={displayName || provider?.displayName || "Codex"}
           description={
             installActive ? (
-              runtimeDescription
+              managedCodexStatus(installation, megabytes, resolveMessage)
             ) : authenticated ? (
               provider?.auth.email?.trim() ? (
                 <>
@@ -954,7 +933,7 @@ function ManagedCodexSetup({
                 size="sm"
                 variant="ghost-muted"
                 disabled={unavailable || busy}
-                onClick={() => void setup("chatgpt-change-account")}
+                onClick={() => void setup(OTHER_CHATGPT_ACCOUNT_METHOD)}
               >
                 <T>Use a different account</T>
               </Button>
@@ -1082,7 +1061,7 @@ function ManagedCodexSetup({
                     size="sm"
                     variant="ghost"
                     disabled={unavailable || busy}
-                    onClick={() => void setup("chatgpt-change-account")}
+                    onClick={() => void setup(OTHER_CHATGPT_ACCOUNT_METHOD)}
                   >
                     <T>Use a different account</T>
                   </Button>

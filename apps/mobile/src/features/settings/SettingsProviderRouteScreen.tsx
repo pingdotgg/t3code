@@ -26,6 +26,11 @@ import {
   withProviderDraftArguments,
   withProviderDraftText,
 } from "@t3tools/client-runtime/provider-instance-draft";
+import {
+  getProviderRestartNotice,
+  isProviderUpdateActive,
+} from "@t3tools/client-runtime/provider-update";
+import { providerPageStatus } from "@t3tools/client-runtime/provider-page-text";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { canQueryProviderSubscriptionUsage } from "@t3tools/client-runtime/state/subscription-usage";
 import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
@@ -42,12 +47,14 @@ import * as Dialog from "../../components/ui/Dialog";
 import type { AppBarConfirm } from "../../components/ui/AppBar.types";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
+import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useEnvironments } from "../../state/environments";
 import { environmentSession } from "../../state/session";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
+import { useReasonAlert } from "./components/ProblemRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -66,6 +73,7 @@ import { ProviderSubscriptionUsage } from "./ProviderSubscriptionUsage";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
 import { ProviderAccount } from "./ProviderAccount";
+import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 type OpenSheet =
@@ -243,6 +251,7 @@ function ProviderDetail(props: {
   } = useProviderInstanceEditor(environment, instanceId, projectIds);
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
+  const showReason = useReasonAlert();
   const scroll = useRef<ScrollViewInstance | null>(null);
   const sectionTops = useRef(new Map<ProviderTextId, number>());
   const barOverlap = useBarOverlap();
@@ -332,7 +341,13 @@ function ProviderDetail(props: {
   const { enablementNote, enableDenial, enablement } = description;
   // Off in some checkouts only: the switch can still turn off the rest.
   const denied = !enablement.enabled && !enablement.mixed && enableDenial !== undefined;
+  const status = providerPageStatus(provider, enablement, m);
+  const restartNotice =
+    provider && enablement.enabled && !isProviderUpdateActive(provider)
+      ? getProviderRestartNotice(provider)
+      : null;
   const footer = [
+    restartNotice,
     readOnly
       ? gt("This session can view {environment}''s providers but can't change their settings.", {
           environment: environment.label,
@@ -365,13 +380,17 @@ function ProviderDetail(props: {
         }
       >
         <SettingsSection title={environment.label} separated footer={footer || undefined}>
-          <ListRowLayout
-            label={gt("Status")}
-            description={[description.summary.headline, description.summary.detail]
-              .filter(Boolean)
-              .join(" · ")}
-            detail={description.versionLabel ?? undefined}
-          />
+          {status.full === null ? (
+            <ListRowLayout label={status.text} detail={description.versionLabel ?? undefined} />
+          ) : (
+            <ListRow
+              label={status.text}
+              detail={description.versionLabel ?? undefined}
+              problem={status.line ?? undefined}
+              oneLine
+              onPress={() => showReason(status.text, status.full!)}
+            />
+          )}
           <SettingsSwitchRow
             label={gt("Enabled", { $context: "setting state" })}
             value={enablement.enabled}
@@ -396,6 +415,14 @@ function ProviderDetail(props: {
             />
           ) : null}
         </SettingsSection>
+        {provider ? (
+          <ProviderVersionSection
+            environment={environment}
+            provider={provider}
+            enabled={enablement.enabled || enablement.mixed}
+            locked={locked}
+          />
+        ) : null}
         <View onLayout={({ nativeEvent }) => placeSection("accentColor", nativeEvent.layout.y)}>
           <SettingsSection
             title={gt("Appearance")}
@@ -451,6 +478,15 @@ function ProviderDetail(props: {
             />
           </SettingsSection>
         ) : null}
+        {managedCodex ? null : (
+          <ProviderProgramSection
+            environment={environment}
+            provider={provider}
+            config={instance.config}
+            enabled={enablement.enabled}
+            locked={locked}
+          />
+        )}
         <ProviderSetupSections
           description={description}
           locked={locked}
@@ -458,18 +494,20 @@ function ProviderDetail(props: {
           onOpenSecret={({ id }) => setSheet({ kind: "secret", id })}
         />
         {managedCodex ? (
-          <SettingsSection
-            title={gt("Runtime")}
-            footer={gt(
-              "AgentVela manages this Codex runtime. Use the existing CLI to set its path and home folder yourself.",
-            )}
+          <ProviderProgramSection
+            environment={environment}
+            provider={provider}
+            config={instance.config}
+            enabled={enablement.enabled}
+            locked={locked}
+            footer={gt("Use the existing CLI to set its path and home folder yourself.")}
           >
             <ListActionRow
               label={gt("Use existing CLI")}
               disabled={disabled}
               onPress={() => void saveNow(withCodexSetupMode(instance, "existing"))}
             />
-          </SettingsSection>
+          </ProviderProgramSection>
         ) : description.definition === undefined ? (
           <SettingsSection
             title={gt("Runtime")}
