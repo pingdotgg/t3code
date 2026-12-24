@@ -28,6 +28,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -455,6 +456,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const sdk = yield* CopilotSdk;
+  const agentScope = yield* AgentScope;
   yield* mcpSessions.showsApprovalRequests(options.instanceId);
 
   const openSession = Effect.fn("CopilotAdapter.openSession")(
@@ -473,8 +475,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         T3CODE_THREAD_ID: input.threadId,
       };
       const client = yield* sdk
-        .open({ binaryPath: options.binaryPath, environment, cwd })
+        .open({ binaryPath: options.binaryPath, environment, cwd, threadId: input.threadId })
         .pipe(
+          Effect.provideService(AgentScope, agentScope),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
           Effect.timeout(OPEN_TIMEOUT),
