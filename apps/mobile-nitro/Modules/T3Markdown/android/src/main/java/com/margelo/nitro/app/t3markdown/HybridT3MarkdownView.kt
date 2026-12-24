@@ -78,6 +78,7 @@ private constructor(
 ) : HybridT3MarkdownViewSpec(), NativeView, ViewOperations by nativeState {
   private var dirty = false
   private var showsPlaceholder = false
+  @Volatile private var pendingMath: RenderedDocument? = null
   private var onLinkPressListener: Callback<(url: String) -> Unit>? = null
   private var onLinkMenuActionListener: Callback<(url: String, id: String) -> Unit>? = null
   private var onImagePressListener: Callback<(url: String) -> Unit>? = null
@@ -282,21 +283,43 @@ private constructor(
     val timed = Log.isLoggable(LOG_TAG, Log.DEBUG)
     val started = if (timed) System.nanoTime() else 0L
     val formulas = if (literalMath) "" else mathJson
-    val rendered = renderCached(shownMarkdown(), styleJson, linksJson, style, links, density, preserveSoftBreaks, formulas) {
-      mainHandler.post {
-        val host = selfRef.get() ?: return@post
-        host.onImageBitmapLoaded()
+    val source = shownMarkdown()
+    val styleKey = styleJson
+    val linksKey = linksJson
+    val softBreaks = preserveSoftBreaks
+    val onImageLoaded: () -> Unit = {
+      mainHandler.post { selfRef.get()?.onImageBitmapLoaded() }
+    }
+    val rendered = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, formulas, onImageLoaded)
+    val built = if (timed) System.nanoTime() else 0L
+    pendingMath = rendered.takeIf { it.needsMath }
+    bindDocument(rendered, style, keepUnchanged)
+    if (rendered.needsMath) {
+      // A streaming update or recycled row can supersede this render at either queue boundary.
+      prewarmExecutor.execute {
+        if (selfRef.get()?.pendingMath !== rendered) return@execute
+        val ready = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, formulas, onImageLoaded)
+        mainHandler.post {
+          val host = selfRef.get() ?: return@post
+          if (host.pendingMath !== rendered) return@post
+          host.pendingMath = null
+          host.bindDocument(ready, style, false)
+          host.nativeState.invalidateLayout()
+          host.onLayoutInvalidatedListener?.callAndForget()
+        }
       }
     }
-    val built = if (timed) System.nanoTime() else 0L
-    showsPlaceholder = rendered.missingImages
-    container.setDocument(rendered, style, keepUnchanged)
-    nativeState.layoutNode.markDirty()
     if (timed) {
       // `adb shell setprop log.tag.T3Markdown DEBUG` turns this on; measuring is logged apart.
       val now = System.nanoTime()
       Log.d(LOG_TAG, "bind chars=${markdown.length} render=${(built - started) / 1000}us set=${(now - built) / 1000}us")
     }
+  }
+
+  private fun bindDocument(document: RenderedDocument, style: MarkdownStyle, keepUnchanged: Boolean) {
+    showsPlaceholder = document.missingImages
+    container.setDocument(document, style, keepUnchanged)
+    nativeState.layoutNode.markDirty()
   }
 
   // Every view waiting for the image is told. Only one that still shows a placeholder draws again:
@@ -605,7 +628,7 @@ private constructor(
       // again, which asks for them (another view of the same text may be the one waiting so far).
       renderedCache.get(key)?.let { if (!it.missingImages || onImageLoaded == null) return it }
       val built = renderMarkdown(markdown, style, links, density, softBreaks, mathJson, onImageLoaded)
-      renderedCache.put(key, built)
+      if (!built.needsMath) renderedCache.put(key, built)
       return built
     }
 
@@ -748,7 +771,7 @@ private constructor(
       "le" to "\u2264", "ge" to "\u2265", "ne" to "\u2260", "check" to "\u2713",
     )
 
-    private fun decodeEntity(name: String): String? {
+    internal fun decodeEntity(name: String): String? {
       if (!name.startsWith("#")) return ENTITIES[name]
       val hex = name.length > 1 && (name[1] == 'x' || name[1] == 'X')
       val codePoint = (if (hex) name.substring(2).toIntOrNull(16) else name.substring(1).toIntOrNull()) ?: return null
@@ -958,7 +981,7 @@ private constructor(
       val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, math, onImageLoaded, references))
       renderBlocks(out, lines, 0)
       out.flushText()
-      return RenderedDocument(out.segments, out.context.missingImages)
+      return RenderedDocument(out.segments, out.context.missingImages, math?.needsLayout == true)
     }
 
     /**
@@ -1008,12 +1031,12 @@ private constructor(
     }
 
     /** 1 or 2 when the paragraph that starts at `start` ends in a setext underline, else 0. */
-    private fun setextLevel(lines: List<String>, start: Int): Int {
+    private fun setextLevel(lines: List<String>, start: Int, math: MarkdownMath?): Int {
       var index = start + 1
       while (index < lines.size) {
         val line = lines[index]
         val trimmed = line.trim()
-        if (trimmed.isEmpty()) return 0
+        if (trimmed.isEmpty() || math?.isDisplay(trimmed) == true) return 0
         if ((trimmed[0] == '=' || trimmed[0] == '-') && SETEXT_RE.matches(line)) {
           return if (trimmed[0] == '=') 1 else 2
         }
@@ -1357,7 +1380,7 @@ private constructor(
 
         // Paragraph: its lines run on, unless one ends in a hard break (two spaces or a backslash).
         // One that ends in a line of `=` or `-` is a heading.
-        val setext = setextLevel(lines, i)
+        val setext = setextLevel(lines, i, context.math)
         beginText(if (setext > 0) BLOCK_MARGIN_DP else 0f)
         afterList = false
         val paraStart = sb.length
@@ -1385,7 +1408,12 @@ private constructor(
           hardBreak = drawn.hardBreak
           // An image that is all there is to its paragraph fills the line; beside text it is an icon.
           val alone = sb.length == paraStart && !continues
-          appendInline(sb, drawn.text, context, alone)
+          if (continues && (drawn.text == "\\[" || drawn.text == "\\(")) {
+            // A standalone TeX opener may still be waiting for its closing line.
+            sb.append(drawn.text)
+          } else {
+            appendInline(sb, drawn.text, context, alone)
+          }
           i++
         }
         if (sb.length > paraStart) {
@@ -1690,10 +1718,7 @@ private constructor(
         when {
           // A label with no definition is the text it was written as.
           unresolved -> appendText(sb, input, match.range.first, match.range.last + 1, context)
-          escaped != null -> {
-            if (escaped == "(" || escaped == "[" || escaped == ")" || escaped == "]") sb.append('\\')
-            sb.append(escaped)
-          }
+          escaped != null -> sb.append(escaped)
           codeText != null -> {
             val variant = context.links.byUrl[codeText]
             if (variant?.pill != null) {

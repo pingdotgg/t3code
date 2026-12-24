@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.os.Looper
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -26,21 +27,14 @@ import kotlin.math.roundToInt
 private data class FormulaKey(val tex: String, val display: Boolean, val color: Int)
 
 // Layout is independent of font size. Share it between prewarming and successive streaming updates.
-private val layouts = object : LruCache<FormulaKey, DisplayList>(4096) {
-  override fun sizeOf(key: FormulaKey, value: DisplayList) = 1 + key.tex.length / 64 + value.items.size
+private class FormulaLayout(val displayList: DisplayList?)
+
+private val layouts = object : LruCache<FormulaKey, FormulaLayout>(4096) {
+  override fun sizeOf(key: FormulaKey, value: FormulaLayout) =
+    1 + key.tex.length / 64 + (value.displayList?.items?.size ?: 0)
 }
 
-private fun layout(tex: String, display: Boolean, color: Int): DisplayList? {
-  val key = FormulaKey(tex, display, color)
-  layouts.get(key)?.let { return it }
-  return try {
-    RaTeXFontLoader.ensureLoaded(AndroidHost.context)
-    RaTeXEngine.parseBlocking(tex, display, color).also { layouts.put(key, it) }
-  } catch (_: Exception) {
-    // Invalid TeX stays readable and selectable as source.
-    null
-  }
-}
+private val numericReference = Regex("&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6});")
 
 private fun DisplayList.renderer(size: Float) = RaTeXRenderer(this, size) { RaTeXFontLoader.getTypeface(it) }
 
@@ -131,10 +125,36 @@ internal class Formula(val offset: Int, val source: String, val display: Boolean
 internal class MarkdownMath(raw: String, json: String, style: MarkdownStyle) {
   private val formulas = HashMap<Char, Formula>()
   val markdown: String
+  var needsLayout = false
+    private set
+
+  private fun layout(tex: String, display: Boolean, color: Int): DisplayList? {
+    val key = FormulaKey(tex, display, color)
+    layouts.get(key)?.let { return it.displayList }
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      needsLayout = true
+      return null
+    }
+    val parsed = try {
+      RaTeXFontLoader.ensureLoaded(AndroidHost.context)
+      RaTeXEngine.parseBlocking(tex, display, color)
+    } catch (_: Exception) {
+      // Cache invalid TeX as a completed result so streaming updates keep it as source.
+      null
+    }
+    layouts.put(key, FormulaLayout(parsed))
+    return parsed
+  }
 
   init {
     val ranges = JSONArray(json)
-    val reserved = raw.filter { it in '\uE000'..'\uF8FF' }.toSet()
+    val reserved = HashSet<Char>()
+    for (c in raw) if (c in '\uE000'..'\uF8FF') reserved.add(c)
+    if (raw.contains("&#")) {
+      for (match in numericReference.findAll(raw)) {
+        HybridT3MarkdownView.decodeEntity(match.groupValues[1])?.singleOrNull()?.let { reserved.add(it) }
+      }
+    }
     var marker = '\uE000'
     var offset = 0
     markdown = buildString {
@@ -155,6 +175,8 @@ internal class MarkdownMath(raw: String, json: String, style: MarkdownStyle) {
       append(raw, offset, raw.length)
     }
   }
+
+  fun isDisplay(line: String): Boolean = line.singleOrNull()?.let { formulas[it]?.display } == true
 
   fun block(line: String): Formula? =
     line.singleOrNull()?.let { formulas[it] }?.takeIf { it.display && it.layout != null }

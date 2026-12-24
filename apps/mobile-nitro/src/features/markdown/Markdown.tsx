@@ -227,12 +227,12 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
           <MarkdownText
             key={`md:${part.line}`}
             text={part.text}
-            mathScrollKey={props.mathScrollKey && `${props.mathScrollKey}:${index}`}
+            mathScrollKey={props.mathScrollKey}
             streaming={props.streaming === true && index === parts.length - 1}
             onLinkPress={props.onLinkPress}
             linkMenusJson={props.linkMenusJson}
             citationGroup={citationGroup}
-            citationIndex={index}
+            partIndex={index}
             onLinkMenuAction={props.onLinkMenuAction}
             linksJson={props.linksJson}
             variant={props.variant}
@@ -256,7 +256,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly linkMenusJson?: string | undefined;
   /** Set on the text parts of a split message, which cite across their siblings. */
   readonly citationGroup?: CitationGroup | undefined;
-  readonly citationIndex?: number | undefined;
+  readonly partIndex?: number | undefined;
   readonly onCite?: MarkdownProps["onCite"];
   readonly onLinkMenuAction?: ((url: string, id: string) => void) | undefined;
   readonly linksJson?: string | undefined;
@@ -282,7 +282,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   const linksJson = joinLinksJson(props.linksJson ?? "", fileLinks);
   const {
     citationGroup,
-    citationIndex = 0,
+    partIndex = 0,
     onCite,
     onLinkPress,
     onLinkMenuAction,
@@ -294,14 +294,13 @@ const MarkdownText = memo(function MarkdownText(props: {
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
       if (view === null) return;
-      citationGroup?.views.set(citationIndex, view);
+      citationGroup?.views.set(partIndex, view);
       const cite = citationGroup
         ? (text: string, start: number, end: number) => {
             const range = markdownCitationRange(
               citationGroup.parts,
-              citationIndex,
-              (i) =>
-                i === citationIndex ? text : (citationGroup.views.get(i)?.citationText() ?? ""),
+              partIndex,
+              (i) => (i === partIndex ? text : (citationGroup.views.get(i)?.citationText() ?? "")),
               start,
               end,
             );
@@ -325,7 +324,7 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(onBlockSlotsLayout);
       }
       return () => {
-        citationGroup?.views.delete(citationIndex);
+        citationGroup?.views.delete(partIndex);
         if (cite) view.setOnCite("", undefined);
         view.setOnLinkPress(undefined);
         view.setOnLinkMenuAction(undefined);
@@ -336,7 +335,7 @@ const MarkdownText = memo(function MarkdownText(props: {
     },
     [
       citationGroup,
-      citationIndex,
+      partIndex,
       m,
       onCite,
       onLinkPress,
@@ -355,7 +354,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       // apps/mobile's `preserveSoftBreaks`: a line break the user typed stays a line break.
       preserveSoftBreaks={props.variant === "userBubble"}
       mathJson={mathJson}
-      mathScrollKey={mathJson ? (props.mathScrollKey ?? "") : ""}
+      mathScrollKey={mathJson && props.mathScrollKey ? `${props.mathScrollKey}:${partIndex}` : ""}
       literalMath={props.variant === "userBubble"}
       blockSlotsJson={props.blockSlotsJson ?? ""}
       markdown={preparedText}
