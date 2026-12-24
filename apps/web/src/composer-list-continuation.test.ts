@@ -64,6 +64,24 @@ describe("composer list continuation", () => {
       expect(value).toBe(expected);
     }
   });
+
+  it.each([
+    [
+      "1. Plan\n   1. First\n   2. \n   3. Third\n2. Next",
+      "1. Plan\n   1. First\n2. \n   1. Third\n3. Next",
+    ],
+    ["1. Plan\n   1) First\n   2) \n   3) Third", "1. Plan\n   1) First\n2. \n   1) Third"],
+    [
+      "9. Plan\n   1. First\n   2. \n   3. Third\n      - Deep",
+      "9. Plan\n   1. First\n10. \n    1. Third\n       - Deep",
+    ],
+  ])(
+    "restarts the items an empty nested item adopts when Enter lifts it in %j",
+    (value, expected) => {
+      const cursor = value.indexOf(" \n   3") + 1;
+      expect(applyEdit(value, listContinuationForEnter(value, cursor)!)).toBe(expected);
+    },
+  );
 });
 
 describe("composer list indentation", () => {
@@ -192,6 +210,56 @@ describe("composer list indentation", () => {
     expect(result).toBe("8. a\n9. b\n10. c");
     expect(edit.cursorAfter).toBe(result.indexOf("10."));
   });
+
+  it.each([
+    ["1. a\n2. b\n   1. x\n   2. y\n3. c", "1. a\n   1. b\n   2. x\n   3. y\n2. c"],
+    [
+      "1. a\n   1. a1\n2. b\n   1. x\n   2. y\n3. c",
+      "1. a\n   1. a1\n   2. b\n   3. x\n   4. y\n2. c",
+    ],
+    // A wider number pushes the item's own children to its new content column.
+    [
+      "1. a\n   8. a1\n2. b\n   1. x\n      - deep\n   2. y\n3. c",
+      "1. a\n   8. a1\n   9. b\n   10. x\n       - deep\n   11. y\n2. c",
+    ],
+    ["1. a\n2. b\n   1) x\n   2) y\n3. c", "1. a\n   1. b\n   1) x\n   2) y\n2. c"],
+    ["1. a\n2. b\n   1. x\n   2. y\n\n3. c", "1. a\n   1. b\n   2. x\n   3. y\n\n3. c"],
+    // Sub-items indented differently from the new siblings stay a separate list.
+    [
+      "1. a\n\t1. a1\n2. b\n    1. x\n    2. y\n3. c",
+      "1. a\n\t1. a1\n\t2. b\n    1. x\n    2. y\n2. c",
+    ],
+  ])("renumbers former ordered sub-items when Tab indents %j", (value, expected) => {
+    const cursor = value.indexOf("b") + 1;
+    const edit = listIndentForTab(value, cursor, cursor)!;
+    const result = applyEdit(value, edit);
+    expect(result).toBe(expected);
+    expect(edit.cursorAfter).toBe(result.indexOf("b") + 1);
+  });
+
+  it.each([
+    [
+      "1. a\n   1. a1\n2. b\n   1. x\n   2. y\n3. c",
+      "1. a\n   1. a1\n   2. b\n      1. x\n   3. y\n2. c",
+    ],
+    // The selected child's own indent does not end the list it leaves behind.
+    [
+      "1. a\n   1. a1\n2. b\n\t1. x\n   2. y\n3. c",
+      "1. a\n   1. a1\n   2. b\n       1. x\n   3. y\n2. c",
+    ],
+    [
+      "1. a\n     1. a1\n2. b\n\t1. x\n     2. y\n3. c",
+      "1. a\n     1. a1\n     2. b\n         1. x\n     3. y\n2. c",
+    ],
+  ])(
+    "renumbers unselected former sub-items while Tab moves selected ones in %j",
+    (value, expected) => {
+      const edit = listIndentForTab(value, value.indexOf("b"), value.indexOf("x") + 1)!;
+      const result = applyEdit(value, edit);
+      expect(result).toBe(expected);
+      expect(edit.cursorAfter).toBe(result.indexOf("x") + 1);
+    },
+  );
 });
 
 describe("nextOrderedMarkerText", () => {

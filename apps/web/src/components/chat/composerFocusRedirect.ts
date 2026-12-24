@@ -31,6 +31,7 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-slot="alert-dialog-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="command-dialog-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="dialog-popup"]:is([data-open],[data-ending-style])',
+  '[data-slot="media-dialog-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="sidebar"][data-mobile="true"]:is([data-open],[data-ending-style])',
   '[data-slot="menu-popup"]:is([data-open],[data-ending-style])',
@@ -97,7 +98,7 @@ function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
 }
 
 function isKeyClaimedInPath(event: KeyboardEvent): boolean {
-  const base = event.key === " " ? "Space" : event.key.toUpperCase();
+  const base = event.key === " " ? "Space" : (surfaceShortcutKey(event) ?? event.key).toUpperCase();
   const key = event.shiftKey ? `Shift+${base}` : base;
   return event
     .composedPath()
@@ -132,11 +133,26 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   return true;
 }
 
+export function wslImagePasteReader(data: DataTransfer, trusted: boolean) {
+  const read = window.desktopBridge?.takeWslImagePaste;
+  return read &&
+    trusted &&
+    data.files.length === 0 &&
+    data.types.every((type) => type === "text/plain") &&
+    data.getData("text/plain") === ""
+    ? read
+    : undefined;
+}
+
 export function shouldPasteToFocusComposer(event: ClipboardEvent): boolean {
   const clipboardData = event.clipboardData;
   if (!clipboardData) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
-  if (clipboardData.getData("text/plain").length > 0) return true;
+  if (
+    clipboardData.getData("text/plain").length > 0 ||
+    wslImagePasteReader(clipboardData, event.isTrusted)
+  )
+    return true;
   const { files, folders, unreadyImages } = splitTransferredFiles(clipboardData);
   return files.length > 0 || folders.length > 0 || unreadyImages > 0;
 }

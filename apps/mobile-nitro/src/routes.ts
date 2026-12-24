@@ -1,19 +1,23 @@
+import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import type {
-  AssetResource,
   EnvironmentId,
   MessageId,
   ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
   PullRequestActor,
   PullRequestListEntry,
   PullRequestReviewPosition,
   PullRequestSummary,
-  SourceControlProviderKind,
-  ThreadId,
-  ThreadGroup,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
@@ -150,6 +154,9 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadReview: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
+    /** A turn's diff to open on, at its changed file `path`, from a chat file link's Open diff. */
+    readonly turnCount?: number;
+    readonly path?: string;
   };
   /** An agent's HTML render full screen. */
   HtmlRender: {
@@ -320,6 +327,11 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
+  Access: undefined;
+  AccessPermissions: undefined;
+  /** One client, by its row's key; `everywhere` shows it past the Settings filter. */
+  AccessClient: { readonly clientKey: string; readonly everywhere?: boolean };
+  PairingLink: { readonly environmentId: EnvironmentId };
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
   AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
   Notifications: undefined;
@@ -335,6 +347,49 @@ export type SettingsRoutes = {
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
+  /** One provider account on several environments, by the keys of its row. */
+  ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };
+  Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
+  ProviderModels: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+  };
+  /** The custom model form and its pages, on the draft `startCustomModel` made. */
+  CustomModel: undefined;
+  CustomModelOption: { readonly optionKey: string };
+  CustomModelChoice: { readonly optionKey: string; readonly choiceKey: string };
+  CustomModelCopy: undefined;
+  /** Forms over the Provider page, which holds the instance they save to. */
+  ProviderSessions: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly projectId?: ProjectId;
+  };
+  ProviderSecret: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly settingId: string;
+  };
+  ProviderVariable: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    /** Null adds one. */
+    readonly name: string | null;
+  };
+  /** One place quotas are read from, by its row's key. */
+  UsageSource: { readonly sourceKey: string };
+  AddUsageSource: undefined;
+  TextGenerator: { readonly generatorKey: string };
+  TextGeneratorForm: undefined;
+  TextGeneratorModels: { readonly generatorKey: string };
+  /** The Add provider sheet and its pages, on the form `startAddProvider` made. */
+  AddProvider: undefined;
+  AddProviderEnvironments: undefined;
+  AddProviderAgent: undefined;
+  AddProviderDetails: undefined;
+  AddProviderSecret: { readonly settingId: string };
+  AddProviderVariable: { readonly variableId: number };
+  AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
@@ -346,8 +401,19 @@ export type SettingsRoutes = {
     readonly accountId?: string;
   };
   ScheduledTasks: undefined;
+  Tools: undefined;
+  /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */
+  ToolsServer: { readonly serverKey: string; readonly everywhere?: boolean };
+  /** The MCP server form, on the draft `startMcpServerEditor` made. */
+  McpServer: undefined;
+  McpServerVariable: { readonly variableId: number };
   HomeWidgets: undefined;
-  ScheduledTask: { readonly environmentId: EnvironmentId; readonly taskId: string | null };
+  ScheduledTask: {
+    readonly environmentId: EnvironmentId;
+    readonly taskId: string | null;
+    /** A new task prefilled from this example. */
+    readonly templateId?: ScheduledTaskTemplate["id"];
+  };
   ScheduledTaskBranch: undefined;
   ScheduledTaskThread: undefined;
   Projects: undefined;
