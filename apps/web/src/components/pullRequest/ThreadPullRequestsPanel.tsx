@@ -53,7 +53,7 @@ import {
 } from "~/state/pullRequests";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
-import { useProjects, useServerConfigs, useQuietThreadShell } from "~/state/entities";
+import { useProjects, useServerConfigs } from "~/state/entities";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { threadEnvironment } from "~/state/threads";
@@ -555,8 +555,7 @@ const linkedLiveStatusesAtom = Atom.family((key: string) => {
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const resolve = useMessages();
-  const shell = useQuietThreadShell(threadRef);
-  const thread = useThreadShellOrDetail(threadRef);
+  const { shell, thread } = useThreadShellOrDetail(threadRef);
   const issues = thread?.issues ?? [];
   const projects = useProjects();
   const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);

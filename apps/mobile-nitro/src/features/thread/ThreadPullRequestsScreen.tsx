@@ -36,11 +36,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { useThreadShellOrDetail } from "../../state/threadShellOrDetail.ts";
-import {
-  environmentThreadShells,
-  projectAtomOrNone,
-  threadEnvironment,
-} from "../../state/threads.ts";
+import { projectAtomOrNone, threadEnvironment } from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -144,8 +140,7 @@ export function ThreadPullRequestsScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
-  const thread = useThreadShellOrDetail(threadRef);
+  const { shell, thread } = useThreadShellOrDetail(threadRef);
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
   const capabilities = useAtomValue(
     environmentServerConfigsAtom,

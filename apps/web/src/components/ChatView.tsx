@@ -210,6 +210,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { archivedThreadFailure } from "@t3tools/client-runtime/state/resume-thread";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
@@ -2540,10 +2541,10 @@ export default function ChatView(props: ChatViewProps) {
     runtimeMode: RuntimeMode;
     interactionMode: ProviderInteractionMode;
   }): Promise<AtomCommandResult<void, unknown>> => {
-    // The server refuses the turn on an archived thread, so its saved branch and modes stay.
-    if (!serverThread || serverThread.archivedAt !== null) {
+    if (!serverThread) {
       return AsyncResult.success(undefined);
     }
+    if (serverThread.archivedAt !== null) return archivedThreadFailure();
 
     let result: AtomCommandResult<void, unknown> = AsyncResult.success(undefined);
     const metadataUpdate = resolveThreadMetadataUpdateForNextTurn({

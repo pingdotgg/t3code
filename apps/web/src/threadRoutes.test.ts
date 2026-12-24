@@ -82,6 +82,7 @@ describe("threadRoutes", () => {
           serverThreadDeleted: false,
           unlistedThreadDetail: EMPTY_ENVIRONMENT_THREAD_STATE,
           draftThreadExists: source === "draft",
+          closesWhenArchived: false,
         }),
       ).toBe("ready");
     },
@@ -95,6 +96,7 @@ describe("threadRoutes", () => {
         serverThreadDeleted: false,
         unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, status: "deleted" },
         draftThreadExists: false,
+        closesWhenArchived: false,
       }),
     ).toBe("loading");
     expect(
@@ -104,6 +106,7 @@ describe("threadRoutes", () => {
         serverThreadDeleted: false,
         unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, status: "deleted" },
         draftThreadExists: false,
+        closesWhenArchived: false,
       }),
     ).toBe("missing");
     // A link to an environment this app has no connection to never bootstraps.
@@ -114,6 +117,7 @@ describe("threadRoutes", () => {
         serverThreadDeleted: false,
         unlistedThreadDetail: EMPTY_ENVIRONMENT_THREAD_STATE,
         draftThreadExists: false,
+        closesWhenArchived: false,
         environmentUnreachable: true,
       }),
     ).toBe("unreachable");
@@ -125,6 +129,7 @@ describe("threadRoutes", () => {
       serverThreadExists: false,
       serverThreadDeleted: false,
       draftThreadExists: false,
+      closesWhenArchived: false,
     };
 
     expect(
@@ -172,6 +177,7 @@ describe("threadRoutes", () => {
         serverThreadExists: false,
         serverThreadDeleted: false,
         draftThreadExists: false,
+        closesWhenArchived: false,
       };
       expect(
         resolveThreadRouteRenderState({
@@ -245,6 +251,7 @@ describe("threadRoutes", () => {
         serverThreadDeleted: false,
         unlistedThreadDetail: { ...EMPTY_ENVIRONMENT_THREAD_STATE, ...detail },
         draftThreadExists: false,
+        closesWhenArchived: false,
         environmentUnreachable,
       });
     const saved = { status: "cached", data: Option.some(projection) } as const;
@@ -268,6 +275,7 @@ describe("threadRoutes", () => {
         serverThreadDeleted: true,
         unlistedThreadDetail: EMPTY_ENVIRONMENT_THREAD_STATE,
         draftThreadExists: false,
+        closesWhenArchived: false,
       }),
     ).toBe("loading");
   });

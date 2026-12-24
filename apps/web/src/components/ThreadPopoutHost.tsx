@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
 import { useBlockedWhileHiding } from "../hooks/useBlockedWhileHiding";
+import { useClosesWhenArchived } from "../hooks/useClosesWhenArchived";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
@@ -139,9 +140,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
     unlistedThread ?? null,
   );
   const live = isThreadRouteSnapshotAuthoritative(shellStatus);
-  // Archiving the thread closes its window. A window opened from an archived thread stays.
-  const [listed, setListed] = useState(false);
-  if (live && shell !== null && !listed) setListed(true);
+  const closesWhenArchived = useClosesWhenArchived(threadRef, live && shell !== null);
   // The thread route leaves a thread for the same reasons.
   const gone =
     hidden ||
@@ -152,7 +151,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
       serverThreadDeleted: shell?.deletedAt != null,
       unlistedThreadDetail: unlistedDetail,
       draftThreadExists: false,
-      closesWhenArchived: listed,
+      closesWhenArchived,
     }) === "missing";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native window once its thread is deleted, archived or hidden by a tag filter
   useEffect(() => {

@@ -18,6 +18,7 @@ import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
 import { useBlockedWhileHiding } from "../hooks/useBlockedWhileHiding";
+import { useClosesWhenArchived } from "../hooks/useClosesWhenArchived";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -141,13 +142,10 @@ export function ThreadRouteView({
     unlistedThreadRef?.threadId ?? null,
   );
   useOpenThreadFamily(serverThreadRef, bootstrapComplete && unlistedThreadRef !== null);
-  // Archiving the open thread leaves it, while a link to an archived one opens it. A saved list can
-  // predate the archive, so only a live row counts as listed.
-  const routeKey = serverThreadRef === null ? null : scopedThreadKey(serverThreadRef);
-  const [listedKey, setListedKey] = useState<string | null>(null);
-  const nextListedKey =
-    (bootstrapComplete && serverThreadShell !== null) || listedKey === routeKey ? routeKey : null;
-  if (nextListedKey !== listedKey) setListedKey(nextListedKey);
+  const closesWhenArchived = useClosesWhenArchived(
+    serverThreadRef,
+    bootstrapComplete && serverThreadShell !== null,
+  );
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
   const hidingAnywhere = useAnyEnvironmentHiding();
@@ -160,7 +158,7 @@ export function ThreadRouteView({
     serverThreadDeleted: serverThreadShell?.deletedAt != null,
     unlistedThreadDetail,
     draftThreadExists: draftThread !== null,
-    closesWhenArchived: nextListedKey !== null,
+    closesWhenArchived,
     environmentUnreachable,
   });
   const loadFailure = useThreadLoadFailure(

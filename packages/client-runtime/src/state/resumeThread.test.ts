@@ -58,7 +58,7 @@ describe("resumeThread", () => {
     expect(calls.map((call) => call.command)).toEqual(["startTurn"]);
   });
 
-  it("saves changed modes to the thread before continuing, unless it is archived", async () => {
+  it("saves changed modes to the thread before continuing, and sends nothing to an archived thread", async () => {
     const { calls, base } = setup();
     const changed = {
       ...base,
@@ -76,8 +76,9 @@ describe("resumeThread", () => {
     ]);
 
     calls.length = 0;
-    await resumeThread({ ...changed, archived: true });
-    expect(calls.map((call) => call.command)).toEqual(["startTurn"]);
+    const refused = await resumeThread({ ...changed, archived: true });
+    expect(refused._tag).toBe("Failure");
+    expect(calls).toEqual([]);
   });
 
   it("resumes a held queue directly when no run needs continuing", async () => {

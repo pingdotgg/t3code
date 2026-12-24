@@ -81,22 +81,22 @@ const statusRevalidation = createVcsStatusRevalidationAtomFamily({
 /** apps/mobile's selected-thread git state: the checkout, its live status and running action. */
 export function useThreadGit(threadRef: ScopedThreadRef) {
   const m = useMessages();
-  const thread = useThreadShellOrDetail(threadRef);
+  const { shell, thread } = useThreadShellOrDetail(threadRef);
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
-  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
-  const worktreePath = detailWorktreePath ?? thread?.worktreePath ?? null;
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
+  const worktreePath = detailWorktreePath ?? shell?.worktreePath ?? null;
   const workspaceRoot = project?.workspaceRoot || null;
   const cwd = worktreePath ?? workspaceRoot;
   const target: ThreadGitTarget | null =
-    cwd === null || workspaceRoot === null || thread === null
+    cwd === null || workspaceRoot === null || shell === null
       ? null
       : {
           ...threadRef,
           cwd,
           workspaceRoot,
           worktreePath,
-          branch: thread.branch,
-          projectId: thread.projectId,
+          branch: shell.branch,
+          projectId: shell.projectId,
         };
   const statusAtom =
     cwd === null
@@ -121,6 +121,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   return {
     target,
+    /** The branch and links to show, which an archived thread has without its shell row. */
     thread,
     status,
     statusError,

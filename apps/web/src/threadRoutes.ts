@@ -37,7 +37,7 @@ export function resolveThreadRouteRenderState(input: {
   unlistedThreadDetail: EnvironmentThreadState;
   draftThreadExists: boolean;
   /** This view has shown the thread while it was listed, so archiving it closes the view. */
-  closesWhenArchived?: boolean;
+  closesWhenArchived: boolean;
   /** The app has no enabled connection to the thread's environment, so its shell never goes live. */
   environmentUnreachable?: boolean;
 }): ThreadRouteRenderState {

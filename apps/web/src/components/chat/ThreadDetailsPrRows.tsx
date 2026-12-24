@@ -165,7 +165,7 @@ export function ThreadDetailsThreadPrRows({
   onActed?: () => void;
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
-  const thread = useThreadShellOrDetail(threadRef);
+  const { thread } = useThreadShellOrDetail(threadRef);
   const displayed = useThreadDisplayedPullRequest(
     threadRef.environmentId,
     thread,
