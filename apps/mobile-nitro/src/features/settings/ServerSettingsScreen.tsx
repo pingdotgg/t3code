@@ -44,7 +44,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ChoiceRow, Note, SettingsPage, StatusRow, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
@@ -993,19 +993,18 @@ function MaintenanceSections(props: {
   return (
     <>
       {props.projectSelected ? null : (
-        <GroupedSection title={m(msg("Manage environments"))}>
+        <GroupedSection separated title={m(msg("Manage environments"))}>
           {props.targets.map((target) => (
-            <GroupedRow
+            <StatusRow
               key={target.environmentId}
               icon="server.rack"
               title={target.label}
-              chevron
               onPress={() => props.onOpenEnvironment(target.environmentId)}
             />
           ))}
         </GroupedSection>
       )}
-      <GroupedSection title={m(msg("Updates"))}>
+      <GroupedSection separated title={m(msg("Updates"))}>
         {props.toggle(
           "enableProviderUpdateChecks",
           m(msg("Check provider updates")),

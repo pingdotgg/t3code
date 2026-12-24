@@ -39,12 +39,10 @@ import { useState, useSyncExternalStore } from "react";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
-import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { useTheme } from "../../ui/theme.ts";
 import { alert, confirm, prompt } from "../../ui/uikit.ts";
-import { ValueRow } from "./controls.tsx";
+import { ActionRow, StatusRow, ValueRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { managedSettingReason, type ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
@@ -202,7 +200,6 @@ export function StorageCleanupSections({
   readonly pending: boolean;
 }) {
   const m = useMessages();
-  const theme = useTheme();
   const [running, setRunning] = useState(false);
   if (
     !environments.every(
@@ -252,6 +249,7 @@ export function StorageCleanupSections({
   return (
     <>
       <GroupedSection
+        separated
         title={m(msg("Storage cleanup"))}
         footer={managed ?? m(msg("Browser captures and old logs past this age are deleted."))}
       >
@@ -263,17 +261,19 @@ export function StorageCleanupSections({
         <RetentionRow {...section} label={m(msg("Rotated logs"))} setting="logsAfterDays" />
       </GroupedSection>
       {reporting.length > 0 ? (
-        <GroupedSection title={m(msg("Last cleanup"))}>
+        <GroupedSection separated title={m(msg("Last cleanup"))}>
           {reporting.map((environment) => (
             <LastCleanupRow key={environment.environmentId} environment={environment} />
           ))}
-          <GroupedRow
+          <ActionRow
             icon="trash"
-            title={running ? m(msg("Deleting…")) : m(msg("Delete now"))}
-            tint={theme.danger}
+            title={m(msg("Delete now"))}
+            busyTitle={m(msg("Deleting…"))}
+            busy={running}
+            spinner
+            destructive
             // A run started now would use the rules from before the save.
-            disabled={running || pending || runnable.length === 0}
-            accessory={running ? <ActivityIndicator /> : null}
+            disabled={pending || runnable.length === 0}
             onPress={() => void deleteNow()}
           />
         </GroupedSection>
@@ -295,10 +295,10 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
   );
   const report = AsyncResult.isSuccess(query) ? query.value : null;
   return (
-    <GroupedRow
+    <StatusRow
       icon="server.rack"
       title={environment.label}
-      detail={
+      value={
         AsyncResult.isFailure(query)
           ? m(msg("Unavailable"))
           : AsyncResult.isSuccess(query)
@@ -308,7 +308,6 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
       {...(report === null
         ? {}
         : {
-            chevron: true,
             onPress: () => alert(environment.label, storageCleanupRunDetails(report, nowMs, m)),
           })}
     />

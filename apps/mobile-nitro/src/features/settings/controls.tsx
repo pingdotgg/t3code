@@ -505,6 +505,8 @@ function SecretInput(props: {
 
 /** How something is doing, with a value at the end and one line under it. Tapping it shows more. */
 export function StatusRow(props: {
+  /** Such as the machine icon of an environment. */
+  readonly icon?: string;
   readonly title: string;
   readonly tone?: "danger";
   readonly value?: string | undefined;
@@ -518,7 +520,7 @@ export function StatusRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 12,
+        gap: props.icon === undefined ? 12 : 14,
         minHeight: 48,
         paddingLeft: 18,
         paddingRight: 18,
@@ -526,6 +528,7 @@ export function StatusRow(props: {
         paddingBottom: 10,
       }}
     >
+      {props.icon === undefined ? null : <Icon name={props.icon} size={22} color={theme.icon} />}
       <View layout={{ flex: 1, gap: 2 }}>
         <Text
           fontSize={17}
