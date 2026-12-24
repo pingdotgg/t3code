@@ -36,12 +36,19 @@ function fencePathToken(token: string): string {
   return token.replaceAll("\\", "/").replace(/^[A-Za-z]:(?=\/)/, "");
 }
 
+/** Whether a token ends a Windows path with spaces, such as `Files\app.ts` in `C:\Program Files\app.ts`. */
+function isWindowsPathTail(token: string, index: number, tokens: ReadonlyArray<string>): boolean {
+  return token.includes("\\") && tokens.slice(0, index).some((earlier) => earlier.includes("\\"));
+}
+
 export function extractFenceTitle(meta: string | undefined): string | null {
   if (!meta) return null;
   const attrMatch = FENCE_TITLE_ATTR_REGEX.exec(meta);
   const attrTitle = attrMatch?.[1] ?? attrMatch?.[2] ?? attrMatch?.[3];
   if (attrTitle) return attrTitle;
-  const tokens = meta.split(/\s+/);
+  const tokens = meta
+    .split(/\s+/)
+    .filter((token, index, all) => !isWindowsPathTail(token, index, all));
   return (
     tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(fencePathToken(candidate))) ??
     tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(fencePathToken(candidate))) ??
