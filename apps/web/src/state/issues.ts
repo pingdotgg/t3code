@@ -2,6 +2,7 @@ import {
   createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
+  linkedIssueMode,
   type IssueCandidatesTarget,
   type IssueListTarget,
   type MergedIssueList,
@@ -26,7 +27,7 @@ function useLinkedIssueReadMode(environmentId: EnvironmentId, enabled: boolean) 
     if (!enabled) return null;
     const capabilities = configs.get(environmentId)?.environment.capabilities;
     if (capabilities?.issues !== true) return null;
-    return capabilities.gitLabIssueSummaries === true ? "summary" : "detail";
+    return linkedIssueMode(capabilities);
   });
 }
 

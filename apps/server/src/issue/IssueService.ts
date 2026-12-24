@@ -2,7 +2,6 @@
 // References outside the project's own repositories (upstream and fork) may be read on the host,
 // but every write must pass through requireWritable.
 import * as Cache from "effect/Cache";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -74,9 +73,6 @@ const SCOPE_CONCURRENCY = 4;
 // Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
 const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
-// An issue its tracker confirms unchanged is not read in full again. The confirmation may not
-// cover everything a detail shows, so a full read is never reused for longer than this.
-const DETAIL_UNCHANGED_TTL = Duration.minutes(5);
 
 /** Equal by `key` alone, so the cache can run the read it carries on a miss. */
 class DetailRead implements Equal.Equal {
@@ -280,26 +276,9 @@ const make = Effect.gen(function* () {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
   });
-  const heldDetails = yield* Cache.makeWith(
-    (_key: string) =>
-      Effect.sync(() => ({
-        issue: null as TrackerIssueDetail | null,
-        readAt: 0,
-        version: undefined as string | undefined,
-        // Whether `version` was known before the read of `issue` began, so the issue is no older
-        // than it. A version learned beside a read may be newer than what that read returned.
-        confirmed: false,
-      })),
-    { capacity: DETAIL_CACHE_CAPACITY, timeToLive: () => Duration.minutes(30) },
-  );
-  const scope = yield* Effect.scope;
   /** After a write, the next read must see it. */
-  const invalidateDetail = (project: ProjectTrackerBinding, key: string) => {
-    const cacheKey = detailCacheKey(project, key);
-    return Cache.invalidate(heldDetails, cacheKey).pipe(
-      Effect.andThen(Cache.invalidate(details, new DetailRead(cacheKey, Effect.never))),
-    );
-  };
+  const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
+    Cache.invalidate(details, new DetailRead(detailCacheKey(project, key), Effect.never));
 
   const resolveStandaloneBindings = Effect.fn("IssueService.resolveStandaloneBindings")(function* (
     binding: IssueTrackerProjectBinding | undefined,
@@ -729,51 +708,6 @@ const make = Effect.gen(function* () {
     return items.map((item) => ({ ...item, tracker, host, scope }));
   });
 
-  const readDetail = Effect.fn("IssueService.readDetail")(function* (
-    project: SupportedProject,
-    key: string,
-  ) {
-    const target = {
-      cwd: project.project.workspaceRoot,
-      host: project.host,
-      scope: project.scope,
-      key,
-    };
-    const read = project.api.getIssue(target).pipe(Effect.mapError(toIssueError("detail")));
-    const check = project.api.getIssueVersion;
-    if (check === undefined) return yield* read;
-    const held = yield* Cache.get(heldDetails, detailCacheKey(project, key));
-    const readAt = yield* Clock.currentTimeMillis;
-    const known = held.version;
-    let latest = known;
-    if (
-      held.issue !== null &&
-      held.confirmed &&
-      readAt - held.readAt < Duration.toMillis(DETAIL_UNCHANGED_TTL) &&
-      // A pull request can close or reopen without its issue changing; a merge is final.
-      held.issue.linkedPullRequests.every((pullRequest) => pullRequest.state === "merged")
-    ) {
-      const answer = yield* check({ ...target, known });
-      if (answer?.unchanged === true) return held.issue;
-      latest = answer?.version ?? known;
-    } else if (held.issue !== null && known === undefined) {
-      // Only an issue read a second time is worth a version, and nothing waits for it: the
-      // read after this one is the first it can vouch for.
-      yield* check(target).pipe(
-        Effect.tap((answer) =>
-          Effect.sync(() => {
-            held.version ??= answer?.version;
-          }),
-        ),
-        Effect.forkIn(scope),
-      );
-    }
-    const issue = yield* read;
-    Object.assign(held, { issue, readAt, confirmed: latest !== undefined });
-    if (latest !== undefined) held.version = latest;
-    return issue;
-  });
-
   const detail: IssueService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
       Effect.tap((project) =>
@@ -782,7 +716,17 @@ const make = Effect.gen(function* () {
       Effect.flatMap((project) =>
         Cache.get(
           details,
-          new DetailRead(detailCacheKey(project, input.key), readDetail(project, input.key)),
+          new DetailRead(
+            detailCacheKey(project, input.key),
+            project.api
+              .getIssue({
+                cwd: project.project.workspaceRoot,
+                host: project.host,
+                scope: project.scope,
+                key: input.key,
+              })
+              .pipe(Effect.mapError(toIssueError("detail"))),
+          ),
         ).pipe(Effect.map((issue) => toDetail(project, issue))),
       ),
     );

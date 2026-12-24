@@ -278,6 +278,35 @@ query IssueComments($owner: String!, $name: String!, $number: Int!, $cursor: Str
   }
 }
 
+fragment IssueSummaryFields on Issue {
+  ...IssueRow
+  assignees(first: 20) {
+    nodes {
+      login
+      name
+      avatarUrl
+    }
+  }
+  labels(first: 20) {
+    nodes {
+      name
+      color
+    }
+  }
+  comments {
+    totalCount
+  }
+}
+
+# A linked-issue badge needs no conversation; aliases read many of these in one request.
+query IssueSummary($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      ...IssueSummaryFields
+    }
+  }
+}
+
 query IssueLinkMetadata($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
@@ -497,6 +526,17 @@ query IssueDetailWithStatus($owner: String!, $name: String!, $number: Int!) {
     issue(number: $number) {
       ...IssueDetailFields
       viewerCanSetStatus
+      status {
+        ...PlanningStatusFields
+      }
+    }
+  }
+}
+
+query IssueSummaryWithStatus($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      ...IssueSummaryFields
       status {
         ...PlanningStatusFields
       }

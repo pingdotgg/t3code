@@ -19,6 +19,7 @@ import {
   issueListPersistence,
   mergeIssueListPage,
   type IssueListTarget,
+  linkedIssueMode,
 } from "./issues.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
@@ -43,6 +44,17 @@ function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListE
     ...overrides,
   };
 }
+
+describe("linkedIssueMode", () => {
+  it("reads summaries only for the trackers the environment serves them for", () => {
+    expect(linkedIssueMode({})).toBe("detail");
+    expect(linkedIssueMode({ gitLabIssueSummaries: true })).toBe("summary:gitlab");
+    expect(linkedIssueMode({ gitHubIssueSummaries: true })).toBe("summary:github");
+    expect(linkedIssueMode({ gitLabIssueSummaries: true, gitHubIssueSummaries: true })).toBe(
+      "summary",
+    );
+  });
+});
 
 describe("mergeIssueListPage", () => {
   it("keeps rows from scopes the page did not continue and orders by update", () => {

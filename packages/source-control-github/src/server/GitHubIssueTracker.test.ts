@@ -265,47 +265,77 @@ describe("GitHubIssueTracker", () => {
     }),
   );
 
-  it.effect("confirms an unchanged issue with a conditional request", () =>
+  it.effect("reads the summaries of many issues in one request and leaves out a missing one", () =>
     Effect.gen(function* () {
-      const asked: Array<string | undefined> = [];
-      let fails = false;
+      const queries: string[] = [];
       const github = yield* GitHubIssueTracker.make.pipe(
         Effect.provide(
           transport(
             HttpClient.make((request) => {
-              expect(request.url).toBe("https://api.github.com/repos/acme/web/issues/42");
-              const known = request.headers["if-none-match"];
-              asked.push(known);
+              if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
+              const { query, variables } = decodeVariables(
+                new TextDecoder().decode(request.body.body),
+              );
+              queries.push(query);
+              const data: Record<string, unknown> = {};
+              const errors: unknown[] = [];
+              for (const [name, number] of Object.entries(variables)) {
+                const prefix = /^(_\d+_)number$/.exec(name)?.[1];
+                if (prefix === undefined) continue;
+                if (number === 404) {
+                  data[`${prefix}repository`] = { issue: null };
+                  errors.push({
+                    type: "NOT_FOUND",
+                    path: [`${prefix}repository`, "issue"],
+                    message: "Could not resolve to an Issue with the number of 404.",
+                  });
+                  continue;
+                }
+                data[`${prefix}repository`] = {
+                  issue: {
+                    number,
+                    title: `Issue ${String(number)}`,
+                    url: `https://github.com/acme/web/issues/${String(number)}`,
+                    state: number === 2 ? "CLOSED" : "OPEN",
+                    stateReason: number === 2 ? "NOT_PLANNED" : null,
+                    createdAt: "2026-07-01T00:00:00Z",
+                    updatedAt: "2026-07-02T00:00:00Z",
+                    closedAt: number === 2 ? "2026-07-02T00:00:00Z" : null,
+                    author: null,
+                    status: null,
+                    assignees: { nodes: [] },
+                    labels: { nodes: [{ name: "bug", color: "d73a4a" }] },
+                    comments: { totalCount: 4 },
+                  },
+                };
+              }
               return Effect.succeed(
                 HttpClientResponse.fromWeb(
                   request,
-                  fails
-                    ? new Response("{}", { status: 500 })
-                    : known === 'W/"v2"'
-                      ? new Response(null, { status: 304 })
-                      : new Response("{}", { headers: { etag: 'W/"v2"' } }),
+                  new Response(JSON.stringify(errors.length > 0 ? { data, errors } : { data }), {
+                    headers: { "content-type": "application/json" },
+                  }),
                 ),
               );
             }),
           ),
         ),
       );
-      const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
-      expect(yield* github.getIssueVersion(target)).toEqual({
-        unchanged: false,
-        version: 'W/"v2"',
+      const summaries = yield* github.getIssueSummaries({
+        cwd: "/w",
+        host: "github.com",
+        scope: "acme/web",
+        keys: ["1", "2", "404", "2", "not-a-number"],
       });
-      expect(yield* github.getIssueVersion({ ...target, known: 'W/"v1"' })).toEqual({
-        unchanged: false,
-        version: 'W/"v2"',
-      });
-      expect(yield* github.getIssueVersion({ ...target, known: 'W/"v2"' })).toEqual({
-        unchanged: true,
-        version: 'W/"v2"',
-      });
-      expect(asked).toEqual([undefined, 'W/"v1"', 'W/"v2"']);
-      fails = true;
-      expect(yield* github.getIssueVersion(target)).toBeNull();
+      expect(
+        summaries.map(({ key, state, commentCount }) => [key, state.category, commentCount]),
+      ).toEqual([
+        ["1", "open", 4],
+        ["2", "closed", 4],
+      ]);
+      expect(summaries[1]?.state.closeReason).toBe("not-planned");
+      expect(queries).toHaveLength(1);
+      expect(queries[0]).not.toContain("timelineItems");
     }),
   );
 

@@ -1,10 +1,13 @@
 import * as Effect from "effect/Effect";
+import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as GraphQLClient from "effect/graphql/GraphQLClient";
 import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
 import * as GraphQLGroup from "effect/graphql/GraphQLGroup";
+import * as GraphQLResolver from "effect/graphql/GraphQLResolver";
 import {
+  ISSUE_SUMMARY_BATCH_LIMIT,
   IssueTrackerKind,
   type IssueCapabilities,
   type IssueActor,
@@ -35,6 +38,7 @@ import {
   toIssueComments,
   toIssueDetail,
   toIssueSearch,
+  toSummary,
 } from "./gitHubIssueJson.ts";
 
 const KIND = IssueTrackerKind.make("github");
@@ -65,6 +69,13 @@ const statusesRefused = (error: IssueTrackerError) =>
   );
 
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/;
+
+const issueNumber = (key: string) => {
+  const number = Number(key);
+  return /^[1-9]\d*$/.test(key) && Number.isSafeInteger(number) && number <= 2_147_483_647
+    ? number
+    : null;
+};
 
 /** Quoted, so no character in it can start a qualifier of its own. */
 function quotedTerm(value: string): string {
@@ -181,10 +192,8 @@ export const make = Effect.gen(function* () {
     operation: string,
   ) {
     const repo = yield* repository(input.scope, operation);
-    const number = Number(input.key);
-    if (!/^[1-9]\d*$/.test(input.key) || !Number.isSafeInteger(number) || number > 2_147_483_647) {
-      return yield* notFound(operation);
-    }
+    const number = issueNumber(input.key);
+    if (number === null) return yield* notFound(operation);
     return { ...repo, number, path: `repos/${repo.owner}/${repo.name}/issues/${number}` };
   });
 
@@ -226,6 +235,14 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // One request for every badge asked for together, whatever each issue's conversation holds.
+  const summaryResolver = GraphQLResolver.aliased(client.IssueSummary, {
+    batchKey: GitHubGraphQlClient.batchKey,
+  }).pipe(RequestResolver.batchN(ISSUE_SUMMARY_BATCH_LIMIT));
+  const summaryWithStatusResolver = GraphQLResolver.aliased(client.IssueSummaryWithStatus, {
+    batchKey: GitHubGraphQlClient.batchKey,
+  }).pipe(RequestResolver.batchN(ISSUE_SUMMARY_BATCH_LIMIT));
+
   // As sets: GitHub applies a name asked for twice once.
   const sameNames = (wanted: ReadonlyArray<string>, applied: ReadonlyArray<string>) => {
     const names = new Set(wanted.map((name) => name.trim().toLowerCase()));
@@ -264,6 +281,39 @@ export const make = Effect.gen(function* () {
             : legacy;
         }),
       ),
+
+    getIssueSummaries: Effect.fn("GitHubIssueTracker.getIssueSummaries")(function* (input) {
+      const { owner, name } = yield* repository(input.scope, "getIssueSummaries");
+      const numbers = [...new Set(input.keys.flatMap((key) => issueNumber(key) ?? []))];
+      const read = (number: number) => {
+        const variables = { owner, name, number };
+        const legacy = GraphQLResolver.request(variables, summaryResolver).pipe(
+          graphql(input.host, "getIssueSummaries"),
+          Effect.map((result) => result.repository?.issue ?? null),
+        );
+        return (
+          asksStatuses(input.host)
+            ? GraphQLResolver.request(variables, summaryWithStatusResolver).pipe(
+                graphql(input.host, "getIssueSummaries"),
+                Effect.map((result) => result.repository?.issue ?? null),
+                Effect.catchIf(statusesRefused, () => legacy),
+              )
+            : legacy
+        ).pipe(Effect.result);
+      };
+      const results = yield* Effect.forEach(numbers, read, { concurrency: "unbounded" });
+      const issues = results.flatMap((result) =>
+        Result.isSuccess(result) && result.success !== null ? [toSummary(result.success)] : [],
+      );
+      // An issue that is gone or withheld is left out; a request that failed for all is an error.
+      const failure = results.find(
+        (result) => Result.isFailure(result) && result.failure.reason !== "not-found",
+      );
+      if (issues.length === 0 && failure !== undefined && Result.isFailure(failure)) {
+        return yield* failure.failure;
+      }
+      return issues;
+    }),
 
     getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {
       const { owner, name, number } = yield* issue(input, "getIssue");
@@ -388,29 +438,6 @@ export const make = Effect.gen(function* () {
         assignees: [...detail.assignees, ...moreAssignees],
       };
     }),
-
-    // A 304 costs none of the hourly allowance, so an unchanged issue is confirmed for free.
-    getIssueVersion: (input) =>
-      issue(input, "getIssueVersion").pipe(
-        Effect.flatMap(({ path }) =>
-          api.rest({
-            host: input.host,
-            operation: "getIssueVersion",
-            path,
-            discardSuccessBody: true,
-            ...(input.known === undefined ? {} : { ifNoneMatch: input.known }),
-          }),
-        ),
-        Effect.map((response) => {
-          if (response.status === 304 && input.known !== undefined) {
-            return { unchanged: true, version: input.known };
-          }
-          const version = response.headers["etag"]?.trim();
-          return version ? { unchanged: false, version } : null;
-        }),
-        Effect.orElseSucceed(() => null),
-        Effect.withSpan("GitHubIssueTracker.getIssueVersion"),
-      ),
 
     getIssueLink: Effect.fn("GitHubIssueTracker.getIssueLink")(function* (input) {
       const { owner, name, number } = yield* issue(input, "getIssue");
