@@ -14038,5 +14038,10 @@
   "2b2a670d42a82cb0": "Wyłączone",
   "0f9e8fcbe84a6128": "Usunąć stare wywołania narzędzi?",
   "5c93d42ca3a86e42": ["Wywołania narzędzi i rozumowanie są trwale usuwane na ", ["environments"], ": po 2 dniach dla subagentów i skompaktowanego kontekstu, po 30 dniach dla innych wątków."],
-  "594c74edc819a75c": [["environment"], " · Wstrzymane · ", ["schedule"]]
+  "594c74edc819a75c": [["environment"], " · Wstrzymane · ", ["schedule"]],
+  "000f723dab4e0e40": ["Import ", ["number"], " z ", ["total"]],
+  "525603dc416d480d": ["Bez importu: ", ["number"]],
+  "c9cef4440eaf38d6": [["count", "plural", { "one": ["Dodano ", ["count"], " wątek"], "few": ["Dodano ", ["count"], " wątki"], "many": ["Dodano ", ["count"], " wątków"], "other": ["Dodano ", ["count"], " wątku"] }]],
+  "b93f87aed0f7e667": ["Wybrano: ", ["number"]],
+  "a70db33352edefce": "Importuj projekty"
 }

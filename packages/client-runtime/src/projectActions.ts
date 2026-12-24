@@ -14,6 +14,8 @@ import { clearProjectSettingsOverrides } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
 
 import { translatableError } from "./errors/translatable.ts";
@@ -254,6 +256,27 @@ export interface ProjectActionRow {
   readonly everywhere: boolean;
 }
 
+const targetKey = ({ environmentId, project }: ProjectActionTarget) =>
+  `${environmentId}:${project?.id ?? ""}`;
+
+/**
+ * The action a row's key named when it was opened, in the checkouts that still have it. They stay
+ * together after a save that reached only some of them, when the list shows them as two rows.
+ */
+export function findProjectActionRow(
+  targets: ReadonlyArray<ProjectActionTarget>,
+  key: string,
+): ProjectActionRow | null {
+  const [id, ...keys] = JSON.parse(key) as ReadonlyArray<string>;
+  const having = targets.filter(
+    (target) =>
+      keys.includes(targetKey(target)) && targetScripts(target).some((script) => script.id === id),
+  );
+  const script = having[0] && targetScripts(having[0]).find((entry) => entry.id === id);
+  if (script === undefined) return null;
+  return { key, script, targets: having, everywhere: having.length === targets.length };
+}
+
 /** Each action of several checkouts once, with the checkouts it is in. */
 export function projectActionRows(
   targets: ReadonlyArray<ProjectActionTarget>,
@@ -271,10 +294,7 @@ export function projectActionRows(
     }
   }
   return [...rows.values()].map(({ script, targets: having }) => ({
-    key: [
-      script.id,
-      ...having.map(({ environmentId, project }) => `${environmentId}:${project?.id ?? ""}`),
-    ].join("|"),
+    key: JSON.stringify([script.id, ...having.map(targetKey)]),
     script,
     targets: having,
     everywhere: having.length === targets.length,
@@ -402,6 +422,40 @@ export async function writeProjectActions({
   return AsyncResult.success(undefined);
 }
 
+/** The `t3.json` actions some checkout doesn't have yet. */
+export const missingProjectActions = (
+  fileScripts: ReadonlyArray<T3ProjectFileScript>,
+  targets: ReadonlyArray<ProjectActionTarget>,
+): ReadonlyArray<T3ProjectFileScript> =>
+  fileScripts.filter((file) =>
+    targets.some((target) => importableProjectActions([file], targetScripts(target)).length > 0),
+  );
+
+/** Adds a `t3.json` action to the checkouts without it, under the id it has in the others. */
+export function importProjectAction({
+  file,
+  targets,
+  ...write
+}: WriteInput & { readonly file: T3ProjectFileScript }): Promise<AtomCommandResult<void, unknown>> {
+  const lacks = (target: ProjectActionTarget) =>
+    importableProjectActions([file], targetScripts(target)).length > 0;
+  const missing = targets.filter(lacks);
+  const taken = (id: string) =>
+    missing.some((target) => targetScripts(target).some((script) => script.id === id));
+  const having = targets.find((target) => !lacks(target));
+  const known =
+    having &&
+    targetScripts(having).find((script) => importableProjectActions([file], [script]).length === 0);
+  const scriptId = known === undefined || taken(known.id) ? null : known.id;
+  return submitProjectAction({
+    ...write,
+    targets: missing,
+    scriptId,
+    action: projectActionFromFile(file),
+    retryingCreation: scriptId !== null,
+  });
+}
+
 /** Adds an action, or saves `scriptId`'s. It takes the setup and settle roles it claims. */
 export async function submitProjectAction({
   scriptId,
@@ -450,4 +504,86 @@ export async function submitProjectAction({
     keybinding: action.keybinding,
     onSettingsSaved: creating ? () => onActionCreated?.(id) : undefined,
   });
+}
+
+interface ActionServerConfig {
+  readonly settings: ServerSettings;
+  readonly keybindings: ResolvedKeybindingsConfig;
+}
+
+/**
+ * Saves actions one at a time across a whole app. Each save replaces the full list, so it starts
+ * from what the last one wrote, also before the server's push of it arrives.
+ */
+export function createProjectActionStore(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, ActionServerConfig>>;
+  readonly projectsAtom: Atom.Atom<ReadonlyArray<EnvironmentProject>>;
+  readonly commands: ProjectActionCommands;
+}) {
+  const { registry } = input;
+  const savingAtom = Atom.make(false).pipe(
+    Atom.keepAlive,
+    Atom.withLabel("project-actions:saving"),
+  );
+  const written = new Map<
+    EnvironmentId,
+    { readonly before: ServerSettings; readonly after: ServerSettings }
+  >();
+  const commands: ProjectActionCommands = {
+    ...input.commands,
+    updateSettings: async (environmentId, patch) => {
+      const result = await input.commands.updateSettings(environmentId, patch);
+      const before = registry.get(input.serverConfigsAtom).get(environmentId)?.settings;
+      if (result._tag === "Success" && before !== undefined) {
+        written.set(environmentId, { before, after: result.value });
+      }
+      return result;
+    },
+  };
+  /** One target for each checkout whose settings are loaded. */
+  const targetsOf = (
+    members: ReadonlyArray<EnvironmentProject>,
+    configs: ReadonlyMap<EnvironmentId, ActionServerConfig>,
+  ): ReadonlyArray<ProjectActionTarget> =>
+    members.flatMap((project) => {
+      const { environmentId } = project;
+      const config = configs.get(environmentId);
+      if (config === undefined) return [];
+      const last = written.get(environmentId);
+      const settings = last?.before === config.settings ? last.after : config.settings;
+      return [{ environmentId, settings, keybindings: config.keybindings, project }];
+    });
+  return {
+    savingAtom,
+    targetsOf,
+    /** Resolves null when another save is still running. */
+    save: async (
+      members: ReadonlyArray<EnvironmentProject>,
+      write: (context: WriteInput) => Promise<AtomCommandResult<void, unknown>>,
+    ): Promise<AtomCommandResult<void, unknown> | null> => {
+      if (registry.get(savingAtom)) return null;
+      registry.set(savingAtom, true);
+      try {
+        return await write({
+          targets: targetsOf(members, registry.get(input.serverConfigsAtom)),
+          projects: registry.get(input.projectsAtom),
+          commands,
+        });
+      } finally {
+        registry.set(savingAtom, false);
+      }
+    },
+  };
+}
+
+/** Whether another device changed a saved action since its draft began, in another way than `next`. */
+export function projectActionChangedSince(
+  base: ProjectActionInput,
+  script: ProjectScript,
+  next: ProjectActionInput,
+): boolean {
+  const content = (action: ProjectActionInput) => JSON.stringify(buildProjectScript("", action));
+  const current = content(projectActionInput(script));
+  return current !== content(base) && current !== content(next);
 }

@@ -19,7 +19,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { alert } from "../../ui/uikit.ts";
-import { buildModelOptions } from "../modelPicker/modelOptions.ts";
+import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
 import { openModelPickerForDraft } from "../modelPicker/ModelPicker.tsx";
 import { settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import {
@@ -75,19 +75,18 @@ export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
   const configs = useAtomValue(environmentServerConfigsAtom);
   const writers = useAtomValue(settingsWritersAtom);
   const targets = resolveMobileSettingsTargets(environments, members);
-  const models = targets.map(
-    (target) =>
-      ({
-        label: target.environment.label,
-        settings: target.settings,
-        source: target.sources.defaultModelSelection === "project" ? "project" : "environment",
-        models: buildModelOptions(
-          configs.get(target.environment.environmentId) ?? null,
-          target.settings.defaultModelSelection,
-          target.projectId,
-        ),
-      }) as const,
-  );
+  const models = targets.map((target) => {
+    const config = configs.get(target.environment.environmentId) ?? null;
+    const find = (selection: ModelSelection) =>
+      findModelOption(config, buildModelOptions(config, selection, target.projectId), selection);
+    return {
+      label: target.environment.label,
+      settings: target.settings,
+      source: target.sources.defaultModelSelection === "project" ? "project" : "environment",
+      modelLabel: (selection: ModelSelection) => find(selection)?.label ?? null,
+      canRun: (selection: ModelSelection) => find(selection) !== null,
+    } as const;
+  });
   const state = projectModelState(models, m);
   const labelOf = (id: string) =>
     environments.find((entry) => entry.environmentId === id)?.label ?? id;
@@ -114,7 +113,10 @@ export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
       (targets.some((target) => !writers.has(target.environment.environmentId))
         ? m(msg("Your session on this environment cannot change its settings."))
         : null),
-    available: (models[0]?.models.length ?? 0) > 0,
+    available:
+      first !== undefined &&
+      buildModelOptions(configs.get(first.environment.environmentId) ?? null, null, first.projectId)
+        .length > 0,
     pick: () => {
       if (first === undefined) return;
       openModelPickerForDraft({

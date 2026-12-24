@@ -5,6 +5,7 @@ import {
   EMPTY_PROJECT_ACTION_INPUT,
   PROJECT_ACTION_ICONS,
   type ProjectActionInput,
+  projectActionChangedSince,
   projectActionInput,
 } from "@t3tools/client-runtime/project-actions";
 import * as Atom from "effect/reactivity/Atom";
@@ -20,6 +21,7 @@ import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { projectScriptMenuIcon } from "../terminal/terminalMenu";
+import { useReasonAlert } from "./components/ProblemRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
@@ -30,6 +32,8 @@ interface ActionDraft {
   readonly input: ProjectActionInput;
   /** Set once a new action reached some checkout, so a retry finishes that one. */
   readonly createdId: string | null;
+  /** The saved action as it was when the draft began, to notice a change made elsewhere. */
+  readonly base: ProjectActionInput | null;
 }
 
 /** Each action being edited, kept while the app runs so going back loses nothing. */
@@ -46,6 +50,7 @@ export function SettingsProjectActionRouteScreen({
   const { rowKey } = route.params;
   const gt = useGT();
   const m = useMessages();
+  const showReason = useReasonAlert();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const project = useSelectedProject();
@@ -54,7 +59,7 @@ export function SettingsProjectActionRouteScreen({
     projectActionDraftAtom(`${project?.group.key ?? ""}\n${rowKey ?? ""}`),
   );
   const [error, setError] = useState<string | null>(null);
-  const row = actions.rows.find((entry) => entry.key === rowKey) ?? null;
+  const row = rowKey === null ? null : actions.find(rowKey);
   const title = rowKey === null ? gt`Add action` : gt`Edit action`;
   if (project === null || (rowKey !== null && row === null && !actions.saving)) {
     return (
@@ -69,7 +74,11 @@ export function SettingsProjectActionRouteScreen({
     draft?.input ?? (row === null ? EMPTY_PROJECT_ACTION_INPUT : projectActionInput(row.script));
   const disabled = actions.saving || actions.lock !== null;
   const update = (patch: Partial<ProjectActionInput>) => {
-    setDraft({ input: { ...input, ...patch }, createdId: draft?.createdId ?? null });
+    setDraft({
+      input: { ...input, ...patch },
+      createdId: draft?.createdId ?? null,
+      base: draft?.base ?? (row === null ? null : projectActionInput(row.script)),
+    });
     setError(null);
   };
   const finish = (failure: string | null) => {
@@ -87,12 +96,36 @@ export function SettingsProjectActionRouteScreen({
       setError(complete.error);
       return;
     }
-    finish(
-      await actions.submit(row, complete.input, {
-        id: draft?.createdId ?? null,
-        onCreated: (createdId) => setDraft({ input, createdId }),
-      }),
-    );
+    const submit = async () =>
+      finish(
+        await actions.submit(row, complete.input, {
+          id: draft?.createdId ?? null,
+          onCreated: (createdId) => setDraft({ input, createdId, base: null }),
+        }),
+      );
+    if (
+      row !== null &&
+      draft?.base != null &&
+      projectActionChangedSince(draft.base, row.script, complete.input)
+    ) {
+      Dialog.alert(
+        gt`Replace the newer version?`,
+        gt`This action was changed somewhere else while you edited it.`,
+        [
+          { text: gt`Cancel`, style: "cancel" },
+          { text: gt`Discard my changes`, onPress: () => setDraft(null) },
+          { text: gt`Replace`, style: "destructive", onPress: () => void submit() },
+        ],
+      );
+      return;
+    }
+    await submit();
+  };
+  const remove = async (target: NonNullable<typeof row>) => {
+    const failure = await actions.remove(target);
+    // The action can be gone with only its shortcut left, so the page may no longer show this.
+    if (failure === null) finish(null);
+    else showReason(gt`Action not deleted completely`, failure, () => void remove(target));
   };
   const selectedIcon = PROJECT_ACTION_ICONS.find((icon) => icon.id === input.icon);
   const hasPreview = (input.previewUrl ?? "").trim() !== "";
@@ -156,7 +189,7 @@ export function SettingsProjectActionRouteScreen({
         </SettingsSection>
         <SettingsSection
           title={gt`Run on its own`}
-          footer={gt`One action per project can run for a new worktree, and one when a thread settles. This one takes over.`}
+          footer={gt`Replaces any other action that runs then.`}
           separated
         >
           <ListToggleRow
@@ -223,7 +256,7 @@ export function SettingsProjectActionRouteScreen({
                   message: gt`Threads of ${{ project: project.displayName }} can no longer run it.`,
                   confirmText: gt`Delete`,
                   destructive: true,
-                  onConfirm: () => void actions.remove(row).then(finish),
+                  onConfirm: () => void remove(row),
                 })
               }
             />

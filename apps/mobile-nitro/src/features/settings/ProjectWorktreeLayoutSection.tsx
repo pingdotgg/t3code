@@ -2,9 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  checkoutLabels,
   type LayoutCommandRow,
   layoutCommandRows,
-  WORKTREE_LAYOUT_COMMAND_LABELS,
   WORKTREE_LAYOUT_COMMAND_TITLES,
 } from "@t3tools/client-runtime/project-folders";
 import {
@@ -28,8 +28,9 @@ import { environmentSession, sessionHasScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, showAlert } from "../../ui/uikit.ts";
+import { alert } from "../../ui/uikit.ts";
 import { showReason } from "./ProblemRow.tsx";
+import { showWorktreeCommands } from "./worktreeCommandsSheet.tsx";
 
 /** Connected environments where this session may approve commands. */
 const approverEnvironmentIdsAtom = Atom.make(
@@ -66,10 +67,8 @@ export function ProjectWorktreeLayoutSection(props: {
       };
     }),
   );
-  // A failed first read is not a project without commands.
-  const failedIndex = layouts.findIndex(
-    (layout) => layout?._tag === "Failure" && AsyncResult.getOrElse(layout, () => null) === null,
-  );
+  // Commands from an earlier read stay listed beside the error.
+  const failedIndex = layouts.findIndex((layout) => layout?._tag === "Failure");
   const failed = layouts[failedIndex];
   // Most projects declare none, and then there is nothing to show.
   if (rows.length === 0 && failed?._tag !== "Failure") return null;
@@ -80,8 +79,11 @@ export function ProjectWorktreeLayoutSection(props: {
       "worktreeLayoutCommands",
       m,
     );
-  const labelOf = (checkout: EnvironmentProject) =>
-    props.labelOf(checkout) ?? m(msg("Environment"));
+  const labels = checkoutLabels(
+    members,
+    (checkout) => props.labelOf(checkout) ?? m(msg("Environment")),
+  );
+  const labelOf = (checkout: EnvironmentProject) => labels.get(checkout) ?? "";
   const denial = members.map(denialOf).find((reason) => reason !== undefined);
   const locked = members.some((member) => !approvers.has(member.environmentId));
 
@@ -119,28 +121,18 @@ export function ProjectWorktreeLayoutSection(props: {
   };
 
   const show = async (row: LayoutCommandRow<EnvironmentProject>) => {
-    const allowed =
-      row.checkouts.every((checkout) => approvers.has(checkout.environmentId)) &&
-      (row.approved || row.checkouts.every((checkout) => denialOf(checkout) === undefined));
-    const choice = await showAlert(
-      m(WORKTREE_LAYOUT_COMMAND_TITLES[row.kind]),
-      [
-        m(WORKTREE_LAYOUT_COMMAND_LABELS[row.kind]),
-        ...(members.length > 1 ? [row.checkouts.map(labelOf).join(", ")] : []),
-        row.command,
-      ].join("\n\n"),
-      [
-        { title: m(msg("Close")), style: "cancel" },
-        ...(allowed
-          ? [
-              row.approved
-                ? { title: m(msg("Revoke")), style: "destructive" as const }
-                : { title: m(msg("Approve")) },
-            ]
-          : []),
-      ],
-    );
-    if (choice === 1) await save(row, !row.approved);
+    const allowed = row.checkouts.every((checkout) => approvers.has(checkout.environmentId));
+    const answer = await showWorktreeCommands({
+      title: m(WORKTREE_LAYOUT_COMMAND_TITLES[row.kind]),
+      intro: m(msg("Runs on the environment with your permissions, outside any agent sandbox.")),
+      commands: [row],
+      canApprove:
+        allowed &&
+        !row.approved &&
+        row.checkouts.every((checkout) => denialOf(checkout) === undefined),
+      canRevoke: allowed && row.anyApproved,
+    });
+    if (answer !== null) await save(row, answer === "approve");
   };
 
   return (
@@ -149,16 +141,8 @@ export function ProjectWorktreeLayoutSection(props: {
       footer={
         denial ??
         (locked
-          ? m(
-              msg(
-                "This connection cannot approve commands. Use a client that can use the terminal.",
-              ),
-            )
-          : m(
-              msg(
-                "Commands from t3.json that set up worktree threads. They run with your permissions, and only once you approve their exact text.",
-              ),
-            ))
+          ? m(msg("This connection cannot approve commands."))
+          : m(msg("Commands from t3.json that set up worktrees. They only run once approved.")))
       }
     >
       {rows.map((row) => (
@@ -185,12 +169,13 @@ export function ProjectWorktreeLayoutSection(props: {
       {failed?._tag === "Failure" ? (
         <GroupedRow
           key="failure"
-          title={m(msg("Could not load the worktree layout commands"))}
+          icon="exclamationmark.triangle"
+          title={m(msg("Could not load the commands"))}
           tint={theme.danger}
           chevron
           onPress={() =>
             void showReason(
-              m(msg("Could not load the worktree layout commands")),
+              m(msg("Could not load the commands")),
               formatQueryError(failed.cause, m),
               () => {
                 const checkout = members[failedIndex];

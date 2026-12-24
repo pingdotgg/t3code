@@ -12261,5 +12261,10 @@
   "2b2a670d42a82cb0": "已关闭",
   "0f9e8fcbe84a6128": "删除旧的工具调用？",
   "5c93d42ca3a86e42": [["environments"], " 上的工具调用和推理将被永久删除：子智能体和已压缩的上下文在 2 天后，其他会话在 30 天后。"],
-  "594c74edc819a75c": [["environment"], " · 已暂停 · ", ["schedule"]]
+  "594c74edc819a75c": [["environment"], " · 已暂停 · ", ["schedule"]],
+  "000f723dab4e0e40": ["正在导入 ", ["number"], "/", ["total"]],
+  "525603dc416d480d": [["number"], " 个未导入"],
+  "c9cef4440eaf38d6": [["count", "plural", { "other": ["已添加 ", ["count"], " 个会话"] }]],
+  "b93f87aed0f7e667": ["已选 ", ["number"], " 个"],
+  "a70db33352edefce": "导入项目"
 }

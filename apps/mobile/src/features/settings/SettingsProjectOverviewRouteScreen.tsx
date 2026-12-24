@@ -5,12 +5,15 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { fileBasename } from "@t3tools/shared/path";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  pickableProjectGroups,
   checkoutGroupingChoices,
   deriveProjectGroupLabel,
   derivePhysicalProjectKey,
@@ -24,7 +27,7 @@ import {
   shellSnapshotSequence,
 } from "@t3tools/client-runtime/state/shell";
 import { useNavigation } from "@react-navigation/native";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pressable } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -51,6 +54,7 @@ import {
   useEnvironmentsWithScope,
 } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { projectIconText } from "@t3tools/client-runtime/project-icon-settings";
@@ -69,7 +73,107 @@ import { workspaceHasColumns } from "../layout/workspace/workspace-selection-sto
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
 
+/** Settings → Projects: every project, or the one the filter picks. */
 export function SettingsProjectOverviewRouteScreen() {
+  const navigation = useNavigation();
+  const { selectedProjectKey, selectProject } = useSettingsEnvironmentFilter();
+  // A project opened from the list is picked in the filter for as long as its page is open.
+  const [opened, setOpened] = useState(false);
+  const closeOpened = useEffectEvent(() => {
+    if (!opened) return;
+    setOpened(false);
+    selectProject(null);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native back gesture closes a project's page without a call here
+  useEffect(() => navigation.addListener("focus", () => closeOpened()), [navigation]);
+  if (selectedProjectKey !== null && !opened) return <SettingsProjectRouteScreen />;
+  return (
+    <ProjectList
+      onOpen={(projectKey) => {
+        setOpened(true);
+        selectProject(projectKey);
+        navigation.navigate("SettingsProject");
+      }}
+    />
+  );
+}
+
+function ProjectList({ onOpen }: { readonly onOpen: (projectKey: string) => void }) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const { selectableProjectGroups } = useSettingsEnvironmentFilter();
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const row = (group: ProjectGroup) => {
+    const members = group.members.map((member) => member.project);
+    const [representative] = members;
+    if (representative === undefined) return null;
+    return (
+      <ListRow
+        key={group.key}
+        leading={
+          <ProjectFavicon
+            environmentId={representative.environmentId}
+            projectTitle={representative.title}
+            workspaceRoot={representative.workspaceRoot}
+            faviconPath={representative.faviconPath}
+            projectIcon={representative.projectIcon}
+            size={24}
+          />
+        }
+        label={group.label}
+        description={[
+          ...new Set(
+            members.map(
+              ({ environmentId }) =>
+                savedConnectionsById[environmentId]?.environmentLabel ?? gt`Environment`,
+            ),
+          ),
+        ].join(", ")}
+        oneLine
+        onPress={() => onOpen(group.key)}
+      />
+    );
+  };
+  const archived = selectableProjectGroups.filter((group) => group.archived);
+  const current = pickableProjectGroups(selectableProjectGroups);
+  return (
+    <SettingsScreen title={gt`Projects`} menus={[environmentMenu]}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+      >
+        <SettingsSection>
+          <ListRow
+            icon="plus"
+            label={gt`Add project`}
+            onPress={() => navigation.navigate("AddProject")}
+          />
+        </SettingsSection>
+        {selectableProjectGroups.length === 0 ? (
+          <Text className="px-2 text-base text-foreground-muted">
+            <T>Connect an environment with projects to manage them.</T>
+          </Text>
+        ) : null}
+        {current.length === 0 ? null : <SettingsSection>{current.map(row)}</SettingsSection>}
+        {archived.length === 0 ? null : (
+          <SettingsSection
+            title={gt({ context: "section heading for archived projects" })`Archived`}
+          >
+            {archived.map(row)}
+          </SettingsSection>
+        )}
+      </ScrollView>
+    </SettingsScreen>
+  );
+}
+
+/** One project: its name, icon, model, checkouts and removal. */
+export function SettingsProjectRouteScreen() {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
@@ -109,7 +213,7 @@ export function SettingsProjectOverviewRouteScreen() {
       .filter((project) => selectedEnvironmentIds.has(project.environmentId)) ?? [];
 
   return (
-    <SettingsScreen title={gt`Projects`} menus={[environmentMenu]}>
+    <SettingsScreen title={gt`Project`} menus={[environmentMenu]}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
@@ -120,7 +224,7 @@ export function SettingsProjectOverviewRouteScreen() {
       >
         {selectedProjectKey === null ? (
           <Text className="px-2 text-base text-foreground-muted">
-            <T>Choose a project with the filter above to manage its name, checkouts and removal.</T>
+            <T>Pick a project with the filter above.</T>
           </Text>
         ) : !group || members.length === 0 ? (
           <Text className="px-2 text-base text-foreground-muted">
@@ -400,7 +504,7 @@ function ProjectOverviewContent(props: {
 
       <SettingsSection
         title={gt`Checkouts`}
-        footer={gt`The grouping rule decides which project a checkout belongs to on this device. Changing it can move the checkout to another project.`}
+        footer={gt`The grouping rule decides which project a checkout is part of on this device.`}
       >
         {props.members.map((member) => (
           <CheckoutRow
@@ -411,6 +515,7 @@ function ProjectOverviewContent(props: {
                 ?.label ?? gt`Environment`
             }
             groupKey={props.group.key}
+            visibleEnvironmentIds={new Set(props.environments.map((entry) => entry.environmentId))}
             onMoved={props.onMoved}
             {...(props.members.length > 1 || props.hasOtherMembers
               ? { onRemove: () => removeMembers([member]) }
@@ -462,6 +567,8 @@ function CheckoutRow(props: {
   readonly member: EnvironmentProject;
   readonly environmentLabel: string;
   readonly groupKey: string;
+  /** The environments the Settings filter shows. */
+  readonly visibleEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly onMoved: (groupKey: string) => void;
   readonly onRemove?: () => void;
   readonly isRemoving: boolean;
@@ -485,7 +592,12 @@ function CheckoutRow(props: {
         rule,
       ),
     };
-    const movedTo = projectGroupKeyAfterChange(props.groupKey, member, projects, next);
+    const movedTo = projectGroupKeyAfterChange(
+      props.groupKey,
+      member,
+      projects.filter((project) => props.visibleEnvironmentIds.has(project.environmentId)),
+      next,
+    );
     if (movedTo !== props.groupKey) props.onMoved(movedTo);
     const result = await savePreferences({
       transform: (current) => ({
@@ -496,6 +608,7 @@ function CheckoutRow(props: {
         ),
       }),
     });
+    if (result._tag === "Failure" && movedTo !== props.groupKey) props.onMoved(props.groupKey);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       Dialog.alert(
         gt`Could not save grouping rule`,
@@ -516,7 +629,12 @@ function CheckoutRow(props: {
             state: id === selected ? ("on" as const) : undefined,
           })),
         },
-        { id: "copy-path", title: gt`Copy path`, image: "doc.on.doc" },
+        {
+          id: "copy-path",
+          title: gt`Copy path`,
+          subtitle: member.workspaceRoot,
+          image: "doc.on.doc",
+        },
         ...(props.onRemove
           ? [
               {
@@ -549,7 +667,7 @@ function CheckoutRow(props: {
       >
         <ListRowLayout
           label={props.environmentLabel}
-          description={member.workspaceRoot}
+          description={fileBasename(member.workspaceRoot) || member.workspaceRoot}
           detail={ownLabel ?? undefined}
           oneLine
           accessory={

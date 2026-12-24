@@ -344,7 +344,8 @@
     "./setting-switch": "./src/settingSwitch.ts",
     "./settings-text-drafts": "./src/settingsTextDrafts.ts",
     "./source-control-hosts": "./src/sourceControlHosts.ts",
-    "./settings-save-queue": "./src/settingsSaveQueue.ts"
+    "./settings-save-queue": "./src/settingsSaveQueue.ts",
+    "./worktree-layout-approval": "./src/worktreeLayoutApproval.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

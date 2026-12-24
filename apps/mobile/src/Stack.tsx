@@ -196,7 +196,10 @@ import {
 import { SettingsProjectActionRouteScreen } from "./features/settings/SettingsProjectActionRouteScreen";
 import { SettingsProjectFolderRouteScreen } from "./features/settings/SettingsProjectFolderRouteScreen";
 import { SettingsProjectModelRouteScreen } from "./features/settings/SettingsProjectModelRouteScreen";
-import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
+import {
+  SettingsProjectOverviewRouteScreen,
+  SettingsProjectRouteScreen,
+} from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
@@ -272,6 +275,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsProjectOverview: msg("Projects"),
   SettingsProjectAction: msg("Action"),
   SettingsProjectFolder: msg("Add folder"),
+  SettingsProject: msg("Project"),
   SettingsProjectIcon: msg("Project icon"),
   SettingsProjectIconFile: msg("Image file"),
   SettingsKeyboard: msg("Keyboard"),
@@ -524,6 +528,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsProjectFolder: createNativeStackScreen({
     screen: SettingsProjectFolderRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProject: createNativeStackScreen({
+    screen: SettingsProjectRouteScreen,
     options: settingsPage(),
   }),
   SettingsProjectIcon: createNativeStackScreen({

@@ -97,7 +97,7 @@ export function checkoutGroupingChoices(
 
 /**
  * The group a page about `groupKey` shows once `project` has a new rule: still that group while it
- * has a checkout, else the one `project` moved to.
+ * has a checkout among `projects`, the ones the page can show, else the one `project` moved to.
  */
 export function projectGroupKeyAfterChange(
   groupKey: string,

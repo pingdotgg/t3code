@@ -67,6 +67,8 @@ export function SettingsProjectFolderRouteScreen({
   const [error, setError] = useState<string | null>(null);
   const { saving, write } = useProjectFolderChange();
   const [browsing] = useState(createBrowseNavigationCoordinator);
+  // A picked folder is not in the field until it loaded; adding would take the one before it.
+  const [opening, setOpening] = useState(false);
   const loadFolder = useAtomQueryRunner(filesystemEnvironment.browse, {
     reportFailure: false,
     reportDefect: false,
@@ -107,22 +109,26 @@ export function SettingsProjectFolderRouteScreen({
   const hidden = Math.max(0, visibleEntries.length - VISIBLE_FOLDERS);
   const type = (path: string) => {
     browsing.invalidate();
+    setOpening(false);
     setDraft(path);
     setError(null);
   };
   // Loads the folder before showing it, so the list doesn't blink empty in between.
-  const open = (path: string) =>
+  const open = (path: string) => {
+    setOpening(true);
     void browsing.run(
       async () => {
         await loadFolder({ environmentId, input: { partialPath: path, cwd: workspaceRoot } });
       },
       () => {
+        setOpening(false);
         setDraft(path);
         setError(null);
       },
     );
+  };
   const add = async () => {
-    if (folder === null || !canEdit || saving) return;
+    if (folder === null || opening || !canEdit || saving) return;
     Keyboard.dismiss();
     const failure = await write([{ checkout, folder }], "add");
     if (failure !== null) {
@@ -137,7 +143,7 @@ export function SettingsProjectFolderRouteScreen({
       title={gt`Add folder`}
       confirm={{
         label: gt`Add`,
-        disabled: folder === null || !canEdit,
+        disabled: folder === null || opening || !canEdit,
         loading: saving,
         onPress: () => void add(),
       }}
@@ -201,7 +207,11 @@ export function SettingsProjectFolderRouteScreen({
               />
             ))}
             {listing.error !== null ? (
-              <ProblemRow title={gt`Could not list this folder`} reason={listing.error} />
+              <ProblemRow
+                icon="exclamationmark.triangle"
+                title={gt`Could not list this folder`}
+                reason={listing.error}
+              />
             ) : listing.isPending && listing.data === null ? (
               <ListActionRow label={gt`Loading folders…`} loading onPress={() => undefined} />
             ) : null}

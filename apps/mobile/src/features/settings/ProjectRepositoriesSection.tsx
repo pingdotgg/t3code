@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
+  checkoutKey,
+  checkoutLabels,
   FOLDER_STATE_LABELS,
   type ProjectFolderRow,
   projectFolderRows,
@@ -53,9 +55,13 @@ export function ProjectRepositoriesSection({
       failure: read?.list._tag === "Failure" ? read.list.cause : null,
     };
   });
-  const labelOf = (checkout: EnvironmentProject) =>
-    project.targets.find((target) => target.environmentId === checkout.environmentId)?.label ??
-    gt`Environment`;
+  const labels = checkoutLabels(
+    members,
+    (checkout) =>
+      project.targets.find((target) => target.environmentId === checkout.environmentId)?.label ??
+      gt`Environment`,
+  );
+  const labelOf = (checkout: EnvironmentProject) => labels.get(checkout) ?? "";
   const editable = new Set(
     saving ? [] : checkouts.filter((entry) => entry.ready).map((entry) => entry.checkout),
   );
@@ -112,7 +118,7 @@ export function ProjectRepositoriesSection({
       footer={
         open.size === 0
           ? gt`A project can cover up to ${{ max: PROJECT_TRACKED_FOLDERS_MAX }} folders.`
-          : gt`Repositories inside the project folder are part of it on their own. Add a folder to bring in one from somewhere else.`
+          : gt`Repositories in the project folder are included. Add others from anywhere.`
       }
     >
       {projectFolderRows(checkouts).map((row) =>
@@ -153,12 +159,12 @@ export function ProjectRepositoriesSection({
       ) : (
         <Menu
           actions={members.map((member) => ({
-            id: member.environmentId,
+            id: checkoutKey(member),
             title: labelOf(member),
             attributes: { disabled: !addable.includes(member) },
           }))}
           onPressAction={({ nativeEvent }) => {
-            const member = members.find((entry) => entry.environmentId === nativeEvent.event);
+            const member = members.find((entry) => checkoutKey(entry) === nativeEvent.event);
             if (member) add(member);
           }}
         >
@@ -185,6 +191,7 @@ export function ProjectRepositoriesSection({
       )}
       {failure === null ? null : (
         <ProblemRow
+          icon="exclamationmark.triangle"
           title={gt`Could not read the folders`}
           reason={formatEnvironmentQueryError(failure, m)}
         />

@@ -658,6 +658,11 @@ export const Composer = memo(function Composer(props: {
     /** The records the text's mention chips name. */
     context: OrchestrationMessageContext | undefined,
   ) => Promise<string | null>;
+  /**
+   * Asked before `onSend`, with the composer locked and its draft still saved. Null goes on; false
+   * keeps the draft, and a string also says why.
+   */
+  readonly beforeSend?: () => Promise<string | false | null>;
   readonly placeholder?: string;
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
   readonly workspaceMissing?: boolean;
@@ -1357,6 +1362,22 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       references = uploaded.references;
+    }
+    if (props.beforeSend) {
+      setHandingOff(true);
+      const refusal = await props
+        .beforeSend()
+        .catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
+      setHandingOff(false);
+      if (refusal !== null) {
+        if (refusal !== false) setError(refusal);
+        return;
+      }
+      // Something shared to this draft while it asked is not part of what was sent.
+      if (readComposerDraft(draftKey).text !== typed) {
+        setError(m(msg("Draft changed while preparing this message. Review it and send again.")));
+        return;
+      }
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
