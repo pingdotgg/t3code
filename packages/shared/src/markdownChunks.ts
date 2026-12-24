@@ -264,8 +264,8 @@ export interface MarkdownLongTable {
   readonly head: string;
   /** Rows of the widest cells of every column, so a piece can lay out columns as the whole does. */
   readonly ruler: readonly string[];
-  /** When its cells reference document footnotes: the references before it, which set its numbers. */
-  readonly priorRefs?: readonly string[];
+  /** When its cells reference document footnotes: the piece it starts in, and that piece's references before it. */
+  readonly priorRefs?: { readonly chunk: number; readonly count: number };
 }
 
 const FRONTMATTER_OPEN = /^\uFEFF?---[ \t]*\r?$/;
@@ -2115,7 +2115,7 @@ function splitMarkdownBlocks(
   flush(sourceLines.length);
 
   let footnotes: MarkdownFootnotes | undefined;
-  const priorTableRefs = new Map<typeof table, readonly string[]>();
+  const priorTableRefs = new Map<typeof table, MarkdownLongTable["priorRefs"]>();
   if (
     isBodyLine !== null &&
     !footnoteCapExceeded &&
@@ -2195,10 +2195,7 @@ function splitMarkdownBlocks(
       while (tableCuts.get(last) === cutTable) last++;
       const refs = [chunkRefs[index]!.slice(count), ...chunkRefs.slice(index + 1, last + 1)];
       if (refs.every((pieceRefs) => pieceRefs.length === 0)) continue;
-      priorTableRefs.set(cutTable, [
-        ...chunkRefs.slice(0, index).flat(),
-        ...chunkRefs[index]!.slice(0, count),
-      ]);
+      priorTableRefs.set(cutTable, { chunk: index, count });
     }
     if (anyRef) {
       footnotes = {
@@ -2402,13 +2399,16 @@ export function prepareMarkdownLongTable(
   definitions: string,
   footnotes?: MarkdownFootnotes,
 ): PreparedMarkdownChunk {
-  const chunkRefs = priorRefs ? [priorRefs, ["table"]] : [[], []];
-  return prepareMarkdownChunk(
-    { text: source },
-    1,
-    definitions,
-    footnotes && { ...footnotes, chunkRefs },
-  );
+  if (!footnotes) return prepareMarkdownChunk({ text: source }, 0, definitions);
+  // The references before the table set its footnote numbers.
+  const before = priorRefs
+    ? [
+        ...footnotes.chunkRefs.slice(0, priorRefs.chunk).flat(),
+        ...footnotes.chunkRefs[priorRefs.chunk]!.slice(0, priorRefs.count),
+      ]
+    : [];
+  const chunkRefs = [before, priorRefs ? ["table"] : []];
+  return prepareMarkdownChunk({ text: source }, 1, definitions, { ...footnotes, chunkRefs });
 }
 
 /** A long table's source, with the link definitions its cells use. */

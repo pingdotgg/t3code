@@ -1645,6 +1645,7 @@ function joinTableParts(container: Element): void {
   for (const ruler of container.querySelectorAll("[data-table-ruler]")) ruler.remove();
   let previous: Element | undefined;
   for (const table of container.querySelectorAll("table")) {
+    if (table.parentElement?.closest("table")) continue;
     const part = table.getAttribute("data-table-part");
     if (previous && (part === "middle" || part === "last")) {
       previous.append(...table.childNodes);

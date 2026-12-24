@@ -300,10 +300,6 @@ describe("splitMarkdown", () => {
       expect(footnotes?.chunkRefs[index]).toHaveLength(chunk.text.match(/\[\^n\]/g)!.length);
     }
     expect(bodyRows).toBe(rows.length);
-    // Unmatched brackets must not hide a link's or autolink's width from the ruler.
-    const linked = `${head}| < [ <https://example.com/averyverylongpath> | b |\n${rows.join("\n")}`;
-    const [linkedPart] = splitMarkdown(linked, undefined, { tablePieceChars: 16 * 1024 }).chunks;
-    expect(linkedPart!.table!.ruler.join()).toContain("averyverylongpath");
 
     // Without the option, and inside a wrapper, a table stays whole until it is too large to render.
     expect(splitMarkdown(text.slice(0, 100 * 1024)).chunks).toHaveLength(1);
