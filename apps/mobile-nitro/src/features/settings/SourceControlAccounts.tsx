@@ -295,17 +295,19 @@ export function ProjectAccountSection(props: {
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const { saving, problem, save } = useAccountSave();
   // A repository's login is a setting of its environment, so its checkouts there share one row.
-  const checkouts = props.targets.flatMap(({ environment, projectId, settings }, index) => {
-    const { environmentId } = environment;
-    const identity = projects.find(
-      (project) => project.environmentId === environmentId && project.id === projectId,
-    )?.repositoryIdentity;
-    return ruledForge(identity) === undefined ||
-      props.targets.findIndex((other) => other.environment.environmentId === environmentId) !==
-        index
-      ? []
-      : [{ environment, identity, settings }];
-  });
+  const checkouts = props.targets
+    .flatMap(({ environment, projectId, settings }) => {
+      const identity = projects.find(
+        (project) =>
+          project.environmentId === environment.environmentId && project.id === projectId,
+      )?.repositoryIdentity;
+      return ruledForge(identity) === undefined ? [] : [{ environment, identity, settings }];
+    })
+    .filter(
+      ({ environment }, index, all) =>
+        all.findIndex((other) => other.environment.environmentId === environment.environmentId) ===
+        index,
+    );
   const discoveries = useAtomValue(
     sourceControlEnvironment.discoveries(
       checkouts.map(({ environment }) => environment.environmentId),
