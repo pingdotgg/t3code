@@ -262,4 +262,7 @@ it.each([
 
   expect(window.getSelection()?.toString()).toBe(text);
   expect(onToggleOption).not.toHaveBeenCalled();
+
+  await userEvent.click(target);
+  expect(onToggleOption).toHaveBeenCalledOnce();
 });

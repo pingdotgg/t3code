@@ -2,8 +2,10 @@ import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { markdownFieldsDirection, markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
+import { Button as BaseButton } from "@base-ui/react/button";
 import {
   memo,
+  type MouseEvent,
   use,
   useEffect,
   useEffectEvent,
@@ -104,6 +106,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const responseDisabled = disabled || isResponding || !canRespond;
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
+  const optionPressRef = useRef<{ x: number; y: number } | null>(null);
   const questionTextId = useId();
   const advance = useStableCallback(onAdvance);
   const [optimisticSingleSelect, setOptimisticSingleSelect] = useState<{
@@ -168,7 +171,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       if (!hadFocus || !options || options.contains(ownerDocument.activeElement)) return;
       (
         options.querySelector<HTMLElement>('[aria-pressed="true"]') ??
-        options.querySelector<HTMLElement>("button")
+        options.querySelector<HTMLElement>("[aria-pressed]")
       )?.focus();
     }, 200);
   };
@@ -355,16 +358,16 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       )}
                     </span>
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <span className="text-sm font-medium" dir={textDirection(option.label)}>
+                      <div className="text-sm font-medium" dir={textDirection(option.label)}>
                         {option.label}
-                      </span>
+                      </div>
                       {option.description && option.description !== option.label ? (
-                        <span
+                        <div
                           className="text-secondary-label text-2xs"
                           dir={textDirection(option.description)}
                         >
                           {option.description}
-                        </span>
+                        </div>
                       ) : null}
                     </div>
                     {index < 9 ? (
@@ -377,17 +380,28 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 // The preview sits outside the button: it can hold links, and a click on a single-select option advances.
                 return (
                   <div key={`${activeQuestion.id}:${optionValue}`}>
-                    <button
-                      type="button"
+                    {/* Chromium starts no text selection inside a native button. Base UI's `disabled` would block it too, so handleOptionSelection ignores a disabled option instead. */}
+                    <BaseButton
+                      nativeButton={false}
+                      render={<div />}
+                      tabIndex={disabled || isResponding ? -1 : 0}
                       aria-pressed={isSelected}
-                      disabled={disabled || isResponding}
-                      onClick={() => {
+                      aria-disabled={disabled || isResponding}
+                      onPointerDown={(event) => {
+                        optionPressRef.current = { x: event.clientX, y: event.clientY };
+                      }}
+                      onClick={(event) => {
+                        if (endsTextSelectionDrag(event, optionPressRef.current)) return;
                         handleOptionSelection(activeQuestion.id, optionValue);
+                      }}
+                      onKeyDown={(event) => {
+                        // macOS native buttons ignore Cmd+Enter, which belongs to app shortcuts.
+                        if (event.metaKey) event.preventBaseUIHandler();
                       }}
                       className={className}
                     >
                       {content}
-                    </button>
+                    </BaseButton>
                     {option.preview ? (
                       <ChatMarkdown
                         text={option.preview}
@@ -423,6 +437,22 @@ function OptionRadio({ checked }: { checked: boolean }) {
         <span className="-inset-px absolute flex items-center justify-center rounded-full bg-primary before:size-2 before:rounded-full before:bg-primary-foreground sm:before:size-1.5 forced-colors:bg-[Highlight]" />
       ) : null}
     </span>
+  );
+}
+
+// Compares with where the press began because a plain click inside selected text still sees that
+// selection, and must pick the option. Keyboard and assistive clicks have detail 0.
+function endsTextSelectionDrag(
+  event: MouseEvent<HTMLElement>,
+  press: { x: number; y: number } | null,
+): boolean {
+  if (event.detail === 0 || !press) return false;
+  if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 3) return false;
+  const selection = event.currentTarget.ownerDocument.getSelection();
+  return (
+    selection !== null &&
+    !selection.isCollapsed &&
+    selection.containsNode(event.currentTarget, true)
   );
 }
 

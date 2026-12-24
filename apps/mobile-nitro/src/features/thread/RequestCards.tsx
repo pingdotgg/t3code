@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -10,7 +9,11 @@ import {
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  buildPendingUserInputAnswers,
+  isPendingUserInputOptionSelected,
+  pendingUserInputOptionCopyText,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
@@ -20,6 +23,7 @@ import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { copyText } from "../../platform/native.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   dismissUserInput,
@@ -476,8 +480,16 @@ export function PendingUserInputCard(props: {
                           </View>
                           {disabled ? null : (
                             <MenuOverlay
-                              items={[]}
-                              onSelect={NOOP_SELECT}
+                              items={[
+                                {
+                                  id: "copy",
+                                  title: m(msg("Copy")),
+                                  group: "",
+                                  on: false,
+                                  systemImage: "doc.on.doc",
+                                },
+                              ]}
+                              onSelect={() => copyText(pendingUserInputOptionCopyText(option))}
                               accessibilityTitle={hint ? [selection, hint].join(". ") : selection}
                               onPress={() =>
                                 selectUserInputOption(props.threadRef, request, question, value)

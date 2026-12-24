@@ -26,6 +26,7 @@ import { useControlTheme } from "../../components/ui/useControlTheme";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { ListSection } from "../../components/ui/ListSection";
 import { cn } from "../../lib/cn";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -40,6 +41,7 @@ import { useLiveThreadLinkLabels } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
   isPendingUserInputOptionSelected,
+  pendingUserInputOptionCopyText,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -294,6 +296,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                       <Pressable
                         accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
                         accessibilityState={{ checked: selected, disabled: responseDisabled }}
+                        accessibilityHint={gt`Long press to copy.`}
                         disabled={responseDisabled}
                         className={cn(
                           "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
@@ -305,6 +308,11 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                             question,
                             optionValue,
                           )
+                        }
+                        onLongPress={() =>
+                          copyTextWithHaptic(pendingUserInputOptionCopyText(option), {
+                            target: "question option",
+                          })
                         }
                       >
                         <View className="min-w-0 flex-1 gap-0.5">

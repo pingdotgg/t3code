@@ -40,6 +40,16 @@ function resolvePendingUserInputOptionValue(
     : null;
 }
 
+/** What copying an option puts on the clipboard: its label, then its description on a new line. */
+export function pendingUserInputOptionCopyText(option: {
+  readonly label: string;
+  readonly description?: string | undefined;
+}): string {
+  return option.description && option.description !== option.label
+    ? `${option.label}\n${option.description}`
+    : option.label;
+}
+
 /** The draft's selections that name an offered option, deduplicated, in selection order. */
 export function normalizeSelectedOptionValues(
   question: PendingUserInputQuestion,
