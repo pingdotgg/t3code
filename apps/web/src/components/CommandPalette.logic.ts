@@ -233,6 +233,8 @@ export interface CommandPaletteItem {
   readonly description?: ReactNode;
   /** Keeps project paths and thread details on their own line. */
   readonly descriptionBelow?: boolean;
+  /** Keeps a path or file name left to right instead of following its own letters. */
+  readonly pathText?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
   readonly timestamp?: string;
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */

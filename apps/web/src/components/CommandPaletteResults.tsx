@@ -287,7 +287,9 @@ function CommandPaletteResultContent({
           ) : (
             <span
               className="truncate"
-              dir={typeof title === "string" ? textDirection(title) : undefined}
+              dir={
+                item.pathText ? "ltr" : typeof title === "string" ? textDirection(title) : undefined
+              }
             >
               {title}
             </span>
@@ -296,7 +298,11 @@ function CommandPaletteResultContent({
             <span
               className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs"
               dir={
-                typeof inlineDescription === "string" ? textDirection(inlineDescription) : undefined
+                item.pathText
+                  ? "ltr"
+                  : typeof inlineDescription === "string"
+                    ? textDirection(inlineDescription)
+                    : undefined
               }
             >
               {inlineDescription}
