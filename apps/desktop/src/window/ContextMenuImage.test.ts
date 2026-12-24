@@ -44,6 +44,7 @@ const copyImage = (overrides: Partial<typeof params> = {}) =>
   copyContextMenuImage(
     contents as unknown as Electron.WebContents,
     { ...params, ...overrides } as unknown as Electron.ContextMenuParams,
+    () => Promise.resolve(),
   );
 
 beforeEach(() => {

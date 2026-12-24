@@ -1,5 +1,4 @@
 import { DesktopCopyFileInputSchema, DesktopCopyFileResultSchema } from "@t3tools/contracts/ipc";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,8 +11,8 @@ import * as Stream from "effect/Stream";
 import * as Electron from "electron";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
+import { clipboardWritable, windowFocused } from "../../electron/ElectronClipboard.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
-import { isWaylandSession } from "../../snapShot/snapShot.ts";
 import * as IpcChannels from "../channels.ts";
 import { makeIpcMethod } from "../DesktopIpc.ts";
 import { copiedFileName, hostFileOutsideState } from "./copyFilePaths.ts";
@@ -50,18 +49,10 @@ const removeCopies = Effect.fn("desktop.copyFile.removeCopies")(function* (
   );
 });
 
-const windowFocused = Effect.callback<void>((resume) => {
-  if (Electron.BrowserWindow.getFocusedWindow()) return resume(Effect.void);
-  const onFocus = () => resume(Effect.void);
-  Electron.app.once("browser-window-focus", onFocus);
-  return Effect.sync(() => Electron.app.removeListener("browser-window-focus", onFocus));
-});
-
 const writeFileToClipboard = Effect.fn("desktop.copyFile.writeClipboard")(function* (file: string) {
   const { path, platform } = yield* DesktopEnvironment.DesktopEnvironment;
   const uri = (yield* path.toFileUrl(file)).href;
-  // Wayland compositors silently drop a clipboard write from an app without the keyboard focus.
-  if (isWaylandSession(platform, yield* HostProcess.Environment)) yield* windowFocused;
+  yield* clipboardWritable;
   const item = new Electron.ClipboardItem({
     // Electron maps this type to each platform's native "copied files" format.
     "text/uri-list": uri,

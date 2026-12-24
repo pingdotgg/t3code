@@ -9,6 +9,7 @@ let latestCopy = 0;
 export async function copyContextMenuImage(
   contents: Electron.WebContents,
   params: Electron.ContextMenuParams,
+  waitUntilWritable: () => Promise<void>,
 ): Promise<void> {
   const frame = params.frame;
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
@@ -84,6 +85,7 @@ export async function copyContextMenuImage(
     png = image.toPNG();
   }
   if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
+  await waitUntilWritable();
   if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
   await Electron.clipboard.write([
     new Electron.ClipboardItem({
