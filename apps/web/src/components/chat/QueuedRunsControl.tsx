@@ -34,6 +34,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   Clock3Icon,
+  type LucideIcon,
   MessagesSquareIcon,
   PencilIcon,
   XIcon,
@@ -608,6 +609,13 @@ function QueuedMessageText(props: {
   );
 }
 
+interface QueuedMessageFold {
+  readonly icon: LucideIcon;
+  readonly label: string;
+  readonly fitLabel: boolean;
+  readonly summary: string;
+}
+
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */
 function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
@@ -630,7 +638,7 @@ function QueuedMessage(props: {
   const [expanded, setExpanded] = useState(false);
   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
   const senderTitle = messageSenderTitle(useThreadTitle(senderRef, props.environmentId), sender);
-  const foldOf = (from: UserMessageAttribution) => {
+  const foldOf = (from: UserMessageAttribution): QueuedMessageFold | null => {
     const summaryText = () => assistantCitationsToPlainText(props.previewText).trim();
     switch (from) {
       case "automation":

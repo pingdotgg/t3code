@@ -34,7 +34,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { memo, use, useState, type ReactNode } from "react";
+import { memo, use, useState, type ReactNode, type ReactElement } from "react";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
@@ -430,7 +430,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
 function AttributedMessageRow(props: {
   row: Extract<TimelineRow, { kind: "message" }>;
   note: ReactNode;
-}) {
+}): ReactElement {
   const { attribution } = resolveUserMessagePresentation(props.row.message);
   switch (attribution) {
     case "automation":

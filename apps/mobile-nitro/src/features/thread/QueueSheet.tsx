@@ -40,7 +40,7 @@ import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -80,7 +80,7 @@ type QueuedRunMessage = NonNullable<QueuedThreadRun["message"]>;
 function QueuedRunSender(props: {
   readonly environmentId: EnvironmentId;
   readonly message: QueuedRunMessage;
-}) {
+}): ReactElement | null {
   const { environmentId, message } = props;
   const m = useMessages();
   const { attribution, scheduledTaskId } = resolveUserMessagePresentation(message);

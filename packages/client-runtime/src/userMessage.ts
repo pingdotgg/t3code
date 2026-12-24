@@ -139,8 +139,9 @@ export function resolveUserMessageFileCards(message: {
 }
 
 /**
- * Who a user message is from; null is the user themselves. Clients switch over every kind, so a new
- * one is a type error there and not drawn as the user's own message.
+ * Who a user message is from; null is the user themselves. Clients switch over every kind in a
+ * function with a written return type, so a new one is a type error there and not drawn as the
+ * user's own message.
  */
 export type UserMessageAttribution = "automation" | "agent" | "t3code" | "guest" | null;
 

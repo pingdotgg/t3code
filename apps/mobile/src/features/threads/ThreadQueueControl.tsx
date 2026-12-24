@@ -32,7 +32,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import ReanimatedSwipeable, {
@@ -101,7 +101,7 @@ type QueuedRunMessage = NonNullable<
 function QueuedRunSender(props: {
   readonly environmentId: EnvironmentId;
   readonly message: QueuedRunMessage;
-}) {
+}): ReactElement | null {
   const { environmentId, message } = props;
   const gt = useGT();
   const { attribution, scheduledTaskId } = resolveUserMessagePresentation(message);
