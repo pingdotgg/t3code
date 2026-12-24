@@ -87,11 +87,19 @@ describe("parseMarkdownFileLink", () => {
     ["hi!.md", "hi!.md"],
     ["odd/C%23.md", "odd/C#.md"],
     [".gitignore:3", ".gitignore"],
+    // a folder with `#` in its name, but no anchor that holds a `/`
+    ["src/C#/Program.cs", "src/C#/Program.cs"],
+    ["/home/me/app/C#/F#/readme.md:12#a/b.md", "/home/me/app/C#/F#/readme.md"],
+    ["C:%5Capp%5CC#%5CProgram.cs", "C:\\app\\C#\\Program.cs"],
+    ["file:///home/me/issue#12/log.txt", "/home/me/issue#12/log.txt"],
+    ["docs/readme.md#install/linux.md", "docs/readme.md"],
+    ["docs/page#section/sub", "docs/page"],
+    ["docs/page#/route", "docs/page"],
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);
   });
 
-  it.each(["Q&A", "foo&bar", "?a=1&b=2"])("leaves %s as a non-file", (href) => {
+  it.each(["Q&A", "foo&bar", "?a=1&b=2", "/app#/page.html"])("leaves %s as a non-file", (href) => {
     expect(parseMarkdownFileLink(href)).toBeNull();
   });
 

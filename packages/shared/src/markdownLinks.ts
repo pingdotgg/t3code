@@ -597,11 +597,52 @@ function hasExternalScheme(path: string): boolean {
   return !POSITION_ONLY_PATTERN.test(rest);
 }
 
+const namesFile = (name: string) =>
+  hasExtensionOrIsDotfile(name) || EXTENSIONLESS_FILE_NAMES.has(name);
+
+/** Whether a segment with a `/` after it is a folder such as `C#`, not a file and its anchor. */
+function isHashFolder(segment: string): boolean {
+  const name = segment.slice(0, segment.indexOf("#"));
+  return name.length > 0 && !namesFile(name) && !POSITION_SUFFIX_PATTERN.test(name);
+}
+
+/**
+ * Keeps a folder such as `C#` in the path. Only a link that ends in a file name and would open the
+ * cut-off path instead (`src/C`) counts, so `a.md#x/y` and `docs/page#/route` keep their anchor.
+ */
+function splitFileLinkSearchAndHash(destination: string): {
+  readonly path: string;
+  readonly hash: string;
+} {
+  const cut = splitMarkdownLinkSearchAndHash(destination);
+  if (cut.hash === "") return cut;
+  const value = destination.replace(/%5c/gi, "\\");
+  const segments = value.split("?", 1)[0]!.split(PATH_SEPARATOR_PATTERN);
+  const last = segments.length - 1;
+  const isAnchored = (segment: string, index: number) =>
+    segment.includes("#") && (index === last || !isHashFolder(segment));
+  const anchored = segments.findIndex(isAnchored);
+  const file = anchored < 0 ? last : anchored;
+  const fileName = segments[file]!.split("#", 1)[0]!.replace(POSITION_SUFFIX_PATTERN, "");
+  if (
+    !segments.slice(0, file).some((segment) => segment.includes("#")) ||
+    !namesFile(fileName) ||
+    VERSION_SUFFIX_PATTERN.test(fileName) ||
+    looksLikeHostname(segments[0]!, true) ||
+    parseMarkdownFileLink(cut.path) === null
+  ) {
+    return cut;
+  }
+  const fileStart = segments.slice(0, file).join("/").length + 1;
+  const { path, hash } = splitMarkdownLinkSearchAndHash(value.slice(fileStart));
+  return { path: value.slice(0, fileStart) + path, hash };
+}
+
 export function parseMarkdownSandboxFileLink(href: string): FilePathPosition | null {
   const prefix = /^sandbox:/i.exec(href);
   if (!prefix) return null;
 
-  const source = splitMarkdownLinkSearchAndHash(href.slice(prefix[0].length));
+  const source = splitFileLinkSearchAndHash(href.slice(prefix[0].length));
   const path = safeDecodeURIComponent(source.path);
   // A sandbox URI names a local file on the thread host, never a network share.
   if (
@@ -637,7 +678,9 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
   const fileUrl = normalized.toLowerCase().startsWith("file:")
     ? parseFileUrlHref(normalized)
     : null;
-  const source = fileUrl ?? splitMarkdownLinkSearchAndHash(normalized);
+  const source = splitFileLinkSearchAndHash(
+    fileUrl ? `${fileUrl.path}${fileUrl.hash}` : normalized,
+  );
   const path = stripSlashPrefixedWindowsDrive(
     safeDecodeURIComponent(trimAscii(source.path)).replace(
       STRAY_INVISIBLE_ABSOLUTE_PATH_PREFIX,
