@@ -2190,17 +2190,22 @@ const make = Effect.gen(function* () {
   const isUnloaded = (session: PreviewSessionSnapshot) =>
     !tabs.has(tabKey(session.threadId, session.tabId));
 
-  /** The tab a request without one means: the caller's own, loaded or not, before anyone else's. */
+  /**
+   * The tab a request without one means: the caller's own, loaded or not, before anyone else's.
+   * Never someone else's unloaded tab: DevTools also disconnects a page, and loading one that is
+   * still open there replaces it with a headless copy.
+   */
   const defaultTabId = async (threadId: ThreadId, agentSessionId?: string) => {
     const sessions = await serverSessions(threadId);
     const live = latestThreadTab(threadId, agentSessionId);
     if (live && live.control.agentId === agentSessionId) return live.tabId;
-    const unloaded = sessions.filter(isUnloaded);
     const own =
       agentSessionId === undefined
         ? undefined
-        : unloaded.findLast((session) => session.automationOwner === agentSessionId);
-    return (own ?? live ?? unloaded.at(-1))?.tabId;
+        : sessions.findLast(
+            (session) => isUnloaded(session) && session.automationOwner === agentSessionId,
+          );
+    return (own ?? live)?.tabId;
   };
 
   const downloadEntries = ({ threadId, tabId }: DesktopBrowserChannel.DesktopTabKey) =>
@@ -3090,6 +3095,12 @@ const make = Effect.gen(function* () {
         const tabId =
           request.tabId ?? (await defaultTabId(request.threadId, request.agentSessionId));
         const sessions = await serverSessions(request.threadId);
+        // Listed, so the agent can still name one of them.
+        if (tabId === undefined && sessions.length > 0)
+          return {
+            ...(await statusWithTitle(undefined)),
+            tabs: threadTabEntries(sessions, request.threadId, request.agentSessionId),
+          };
         const session = sessions.find((candidate) => candidate.tabId === tabId);
         return session && isUnloaded(session)
           ? unloadedStatus(sessions, session, request.agentSessionId)

@@ -3588,6 +3588,14 @@ it.effect("an agent still finds and uses its tab after the desktop unloads the p
         .pipe(Effect.flip);
       expect(refused.message).toContain("no agent owner");
       yield* broker.invoke({ scope, tabId, operation: "close", input: {} });
+      // Without a tab of its own, the agent sees the user's but does not load it by accident.
+      const without = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(without).toMatchObject({ tabId: null, tabs: [{ tabId: userTabId }] });
+      yield* broker.invoke<void>({ scope, operation: "snapshot", input: {} }).pipe(Effect.flip);
       expect(desktopConnections).toHaveLength(connections + 1);
       const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
       expect(sessions.map((session) => session.tabId)).toEqual([userTabId]);
