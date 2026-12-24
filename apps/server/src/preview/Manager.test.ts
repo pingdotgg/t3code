@@ -2,16 +2,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { PreviewEvent } from "@t3tools/contracts/preview";
+import { PreviewOpenInput, type PreviewEvent } from "@t3tools/contracts/preview";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 import { expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as PreviewManager from "./Manager.ts";
 
 const DRAIN_LIMIT = 100;
+const decodePreviewOpenInput = Schema.decodeUnknownEffect(PreviewOpenInput);
 
 interface EventCollector {
   readonly drain: Effect.Effect<ReadonlyArray<PreviewEvent>>;
@@ -57,6 +59,29 @@ it.layer(layer)("PreviewManager", (it) => {
       if (events[0]?.type === "opened") {
         expect(events[0].tabId).toBe(snapshot.tabId);
       }
+    }),
+  );
+
+  // regression: #26250 a link opened from an agent's desktop tab left a tab no agent could close
+  it.effect("gives a tab a client opens from an agent's tab to that agent", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const opener = yield* manager.open({
+        threadId,
+        runtime: "server",
+        automationOwner: "agent-1",
+      });
+
+      const request = yield* decodePreviewOpenInput({
+        threadId,
+        url: "https://example.org/",
+        runtime: "server",
+        openerTabId: opener.tabId,
+      });
+      const opened = yield* manager.open(request);
+
+      expect(opened).toMatchObject({ automationOwner: "agent-1", openerTabId: opener.tabId });
     }),
   );
 
