@@ -8679,5 +8679,7 @@
   "f22f04439026c7a9": "Tokens",
   "fe1862caeaa51113": ["Dê a ele ", ["access"], "."],
   "eca00c837b4b287f": ["Token de ", ["host"]],
-  "cb1afbe8d2d7f549": "Salvo"
+  "cb1afbe8d2d7f549": "Salvo",
+  "b0761bfd0c1422fa": "Excluir arquivos mais antigos?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Arquivos com mais de ", ["count"], " dia são excluídos de ", ["environments"], "."], "other": ["Arquivos com mais de ", ["count"], " dias são excluídos de ", ["environments"], "."] }]]
 }

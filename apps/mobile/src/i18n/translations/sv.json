@@ -8475,5 +8475,7 @@
   "f22f04439026c7a9": "Tokens",
   "fe1862caeaa51113": ["Ge den ", ["access"], "."],
   "eca00c837b4b287f": [["host"], "-token"],
-  "cb1afbe8d2d7f549": "Sparat"
+  "cb1afbe8d2d7f549": "Sparat",
+  "b0761bfd0c1422fa": "Ta bort äldre filer?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Filer äldre än ", ["count"], " dag tas bort på ", ["environments"], "."], "other": ["Filer äldre än ", ["count"], " dagar tas bort på ", ["environments"], "."] }]]
 }

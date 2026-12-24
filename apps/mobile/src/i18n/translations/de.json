@@ -8875,5 +8875,7 @@
   "f22f04439026c7a9": "Tokens",
   "fe1862caeaa51113": ["Erforderlich: ", ["access"], "."],
   "eca00c837b4b287f": [["host"], "-Token"],
-  "cb1afbe8d2d7f549": "Gespeichert"
+  "cb1afbe8d2d7f549": "Gespeichert",
+  "b0761bfd0c1422fa": "Ältere Dateien löschen?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Dateien, die älter als ", ["count"], " Tag sind, werden auf ", ["environments"], " gelöscht."], "other": ["Dateien, die älter als ", ["count"], " Tage sind, werden auf ", ["environments"], " gelöscht."] }]]
 }

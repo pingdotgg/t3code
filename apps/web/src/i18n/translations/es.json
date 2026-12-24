@@ -13093,5 +13093,7 @@
   "175993820f6c905c": "Se ejecuta al crear un worktree",
   "dc4df3b83a0432c8": "Se ejecuta cuando se resuelve un hilo",
   "e3e4e4e98806b070": "Introduce un valor.",
-  "cb1afbe8d2d7f549": "Guardado"
+  "cb1afbe8d2d7f549": "Guardado",
+  "b0761bfd0c1422fa": "¿Eliminar los archivos más antiguos?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Se eliminan de ", ["environments"], " los archivos con más de ", ["count"], " día."], "other": ["Se eliminan de ", ["environments"], " los archivos con más de ", ["count"], " días."] }]]
 }

@@ -14,6 +14,8 @@ import {
   storageCleanupConfirmation,
   storageCleanupRunDetails,
   storageCleanupRunLine,
+  storageRetentionConfirmation,
+  storageRetentionDeletesMore,
   storageRetentionLabel,
 } from "@t3tools/client-runtime/storage-cleanup";
 import {
@@ -112,7 +114,23 @@ function RetentionRow({
   const save = (next: number | null) => {
     if (next === days) return;
     const storageCleanup: Partial<StorageCleanupSettings> = { [setting]: next };
-    write({ storageCleanup });
+    if (
+      next === null ||
+      !storageRetentionDeletesMore(
+        targets.map((target) => target.settings.storageCleanup[setting]),
+        next,
+      )
+    )
+      return write({ storageCleanup });
+    void Dialog.confirm({
+      ...storageRetentionConfirmation(
+        next,
+        targets.map((target) => target.environment.label),
+        m,
+      ),
+      destructive: true,
+      onConfirm: () => write({ storageCleanup }),
+    });
   };
   const choices = [
     ...new Set([...STORAGE_RETENTION_DAYS, ...(typeof days === "number" ? [days] : [])]),

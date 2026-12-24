@@ -8735,5 +8735,7 @@
   "f22f04439026c7a9": "Jetons",
   "fe1862caeaa51113": ["Accordez-lui : ", ["access"], "."],
   "eca00c837b4b287f": ["Jeton ", ["host"]],
-  "cb1afbe8d2d7f549": "Enregistré"
+  "cb1afbe8d2d7f549": "Enregistré",
+  "b0761bfd0c1422fa": "Supprimer les anciens fichiers ?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Les fichiers de plus de ", ["count"], " jour sont supprimés sur ", ["environments"], "."], "other": ["Les fichiers de plus de ", ["count"], " jours sont supprimés sur ", ["environments"], "."] }]]
 }

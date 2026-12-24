@@ -8223,5 +8223,7 @@
   "f22f04439026c7a9": "Tokens",
   "fe1862caeaa51113": ["Give it ", ["access"], "."],
   "eca00c837b4b287f": [["host"], " token"],
-  "cb1afbe8d2d7f549": "Saved"
+  "cb1afbe8d2d7f549": "Saved",
+  "b0761bfd0c1422fa": "Delete older files?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Files older than ", ["count"], " day are deleted on ", ["environments"], "."], "other": ["Files older than ", ["count"], " days are deleted on ", ["environments"], "."] }]]
 }

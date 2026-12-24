@@ -13053,5 +13053,7 @@
   "175993820f6c905c": "Executa quando um worktree é criado",
   "dc4df3b83a0432c8": "Executa quando uma thread é concluída",
   "e3e4e4e98806b070": "Informe um valor.",
-  "cb1afbe8d2d7f549": "Salvo"
+  "cb1afbe8d2d7f549": "Salvo",
+  "b0761bfd0c1422fa": "Excluir arquivos mais antigos?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Arquivos com mais de ", ["count"], " dia são excluídos de ", ["environments"], "."], "other": ["Arquivos com mais de ", ["count"], " dias são excluídos de ", ["environments"], "."] }]]
 }

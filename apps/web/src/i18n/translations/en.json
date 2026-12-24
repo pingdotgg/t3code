@@ -12559,5 +12559,7 @@
   "175993820f6c905c": "Runs when a worktree is created",
   "dc4df3b83a0432c8": "Runs when a thread settles",
   "e3e4e4e98806b070": "Enter a value.",
-  "cb1afbe8d2d7f549": "Saved"
+  "cb1afbe8d2d7f549": "Saved",
+  "b0761bfd0c1422fa": "Delete older files?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Files older than ", ["count"], " day are deleted on ", ["environments"], "."], "other": ["Files older than ", ["count"], " days are deleted on ", ["environments"], "."] }]]
 }
