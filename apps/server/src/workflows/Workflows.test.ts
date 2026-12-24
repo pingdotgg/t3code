@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -50,6 +50,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -1052,6 +1053,7 @@ const fakeForge = () => {
               entries: entries.toSorted(
                 (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
               ),
+              localSearchHosts: new Set(["github.com"]),
               cursors: Object.keys(cursors).length > 0 ? cursors : undefined,
               incomplete,
             };
@@ -1104,7 +1106,16 @@ const harness = Effect.fnUntraced(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflows-" });
-  const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
+  // The server's journal and sync settings; SQLite's defaults sync the disk on every write.
+  const database = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL;`;
+      yield* sql`PRAGMA synchronous = NORMAL;`;
+    }),
+  ).pipe(
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") })),
+  );
   yield* Effect.provide(
     Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
       Effect.andThen(WorkflowRunTagsMigration),
@@ -1114,6 +1125,7 @@ const harness = Effect.fnUntraced(function* (
       Effect.andThen(WorkflowOpenedRunReceiptsMigration),
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
+      Effect.andThen(WorkflowStepMessageMigration),
     ),
     database,
   );
@@ -2115,6 +2127,46 @@ it.effect("a cancelled run's cleanup cut off by restarts runs again each time an
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("cancelling a run paused at its failed onEnd still gives the cleanup every try", () =>
+  Effect.gen(function* () {
+    // Down for the body's own tries and the cancel's first, then back.
+    let tries = 0;
+    const outage = workflow(
+      "outage",
+      {
+        version: 1,
+        payload: Schema.Struct({}),
+        onEnd: () =>
+          Effect.suspend(() => (++tries <= 5 ? Effect.fail("cleanup service down") : Effect.void)),
+      },
+      () => Effect.void,
+    );
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("outage", {}, { idempotencyKey: "outage" });
+        yield* workflows.waitFor(runId, status("paused"));
+        const cleanup = Effect.map(workflows.get(runId), (run) =>
+          run.steps.find((step) => step.name === "onEnd"),
+        );
+        yield* workflows.cancel(runId, "not needed");
+        // The body's tries are not the cancel's, so the next one rests and keeps its version.
+        const first = yield* cleanup;
+        assert.deepStrictEqual([first?.status, first?.attempts], ["failed", 1]);
+        assert.deepInclude(yield* workflows.unfinished, { workflow: "outage", version: 1 });
+        const cleaned = yield* workflows.watch.pipe(
+          Stream.mapEffect(() => cleanup),
+          Stream.filter((step) => step?.status === "completed"),
+          Stream.runHead,
+        );
+        assert.equal(Option.getOrThrow(cleaned)?.attempts, 2);
+      }),
+      [outage],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("an invoked run reports how it ended, and cancelling the parent cancels it", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
@@ -2744,7 +2796,7 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
         version: 1,
         payload: PullRequest,
         returns: Schema.Number,
-        triggers: [pullRequests.opened({ project: PROJECT })],
+        triggers: [pullRequests.opened({ project: PROJECT, query: "billing" })],
       },
       (pullRequest) => Effect.succeed(pullRequest.number),
     );
@@ -2755,8 +2807,15 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
         yield* TestClock.adjust("2 minutes");
         // A newer one is read first; it must not move the mark past the one behind the old ones.
         forge.openPullRequests.push(
-          pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
-          pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
+          pullRequestAt(4000, "1970-01-01T00:01:50.000Z", "1970-01-01T00:01:50.000Z"),
+          {
+            ...pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
+            title: "Billing retries",
+          },
+          {
+            ...pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
+            title: "Billing retries",
+          },
           decodePullRequest({
             ...pullRequestAt(3000, "1969-12-01T00:00:00.000Z", "1969-12-01T00:00:00.000Z"),
             provider: "gitlab",
@@ -2973,6 +3032,25 @@ it.effect("a daily schedule written another way after a restart keeps its next t
       key,
       `trigger:standup/daily:9:00:all:${dayAfter}`,
     ]);
+    // Saved an hour's zone to the east, a time moves to 09:00 here instead of starting early.
+    const [upcoming] = yield* saved;
+    const early = DateTime.formatIso(
+      DateTime.subtract(DateTime.makeUnsafe(upcoming!.next_at), { hours: 1 }),
+    );
+    yield* db((sql) => sql`UPDATE workflow_triggers SET next_at = ${early}`);
+    yield* TestClock.setTime(Date.parse(early) + 60_000);
+    assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
+    assert.deepStrictEqual(yield* saved, [upcoming!]);
+    // If its run had started before a crash, 09:00 here is that same run, not a second one.
+    const earlyKey = `trigger:standup/daily:9:00:all:${early}`;
+    yield* db(
+      (sql) => sql`UPDATE workflow_runs SET idempotency_key = ${earlyKey}
+        WHERE idempotency_key = ${key}`,
+    );
+    yield* db((sql) => sql`UPDATE workflow_triggers SET next_at = ${early}`);
+    assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
+    yield* TestClock.setTime(Date.parse(upcoming!.next_at) + 60_000);
+    assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
@@ -3708,6 +3786,26 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
             ["first", "failed"],
             ["second", "completed"],
           ],
+        );
+
+        // A usage limit ends a second try the same way: the step fails with it at once.
+        const limited = yield* workflows.start(
+          "fallback",
+          { project: "p1" },
+          { idempotencyKey: "limit" },
+        );
+        yield* agents.started(limited.runId, "first/0");
+        yield* agents.end(limited.runId, "first/0", {
+          ending: "failed",
+          detail: "failed: You've hit your usage limit.",
+          usageLimited: true,
+        });
+        yield* agents.started(limited.runId, "second/0");
+        yield* agents.end(limited.runId, "second/0", { output: { head: "xyz" } });
+        const waited = yield* workflows.waitFor(limited.runId, status("completed", "paused"));
+        assert.equal(
+          waited.result,
+          "xyz after: the agent's turn was cut short: failed: You've hit your usage limit.",
         );
 
         // An agent that cannot be started at all is an answer too.

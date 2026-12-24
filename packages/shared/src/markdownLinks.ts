@@ -103,7 +103,9 @@ function hasExtensionOrIsDotfile(basename: string): boolean {
   return FILE_EXTENSION_PATTERN.test(basename) || DOTFILE_NAME_PATTERN.test(basename);
 }
 const ANY_FILE_EXTENSION_PATTERN = /\.[^./\\]+$/;
-const VERSION_SUFFIX_PATTERN = /\d\.\d[^.]*$/;
+// A relative name ending in a version (`anthropic/claude-3.5-sonnet`, `bin/python3.12`) is not a file.
+const VERSION_SUFFIX_PATTERN_SOURCE = String.raw`\d\.\d[^.\\/]*`;
+const VERSION_SUFFIX_PATTERN = new RegExp(`${VERSION_SUFFIX_PATTERN_SOURCE}$`);
 const NUMERIC_DOTTED_PATTERN = /^\d+(?:\.\d+)+$/;
 
 const POSIX_FILE_ROOT_PREFIXES = [
@@ -223,7 +225,7 @@ const INLINE_CODE_HOST_WITH_POSITION = String.raw`(?!\d+(?:\.\d+)+[:#]|[^.\s:#][
 
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(
-    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
+    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?*]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?!\S*${VERSION_SUFFIX_PATTERN_SOURCE}$)(?:(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}))$`,
     "u",
   );
 
@@ -309,7 +311,8 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   const hasPosition = position !== undefined;
   const withoutPosition = candidate.replace(INLINE_CODE_POSITION_PATTERN, "");
   // Resolvers cut a path at its first `#` or `?`, so a name holding one would open a cut-off file.
-  if (/[#?]/.test(withoutPosition)) return null;
+  // A `*` makes it a glob, not one file.
+  if (/[#?*]/.test(withoutPosition)) return null;
   // `$HOME/.zshrc` starts at a shell variable, which no link resolver expands.
   if (/^\$[A-Z_][A-Z0-9_]*\//.test(candidate)) return null;
   if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
@@ -480,6 +483,14 @@ export function classifyMarkdownImageSource(
   if (!workspaceRoot) return { _tag: "Blocked" };
 
   return { _tag: "WorkspaceFile", path: joinWorkspacePath(workspaceRoot, path), relative: true };
+}
+
+/**
+ * A tool reports the literal path it read, not a markdown destination. Escape what markdown
+ * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
+ */
+export function viewedImageMarkdownSource(path: string): string {
+  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
 }
 
 export function shouldRenderMarkdownImageAsFileLink(
@@ -1382,10 +1393,12 @@ function bareFilePathBeforeDash(source: string): string | null {
 
 /** Bare absolute file paths in prose. Drive paths (`C:\x`) count unless the host cannot open
  * them (`windowsDrivePaths: false`). Callers pass Markdown source text, where `\.` is still a
- * separator and not an escape. */
+ * separator and not an escape. A path holding `*` is a glob and left out, unless `keepWildcards`:
+ * in a whole document's source, the `*` may be emphasis around a file. */
 export function absoluteFilePathMatches(
   text: string,
   windowsDrivePaths?: boolean,
+  keepWildcards = false,
 ): Array<{ index: number; path: string }> {
   if (!text.includes("/") && (windowsDrivePaths === false || !text.includes("\\"))) {
     return [];
@@ -1399,7 +1412,9 @@ export function absoluteFilePathMatches(
     const path =
       bareFilePathBeforeDash(source) ??
       (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
-    if (path) paths.push({ index: match.index + match[1]!.length, path });
+    // Drop a glob only here: cutting `/tmp/a.md—*.log` at its dash would link another file.
+    if (path && (keepWildcards || !path.includes("*")))
+      paths.push({ index: match.index + match[1]!.length, path });
   }
   return paths;
 }

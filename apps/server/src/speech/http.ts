@@ -1,19 +1,20 @@
-import { SpeechSynthesisError } from "@t3tools/contracts";
-import { hasM4aHeader } from "@t3tools/shared/m4a";
-import { decodeSpeechUpload } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import {
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
-  type EnvironmentSpeechModels,
-  type SpeechSynthesisCatalog,
   EnvironmentVoiceBodyLimit,
-  requiredScopesForServerSettingsPatch,
-  TextGenerationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { SpeechSynthesisError, type SpeechSynthesisCatalog } from "@t3tools/contracts/readAloud";
+import { requiredScopesForServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { EnvironmentSpeechModels } from "@t3tools/contracts/speech";
+import { hasM4aHeader } from "@t3tools/shared/m4a";
+import { decodeSpeechUpload } from "@t3tools/shared/speech";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -39,6 +40,7 @@ import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
+import { rawAsset } from "../rawAsset.ts";
 
 const parseAudio = Option.liftThrowable(decodeSpeechUpload);
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -69,6 +71,7 @@ const mapSpeechError = <A, R>(effect: Effect.Effect<A, SpeechService.SpeechError
       SpeechBusyError: () => failEnvironmentInvalidRequest("speech_busy"),
       SpeechDownloadCancelledError: () => failEnvironmentInvalidRequest("speech_busy"),
       SpeechModelNotFoundError: () => failEnvironmentInvalidRequest("invalid_command"),
+      SpeechModelUnmatchedError: () => failEnvironmentInvalidRequest("speech_model_unmatched"),
       SpeechOperationError: (error) =>
         failEnvironmentInternal(
           "internal_error",
@@ -137,8 +140,12 @@ const SIGN_IN_PAGE_HEADERS = {
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
+const signInTemplate = rawAsset("speech/signIn.raw.html");
+
 function signInPage(title: string, detail: string) {
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>T3 Code</title><style>body{font-family:system-ui;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:360px;padding:32px}h1{font-size:24px}p{line-height:1.6;opacity:.7}</style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p></main></body></html>`;
+  return signInTemplate.replace(/__(title|detail)__/g, (_, key) =>
+    escapeHtml(key === "title" ? title : detail),
+  );
 }
 
 export const speechHttpApiLayer = HttpApiBuilder.group(

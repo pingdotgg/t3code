@@ -226,11 +226,6 @@ const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
 
-/** Decodes backslash escapes in an unquoted POSIX shell path. */
-export function unescapeShellPath(value: string): string {
-  return value.replace(SHELL_ESCAPE, "$1");
-}
-
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {
   return isAbsolutePath(value) || value.startsWith("~/");
