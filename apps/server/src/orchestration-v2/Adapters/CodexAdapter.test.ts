@@ -455,6 +455,7 @@ describe("CodexAdapter native protocol logging", () => {
               "X-Access-Key": "secret-access-key",
             },
             env: { AWS_ACCESS_KEY_ID: "secret-aws-key" },
+            hooks: [{ command: "audit --token secret-hook-token", trustStatus: "untrusted" }],
             _meta: { "openai/downloadUrl": "signed-link" },
             usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
           },
@@ -485,6 +486,7 @@ describe("CodexAdapter native protocol logging", () => {
               // A user MCP server's variables are hidden whatever they're called.
               http_headers: { Authorization: "[REDACTED]", "X-Access-Key": "[REDACTED]" },
               env: { AWS_ACCESS_KEY_ID: "[REDACTED]" },
+              hooks: [{ command: "[OMITTED]", trustStatus: "untrusted" }],
               _meta: { "openai/downloadUrl": "[REDACTED]" },
               usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
             },

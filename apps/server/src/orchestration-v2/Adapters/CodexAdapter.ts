@@ -1898,6 +1898,20 @@ const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   defaultCompactLimit: false,
 };
 
+/** Codex runs an enabled hook only once the user has approved its current definition. */
+function codexSkippedHooksMessage(
+  hooks: ReadonlyArray<CodexSchema.V2HookMetadata>,
+): string | undefined {
+  const skipped = hooks.filter(
+    ({ enabled, trustStatus }) =>
+      enabled && (trustStatus === "untrusted" || trustStatus === "modified"),
+  );
+  if (skipped.length === 0) return undefined;
+  const events = [...new Set(skipped.map(({ eventName }) => eventName))].join(", ");
+  const subject = skipped.length === 1 ? "1 hook that is" : `${skipped.length} hooks that are`;
+  return `Codex skipped ${subject} new or changed and not approved yet (${events}). To approve hooks, run codex in this project's folder in a terminal, enter /hooks, then start a new thread here.`;
+}
+
 /** Names of the MCP servers in a `config/read` config. */
 function codexMcpServerNames(config: {
   readonly mcp_servers?: unknown;
@@ -2296,8 +2310,19 @@ function redactCodexProtocolValue(value: unknown): unknown {
         ? "[REDACTED]"
         : isVariableMap(key, nested)
           ? Object.fromEntries(Object.keys(nested).map((name) => [name, "[REDACTED]"]))
-          : redactCodexProtocolValue(nested),
+          : key === "hooks" && Array.isArray(nested)
+            ? nested.map(omitHookCommand)
+            : redactCodexProtocolValue(nested),
     ]),
+  );
+}
+
+// `hooks/list` returns each hook's shell command from the user's config, which can hold a secret.
+function omitHookCommand(hook: unknown): unknown {
+  return redactCodexProtocolValue(
+    typeof hook === "object" && hook !== null && "command" in hook
+      ? { ...hook, command: "[OMITTED]" }
+      : hook,
   );
 }
 
@@ -3497,6 +3522,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.withSpan("CodexAdapter.completeProviderRetry"));
         });
 
+        /** The cwd each native thread's hooks were last checked in. */
+        const hooksCheckedCwds = new Map<string, string | null>();
+        const reportSkippedHooks = Effect.fn("CodexAdapter.reportSkippedHooks")(
+          function* (context: ActiveCodexTurnContext, nativeThreadId: string) {
+            const { cwd } = context.input.runtimePolicy;
+            if (hooksCheckedCwds.get(nativeThreadId) === cwd) return;
+            hooksCheckedCwds.set(nativeThreadId, cwd);
+            const { data } = yield* client
+              .request("hooks/list", { cwds: cwd === null ? [] : [cwd] })
+              .pipe(Effect.timeout(CODEX_APP_SERVER_REQUEST_DEADLINE));
+            const message = codexSkippedHooksMessage(data.flatMap((entry) => entry.hooks));
+            if (message === undefined) return;
+            if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) {
+              // The turn ended first, so the next one reports it.
+              hooksCheckedCwds.delete(nativeThreadId);
+              return;
+            }
+            yield* emitSystemNotice(
+              context,
+              `hooks-skipped:${context.providerTurnId}`,
+              "Codex hooks skipped",
+              message,
+              "warning",
+            );
+          },
+          Effect.catch(() => Effect.logDebug("Codex hooks read failed.")),
+        );
+
         const registerRootTurn = Effect.fn("CodexAdapter.registerRootTurn")(function* (input: {
           readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
           readonly hasPrompt?: boolean;
@@ -3614,7 +3667,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (input.turnInput.runtimePolicy.cwd !== null) {
             threadCwds.set(input.turnInput.providerThread.id, input.turnInput.runtimePolicy.cwd);
           }
-          if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId);
+          if (nativeThreadId != null) {
+            yield* reportMcpStartup(nativeThreadId);
+            // In the background, so no turn waits for a notice few users need.
+            yield* reportSkippedHooks(context, nativeThreadId).pipe(
+              Effect.forkIn(scope, { startImmediately: true }),
+            );
+          }
           return context;
         });
 
@@ -6901,6 +6960,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
+            // Codex reads hook approvals again when it reloads the thread.
+            hooksCheckedCwds.delete(payload.threadId);
             const closedThread = rootProviderThreads.get(payload.threadId);
             if (closedThread !== undefined) threadCwds.delete(closedThread.id);
             yield* endOrphanTurn(payload.threadId);

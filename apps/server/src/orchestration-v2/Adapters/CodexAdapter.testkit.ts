@@ -77,6 +77,11 @@ function withCodexReplayChildMetadata(
   );
   return {
     ...client,
+    // Recordings predate the background read of hook approvals.
+    request: (method, params) =>
+      method === "hooks/list"
+        ? Effect.succeed({ data: [] } as never)
+        : client.request(method, params),
     raw: {
       ...client.raw,
       request: (method, params) =>
