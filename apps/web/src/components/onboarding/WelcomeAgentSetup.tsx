@@ -971,15 +971,16 @@ function StepBody({
               {startError ?? install?.message ?? gt`Could not install.`}
             </p>
           ) : (
-            <StepText>
+            <>
               {running ? (
-                <InstallProgressText install={install} />
+                <StepText>
+                  <InstallProgressText install={install} />
+                </StepText>
               ) : setup.preparing.has(instanceId) ? (
-                gt`Starting the official installer…`
-              ) : installerNote === null ? null : (
-                m(installerNote)
-              )}
-            </StepText>
+                <StepText>{gt`Starting the official installer…`}</StepText>
+              ) : null}
+              {installerNote === null ? null : <StepText>{m(installerNote)}</StepText>}
+            </>
           )}
           <StepActions>
             {!running && !setup.preparing.has(instanceId) ? (

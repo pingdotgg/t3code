@@ -218,7 +218,9 @@ function ProviderSetupActions({
         status={
           <div className="space-y-2">
             {installerNote === null ? null : (
-              <p className="text-muted-foreground">{m(installerNote)}</p>
+              <p dir={textDirection(m(installerNote))} className="text-muted-foreground">
+                {m(installerNote)}
+              </p>
             )}
             {usesCustomBinary ? (
               <p className="text-muted-foreground">
