@@ -8156,6 +8156,108 @@ describe("ClaudeAdapter rollback", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // Claude Code drops a reply holding only thinking when it loads the session, so it cannot resume there.
+  it.effect("a turn stopped after post-tool thinking rolls back to its tool result", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const toolResultUuid = "00000000-0000-4000-8000-000000034753";
+      yield* h.startTurn("Run the command, then think.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({ id: "toolu_34753", name: "Bash", input: { command: "echo hi" } }),
+        F.toolResult({ toolUseId: "toolu_34753", content: "hi" }, { uuid: toolResultUuid }),
+      ]);
+      yield* h.claude.emitAndWait(
+        F.assistantText("", {
+          content: [{ type: "thinking", thinking: "Next step.", signature: "signature" }],
+        }),
+      );
+      const active = yield* h.harness.awaitEventOf("provider_turn.updated");
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: active.providerTurn.id,
+      });
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      const turn = h.lastProviderTurn();
+      const rolledBack = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("cp-thinking-only"),
+          appRunOrdinal: 1,
+          providerTurn: turn,
+        },
+        providerThreadTurns: [turn, { ...turn, id: ProviderTurnId.make("next"), ordinal: 2 }],
+      });
+      assert.equal(rolledBack.providerThread.nativeConversationHeadRef?.nativeId, toolResultUuid);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // A steer read mid-tool sits between the tool result and the thinking, so only the thinking keeps it.
+  it.effect.each([
+    { version: "2.1.324", head: "tool result" },
+    { version: "2.1.326", head: "thinking" },
+  ] as const)("Claude Code $version resumes a steered, stopped turn at its $head", (row) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const uuids = {
+        "tool result": "00000000-0000-4000-8000-000000034754",
+        thinking: "00000000-0000-4000-8000-000000034755",
+      };
+      const turn = yield* h.startTurn("Run the command.");
+      yield* h.claude.emitAndWait(F.init({ claude_code_version: row.version }));
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id: "toolu_steered", name: "Bash", input: { command: "echo hi" } }),
+      );
+      yield* h.steerTurn(turn, "Remember ORCHID731.");
+      const steer = h.claude.promptUuid(1);
+      yield* h.claude.emitAndWait(
+        F.toolResult({ toolUseId: "toolu_steered", content: "hi" }, { uuid: uuids["tool result"] }),
+      );
+      yield* h.claude.emitAndWait(F.commandLifecycle(steer, "started"));
+      yield* h.claude.emitAndWait(
+        F.assistantText("", {
+          uuid: uuids.thinking,
+          content: [{ type: "thinking", thinking: "Hm.", signature: "signature" }],
+          userMessageUuids: [steer],
+        }),
+      );
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: h.lastProviderTurn().id,
+      });
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      assert.equal(h.lastProviderTurn().nativeTurnRef?.nativeId, uuids[row.head]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "a turn stopped while thinking about steers sent together resumes at the last steer",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const thinking = (userMessageUuids: ReadonlyArray<string>) =>
+          F.assistantText("", {
+            content: [{ type: "thinking", thinking: "Hm.", signature: "signature" }],
+            userMessageUuids,
+          });
+        const turn = yield* h.startTurn("Tell a story.");
+        const prompt = h.claude.promptUuid(0);
+        yield* h.claude.emitAndWait(thinking([prompt]));
+        yield* h.steerTurn(turn, "Make it short.");
+        yield* h.steerTurn(turn, "Mention a lamp.");
+        const steers = [h.claude.promptUuid(1), h.claude.promptUuid(2)];
+        yield* h.claude.emitAndWait(F.assistantText("Once."));
+        yield* h.claude.emitAndWait(F.result({ result: "Once.", userMessageUuid: prompt }));
+        yield* h.claude.emitAndWait(thinking(steers));
+        yield* h.runtime.interruptTurn({
+          providerThread: h.providerThread,
+          providerTurnId: h.lastProviderTurn().id,
+        });
+        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+        assert.equal(h.lastProviderTurn().nativeTurnRef?.nativeId, steers[1]);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "uses only main-thread assistant uuids for rollback cursors, supports /compact rewind, and bounds forks",
     () =>
@@ -10299,6 +10401,83 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["no reply", "a reply"] as const)(
+    "opens a run for the background work Claude reports as it resumes only with a reply (%s)",
+    (wake) =>
+      Effect.gen(function* () {
+        // Claude sends these before the turn that opened it has attached.
+        const h = yield* makeClaudeHarness({
+          query: {
+            onOpen: (_input, claude) =>
+              claude.emitAll([
+                F.taskNotification({ taskId: "task-lost-agent", status: "stopped" }),
+                F.init(),
+                F.rateLimit({ status: "allowed", rateLimitType: "five_hour" }),
+                ...(wake === "a reply"
+                  ? [wakeAssistant, wakeResult]
+                  : [
+                      F.result({
+                        result: "",
+                        numTurns: 0,
+                        origin: { kind: "task-notification" },
+                        terminalReason: null,
+                      }),
+                    ]),
+              ]),
+          },
+        });
+        yield* h.startTurn("The server restarted.", { nativeThreadHasTurns: true });
+        yield* h.finishTurn("Resumed.");
+        assert.lengthOf(h.continuationRequests, wake === "a reply" ? 1 : 0);
+        assert.equal(yield* h.hasPendingBackgroundWork, wake === "a reply");
+        if (wake === "no reply") return;
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+        assert.equal((yield* h.awaitTerminal(2)).status, "completed");
+        assert.equal(
+          h.harness.eventsOf("message.updated").at(-1)?.message.text,
+          WAKE_ASSISTANT_TEXT,
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("opens no run for what a stopped agent still sent", () =>
+    Effect.gen(function* () {
+      const agent = { taskId: "task-stopped-agent", toolUseId: "toolu_stopped_agent" };
+      const h = yield* makeClaudeHarness({
+        query: {
+          onOpen: (_input, claude, processIndex) =>
+            processIndex === 0
+              ? Effect.void
+              : claude.emitAll([
+                  F.taskNotification({ taskId: agent.taskId, status: "stopped" }),
+                  F.init(),
+                ]),
+        },
+      });
+      yield* h.startTurn("Start an agent.");
+      yield* h.claude.emitAndWait(
+        F.taskStarted({ ...agent, taskType: "local_agent", isBackgrounded: true }),
+      );
+      yield* h.claude.emitAndWait(F.taskNotification({ ...agent, status: "stopped" }));
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: "toolu_rejected", content: "Tool use rejected", isError: true },
+          { parentToolUseId: agent.toolUseId },
+        ),
+      );
+      const updates = h.harness.eventsOf("provider_session.updated").length;
+      yield* h.claude.endProcess(0);
+      yield* h.harness.awaitMatchingEvent(
+        () => h.harness.eventsOf("provider_session.updated").length > updates,
+      );
+      yield* h.startTurn("Go on.", { nativeThreadHasTurns: true });
+      yield* h.finishTurn();
+      assert.lengthOf(h.continuationRequests, 0);
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("ignores a zero-turn task-notification origin result during a normal user turn", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
@@ -11308,10 +11487,13 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             modelSelection,
           });
         const refused = yield* switchTurn(2).pipe(Effect.flip);
+        const failure = makeProviderFailure({ cause: refused, class: "provider_error" });
         assert.equal(
-          makeProviderFailure({ cause: refused, class: "provider_error" }).message,
+          failure.message,
           new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError().message,
         );
+        // Mobile opens its hidden background line, which holds Stop, for this code.
+        assert.equal(failure.code, "background_work_running");
         assert.equal(h.claude.processCount(), 1);
 
         yield* h.runtime.interruptTurn({
@@ -12210,6 +12392,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const h = yield* makeClaudeHarness();
+              const startedAt = DateTime.formatIso(yield* DateTime.now);
               yield* h.startTurn(`/goal ${condition}`);
               yield* h.claude.emitAll([
                 syntheticFrame(`Goal set: ${condition}`),
@@ -12225,10 +12408,11 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
                   .eventsOf("provider_thread.updated")
                   .flatMap((e) => (e.providerThread.goal != null ? [e.providerThread.goal] : [])),
                 [
-                  { objective: condition, status: "active", checks: 0 },
+                  { objective: condition, status: "active", startedAt, checks: 0 },
                   {
                     objective: condition,
                     status: "active",
+                    startedAt,
                     checks: 1,
                     lastCheck: "One test still fails.",
                   },
