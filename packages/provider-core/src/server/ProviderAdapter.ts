@@ -158,6 +158,8 @@ export const ProviderAdapterEvent = Schema.Union([
     driver: ProviderDriverKind,
     appThread: OrchestrationV2AppThread,
     createOnly: Schema.optional(Schema.Boolean),
+    /** The run that shows this child, which takes it in even after its root turn ended. */
+    runId: Schema.optional(RunId),
   }),
   Schema.Struct({
     type: Schema.Literal("provider_session.updated"),
@@ -1069,8 +1071,12 @@ export interface ProviderAdapterSessionRuntime {
   }) => Effect.Effect<
     {
       readonly matched: ReadonlyArray<string>;
-      /** For analytics when nothing matched: whether this session ever listed one of the ids. */
-      readonly unmatchedKind?: "finished" | "never_listed";
+      /**
+       * Why nothing matched. `foreground_subagent`: the tasks run and were marked, but stop when the
+       * subagent that owns them ends its turn, so they cannot wake it. The others are for analytics:
+       * whether this session ever listed one of the ids.
+       */
+      readonly unmatchedKind?: "finished" | "never_listed" | "foreground_subagent";
     },
     ProviderAdapterError
   >;
