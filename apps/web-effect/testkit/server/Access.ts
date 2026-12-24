@@ -70,6 +70,12 @@ const decodePairingRequest = Schema.decodeUnknownSync(
 const decodeId = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.optional(Schema.String) })),
 );
+const decodeSessionId = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ sessionId: Schema.String })),
+);
+const decodeProofKey = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ proofKeyThumbprint: Schema.String })),
+);
 const decodeBrowserSession = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
 );
@@ -133,6 +139,35 @@ export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
     change({ ...snapshot, pairingLinks: snapshot.pairingLinks.filter((link) => link.id !== id) });
     return Effect.succeed({ revoked: true });
   });
+  // Revoking a session bound to a device key ends every session of that key, as the server does.
+  const clientRevokes = serve(ctx, endpoints.auth.endpoints.revokeClient, ({ body }) => {
+    const { sessionId } = decodeSessionId(body ?? "{}");
+    const target = snapshot.clientSessions.find((session) => session.sessionId === sessionId);
+    const key = target?.proofKeyThumbprint;
+    change({
+      ...snapshot,
+      clientSessions: snapshot.clientSessions.filter((session) =>
+        key === undefined ? session.sessionId !== sessionId : session.proofKeyThumbprint !== key,
+      ),
+    });
+    return Effect.succeed({ revoked: target !== undefined });
+  });
+  const deviceRevokes = serve(ctx, endpoints.auth.endpoints.revokeConnectDevice, ({ body }) => {
+    const { proofKeyThumbprint } = decodeProofKey(body ?? "{}");
+    const listed = (snapshot.connectDevices ?? []).some(
+      (device) => device.proofKeyThumbprint === proofKeyThumbprint,
+    );
+    change({
+      ...snapshot,
+      clientSessions: snapshot.clientSessions.filter(
+        (session) => session.proofKeyThumbprint !== proofKeyThumbprint,
+      ),
+      connectDevices: (snapshot.connectDevices ?? []).filter(
+        (device) => device.proofKeyThumbprint !== proofKeyThumbprint,
+      ),
+    });
+    return Effect.succeed({ revoked: listed });
+  });
   const othersRevokes = serve(ctx, endpoints.auth.endpoints.revokeOtherClients, () => {
     const kept = snapshot.clientSessions.filter((session) => session.current);
     const revokedCount = snapshot.clientSessions.length - kept.length;
@@ -180,6 +215,8 @@ export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
     );
   return {
     pairings,
+    clientRevokes,
+    deviceRevokes,
     othersRevokes,
     browserPairings,
     mcpApprovals,

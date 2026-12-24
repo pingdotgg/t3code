@@ -9,7 +9,9 @@ import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
-import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+
+import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
 import { clientSession } from "../testkit/server/Access.ts";
 
 const settingsApp = (url: string) => Layer.mergeAll(makePlayApp({ url }), TestGlobalEvents.layer);
@@ -115,4 +117,113 @@ it.effect("while broadcasting, other clients' names are hidden and can't be revo
       ),
     ),
   ),
+);
+
+const BUILD_BOX = EnvironmentId.make("env-build-box");
+const OLD_LAPTOP = EnvironmentId.make("env-old-laptop");
+const IPAD_KEY = "ipad-key";
+
+/** The iPad signed in to two machines with one device key, and an old laptop that's offline. */
+const clientsApp = layerApp([
+  {
+    environmentId: BUILD_BOX,
+    label: "Build box",
+    access: {
+      clients: [
+        clientSession("ipad-build", "Living room iPad", {
+          proofKeyThumbprint: IPAD_KEY,
+          method: "dpop-access-token",
+        }),
+      ],
+    },
+  },
+  {
+    environmentId: OLD_LAPTOP,
+    label: "Old laptop",
+    transport: (host) => host.setWebSocketTicketFault({ status: 503 }),
+  },
+]);
+
+function layerApp(saved: ReadonlyArray<PlayHost>) {
+  return Layer.mergeAll(
+    makePlayApp({
+      url: "/settings/access",
+      primary: {
+        access: {
+          clients: [
+            clientSession("ipad-local", "Living room iPad", {
+              proofKeyThumbprint: IPAD_KEY,
+              method: "dpop-access-token",
+              connected: false,
+            }),
+            clientSession("kiosk", "Lobby kiosk"),
+          ],
+        },
+      },
+      saved,
+    }),
+    TestGlobalEvents.layer,
+  );
+}
+
+const openClients = (play: Pick<HtmlPlay.HtmlPlay<unknown, unknown, unknown>, "click">) =>
+  play.click(Locator.inside(Locator.attr("aria-label", "Show access by"), Locator.text("Clients")));
+
+it.effect(
+  "the clients view lists each client once across the environments, and names the offline one",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* openClients(play);
+      const table = HtmlLocator.role("table", { name: "Clients on every environment" });
+      yield* play.expect(Locator.inside(table, Locator.text("Build box"))).toExist();
+      // One device key is one row, whichever machines know it.
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Living room iPad", { exact: true })))
+        .toHaveCount(1);
+      yield* play.expect(Locator.inside(table, Locator.text("Lobby kiosk"))).toExist();
+      // An offline machine gets no column, only the note.
+      yield* play.expect(Locator.inside(table, Locator.text("Old laptop"))).toHaveCount(0);
+      yield* play.expect(Locator.text("Not shown while offline: Old laptop")).toExist();
+    }).pipe(Effect.provide(clientsApp)),
+);
+
+it.effect(
+  "a client's details say what each environment knows, and revoking it there writes to each",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* openClients(play);
+      yield* play.click(HtmlLocator.role("button", { name: "Living room iPad" }));
+      const dialog = HtmlLocator.role("dialog", { name: "Living room iPad" });
+      yield* play.expect(Locator.inside(dialog, Locator.text("Local"))).toExist();
+      yield* play.expect(Locator.inside(dialog, Locator.text("Build box"))).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Revoke on 2 environments" }));
+      yield* play.expect(Locator.text("Revoke Living room iPad on 2 environments?")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Revoke on 2" }));
+      yield* play.expect(dialog).toHaveCount(0);
+      const servers = yield* PlayServers;
+      assert.lengthOf(servers.primary.access.deviceRevokes, 1);
+      assert.lengthOf(servers.get(BUILD_BOX).access.deviceRevokes, 1);
+      yield* play.expect(Locator.text("Living room iPad", { exact: true })).toHaveCount(0);
+    }).pipe(Effect.provide(clientsApp)),
+);
+
+it.effect("a session without a device key is revoked on its own environment", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* openClients(play);
+    yield* play.click(HtmlLocator.role("button", { name: "Lobby kiosk" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Revoke on Local" }));
+    yield* play.expect(Locator.text("Revoke this session on Local?")).toExist();
+    yield* play.click(
+      Locator.inside(
+        HtmlLocator.role("alertdialog"),
+        HtmlLocator.role("button", { name: "Revoke" }),
+      ),
+    );
+    yield* play.expect(Locator.text("Lobby kiosk")).toHaveCount(0);
+    const servers = yield* PlayServers;
+    assert.lengthOf(servers.primary.access.clientRevokes, 1);
+  }).pipe(Effect.provide(clientsApp)),
 );

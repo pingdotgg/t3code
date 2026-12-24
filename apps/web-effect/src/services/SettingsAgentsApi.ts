@@ -233,6 +233,8 @@ export class SettingsAgentsApi extends Context.Service<
         instanceId: ProviderInstanceId,
       ) => Effect.Effect<AgentsAuthState, RequestError>;
       readonly access: Effect.Effect<AgentsAccess, RequestError>;
+      /** The access snapshot as the server sends it; null when its stream ends without one. */
+      readonly accessSnapshot: Effect.Effect<AuthAccessSnapshot | null, RequestError>;
       readonly createPairingLink: (input: {
         readonly label: string | null;
         readonly scopes: ReadonlyArray<AuthGrantScope>;
@@ -736,7 +738,7 @@ const make = Effect.gen(function* () {
     return AgentsProvidersApi.projectAuthState(state);
   });
 
-  const access = Effect.gen(function* () {
+  const accessSnapshot = Effect.gen(function* () {
     const client = yield* getClient;
     const snapshot = yield* client[WS_METHODS.subscribeAuthAccess]({}).pipe(
       Stream.filter((event: AuthAccessEvent) => event.type === "snapshot"),
@@ -744,10 +746,16 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => new SettingsAgentsRequestError({ operation: "access", cause })),
     );
     return Option.match(snapshot, {
-      onNone: (): AgentsAccess => ({ pairingLinks: [], clientSessions: [], connectDevices: [] }),
-      onSome: (event) => projectAccess((event as { readonly payload: AuthAccessSnapshot }).payload),
+      onNone: () => null,
+      onSome: (event) => (event as { readonly payload: AuthAccessSnapshot }).payload,
     });
   });
+
+  const access = Effect.map(accessSnapshot, (snapshot) =>
+    snapshot === null
+      ? ({ pairingLinks: [], clientSessions: [], connectDevices: [] } satisfies AgentsAccess)
+      : projectAccess(snapshot),
+  );
 
   const postJson = (url: string, body: unknown) =>
     http.execute(HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJsonUnsafe(body)));
@@ -904,6 +912,7 @@ const make = Effect.gen(function* () {
     cancelProviderAuth,
     logoutProvider,
     access,
+    accessSnapshot,
     createPairingLink,
     revokePairingLink: (id) =>
       revoke("/api/auth/pairing-links/revoke", { id }, "revokePairingLink"),

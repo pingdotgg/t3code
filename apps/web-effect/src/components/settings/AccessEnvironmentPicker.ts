@@ -45,49 +45,47 @@ export const AccessEnvironmentPicker = <Msg>(
     label: nameOf(candidate),
   }));
   const selected = candidates.find((candidate) => candidate.environmentId === options.selected);
-  return h.div
-    .class("flex min-w-0 items-center gap-1.5 px-3 text-sm text-muted-foreground sm:px-4")
-    .children(
-      h.span.class("shrink-0").children(m(msg("Showing access for"))),
-      Select.Root(h, {
-        key: "access-environment",
-        props: {
-          open: options.open,
-          items,
-          value: options.selected,
-          alignItemWithTrigger: false,
+  return h.div.class("flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground").children(
+    h.span.class("shrink-0").children(m(msg("Showing access for"))),
+    Select.Root(h, {
+      key: "access-environment",
+      props: {
+        open: options.open,
+        items,
+        value: options.selected,
+        alignItemWithTrigger: false,
+      },
+      onEmit: Select.events(h, {
+        onOpen: options.onOpen,
+        onClose: options.onClose,
+        onPick: (value) => {
+          const picked = candidates.find((candidate) => candidate.environmentId === value);
+          return picked === undefined ? undefined : options.onPick(picked.environmentId);
         },
-        onEmit: Select.events(h, {
-          onOpen: options.onOpen,
-          onClose: options.onClose,
-          onPick: (value) => {
-            const picked = candidates.find((candidate) => candidate.environmentId === value);
-            return picked === undefined ? undefined : options.onPick(picked.environmentId);
-          },
-        }),
-        view: (select) =>
-          h.div.class("contents").children(
-            Select.Trigger(h, select, {
-              size: "sm",
-              width: "w-auto max-w-72",
-              icon: selected === undefined ? null : MachineIcon(h, selected.machine, 14),
-              dir: selected === undefined ? undefined : textDirection(nameOf(selected)),
-            }).attr("aria-label", m(msg("Environment"))),
-            Select.Content(h, select, {
-              children: candidates.map((candidate) =>
-                Select.Item(h, select, {
-                  value: candidate.environmentId,
-                  label: nameOf(candidate),
-                  icon: MachineIcon(h, candidate.machine, 14),
-                  trailing: candidate.connected
-                    ? null
-                    : h.span
-                        .class("shrink-0 text-xs text-muted-foreground")
-                        .children(m(msg("Offline"))),
-                }).key(candidate.environmentId),
-              ),
-            }),
-          ),
       }),
-    );
+      view: (select) =>
+        h.div.class("contents").children(
+          Select.Trigger(h, select, {
+            size: "sm",
+            width: "w-auto max-w-72",
+            icon: selected === undefined ? null : MachineIcon(h, selected.machine, 14),
+            dir: selected === undefined ? undefined : textDirection(nameOf(selected)),
+          }).attr("aria-label", m(msg("Environment"))),
+          Select.Content(h, select, {
+            children: candidates.map((candidate) =>
+              Select.Item(h, select, {
+                value: candidate.environmentId,
+                label: nameOf(candidate),
+                icon: MachineIcon(h, candidate.machine, 14),
+                trailing: candidate.connected
+                  ? null
+                  : h.span
+                      .class("shrink-0 text-xs text-muted-foreground")
+                      .children(m(msg("Offline"))),
+              }).key(candidate.environmentId),
+            ),
+          }),
+        ),
+    }),
+  );
 };
