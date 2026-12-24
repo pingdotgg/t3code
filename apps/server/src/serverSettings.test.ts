@@ -2102,6 +2102,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             config.settingsPath,
             JSON.stringify({
               mcpServers: { files },
+              eagerMcpServers: ["files"],
               projectSettingsOverrides: {
                 [projectId]: { mcpServers: { files: { ...files, eager: false } } },
               },
@@ -2110,8 +2111,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           const settings = yield* service.getSettings;
           assert.isTrue(mcpServerStartsEagerly(settings, projectId, "files"));
 
-          // Removing the environment server also clears its stale startup name, under the lock.
+          // Removing the environment server leaves its locked startup name in place.
           yield* service.updateSettings({ mcpServers: { files: null } });
+          const afterEnvironmentRemoval = JSON.parse(yield* fs.readFileString(config.settingsPath));
+          assert.deepEqual(afterEnvironmentRemoval.eagerMcpServers, ["files"]);
 
           // A client changing another project setting sends back the whole entry as it reads it.
           yield* service.updateSettings({
