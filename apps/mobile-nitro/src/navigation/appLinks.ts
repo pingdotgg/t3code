@@ -92,6 +92,7 @@ export type SettingsLinkScreen =
   | { readonly name: "AddEnvironment"; readonly pairingUrl?: string }
   | { readonly name: "ServerSettings"; readonly page: ServerSettingsPage }
   | { readonly name: "ScheduledTaskNew"; readonly environmentId?: string }
+  | { readonly name: "ScheduledTask"; readonly environmentId: string; readonly taskId: string }
   | {
       readonly name: "SourceControlProvider";
       readonly environmentId: string;
@@ -366,6 +367,12 @@ export function parseAppLink(href: string): AppLink | null {
             ? { name: "ScheduledTaskNew", environmentId }
             : { name: "ScheduledTaskNew" },
         };
+      } else if (segments[1] === "scheduled-tasks" && segments.length === 2) {
+        const environmentId = query.get("environmentId")?.trim();
+        const taskId = query.get("taskId")?.trim();
+        if (environmentId && taskId) {
+          return { kind: "settings", screen: { name: "ScheduledTask", environmentId, taskId } };
+        }
       }
       const page = segments[0] === "connections" ? "environment-new" : (segments[1] ?? "");
       // An own-key check, or `settings/constructor` would open a page named after Object's.
