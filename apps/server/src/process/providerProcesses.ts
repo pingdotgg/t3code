@@ -113,7 +113,7 @@ const make = Effect.gen(function* () {
     for (const survivor of record.processes) {
       if (survivor.pid === process.pid || !matches(survivor)) continue;
       // Never infer ownership from argv, executable names, or group membership.
-      // As in the ACP controller, starttime blocks reuse between observations.
+      // The starttime blocks PID reuse between observations.
       // Node has no pidfd_send_signal, so the final read-to-signal race remains.
       kill(survivor);
       for (let attempt = 0; matches(survivor) && !survived; attempt++) {

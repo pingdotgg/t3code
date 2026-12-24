@@ -70,6 +70,14 @@ public final class T3NativeControlsModule: Module {
       try T3DpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
     }
 
+    AsyncFunction("compressText") { (text: String) in
+      try (Data(text.utf8) as NSData).compressed(using: .lzfse) as Data
+    }
+
+    AsyncFunction("decompressText") { (data: Data) in
+      String(bytes: try (data as NSData).decompressed(using: .lzfse) as Data, encoding: .utf8)
+    }
+
     AsyncFunction("presentVideo") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in
       try self.presentVideo(
         url: url,
@@ -80,9 +88,9 @@ public final class T3NativeControlsModule: Module {
       )
     }.runOnQueue(.main)
 
-    AsyncFunction("presentFile") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in
+    AsyncFunction("presentFile") { (url: URL, title: String, sourceIdentifier: String, identifier: String, webLink: Bool, promise: Promise) in
       try self.presentFile(url: url, title: title, sourceIdentifier: sourceIdentifier,
-                           identifier: identifier, promise: promise)
+                           identifier: identifier, webLink: webLink, promise: promise)
     }.runOnQueue(.main)
 
     // A nil URL is still resolving in JS and arrives later through updateFile.
@@ -345,10 +353,10 @@ public final class T3NativeControlsModule: Module {
   }
 
   private func presentFile(url: URL, title: String, sourceIdentifier: String,
-                           identifier: String, promise: Promise) throws {
+                           identifier: String, webLink: Bool, promise: Promise) throws {
     let file = try makeFilePresentation(sourceIdentifier: sourceIdentifier, identifier: identifier, promise: promise)
     guard let presenter = appContext?.utilities?.currentViewController() else { file.dismiss(); return }
-    file.present(url: url, title: title, from: presenter)
+    file.present(url: url, title: title, webLink: webLink, from: presenter)
   }
 
   private func dismissFilePresentation(identifier: String) {
