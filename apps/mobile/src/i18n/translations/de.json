@@ -8257,5 +8257,6 @@
   "7cd30e259a6d0e7a": [["count", "plural", { "one": [["count"], " Modell deaktivieren?"], "other": ["Alle ", ["count"], " Modelle deaktivieren?"] }]],
   "806253588c3c3610": ["Sie verschwinden aus der Modellauswahl auf ", ["environment"], ". Welche du vorher ausgeblendet hattest, wird nicht gespeichert."],
   "88a0640fe7a05a52": "Diese Modelle gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
-  "f8a27a694d6bb429": "Einstellungen"
+  "f8a27a694d6bb429": "Einstellungen",
+  "2d2ebf90be26bf17": ["Führt das Installationsprogramm von ", ["vendor"], " aus, das auch dein Shell-Profil ändern kann."]
 }

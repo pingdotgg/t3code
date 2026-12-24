@@ -7378,7 +7378,6 @@
   "f05e14274ba999ff": ["Zainstaluj ", ["agent"]],
   "b9c52595a28114dd": "Nie udało się zainstalować.",
   "3cb18bcc0f51cfd2": "Uruchamianie oficjalnego instalatora…",
-  "fafa2027faa4bc6f": "Instaluje oficjalnym instalatorem.",
   "1f9bc880de61009e": "Zainstaluj",
   "f171602fc732804c": "Ukryj polecenie",
   "baeff3aad0343559": "Pokaż polecenie",
@@ -13769,5 +13768,6 @@
   "2006e6c5be04829c": "nowa linia",
   "3d73d849ff490318": "Włącz dyktowanie",
   "ef18889a17246e0b": "transkrypcja",
-  "f524249a7d244eac": "Transkrybuj na"
+  "f524249a7d244eac": "Transkrybuj na",
+  "2d2ebf90be26bf17": ["Uruchamia instalator firmy ", ["vendor"], ", który może też zmienić profil powłoki."]
 }

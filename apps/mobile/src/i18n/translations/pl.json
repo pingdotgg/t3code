@@ -8709,5 +8709,6 @@
   "7cd30e259a6d0e7a": [["count", "plural", { "one": ["Wyłączyć ", ["count"], " model?"], "few": ["Wyłączyć wszystkie ", ["count"], " modele?"], "many": ["Wyłączyć wszystkie ", ["count"], " modeli?"], "other": ["Wyłączyć wszystkie ", ["count"], " modele?"] }]],
   "806253588c3c3610": ["Znikną z wyboru modelu w ", ["environment"], ". Informacja o wcześniej ukrytych modelach nie zostanie zachowana."],
   "88a0640fe7a05a52": "Te modele dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
-  "f8a27a694d6bb429": "Ustawienia"
+  "f8a27a694d6bb429": "Ustawienia",
+  "2d2ebf90be26bf17": ["Uruchamia instalator firmy ", ["vendor"], ", który może też zmienić profil powłoki."]
 }

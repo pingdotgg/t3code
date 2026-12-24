@@ -10,6 +10,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { vendorInstallerNote } from "@t3tools/client-runtime/provider-install";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import type * as Atom from "effect/reactivity/Atom";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
@@ -948,6 +949,7 @@ function StepBody({
       const running = isInstallRunning(install);
       const startError = setup.installErrors.get(instanceId) ?? null;
       const failed = startError !== null || install?.phase === "failed";
+      const installerNote = vendorInstallerNote(provider, install);
       const command = isFirstClassAgentDriver(provider.driver)
         ? vendorCliInstallCommand(provider.driver, platform)
         : null;
@@ -974,8 +976,8 @@ function StepBody({
                 <InstallProgressText install={install} />
               ) : setup.preparing.has(instanceId) ? (
                 gt`Starting the official installer…`
-              ) : (
-                gt`Installs with the official installer.`
+              ) : installerNote === null ? null : (
+                m(installerNote)
               )}
             </StepText>
           )}

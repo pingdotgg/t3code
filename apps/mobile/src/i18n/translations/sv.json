@@ -7857,5 +7857,6 @@
   "7cd30e259a6d0e7a": [["count", "plural", { "one": ["Inaktivera ", ["count"], " modell?"], "other": ["Inaktivera alla ", ["count"], " modeller?"] }]],
   "806253588c3c3610": ["De försvinner från modellväljaren på ", ["environment"], ". Vilka du hade dolt tidigare sparas inte."],
   "88a0640fe7a05a52": "De här modellerna gäller hela miljön. Välj Alla projekt för att ändra dem.",
-  "f8a27a694d6bb429": "Inställningar"
+  "f8a27a694d6bb429": "Inställningar",
+  "2d2ebf90be26bf17": ["Kör installationsprogrammet från ", ["vendor"], ", som även kan ändra din skalprofil."]
 }

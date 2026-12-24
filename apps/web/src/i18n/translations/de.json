@@ -7025,7 +7025,6 @@
   "f05e14274ba999ff": [["agent"], " installieren"],
   "b9c52595a28114dd": "Installation fehlgeschlagen.",
   "3cb18bcc0f51cfd2": "Offizielles Installationsprogramm wird gestartet…",
-  "fafa2027faa4bc6f": "Installiert mit dem offiziellen Installationsprogramm.",
   "1f9bc880de61009e": "Installieren",
   "f171602fc732804c": "Befehl ausblenden",
   "baeff3aad0343559": "Befehl anzeigen",
@@ -13236,5 +13235,6 @@
   "2006e6c5be04829c": "neue zeile",
   "3d73d849ff490318": "Diktierfunktion aktivieren",
   "ef18889a17246e0b": "transkription",
-  "f524249a7d244eac": "Transkribieren auf"
+  "f524249a7d244eac": "Transkribieren auf",
+  "2d2ebf90be26bf17": ["Führt das Installationsprogramm von ", ["vendor"], " aus, das auch dein Shell-Profil ändern kann."]
 }

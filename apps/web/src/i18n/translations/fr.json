@@ -6874,7 +6874,6 @@
   "f05e14274ba999ff": ["Installer ", ["agent"]],
   "b9c52595a28114dd": "Impossible d’installer.",
   "3cb18bcc0f51cfd2": "Lancement du programme d'installation officiel…",
-  "fafa2027faa4bc6f": "S'installe avec le programme d'installation officiel.",
   "1f9bc880de61009e": "Installer",
   "f171602fc732804c": "Masquer la commande",
   "baeff3aad0343559": "Afficher la commande",
@@ -13041,5 +13040,6 @@
   "2006e6c5be04829c": "nouvelle ligne",
   "3d73d849ff490318": "Activer la dictée",
   "ef18889a17246e0b": "transcription",
-  "f524249a7d244eac": "Transcrire sur"
+  "f524249a7d244eac": "Transcrire sur",
+  "2d2ebf90be26bf17": ["Exécute le programme d’installation de ", ["vendor"], ", qui peut aussi modifier votre profil shell."]
 }
