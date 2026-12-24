@@ -1138,6 +1138,22 @@ const isUnverifiedToolResult = (result: object): boolean => {
   }
 };
 
+// Cua Driver 0.85 on Linux takes an already open dialog for one that just appeared and stops its own
+// raise, then reports the lock check that had no time left. Only this wording means nothing was sent.
+const isInterruptedRaise = (result: Pick<CuaSdk.ToolResult, "isError" | "text">): boolean =>
+  result.isError && /lock probe deadline elapsed\); nothing was sent/.test(result.text ?? "");
+
+const priorActiveWindowId = (result: CuaSdk.ToolResult): string | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(result.structuredJson ?? "");
+    return typeof parsed === "object" && parsed !== null && "prior_active" in parsed
+      ? String(parsed.prior_active)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 // GTK 3 runs a dialog opened by an accessibility action inside that call: the app then
 // answers no read, and a key event deadlocks it.
 const UNRESPONSIVE_TREE_HINT =
@@ -3135,7 +3151,8 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         const raised = yield* withDriverClient(
           (client) =>
             client.callTool("bring_to_front", {
-              target: { kind: "window", pid: drop.pid!, window_id: Number(drop.windowId) },
+              pid: drop.pid!,
+              window_id: Number(drop.windowId),
             }),
           () => checkAgentMayOperateSync(caller, startGen),
         );
@@ -3218,7 +3235,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       let failedIndex: number | undefined;
       let errorDetail: string | undefined;
       const unverified: Array<number> = [];
-      // The window in front before a drop raised another one, to put back afterwards.
+      // The window in front before this batch raised another one, to put back afterwards.
       let userWindow: ComputerWindow | undefined;
 
       for (let i = 0; i < options.actions.length; i++) {
@@ -3354,7 +3371,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         }
 
         const verifyLiveWithinClient = async (
-          client: ComputerDriverClient,
+          client: Pick<ComputerDriverClient, "listWindows">,
           signal: AbortSignal,
         ): Promise<string | null> => {
           if (signal.aborted) return "Cua Driver operation timed out.";
@@ -3393,7 +3410,27 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         const noWait = platform === "darwin" ? { post_action_wait: "none" } : {};
         const settle = i < options.actions.length - 1 ? noWait : {};
         const stepResult = yield* withDriverClient(
-          async (client, signal) => {
+          async (driverClient, signal) => {
+            const client: Pick<ComputerDriverClient, "callTool" | "listWindows"> = {
+              listWindows: () => driverClient.listWindows(),
+              callTool: async (name, args) => {
+                const result = await driverClient.callTool(name, args);
+                if (win?.pid === undefined || deliveryMode !== "foreground") return result;
+                if (!isInterruptedRaise(result)) return result;
+                if ((await verifyLiveWithinClient(driverClient, signal)) !== null) return result;
+                const raised = await driverClient.callTool("bring_to_front", {
+                  pid: win.pid,
+                  window_id: Number(win.windowId),
+                });
+                if (raised.isError) return result;
+                const prior = priorActiveWindowId(raised);
+                userWindow ??= (await driverClient.listWindows()).find(
+                  (candidate) => candidate.windowId === prior,
+                );
+                if ((await verifyLiveWithinClient(driverClient, signal)) !== null) return result;
+                return driverClient.callTool(name, args);
+              },
+            };
             switch (action.kind) {
               case "click":
                 return client.callTool("click", {
@@ -3562,7 +3599,8 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         const { pid, windowId } = userWindow;
         yield* withDriverClient((client) =>
           client.callTool("bring_to_front", {
-            target: { kind: "window", pid, window_id: Number(windowId) },
+            pid,
+            window_id: Number(windowId),
           }),
         ).pipe(Effect.ignore);
       }
@@ -3887,7 +3925,8 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           } else {
             yield* withDriverClient((client) =>
               client.callTool("bring_to_front", {
-                target: { kind: "window", pid: win.pid!, window_id: Number(win.windowId) },
+                pid: win.pid!,
+                window_id: Number(win.windowId),
               }),
             ).pipe(Effect.ignore);
           }
@@ -3977,7 +4016,8 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           } else {
             yield* withDriverClient((client) =>
               client.callTool("bring_to_front", {
-                target: { kind: "window", pid: matched.pid!, window_id: Number(matched.windowId) },
+                pid: matched.pid!,
+                window_id: Number(matched.windowId),
               }),
             ).pipe(Effect.ignore);
           }
