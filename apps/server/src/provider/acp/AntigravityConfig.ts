@@ -129,9 +129,24 @@ export const isAntigravityTextGenerationAvailable = Effect.fn(
   return true;
 });
 
-/** Length-delimited fields only; varints and fixed values are skipped. */
-export function protoFields(bytes: Uint8Array): ReadonlyArray<readonly [number, Uint8Array]> {
+/**
+ * Return length-delimited fields and skip varints and fixed values. In partial mode, stop at
+ * the first parse error and keep any available bytes of a truncated field.
+ */
+export function protoFields(
+  bytes: Uint8Array,
+  options?: { readonly partial?: boolean },
+): ReadonlyArray<readonly [number, Uint8Array]> {
   const fields: Array<readonly [number, Uint8Array]> = [];
+  try {
+    readProtoFields(bytes, fields);
+  } catch (error) {
+    if (options?.partial !== true) throw error;
+  }
+  return fields;
+}
+
+function readProtoFields(bytes: Uint8Array, fields: Array<readonly [number, Uint8Array]>) {
   let offset = 0;
   const varint = () => {
     let value = 0;
@@ -152,13 +167,12 @@ export function protoFields(bytes: Uint8Array): ReadonlyArray<readonly [number, 
     else if (wire === 5) offset += 4;
     else if (wire === 2) {
       const length = varint();
-      if (offset + length > bytes.length) throw new Error("Truncated field");
       fields.push([field, bytes.subarray(offset, offset + length)]);
+      if (offset + length > bytes.length) throw new Error("Truncated field");
       offset += length;
     } else throw new Error("Unsupported wire type");
   }
   if (offset > bytes.length) throw new Error("Truncated field");
-  return fields;
 }
 
 // `agy` 1.5.30 expands a leading `~` in the user's skills.json; older runtimes keep it relative.
