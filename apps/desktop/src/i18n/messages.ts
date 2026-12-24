@@ -47,6 +47,9 @@ export function m(message: string, variables: Readonly<Record<string, string>> =
     : gtFallback(target, { ...options, $locale: activeLocale, $_fallback: source });
 }
 
+/** The language `m()` resolves to. */
+export const currentLocale = (): string => activeLocale;
+
 /** Runs `listener` after each switch to a different UI language. */
 export function onLocaleChange(listener: () => void): () => void {
   listeners.add(listener);
