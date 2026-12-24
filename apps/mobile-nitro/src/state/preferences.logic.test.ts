@@ -68,6 +68,7 @@ describe("decodePreferences", () => {
         controls: { "": { state: "all", involvement: "authored", filters: {}, sort: "oldest" } },
       },
       pullRequestMergeMethod: "rebase",
+      pullRequestNewestFirst: false,
       pullRequestSavedViews: [
         {
           id: "view-1",

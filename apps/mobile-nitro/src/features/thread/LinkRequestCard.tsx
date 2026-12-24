@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   ANOTHER_ADDRESS,
@@ -53,7 +54,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useSheetDiscardGuard } from "../../ui/uikit.ts";
-import { MACHINE_SYMBOLS, reconnectEnvironment } from "../settings/EnvironmentRows.tsx";
+import { reconnectEnvironment } from "../settings/EnvironmentRows.tsx";
 import {
   Card,
   RequestError,

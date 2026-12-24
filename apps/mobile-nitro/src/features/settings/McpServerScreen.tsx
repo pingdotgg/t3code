@@ -45,6 +45,7 @@ import {
   saveMcpServerEditor,
   updateMcpServerDraft,
 } from "./mcpServerEditor.ts";
+import { ArgumentsSection } from "./ArgumentsSection.tsx";
 import { useAllToolsEnvironments } from "./tools.ts";
 
 type Editor = NonNullable<ReturnType<typeof useMcpServerEditor>>;
@@ -69,7 +70,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   const { id, mode, draft, choice } = editor;
   const saving = choice.saving.size > 0;
   const targets = editorTargets(editor, useAllToolsEnvironments());
-  const { listed, chosen, waiting, startup, fixed } = targets;
+  const { listed, chosen, waiting, canSetStartup, fixed } = targets;
   const fixedNote = environmentFormFixedNote(targets);
   const several = listed.length > 1;
   const environmentProblem = environmentFormProblem(targets, editor.attempted && !saving, m);
@@ -273,19 +274,12 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
           </GroupedSection>
         ) : null}
         {http ? null : (
-          <GroupedSection
+          <ArgumentsSection
             key="arguments"
-            title={m(msg("Arguments"))}
-            footer={m(msg("One per line"))}
-          >
-            <FieldRow
-              defaultValue={draft.args}
-              verbatim
-              disabled={fixed}
-              multiline
-              onChange={(args) => update({ args })}
-            />
-          </GroupedSection>
+            rows={draft.args}
+            locked={fixed}
+            onChange={(args) => update({ args })}
+          />
         )}
         <GroupedSection
           key="variables"
@@ -318,12 +312,12 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             }}
           />
         </GroupedSection>
-        {http || startup === null ? null : (
+        {http ? null : (
           <GroupedSection key="startup" footer={m(STARTUP_HINT)}>
             <ToggleRow
               title={m(STARTUP_LABEL)}
               value={draft.eager}
-              disabled={fixed || startup === "locked"}
+              disabled={fixed || !canSetStartup}
               onChange={(eager) => update({ eager })}
             />
           </GroupedSection>
