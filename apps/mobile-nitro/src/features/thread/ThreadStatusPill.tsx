@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import { connectionErrorText } from "@t3tools/client-runtime/connection";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
+import { connectionUnavailableLabel } from "@t3tools/client-runtime/state/thread-notices";
 import { forceStopNotice } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
@@ -11,6 +14,7 @@ import { Fragment, type ReactNode, useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -21,7 +25,9 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert } from "../../ui/uikit.ts";
+import { reconnectEnvironment } from "../settings/EnvironmentRows.tsx";
 import { openQueueSheet } from "./QueueSheet.tsx";
+import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { useThreadTurnSubagents } from "./ThreadAgentsScreen.tsx";
 
 const SEGMENT_LAYOUT = {
@@ -45,6 +51,8 @@ interface PillStatus {
   readonly key: string;
   readonly icon: ReactNode;
   readonly label: string;
+  readonly onPress?: () => void;
+  readonly accessibilityTitle?: string;
   readonly action: {
     readonly label: string;
     readonly accessibilityTitle: string;
@@ -125,6 +133,62 @@ function useStopStatus(threadRef: ScopedThreadRef): PillStatus | null {
   };
 }
 
+/** An environment that stays out of reach until it is reconnected, which a tap does. */
+function useConnectionStatus(threadRef: ScopedThreadRef): PillStatus | null {
+  const theme = useTheme();
+  const m = useMessages();
+  const { environmentId } = threadRef;
+  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  if (presentation === null) return null;
+  const { connection } = presentation;
+  const label = connectionUnavailableLabel(
+    {
+      connectionError: connectionErrorText(connection, m),
+      connectionState: connection.phase,
+      environmentLabel: presentation.entry.target.label,
+    },
+    m,
+  );
+  if (label === null) return null;
+  return {
+    key: "connection",
+    icon: (
+      <View
+        layout={{ width: 8, height: 8, flexShrink: 0 }}
+        style={{ background: theme.danger, cornerRadius: 4 }}
+      />
+    ),
+    label,
+    onPress: () => reconnectEnvironment(environmentId),
+    action: null,
+  };
+}
+
+/** An agent or side chat of this thread that waits for the user; a tap opens it. */
+function useChildInputStatus(threadRef: ScopedThreadRef): PillStatus | null {
+  const theme = useTheme();
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
+  const children = useAtomValue(environmentThreadShells.childThreadInputsAtom(threadRef));
+  const child = children[0];
+  if (child === undefined) return null;
+  return {
+    key: "child-input",
+    icon: <Icon name="text.bubble" size={13} color={theme.foreground} />,
+    label: childThreadInputsTitle(children, m),
+    accessibilityTitle: child.hasPendingApprovals
+      ? m(msg`Open approval from ${{ title: child.title }}`)
+      : m(msg`Open question from ${{ title: child.title }}`),
+    onPress: () => {
+      const target = { environmentId: child.environmentId, threadId: child.id, title: child.title };
+      if (openInspectorPreview !== null) openInspectorPreview({ type: "thread", ...target });
+      else navigation.push("Thread", { ...target, subtitle: "" });
+    },
+    action: null,
+  };
+}
+
 /**
  * apps/mobile's FloatingWorkingControl: one capsule above the composer, with at most one status
  * and then this turn's agents ("2/3") and the queue.
@@ -133,6 +197,8 @@ export function ThreadStatusPill(props: {
   readonly threadRef: ScopedThreadRef;
   readonly queuedCount: number;
   readonly hasSubagents: boolean;
+  /** This thread's own question or approval is open, which comes before a child's. */
+  readonly requestPending: boolean;
   readonly onOpenAgents?: (() => void) | undefined;
 }) {
   const theme = useTheme();
@@ -140,18 +206,33 @@ export function ThreadStatusPill(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const turn = useThreadTurnSubagents(props.threadRef);
   const agents = props.hasSubagents ? resolveSubagentPillSegment(turn, m) : null;
-  const status = useStopStatus(props.threadRef);
+  const connection = useConnectionStatus(props.threadRef);
+  const stop = useStopStatus(props.threadRef);
+  const childInput = useChildInputStatus(props.threadRef);
+  const status = connection ?? stop ?? (props.requestPending ? null : childInput);
 
   const segments: Array<{ readonly key: string; readonly node: ReactNode }> = [];
   if (status !== null) {
     segments.push({
       key: status.key,
-      node: (
-        <View layout={STATUS_LAYOUT}>
-          {status.icon}
-          <PillText shrink>{status.label}</PillText>
-        </View>
-      ),
+      node:
+        status.onPress === undefined ? (
+          <View layout={STATUS_LAYOUT}>
+            {status.icon}
+            <PillText shrink>{status.label}</PillText>
+          </View>
+        ) : (
+          <Pressable
+            onPress={status.onPress}
+            {...(status.accessibilityTitle === undefined
+              ? {}
+              : { accessibilityTitle: status.accessibilityTitle })}
+            layout={STATUS_LAYOUT}
+          >
+            {status.icon}
+            <PillText shrink>{status.label}</PillText>
+          </Pressable>
+        ),
     });
     const { action } = status;
     if (action !== null) {

@@ -12,6 +12,11 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { type HandoffEndpoints, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+import {
+  connectionRetryLabel,
+  type ThreadLifecyclePresentation,
+} from "@t3tools/client-runtime/state/thread-notices";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
@@ -58,7 +63,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
@@ -107,7 +112,13 @@ import {
   useEnvironmentScope,
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
-import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
+import { freshSessionAtom } from "../../state/composerDrafts.ts";
+import {
+  composerDraftKey,
+  resumeThreadRun,
+  stopThread,
+  useThreadRunControls,
+} from "../../state/threadRun.ts";
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
@@ -170,6 +181,9 @@ import {
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
+import { useDelayedStatus } from "../../lib/useDelayedStatus.ts";
+import { ThreadLifecycleLine, useThreadLifecycle } from "./ThreadLifecycleLine.tsx";
 import { ThreadStatusPill } from "./ThreadStatusPill.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
@@ -178,7 +192,7 @@ import {
   showThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
-import { PendingMergeBackRow } from "./ThreadHandoffRow.tsx";
+import { PendingHandoffRow, PendingMergeBackRow } from "./ThreadHandoffRow.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
@@ -267,6 +281,11 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   mergeBack: null;
   /** Activity that is not loaded between the rows around it. */
   gap: { readonly seamItemId: string; readonly loading: boolean };
+  pendingHandoff: { readonly environmentId: EnvironmentId; readonly endpoints: HandoffEndpoints };
+  lifecycle: {
+    readonly threadRef: ScopedThreadRef;
+    readonly lifecycle: ThreadLifecyclePresentation;
+  };
 };
 
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
@@ -313,6 +332,16 @@ const samePendingGuestRow = (
 const sameGapRow = (left: { readonly data: Rows["gap"] }, right: { readonly data: Rows["gap"] }) =>
   left.data.seamItemId === right.data.seamItemId && left.data.loading === right.data.loading;
 
+// The hooks that build these keep the object while nothing in it changed.
+const samePendingHandoffRow = (
+  left: { readonly data: Rows["pendingHandoff"] },
+  right: { readonly data: Rows["pendingHandoff"] },
+) => left.data.endpoints === right.data.endpoints;
+const sameLifecycleRow = (
+  left: { readonly data: Rows["lifecycle"] },
+  right: { readonly data: Rows["lifecycle"] },
+) => left.data.lifecycle === right.data.lifecycle;
+
 const renderers = {
   ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, renderEntry])) as Record<
     EntryCellType,
@@ -333,6 +362,12 @@ const renderers = {
   mergeBack: () => <PendingMergeBackRow />,
   gap: ({ item }: { readonly item: { readonly data: Rows["gap"] } }) => (
     <SkippedActivity {...item.data} />
+  ),
+  pendingHandoff: ({ item }: { readonly item: { readonly data: Rows["pendingHandoff"] } }) => (
+    <PendingHandoffRow {...item.data} />
+  ),
+  lifecycle: ({ item }: { readonly item: { readonly data: Rows["lifecycle"] } }) => (
+    <ThreadLifecycleLine {...item.data} />
   ),
 } satisfies ListRenderers<Rows>;
 
@@ -443,6 +478,55 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
  * connected, shown once that has lasted `SYNCING_SHOW_DELAY_MS`. A thread that reads live can
  * still be behind while its socket has not answered since the app came back.
  */
+/** The handoff the next message would start, with the model picked for it. */
+function usePendingHandoff(threadRef: ScopedThreadRef): HandoffEndpoints | null {
+  const { environmentId } = threadRef;
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const picked = useAtomValue(composerSettingsAtom(threadRef)).modelSelection;
+  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const freshSession = useAtomValue(freshSessionAtom(composerDraftKey(threadRef)));
+  const wanted = picked ?? shell?.modelSelection ?? null;
+  const selection = isModelSelectionUnavailable(config, wanted, shell?.projectId ?? null)
+    ? null
+    : wanted;
+  const providers = config?.providers;
+  const select = useMemo(
+    () => (structure: ThreadStructure | null) =>
+      resolvePendingHandoff(structure, selection, providers ?? [], freshSession),
+    [selection, providers, freshSession],
+  );
+  return useAtomValue(environmentThreadDetails.structureValueAtom(threadRef, select));
+}
+
+const RECONNECT_ERROR_DELAY_MS = 5_000;
+
+/** Says in the header that the connection is retrying, once that has lasted. */
+function useConnectionRetryLabel(threadRef: ScopedThreadRef): string | null {
+  const m = useMessages();
+  const connection = useAtomValue(environmentPresentations.connectionAtom(threadRef.environmentId));
+  const key = scopedThreadKey(threadRef);
+  const retrying = connection?.phase === "connecting" || connection?.phase === "reconnecting";
+  // A first failed retry often connects moments later, so its error waits longer.
+  const error = useDelayedStatus(
+    `${key}:error`,
+    retrying ? connection.error : null,
+    RECONNECT_ERROR_DELAY_MS,
+  );
+  return useDelayedStatus(
+    key,
+    connection === null
+      ? null
+      : connectionRetryLabel(
+          {
+            connectionError: error,
+            connectionState: connection.phase,
+            connectionAwaitingApproval: connection.awaitingApproval === true,
+          },
+          m,
+        ),
+  );
+}
+
 function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   const { environmentId, threadId } = threadRef;
   // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
@@ -492,6 +576,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
+  const connectionLabel = useConnectionRetryLabel(threadRef);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -1223,6 +1308,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // A running git action shows here, like apps/mobile's progress toast.
   const subtitle =
     gitMenu.busy ??
+    connectionLabel ??
     (syncingMessages
       ? m(msg("Syncing messages…"))
       : environmentLabel !== undefined
@@ -1277,6 +1363,26 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       userInput,
     ],
   );
+  const requestPending = approval !== null || userInput !== null;
+  const statusPill = useMemo(
+    () => (
+      <ThreadStatusPill
+        threadRef={threadRef}
+        queuedCount={runControls.queuedCount}
+        hasSubagents={hasSubagents}
+        requestPending={requestPending}
+        onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+      />
+    ),
+    [
+      canUseInspectorColumn,
+      hasSubagents,
+      requestPending,
+      runControls.queuedCount,
+      threadRef,
+      toggleAgentsInspector,
+    ],
+  );
   const composerAccessory = useMemo(
     () => (
       <>
@@ -1310,12 +1416,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           />
         ) : null}
         <ThreadInlineWorkflowCards threadRef={threadRef} />
-        <ThreadStatusPill
-          threadRef={threadRef}
-          queuedCount={runControls.queuedCount}
-          hasSubagents={hasSubagents}
-          onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
-        />
+        {statusPill}
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
         {approval ? (
           <PendingApprovalCard
@@ -1332,18 +1433,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       approval,
       backgroundTasks.length,
       canOperate,
-      canUseInspectorColumn,
       environmentId,
       guestShare,
-      hasSubagents,
       hideAccessory,
       missingWorkspace,
       openThreadReview,
-      runControls.queuedCount,
       shell,
       sideChatsShown,
       threadRef,
-      toggleAgentsInspector,
+      statusPill,
     ],
   );
 
@@ -1451,6 +1549,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           >
             <ThreadHandoffCard thread={shell} />
             <ChildThreadApprovals threadRef={threadRef} />
+            {statusPill}
             <ProviderSubagentBar
               provider={providerSubagentProvider}
               modelLabel={
@@ -1494,6 +1593,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               gap: 6,
             }}
           >
+            {statusPill}
             <ThreadHandoffCard thread={shell} />
           </View>
         ) : (
@@ -1585,6 +1685,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     () => guestShare?.messages.filter((message) => message.status === "pending") ?? [],
     [guestShare],
   );
+  const pendingHandoff = usePendingHandoff(threadRef);
+  const lifecycle = useThreadLifecycle(threadRef);
   const mergeBackPending = hasPendingMergeBack(threadId, projection?.contextTransfers);
   const [feedCache] = useState(() => acquireThreadFeedCache(threadRef));
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
@@ -1629,6 +1731,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           pendingGuest: samePendingGuestRow,
           mergeBack: () => true,
           gap: sameGapRow,
+          pendingHandoff: samePendingHandoffRow,
+          lifecycle: sameLifecycleRow,
         },
       }),
   );
@@ -1861,6 +1965,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       });
     }
     listGapsBefore(null);
+    if (pendingHandoff !== null) {
+      listed.push({
+        type: "pendingHandoff",
+        key: `pending-handoff:${threadId}`,
+        data: { environmentId, endpoints: pendingHandoff },
+      });
+    }
     if (mergeBackPending) {
       listed.push({ type: "mergeBack", key: `merge-back:${threadId}`, data: null });
     }
@@ -1872,6 +1983,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           guestName: guestShare?.guestName ?? m(msg("Guest")),
           message: pending,
         },
+      });
+    }
+    if (lifecycle !== null) {
+      listed.push({
+        type: "lifecycle",
+        key: `lifecycle:${threadId}`,
+        data: { threadRef, lifecycle },
       });
     }
 
@@ -1983,6 +2101,20 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         if (previous.type === "gap" || item.type === "gap") {
           return previous.type !== "gap" || item.type !== "gap" || !sameGapRow(previous, item);
         }
+        if (previous.type === "pendingHandoff" || item.type === "pendingHandoff") {
+          return (
+            previous.type !== "pendingHandoff" ||
+            item.type !== "pendingHandoff" ||
+            !samePendingHandoffRow(previous, item)
+          );
+        }
+        if (previous.type === "lifecycle" || item.type === "lifecycle") {
+          return (
+            previous.type !== "lifecycle" ||
+            item.type !== "lifecycle" ||
+            !sameLifecycleRow(previous, item)
+          );
+        }
         if (previous.type === "mergeBack" || item.type === "mergeBack") return false;
         return !sameEntryRow(previous, item);
       })
@@ -2023,6 +2155,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     historyError,
     historyGaps,
     historyLoading,
+    lifecycle,
+    pendingHandoff,
+    threadRef,
     items,
     openAnchor,
     openAtLastUserMessage,

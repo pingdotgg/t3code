@@ -223,6 +223,15 @@ export function ThreadHandoffRow(props: {
   );
 }
 
+/** Ends a thread whose next message goes to another provider, which gets the context handed over. */
+export function PendingHandoffRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly endpoints: HandoffEndpoints;
+}) {
+  const m = useMessages();
+  return <ThreadHandoffDivider {...props} label={m(msg("Context handoff pending"))} />;
+}
+
 /** Ends a thread that a fork was merged into, until the next message takes the context along. */
 export function PendingMergeBackRow() {
   const m = useMessages();
