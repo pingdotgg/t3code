@@ -386,6 +386,8 @@ export const ComposerEnvironmentNotices = Schema.Struct({
       error: Schema.NullOr(Schema.String),
       /** Reconnecting because the host has not approved this device yet; `error` says where. */
       awaitingApproval: Schema.Boolean,
+      /** The T3 Connect sign-in never loaded; only a reload recovers it. */
+      signInMissing: Schema.Boolean,
       /** client-runtime's diagnosis headline as a marked message, resolved by the view. */
       headline: Schema.NullOr(Schema.String),
       canDisconnect: Schema.Boolean,

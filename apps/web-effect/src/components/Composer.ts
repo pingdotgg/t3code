@@ -171,6 +171,7 @@ import { formatContextWindowTokens } from "./thread/details/usageLogic.ts";
 import { SnapShotDetails } from "./thread/SnapShotDetails.ts";
 import { THREAD_DRAG_TYPE, THREADS_DRAG_TYPE, threadsOfDragData } from "./sidebar/SidebarRows.ts";
 import { I18n } from "../i18n/I18n.ts";
+import { ReloadPage } from "./app/reloadPage.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import {
   currentPlatform,
@@ -11403,6 +11404,7 @@ export const ComposerNoDeps = ComposerDef.make({
     ElapsedReconnectGrace: ($, { environmentId }) => $.evolve({ reconnectGraceFor: environmentId }),
     PressedRetryConnection: ($, { environmentId }) =>
       $.run(RetryConnection.make({ environmentId })),
+    PressedReloadPage: ($) => $.run(ReloadPage.make({})),
     DismissedServerUpdate: ($, { key }) => $.evolve({ dismissedServerUpdate: key }),
     ElapsedDisconnectDelay: ($, { environmentId }) =>
       $.evolve({ disconnectOfferedFor: environmentId }),
@@ -12741,6 +12743,7 @@ export const Composer = ComposerNoDeps.pipe(
       PreferMicrophone.layer,
       ToggleFavorite.layer,
       RetryConnection.layer,
+      ReloadPage.layer,
       DisconnectServer.layer,
       ResolveComposerDrop.layer,
       CheckFolderPicking.layer,

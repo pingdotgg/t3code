@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import * as OnboardingApi from "../services/OnboardingApi.ts";
+import { ReloadPage } from "./app/reloadPage.ts";
 import { StandalonePage, StandalonePageHeader } from "./auth/standalonePage.ts";
 import { Alert, Button, Input } from "../ui/index.ts";
 
@@ -90,20 +91,6 @@ class FetchPairingAuthInfo extends Command.Service<FetchPairingAuthInfo>()(
   );
 }
 
-class ReloadApp extends Command.Service<ReloadApp>()("auth/ReloadApp", {
-  args: {},
-  success: Component.Noop,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.succeed(() =>
-      Effect.sync(() => {
-        globalThis.location?.reload();
-        return Component.noop;
-      }),
-    ),
-  );
-}
-
 function describeAuthGate(bootstrapMethods: ReadonlyArray<string>, resolve: M = mSource): string {
   return bootstrapMethods.includes("desktop-bootstrap")
     ? resolve(
@@ -161,7 +148,7 @@ export const PairingScreen = Html.component({
         Redacted.value($.model.token).trim().length === 0
           ? $.evolve({ error: msg("Enter a pairing token to continue.") })
           : $.evolve({ error: null }).run(PairServer.make({ token: $.model.token })),
-      PressedReload: ($) => $.run(ReloadApp.make({})),
+      PressedReload: ($) => $.run(ReloadPage.make({})),
       SucceededPair: ($) =>
         $.evolve({ token: emptyToken, error: null }).emit(PairingScreenEvents.Paired()),
       FailedPair: ($, { message }) => $.evolve({ error: message }),
@@ -226,7 +213,7 @@ export const PairingScreen = Html.component({
   .pipe(
     Component.provide(PairServer.layer),
     Component.provide(FetchPairingAuthInfo.layer),
-    Component.provide(ReloadApp.layer),
+    Component.provide(ReloadPage.layer),
   );
 
 /** While a pairing link from the address is checked. */
