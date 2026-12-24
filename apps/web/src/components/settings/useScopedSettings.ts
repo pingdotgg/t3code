@@ -1,3 +1,4 @@
+import { targetsLackingModel } from "@t3tools/client-runtime/scoped-model-selection";
 import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -28,6 +29,7 @@ import { toastManager } from "../ui/toast";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import {
   createScopedSettingsWriter,
+  narrowSettingsScope,
   pendingScopedWritesAtom,
   planProjectOverridesClear,
   planScopedSettingsClear,
@@ -37,6 +39,7 @@ import {
   settlePendingScopedWrites,
   type ProjectOverrideEntry,
   type ScopedSettingsPatch,
+  type ScopedSettingsTarget,
   type SettingField,
 } from "./scopedSettings";
 
@@ -150,35 +153,62 @@ function useRunScopedPlan() {
 
 export function useUpdateScopedSettings() {
   const m = useMessages();
-  const { scope, environments, deviceOnly, target } = useSettingsScope();
+  const { scope, environments, deviceOnly, targets, target } = useSettingsScope();
   const run = useRunScopedPlan();
-  /** `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. */
+  /**
+   * `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. `source`
+   * is the target the values come from, when that is not the one shown.
+   */
   return (
     patch: ScopedSettingsPatch,
-    options?: { readonly onFailed?: () => void; readonly resetTextGenerationModel?: boolean },
+    options?: {
+      readonly onFailed?: () => void;
+      readonly source?: ScopedSettingsTarget;
+      readonly resetTextGenerationModel?: boolean;
+    },
   ) => {
+    const source = options?.source ?? target;
+    const resetTextGenerationModel = options?.resetTextGenerationModel === true;
     const modelSource =
-      target && scope.environmentIds.length > 1
+      source && targets.length > 1
         ? {
-            projectId: target.projectId,
-            settings: target.settings,
-            providers: readEnvironmentProviders(target.environmentId) ?? [],
+            projectId: source.projectId,
+            settings: source.settings,
+            providers: readEnvironmentProviders(source.environmentId) ?? [],
             providersFor: readEnvironmentProviders,
             offersModel: offersScopedModel(getClientSettings()),
           }
         : undefined;
+    const lacking = modelSource
+      ? targetsLackingModel(targets, modelSource, patch, resetTextGenerationModel)
+      : [];
+    if (lacking.length > 0) {
+      toastManager.add({
+        type: "warning",
+        title: m(
+          msg`Model unavailable on ${{ environments: [...new Set(lacking.map(({ label }) => label))].join(", ") }}. Kept the existing selection there.`,
+        ),
+      });
+      if (lacking.length === targets.length) {
+        options?.onFailed?.();
+        return;
+      }
+    }
+    const receivingScope =
+      lacking.length === 0
+        ? scope
+        : narrowSettingsScope(
+            scope,
+            targets.filter((candidate) => !lacking.includes(candidate)),
+          );
     run(
       environments,
       (current) =>
         planScopedSettingsPatch(
-          scope,
+          receivingScope,
           current,
           patch,
-          {
-            deviceOnly,
-            resetTextGenerationModel: options?.resetTextGenerationModel === true,
-            ...(modelSource ? { modelSource } : {}),
-          },
+          { deviceOnly, resetTextGenerationModel, ...(modelSource ? { modelSource } : {}) },
           m,
         ),
       options?.onFailed,

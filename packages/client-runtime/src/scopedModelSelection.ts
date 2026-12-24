@@ -41,7 +41,7 @@ type OffersModel = (settings: ServerSettings, provider: ServerProvider, model: s
 
 // Text generators take precedence over providers at dispatch. Check the destination's
 // local ID too, so translating a provider never redirects text to a different API.
-export function matchingScopedModel(
+function matchingScopedModel(
   { instanceId, model }: { instanceId: ProviderInstanceId; model: string | undefined },
   from: ScopedModelTarget,
   to: ScopedModelTarget,
@@ -184,12 +184,56 @@ export interface ScopedModelSource extends ScopedModelTarget {
   readonly providersFor: (id: EnvironmentId) => readonly ServerProvider[] | undefined;
 }
 
-// Resolve before planning any writes. A missing or ambiguous account must not leave a partial save.
-export function resolveScopedModelPatches<
-  T extends Pick<ScopedModelTarget, "settings" | "projectId"> & {
-    readonly environmentId: EnvironmentId;
-  },
->(
+type ScopedModelDestination = Pick<ScopedModelTarget, "settings" | "projectId"> & {
+  readonly environmentId: EnvironmentId;
+};
+
+/** The model settings in `patch` that each target must be able to run. */
+function modelSelections(patch: ServerSettingsPatch, resetTextGenerationModel: boolean) {
+  return MODEL_KEYS.flatMap((key) => {
+    const selection = patch[key];
+    if (!selection?.instanceId) return [];
+    // Reset restores each server's stock selection, even across different accounts.
+    if (key === "textGenerationModelSelection" && resetTextGenerationModel) return [];
+    return [{ key, selection, instanceId: selection.instanceId }];
+  });
+}
+
+function destinationModel(
+  { key, selection, instanceId }: ReturnType<typeof modelSelections>[number],
+  source: ScopedModelSource,
+  { environmentId, projectId, settings }: ScopedModelDestination,
+) {
+  const local = matchingScopedModel(
+    { instanceId, model: selection.model },
+    source,
+    { providers: source.providersFor(environmentId) ?? [], settings, projectId },
+    usesTextGeneration(key),
+    source.offersModel,
+  );
+  return key === "reviewGuideModelSelection" &&
+    local &&
+    local !== "generator" &&
+    !isProviderCheckoutInvestigationCapable(local)
+    ? undefined
+    : local;
+}
+
+/** The targets that cannot run a model `patch` sets, or have no single matching account for it. */
+export function targetsLackingModel<T extends ScopedModelDestination>(
+  targets: readonly T[],
+  source: ScopedModelSource,
+  patch: ServerSettingsPatch,
+  resetTextGenerationModel = false,
+): readonly T[] {
+  const selections = modelSelections(patch, resetTextGenerationModel);
+  return targets.filter((target) =>
+    selections.some((selection) => !destinationModel(selection, source, target)),
+  );
+}
+
+// Callers drop the targets that lack the model first. One that lacks it here lost it since then.
+export function resolveScopedModelPatches<T extends ScopedModelDestination>(
   sharedPatch: ServerSettingsPatch,
   source: ScopedModelSource,
   getTargets: () => readonly T[],
@@ -197,39 +241,20 @@ export function resolveScopedModelPatches<
 ) {
   // Checkouts on the same server can enable different instances.
   const patches = new Map<string, ServerSettingsPatch>();
-  let targets: readonly T[] | undefined;
-  for (const key of MODEL_KEYS) {
-    const selection = sharedPatch[key];
-    if (!selection?.instanceId) continue;
-    // Reset restores each server's stock selection, even across different accounts.
-    if (key === "textGenerationModelSelection" && resetTextGenerationModel) continue;
-    const needsTextGeneration = usesTextGeneration(key);
-    targets ??= getTargets();
-    for (const destination of targets) {
-      const { environmentId, projectId, settings } = destination;
-      const providers = source.providersFor(environmentId) ?? [];
-      const local = matchingScopedModel(
-        { instanceId: selection.instanceId, model: selection.model },
-        source,
-        { providers, settings, projectId },
-        needsTextGeneration,
-        source.offersModel,
-      );
-      if (local === "generator") continue;
-      if (
-        !local ||
-        (key === "reviewGuideModelSelection" && !isProviderCheckoutInvestigationCapable(local))
-      ) {
-        return { unavailable: destination };
-      }
-      if (local.instanceId !== selection.instanceId) {
-        const target =
-          projectId === null ? environmentId : scopedProjectKey({ environmentId, projectId });
-        patches.set(target, {
-          ...(patches.get(target) ?? sharedPatch),
-          [key]: { ...selection, instanceId: local.instanceId },
-        });
-      }
+  const selections = modelSelections(sharedPatch, resetTextGenerationModel);
+  if (selections.length === 0) return { patches };
+  for (const destination of getTargets()) {
+    const { environmentId, projectId } = destination;
+    for (const model of selections) {
+      const local = destinationModel(model, source, destination);
+      if (!local) return { unavailable: destination };
+      if (local === "generator" || local.instanceId === model.instanceId) continue;
+      const target =
+        projectId === null ? environmentId : scopedProjectKey({ environmentId, projectId });
+      patches.set(target, {
+        ...(patches.get(target) ?? sharedPatch),
+        [model.key]: { ...model.selection, instanceId: local.instanceId },
+      });
     }
   }
 

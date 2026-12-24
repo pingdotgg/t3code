@@ -1,9 +1,8 @@
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isProviderCheckoutInvestigationCapable } from "@t3tools/contracts/server";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import {
-  matchingScopedModel,
   scopedModelSelectionsAreMixed,
+  targetsLackingModel,
   usesTextGeneration,
   type ScopedModelKey,
 } from "@t3tools/client-runtime/scoped-model-selection";
@@ -11,11 +10,7 @@ import { useGT } from "gt-react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { offersScopedModel } from "../../modelSelection";
-import type { ProviderInstanceEntry } from "../../providerInstances";
-import {
-  useEnvironmentProvidersIgnoringCheckedAt,
-  useEnvironments,
-} from "../../state/environments";
+import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 export function useScopedModelMixed(key: ScopedModelKey): boolean {
@@ -31,49 +26,25 @@ export function useScopedModelMixed(key: ScopedModelKey): boolean {
   );
 }
 
-export function useScopedModelDisabledReason(
-  settings: UnifiedSettings,
-  entries: readonly ProviderInstanceEntry[],
-  textGeneration = false,
-  requireCheckoutInvestigation = false,
-) {
+/** Why no selected environment can run a model. Saving skips the ones that lack it. */
+export function useScopedModelDisabledReason(key: ScopedModelKey, settings: UnifiedSettings) {
   const gt = useGT();
   const { target, targets } = useSettingsScope();
-  const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const offersModel = offersScopedModel(useClientSettings());
-  const from = {
+  const source = {
     projectId: target?.projectId ?? null,
     settings,
-    providers:
-      (target && providersByEnvironment.get(target.environmentId)) ??
-      entries.map((entry) => entry.snapshot),
+    providers: (target && providersByEnvironment.get(target.environmentId)) ?? [],
+    providersFor: providersByEnvironment.get.bind(providersByEnvironment),
+    offersModel,
   };
   return (instanceId: ProviderInstanceId, model: string): string | null => {
-    for (const candidate of targets) {
-      const environment = environments.find(
-        (entry) => entry.environmentId === candidate.environmentId,
-      );
-      const unavailable = environment
-        ? gt`This model is unavailable on ${{ environment: environment.label }}. Select that environment to choose its model separately.`
-        : gt`This model is unavailable on a selected environment. Select that environment to choose its model separately.`;
-      if (!environment?.serverConfig) continue;
-      const providers = providersByEnvironment.get(candidate.environmentId) ?? [];
-      const local = matchingScopedModel(
-        { instanceId, model },
-        from,
-        { ...candidate, providers },
-        textGeneration,
-        offersModel,
-      );
-      if (local === "generator") continue;
-      if (
-        !local ||
-        !entries.some((entry) => entry.instanceId === instanceId) ||
-        (requireCheckoutInvestigation && !isProviderCheckoutInvestigationCapable(local))
-      )
-        return unavailable;
-    }
-    return null;
+    const first = targets[0];
+    return first !== undefined &&
+      targetsLackingModel(targets, source, { [key]: { instanceId, model } }).length ===
+        targets.length
+      ? gt`This model is unavailable on ${{ environment: first.label }}. Select that environment to choose its model separately.`
+      : null;
   };
 }

@@ -8,6 +8,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import { targetsLackingModel } from "@t3tools/client-runtime/scoped-model-selection";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
@@ -22,6 +23,7 @@ import {
   applyPendingScopedWrites,
   createScopedSettingsWriter,
   listProjectOverrides,
+  narrowSettingsScope,
   pendingScopedWritesAtom,
   persistScopedSettingsPatch,
   planScopedSettingsClear,
@@ -1155,15 +1157,24 @@ describe("model selections across environments", () => {
       [{ ...remote, auth: { ...remote.auth, type: "apiKey" } }],
       [{ ...remote, driver: ProviderDriverKind.make("claudeAgent") }],
     ];
+    const patch = { defaultModelSelection: selection };
+    const targets = resolveScopedSettingsTargets(all, configured);
     for (const providers of invalid) {
-      const plan = planScopedSettingsPatch(
-        all,
-        configured,
-        { defaultModelSelection: selection },
-        options(providers),
-      );
+      const source = options(providers);
+      const plan = planScopedSettingsPatch(all, configured, patch, source);
       expect(plan.serverWrites).toEqual([]);
       expect(plan.unavailableReason).toContain("Server");
+
+      // A save drops the targets that lack the model and still reaches the others.
+      const lacking = targetsLackingModel(targets, source.modelSource, patch);
+      expect(lacking.map(({ label }) => label)).toEqual(["Server"]);
+      const receiving = narrowSettingsScope(
+        all,
+        targets.filter((target) => !lacking.includes(target)),
+      );
+      expect(planScopedSettingsPatch(receiving, configured, patch, source).serverWrites).toEqual([
+        expect.objectContaining({ environmentId: laptop.environmentId, patch }),
+      ]);
     }
   });
 
