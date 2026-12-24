@@ -235,15 +235,9 @@ export const makeDiscovery = Effect.gen(function* () {
   const checkCredential = Effect.fn("GitHubSourceControlProvider.checkCredential")(function* (
     host: string,
     credential: { readonly name: string; readonly using: string; readonly refused: string },
-    timeout?: Duration.Input,
   ) {
     const viewer = yield* api
-      .rest({
-        host,
-        operation: "discovery",
-        path: "user",
-        ...(timeout === undefined ? {} : { timeout }),
-      })
+      .rest({ host, operation: "discovery", path: "user" })
       .pipe(Effect.result);
     const login = Result.isSuccess(viewer)
       ? Option.getOrUndefined(decodeViewer(viewer.success.body))?.login
@@ -353,14 +347,22 @@ export const makeDiscovery = Effect.gen(function* () {
                 ),
               onSuccess: () =>
                 isGitHubHost(host) && URL.canParse(`https://${host}`)
-                  ? checkCredential(
-                      host,
-                      {
-                        name: "the token saved in Settings",
-                        using: "Using the token saved in Settings.",
-                        refused: SAVED_TOKEN_REFUSED,
-                      },
-                      ENTERPRISE_CHECK_TIMEOUT,
+                  ? checkCredential(host, {
+                      name: "the token saved in Settings",
+                      using: "Using the token saved in Settings.",
+                      refused: SAVED_TOKEN_REFUSED,
+                    }).pipe(
+                      // Bounds the wait for a shared request slot too, not only the request.
+                      Effect.timeoutOption(ENTERPRISE_CHECK_TIMEOUT),
+                      Effect.map(
+                        Option.getOrElse(() =>
+                          providerAuth({
+                            status: "unknown",
+                            host,
+                            detail: `Could not check the token saved in Settings: ${host} did not answer in time.`,
+                          }),
+                        ),
+                      ),
                     )
                   : Effect.succeed(
                       providerAuth({
