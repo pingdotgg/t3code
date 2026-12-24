@@ -8722,5 +8722,6 @@
   "d79a0bd31a7449ce": [["count", "plural", { "one": [["count"], " ajuste vuelve al valor predeterminado en ", ["environments"], "."], "other": [["count"], " ajustes vuelven al valor predeterminado en ", ["environments"], "."] }]],
   "8a68fa7b54d944e5": "Los proyectos conservan sus propios valores.",
   "5517dfe58a4742e8": "Filtrar los entornos de los ajustes",
-  "663d705def9eac8b": "Esta app no puede editarlo allí."
+  "663d705def9eac8b": "Esta app no puede editarlo allí.",
+  "d94d4dd444c65354": "Varía según el checkout"
 }
