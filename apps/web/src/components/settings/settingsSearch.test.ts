@@ -94,6 +94,8 @@ describe("searchSettings", () => {
       expect.arrayContaining(["unpin-confirmation", "terminal-close-confirmation"]),
     );
     expect(ids("opening threads")).toEqual(["open-threads-at-last-user-message"]);
+    expect(ids("Privacy & telemetry")).toEqual(["telemetry"]);
+    expect(ids("Source control providers")).toEqual(["source-control"]);
   });
 
   it("matches query words across fields and ranks the strongest result first", () => {

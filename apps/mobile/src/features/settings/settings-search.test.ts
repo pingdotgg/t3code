@@ -53,6 +53,10 @@ describe("filterSettingsSections", () => {
     { query: "opening threads", expected: [["Interface", ["Chat"]]] },
     { query: "read aloud", expected: [["Interface", ["Voice"]]] },
     {
+      query: "source control providers",
+      expected: [["Server settings", ["Source control & issues"]]],
+    },
+    {
       query: "server settings",
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
     },
