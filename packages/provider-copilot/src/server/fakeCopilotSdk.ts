@@ -134,9 +134,12 @@ export class FakeCopilotSession {
         await call(`selectAgent:${id}`);
         return id === undefined || this.runtime.agents.includes(id);
       },
-      loadHooksIfTrusted: () => call("loadHooksIfTrusted"),
+      trustsProject: async () => this.runtime.trustsProject,
+      allowProjectCommands: (servers) => call(`allowProjectCommands:${servers.join()}`),
+      withholdAgentServers: () => call("withholdAgentServers"),
       todos: async () => this.todos,
       tasks: async () => this.tasks,
+      endShells: async () => {},
       cancelTask: async (id) => {
         await call(`cancelTask:${id}`);
         return this.canCancelTask;
@@ -162,8 +165,10 @@ export class FakeCopilotSession {
 export class FakeCopilotRuntime {
   eventCount = 0;
   dead = false;
+  trustsProject = false;
   readonly sessions: Array<FakeCopilotSession> = [];
   agents: ReadonlyArray<string> = [];
+  agentServers: ReadonlyArray<string> = [];
   settings: CopilotSettingsDocument = {};
   onSend: (session: FakeCopilotSession, message: CopilotMessageOptions) => void = (
     session,
@@ -198,6 +203,7 @@ export class FakeCopilotRuntime {
     quota: async () => ({ quotaSnapshots: {} }),
     skills: async () => [],
     agents: async () => [],
+    projectAgentServers: async () => this.agentServers,
     createSession: async (options) => this.open(options.sessionId, options, []),
     resumeSession: async (id, options) => {
       const known = this.sessions.findLast((session) => session.sessionId === id);

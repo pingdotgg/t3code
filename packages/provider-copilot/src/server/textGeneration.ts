@@ -5,6 +5,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 
 import type { CopilotSettings } from "../settings.ts";
@@ -49,6 +50,7 @@ export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(
   const host = yield* ProviderHost.ProviderHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const sdk = yield* CopilotSdk;
   const agentScope = yield* AgentScope;
 
@@ -72,6 +74,7 @@ export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(
           Effect.provideService(AgentScope, agentScope),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
       const autoTier = copilotAutoTier(modelSelection);
       const text = yield* copilotCall("complete", () =>

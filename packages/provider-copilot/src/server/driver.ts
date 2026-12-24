@@ -144,6 +144,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
         return stampIdentity(result.provider);
       }),
       Effect.provideService(AgentScope, agentScope),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
@@ -198,6 +199,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
               workspace: discoverCopilotWorkspace(settings, processEnv, cwd).pipe(
                 Effect.timeout("20 seconds"),
                 Effect.provideService(AgentScope, agentScope),
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
                 Effect.mapError(

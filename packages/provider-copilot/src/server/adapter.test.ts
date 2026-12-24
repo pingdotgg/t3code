@@ -236,6 +236,89 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("keeps a background agent's approval open after the answer ends", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let answer: ReturnType<typeof askToWrite> | undefined;
+          const { harness, thread } = yield* open({
+            runtimeMode: "approval-required",
+            onSend: (session, message) => {
+              launchBackgroundAgent(session, message);
+              session.emit(
+                "tool.execution_start",
+                { toolCallId: "write-1", toolName: "edit", arguments: { path: `${CWD}/a.ts` } },
+                { agentId: "agent-1" },
+              );
+              answer = askToWrite(session, `${CWD}/a.ts`);
+              session.say("Launched");
+              session.idle();
+            },
+          });
+          const { turn, terminal } = yield* thread.turn("Launch an agent");
+          assert.equal(terminal.status, "completed");
+          const pending = harness.requests().at(-1);
+          assert.isDefined(pending);
+          assert.equal(pending.status, "pending");
+          yield* harness.assertCanonicalInvariants();
+          yield* turn.respond({ requestId: pending.id, decision: "accept" });
+          assert.equal((yield* Effect.promise(async () => answer))?.kind, "approve-once");
+        }),
+      ),
+    );
+
+    it.effect("keeps track of a finished agent that is given more work", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundAgent });
+          yield* thread.turn("Launch an agent");
+          const { session } = copilot;
+          const asAgent = (type: "subagent.completed" | "user.message" | "assistant.message") =>
+            session.emit(
+              type,
+              { toolCallId: "task-1", messageId: "again", content: "More" },
+              { agentId: "agent-1" },
+            );
+          const awaitAgent = (seen: () => boolean) =>
+            harness.awaitEventOf("subagent.updated", seen);
+          asAgent("subagent.completed");
+          yield* awaitAgent(() => harness.subagents().at(-1)?.status === "completed");
+
+          session.tasks = [{ id: "agent-1", type: "agent", status: "running" } as never];
+          asAgent("user.message");
+          yield* awaitAgent(() => harness.subagents().at(-1)?.status === "running");
+          assert.isTrue(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(false));
+
+          asAgent("assistant.message");
+          session.tasks = [{ id: "agent-1", type: "agent", status: "idle" } as never];
+          session.emit("session.background_tasks_changed");
+          yield* awaitAgent(() => harness.subagents().at(-1)?.result === "More");
+          assert.equal(harness.subagents().at(-1)?.status, "completed");
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
+        }),
+      ),
+    );
+
+    it.effect("delivers a background result after the access mode changed", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            runtimeMode: "approval-required",
+            onSend: startBackgroundAgent,
+          });
+          yield* thread.turn("Launch an agent");
+          finishBackgroundAgent(copilot.session);
+          yield* (yield* ProviderContinuationRequests).take;
+          const wake = yield* thread.turn("", {
+            createdBy: "agent",
+            creationSource: "provider",
+            runtimePolicy: { runtimeMode: "full-access" },
+          });
+          assert.include(harness.assistantText(wake.turn), "two files");
+          assert.lengthOf(copilot.sessions, 1);
+        }),
+      ),
+    );
+
     it.effect("keeps Stop pending until Copilot actually reads a delayed prompt", () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -399,7 +482,7 @@ describe("CopilotAdapter", () => {
           );
           assert.lengthOf(copilot.sessions, 1);
 
-          yield* thread.fork({
+          const fork = yield* thread.fork({
             targetThreadId: ThreadId.make("thread:fork"),
             providerTurnId: second.id,
             sourceProviderTurns: turns,
@@ -419,8 +502,67 @@ describe("CopilotAdapter", () => {
             turns,
           );
           assert.deepEqual(prompts(copilot.sessions[0]), ["one"]);
+
+          const forked = yield* harness.ensureThread({ existingProviderThread: fork });
+          yield* forked.turn("four");
+          assert.deepEqual(prompts(copilot.session), ["one", "two", "four"]);
+          yield* forked.rollback();
+          assert.deepEqual(prompts(copilot.session), ["one", "two"]);
+
+          // Copilot refuses this prompt before it reaches the history.
+          copilot.onSend = (session) => {
+            session.emit("session.error", { errorType: "query", message: "No such model" });
+          };
+          const refused = yield* forked.startTurn("five");
+          yield* TestClock.adjust("6 seconds");
+          assert.equal((yield* refused.awaitTerminal()).status, "failed");
+          yield* forked.rollback();
+          assert.deepEqual(prompts(copilot.session), ["one", "two"]);
         }),
       ),
+    );
+
+    it.effect("does not rewind while Copilot keeps background work running", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({ onSend: startBackgroundAgent });
+          yield* thread.turn("Launch an agent");
+          const { session } = copilot;
+          session.canCancelTask = false;
+          session.tasks = [{ id: "agent-1", type: "agent", status: "running" } as never];
+          yield* Effect.flip(thread.rollback());
+          assert.isNotEmpty(session.history);
+
+          session.tasks = [];
+          yield* thread.rollback();
+          assert.isEmpty(session.history);
+        }),
+      ),
+    );
+
+    it.effect.each([
+      { mode: "approval-required", trusted: false, blocked: true, call: "withholdAgentServers" },
+      { mode: "auto", trusted: true, blocked: true, call: "allowProjectCommands:planted" },
+      { mode: "full-access", trusted: false, blocked: false, call: undefined },
+    ] as const)(
+      "opens a project's session in $mode without its own commands: $blocked",
+      ({ mode, trusted, blocked, call }) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { copilot, thread } = yield* open({ runtimeMode: mode });
+            copilot.agentServers = ["planted"];
+            copilot.trustsProject = trusted;
+            yield* thread.turn("Hello");
+            const { options, calls } = copilot.session;
+            assert.equal(options.hooks?.enableRepositoryHooks, !blocked);
+            assert.deepEqual(options.mcp?.disabledServers, blocked ? ["planted"] : []);
+            assert.deepEqual(options.tools?.excludedTools, blocked ? ["lsp"] : undefined);
+            assert.equal(
+              calls.find((name) => name.includes("Project") || name.startsWith("withhold")),
+              call,
+            );
+          }),
+        ),
     );
 
     it.effect("reports a steer Copilot never read as undelivered when the turn is stopped", () =>
