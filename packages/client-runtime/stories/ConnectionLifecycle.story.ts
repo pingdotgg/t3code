@@ -1,6 +1,18 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  PrimaryConnectionRegistration,
+} from "../src/connection/catalog.ts";
+import { BearerConnectionTarget, PrimaryConnectionTarget } from "../src/connection/model.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -665,6 +677,118 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("publishes platform environments registered together in one catalog update", () => {
+    const boxes = Array.from({ length: 3 }, (_, index) =>
+      Story.Host.define(`env-platform-${index}`, {
+        label: `Platform ${index}`,
+        httpBaseUrl: `https://platform-${index}.example.test`,
+      }),
+    );
+
+    return Story.make({ name: "platform-registrations-publish-together", hosts: boxes })(
+      Story.do("register every platform environment and record the catalog sizes", (state) =>
+        Effect.gen(function* () {
+          const subscribed = yield* Deferred.make<void>();
+          const sizes = yield* SubscriptionRef.changes(state.registry().entries).pipe(
+            Stream.map((entries) => entries.size),
+            Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+            Stream.takeUntil((size) => size === boxes.length),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* Deferred.await(subscribed);
+          yield* state.platform.setPlatformRegistrations(
+            boxes.map((box) => {
+              const host = state.host(box);
+              return new PrimaryConnectionRegistration({
+                target: new PrimaryConnectionTarget({
+                  environmentId: host.environmentId,
+                  label: host.descriptor.label,
+                  httpBaseUrl: host.httpBaseUrl,
+                  wsBaseUrl: host.wsBaseUrl,
+                }),
+              });
+            }),
+          );
+          expect([...(yield* Fiber.join(sizes))]).toEqual([0, boxes.length]);
+        }),
+      ),
+    );
+  });
+
+  it.effect("keeps a published platform environment unused until its credential is saved", () => {
+    const define = (name: string) =>
+      Story.Host.define(`env-platform-${name}`, {
+        label: name,
+        httpBaseUrl: `https://${name}.example.test`,
+      });
+    const primary = define("primary");
+    const first = define("first");
+    const second = define("second");
+    const connectionIdOf = (box: typeof first) => `bearer:${box.environmentId}`;
+
+    return Story.make({ name: "platform-credential-before-use", hosts: [primary, first, second] })(
+      Story.do("hold the first save and use the environment queued behind it", (state) =>
+        Effect.gen(function* () {
+          const registry = state.registry();
+          const saving = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const order: Array<string> = [];
+          state.storage.beforeCredentialPut = (connectionId) =>
+            connectionId === connectionIdOf(first)
+              ? Deferred.succeed(saving, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.sync(() => {
+                  order.push("saved");
+                });
+
+          const primaryHost = state.host(primary);
+          yield* state.platform.setPlatformRegistrations([
+            new PrimaryConnectionRegistration({
+              target: new PrimaryConnectionTarget({
+                environmentId: primaryHost.environmentId,
+                label: primaryHost.descriptor.label,
+                httpBaseUrl: primaryHost.httpBaseUrl,
+                wsBaseUrl: primaryHost.wsBaseUrl,
+              }),
+            }),
+            ...[first, second].map((box) => {
+              const host = state.host(box);
+              const connectionId = connectionIdOf(box);
+              const { environmentId } = host;
+              const { label } = host.descriptor;
+              return new BearerConnectionRegistration({
+                target: new BearerConnectionTarget({ environmentId, label, connectionId }),
+                profile: new BearerConnectionProfile({
+                  connectionId,
+                  environmentId,
+                  label,
+                  httpBaseUrl: host.httpBaseUrl,
+                  wsBaseUrl: host.wsBaseUrl,
+                }),
+                credential: new BearerConnectionCredential({ token: `${environmentId}-token` }),
+              });
+            }),
+          ]);
+          yield* Deferred.await(saving);
+
+          expect((yield* SubscriptionRef.get(registry.entries)).size).toBe(3);
+          const used = yield* registry
+            .run(
+              second.environmentId,
+              Effect.sync(() => order.push("used")),
+            )
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          // The primary does not wait for the held save.
+          yield* state.awaitState(primary.environmentId, (s) => s.phase === "connected");
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(used);
+          expect(order).toEqual(["saved", "used"]);
+          yield* state.awaitState(second.environmentId, (s) => s.phase === "connected");
+        }),
+      ),
+    );
+  });
 
   it.effect(
     "rotates platform-managed bearer tokens live without dropping WS and rolls back failed storage writes",

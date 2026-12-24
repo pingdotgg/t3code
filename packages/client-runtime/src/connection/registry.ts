@@ -617,11 +617,18 @@ export const make = Effect.gen(function* () {
     }
 
     yield* closeServiceScope(target.environmentId);
-    yield* SubscriptionRef.update(entries, (current) => {
-      const next = new Map(current);
-      next.set(target.environmentId, entry);
-      return next;
-    });
+    // `reconcilePlatform` publishes new environments before it installs them.
+    const alreadyPublished =
+      options?.retainEquivalentRuntime === true &&
+      existingScope === undefined &&
+      Equal.equals(previous, entry);
+    if (!alreadyPublished) {
+      yield* SubscriptionRef.update(entries, (current) => {
+        const next = new Map(current);
+        next.set(target.environmentId, entry);
+        return next;
+      });
+    }
     yield* createServiceScope(entry);
   });
 
@@ -775,156 +782,173 @@ export const make = Effect.gen(function* () {
     return yield* getEntry(environmentId);
   });
 
-  const installPlatformRegistration = Effect.fn("EnvironmentRegistry.installPlatformRegistration")(
-    function* (registration: PlatformConnectionRegistration) {
-      const registered = connectionRegistrationCatalogEntry(registration);
-      const target = registered.target;
-      return yield* withLeaseLock(
-        target.environmentId,
-        Effect.gen(function* () {
-          let applied = true;
-          const previous = (yield* SubscriptionRef.get(entries)).get(target.environmentId);
-          // The live server name, once followed, outranks the label a refreshed registration
-          // carries, so a credential renewal does not restart the connection over a label.
-          const labelled =
-            previous === undefined ||
-            !(yield* Ref.get(platformEnvironmentIds)).has(target.environmentId)
-              ? registered
-              : entryWithLabel(registered, previous.target.label);
-          const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(target.environmentId);
-          const baseEntry: ConnectionCatalogEntry =
-            previous?.unsupportedReason !== undefined &&
-            pullRequestRoutingConnectionKey(previous) ===
-              pullRequestRoutingConnectionKey(registered)
-              ? { ...labelled, ...unsupportedState(previous) }
-              : labelled;
-          const entry: ConnectionCatalogEntry = pinned ? { ...baseEntry, pinned: true } : baseEntry;
-          const persisted = (yield* Ref.get(persistedEnvironmentIds)).has(target.environmentId);
-          if (
-            persisted ||
-            (previous !== undefined &&
-              pullRequestRoutingConnectionKey(previous) !== pullRequestRoutingConnectionKey(entry))
-          ) {
-            const revoked = yield* pullRequestRoutingPermissions.forget(target.environmentId).pipe(
-              Effect.tapError((error) =>
-                Effect.logWarning(
-                  "Could not clear pull request routing permission for a platform environment.",
-                  {
-                    environmentId: target.environmentId,
-                    error,
-                  },
-                ),
-              ),
-              Effect.exit,
-            );
-            if (Exit.isFailure(revoked)) return false;
-          }
-          yield* Ref.update(platformEnvironmentIds, (current) => {
-            const next = new Set(current);
-            next.add(target.environmentId);
-            return next;
-          });
-
-          // Secondary desktop-local backends (e.g. a parallel WSL backend) live
-          // on their own loopback origin, so they authenticate with a bearer
-          // token instead of the primary's same-origin cookie. Stash it where
-          // the resolver's bearer broker looks it up.
-          let bearerChanged = false;
-          if (registration._tag === "BearerConnectionRegistration") {
-            const stored = yield* credentials
-              .get(registration.target.connectionId)
-              .pipe(Effect.orElseSucceed(() => Option.none<ConnectionCredential>()));
-            bearerChanged =
-              Option.isSome(stored) && !Equal.equals(stored.value, registration.credential);
-          }
-
-          if (persisted) {
-            const removed = yield* registrations
-              .remove(target.environmentId, { preservePin: true })
-              .pipe(
-                Effect.tap(() =>
-                  Ref.update(persistedEnvironmentIds, (current) => {
-                    const next = new Set(current);
-                    next.delete(target.environmentId);
-                    return next;
-                  }),
-                ),
-                Effect.as(true),
-                Effect.catch((error) =>
-                  Effect.logWarning(
-                    "Could not remove a persisted registration shadowed by a platform environment.",
-                    {
-                      environmentId: target.environmentId,
-                      error,
-                    },
-                  ).pipe(Effect.as(false)),
-                ),
-              );
-            applied &&= removed;
-          }
-
-          let bearerReplaced = false;
-          if (registration._tag === "BearerConnectionRegistration") {
-            const written = yield* credentials
-              .put(registration.target.connectionId, registration.credential)
-              .pipe(
-                Effect.as(true),
-                Effect.catch((error) =>
-                  Effect.logWarning("Could not store the platform bearer credential.", {
-                    environmentId: target.environmentId,
-                    error,
-                  }).pipe(Effect.as(false)),
-                ),
-              );
-            // Only a bearer that was actually stored can be retried with; a
-            // failed write leaves the rejected one in place.
-            bearerReplaced = written && bearerChanged;
-            applied &&= written;
-          }
-
-          yield* installEntryLocked(entry, { retainEquivalentRuntime: true });
-
-          if (
-            bearerReplaced &&
-            registration._tag === "BearerConnectionRegistration" &&
-            registration.credential._tag === "BearerConnectionCredential"
-          ) {
-            const scope = (yield* SubscriptionRef.get(serviceScopes)).get(target.environmentId);
-            if (scope !== undefined) {
-              const state = yield* SubscriptionRef.get(scope.supervisor.state);
-              if (
-                state.phase === "connecting" ||
-                state.phase === "backoff" ||
-                (state.phase === "blocked" &&
-                  state.lastFailure?._tag === "ConnectionBlockedError" &&
-                  state.lastFailure.reason === "authentication")
-              ) {
-                yield* scope.supervisor.retryNow;
-              } else if (state.phase === "connected") {
-                const token = registration.credential.token;
-                yield* SubscriptionRef.updateSome(scope.supervisor.prepared, (current) =>
-                  Option.isSome(current) &&
-                  current.value.target._tag === "BearerConnectionTarget" &&
-                  credentialConnectionId(current.value.target.connectionId) ===
-                    registration.target.connectionId &&
-                  current.value.httpAuthorization?._tag === "Bearer" &&
-                  current.value.httpAuthorization.token !== token
-                    ? Option.some(
-                        Option.some({
-                          ...current.value,
-                          httpAuthorization: { _tag: "Bearer", token },
-                        }),
-                      )
-                    : Option.none(),
-                );
-              }
-            }
-          }
-          return applied;
-        }),
+  /** Callers hold its lease lock until they have run `start`, which opens the connection. */
+  const preparePlatformRegistrationLocked = Effect.fn(
+    "EnvironmentRegistry.preparePlatformRegistration",
+  )(function* (registration: PlatformConnectionRegistration) {
+    const registered = connectionRegistrationCatalogEntry(registration);
+    const target = registered.target;
+    let applied = true;
+    const previous = (yield* SubscriptionRef.get(entries)).get(target.environmentId);
+    // The live server name, once followed, outranks the label a refreshed registration
+    // carries, so a credential renewal does not restart the connection over a label.
+    const labelled =
+      previous === undefined || !(yield* Ref.get(platformEnvironmentIds)).has(target.environmentId)
+        ? registered
+        : entryWithLabel(registered, previous.target.label);
+    const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(target.environmentId);
+    const baseEntry: ConnectionCatalogEntry =
+      previous?.unsupportedReason !== undefined &&
+      pullRequestRoutingConnectionKey(previous) === pullRequestRoutingConnectionKey(registered)
+        ? { ...labelled, ...unsupportedState(previous) }
+        : labelled;
+    const entry: ConnectionCatalogEntry = pinned ? { ...baseEntry, pinned: true } : baseEntry;
+    const persisted = (yield* Ref.get(persistedEnvironmentIds)).has(target.environmentId);
+    if (
+      persisted ||
+      (previous !== undefined &&
+        pullRequestRoutingConnectionKey(previous) !== pullRequestRoutingConnectionKey(entry))
+    ) {
+      const revoked = yield* pullRequestRoutingPermissions.forget(target.environmentId).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning(
+            "Could not clear pull request routing permission for a platform environment.",
+            {
+              environmentId: target.environmentId,
+              error,
+            },
+          ),
+        ),
+        Effect.exit,
       );
-    },
-  );
+      if (Exit.isFailure(revoked)) return { applied: false, start: Effect.void };
+    }
+    yield* Ref.update(platformEnvironmentIds, (current) => {
+      const next = new Set(current);
+      next.add(target.environmentId);
+      return next;
+    });
+
+    // Secondary desktop-local backends (e.g. a parallel WSL backend) live
+    // on their own loopback origin, so they authenticate with a bearer
+    // token instead of the primary's same-origin cookie. Stash it where
+    // the resolver's bearer broker looks it up.
+    let bearerChanged = false;
+    if (registration._tag === "BearerConnectionRegistration") {
+      const stored = yield* credentials
+        .get(registration.target.connectionId)
+        .pipe(Effect.orElseSucceed(() => Option.none<ConnectionCredential>()));
+      bearerChanged = Option.isSome(stored) && !Equal.equals(stored.value, registration.credential);
+    }
+
+    if (persisted) {
+      const removed = yield* registrations.remove(target.environmentId, { preservePin: true }).pipe(
+        Effect.tap(() =>
+          Ref.update(persistedEnvironmentIds, (current) => {
+            const next = new Set(current);
+            next.delete(target.environmentId);
+            return next;
+          }),
+        ),
+        Effect.as(true),
+        Effect.catch((error) =>
+          Effect.logWarning(
+            "Could not remove a persisted registration shadowed by a platform environment.",
+            {
+              environmentId: target.environmentId,
+              error,
+            },
+          ).pipe(Effect.as(false)),
+        ),
+      );
+      applied &&= removed;
+    }
+
+    let bearerReplaced = false;
+    if (registration._tag === "BearerConnectionRegistration") {
+      const written = yield* credentials
+        .put(registration.target.connectionId, registration.credential)
+        .pipe(
+          Effect.as(true),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not store the platform bearer credential.", {
+              environmentId: target.environmentId,
+              error,
+            }).pipe(Effect.as(false)),
+          ),
+        );
+      // Only a bearer that was actually stored can be retried with; a
+      // failed write leaves the rejected one in place.
+      bearerReplaced = written && bearerChanged;
+      applied &&= written;
+    }
+
+    const start = Effect.gen(function* () {
+      yield* installEntryLocked(entry, { retainEquivalentRuntime: true });
+
+      if (
+        bearerReplaced &&
+        registration._tag === "BearerConnectionRegistration" &&
+        registration.credential._tag === "BearerConnectionCredential"
+      ) {
+        const scope = (yield* SubscriptionRef.get(serviceScopes)).get(target.environmentId);
+        if (scope !== undefined) {
+          const state = yield* SubscriptionRef.get(scope.supervisor.state);
+          if (
+            state.phase === "connecting" ||
+            state.phase === "backoff" ||
+            (state.phase === "blocked" &&
+              state.lastFailure?._tag === "ConnectionBlockedError" &&
+              state.lastFailure.reason === "authentication")
+          ) {
+            yield* scope.supervisor.retryNow;
+          } else if (state.phase === "connected") {
+            const token = registration.credential.token;
+            yield* SubscriptionRef.updateSome(scope.supervisor.prepared, (current) =>
+              Option.isSome(current) &&
+              current.value.target._tag === "BearerConnectionTarget" &&
+              credentialConnectionId(current.value.target.connectionId) ===
+                registration.target.connectionId &&
+              current.value.httpAuthorization?._tag === "Bearer" &&
+              current.value.httpAuthorization.token !== token
+                ? Option.some(
+                    Option.some({
+                      ...current.value,
+                      httpAuthorization: { _tag: "Bearer", token },
+                    }),
+                  )
+                : Option.none(),
+            );
+          }
+        }
+      }
+    });
+    return { applied, start };
+  });
+
+  /**
+   * Publishes the new environments in one catalog update, before any is installed. Callers hold the
+   * lease lock of each until it is installed, so nothing connects to one whose credential is not
+   * stored yet.
+   */
+  const publishNewPlatformEntriesLocked = Effect.fn(
+    "EnvironmentRegistry.publishNewPlatformEntries",
+  )(function* (registrations: Iterable<PlatformConnectionRegistration>) {
+    const current = yield* SubscriptionRef.get(entries);
+    const persisted = yield* Ref.get(persistedEnvironmentIds);
+    const pinned = yield* Ref.get(pinnedEnvironmentIds);
+    const added = new Map<EnvironmentId, ConnectionCatalogEntry>();
+    for (const registration of registrations) {
+      const { environmentId } = registration.target;
+      // Registered by the user while this waited for the lease; the install decides about it.
+      if (current.has(environmentId) || persisted.has(environmentId)) continue;
+      const entry = connectionRegistrationCatalogEntry(registration);
+      added.set(environmentId, pinned.has(environmentId) ? { ...entry, pinned: true } : entry);
+    }
+    if (added.size === 0) return;
+    yield* Ref.update(platformEnvironmentIds, (ids) => new Set([...ids, ...added.keys()]));
+    yield* SubscriptionRef.update(entries, (latest) => new Map([...latest, ...added]));
+  });
 
   const removePlatformEnvironment = Effect.fn("EnvironmentRegistry.removePlatformEnvironment")(
     function* (environmentId: EnvironmentId) {
@@ -986,6 +1010,16 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  /** Only `reconcilePlatform` holds several leases at once, so holders cannot wait on each other. */
+  const withLeaseLocks = <A, E, R>(
+    registrations: ReadonlyArray<PlatformConnectionRegistration>,
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    registrations.reduce(
+      (inner, registration) => withLeaseLock(registration.target.environmentId, inner),
+      effect,
+    );
+
   /** Succeeds with `false` when a best-effort write failed, so an identical repeat retries it. */
   const applyPlatformRegistrations = Effect.fn("EnvironmentRegistry.reconcilePlatform")(function* (
     platformRegistrations: ReadonlyArray<PlatformConnectionRegistration>,
@@ -999,8 +1033,52 @@ export const make = Effect.gen(function* () {
         ? Effect.succeed(true)
         : removePlatformEnvironment(environmentId),
     );
-    const installed = yield* Effect.forEach(platformRegistrations, installPlatformRegistration);
-    return [...removed, ...installed].every(Boolean);
+    let applied = removed.every(Boolean);
+    const prepare = (registration: PlatformConnectionRegistration) =>
+      preparePlatformRegistrationLocked(registration).pipe(
+        Effect.map((prepared) => {
+          applied &&= prepared.applied;
+          return prepared.start;
+        }),
+      );
+
+    const known = yield* SubscriptionRef.get(entries);
+    const added = new Map<EnvironmentId, PlatformConnectionRegistration>();
+    const others: Array<PlatformConnectionRegistration> = [];
+    for (const registration of platformRegistrations) {
+      const { environmentId } = registration.target;
+      if (known.has(environmentId) || added.has(environmentId)) others.push(registration);
+      else added.set(environmentId, registration);
+    }
+    const savesCredential = (registration: PlatformConnectionRegistration) =>
+      registration._tag === "BearerConnectionRegistration";
+    const saving = [...added.values()].filter(savesCredential);
+    const immediate = [...added.values()].filter((registration) => !savesCredential(registration));
+
+    // An environment without a credential to save, such as the primary, never waits for the saves.
+    // The others start together after them, so their state changes reach readers together too.
+    yield* withLeaseLocks(
+      saving,
+      Effect.gen(function* () {
+        yield* withLeaseLocks(
+          immediate,
+          publishNewPlatformEntriesLocked(added.values()).pipe(
+            Effect.andThen(
+              Effect.forEach(immediate, (item) => Effect.flatten(prepare(item)), { discard: true }),
+            ),
+          ),
+        );
+        const starts = yield* Effect.forEach(saving, prepare);
+        yield* Effect.all(starts, { discard: true });
+      }),
+    );
+    yield* Effect.forEach(
+      others,
+      (registration) =>
+        withLeaseLock(registration.target.environmentId, Effect.flatten(prepare(registration))),
+      { discard: true },
+    );
+    return applied;
   });
 
   const reconcileLock = yield* Semaphore.make(1);
