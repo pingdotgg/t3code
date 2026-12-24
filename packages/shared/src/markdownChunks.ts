@@ -29,6 +29,7 @@ const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
 // Only as many `$` close this, but the scan below takes the first `$$`.
 const LONG_MATH_OPEN = /^ {0,3}\${3}/;
 const BRACKET_MATH_OPEN = /^ {0,3}\\\[[ \t]*\r?$/;
+const BRACKET_MATH_CLOSE = /\\\][ \t]*\r?$/;
 // A bare quoted `$$` that closes display math leaves no paragraph for the next line to continue.
 const QUOTED_MATH_FENCE = /^ {0,3}\$\$[ \t]*\r?$/;
 // An unescaped `$$` ending the line closes display math; an escaped `\$$` does not.
@@ -47,7 +48,7 @@ const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
   [/^ {0,3}<![A-Za-z]/, />/],
   [DISPLAY_MATH_OPEN, /\$\$/],
-  [BRACKET_MATH_OPEN, /\\\][ \t]*\r?$/],
+  [BRACKET_MATH_OPEN, BRACKET_MATH_CLOSE],
 ];
 // With math off, `$$` and `\[` are plain text.
 const TEXT_SPANNING_BLOCKS = SPANNING_BLOCKS.filter(
@@ -67,6 +68,9 @@ const BLANK_LINE = /^[ \t]*\r?$/;
 const QUOTE_MARKERS = /^(?: {0,3}> ?)+/;
 const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 const QUOTED_FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
+// Quoted lines after which a line scan cannot tell code from text: indented code, raw HTML,
+// display math and footnote definitions.
+const QUOTED_UNSURE = /^(?: {4}| *\t| {0,3}(?:<|\$\$|\\\[|\[\^[^\]]+\]:))/;
 const QUOTED_BLANK_LINE = /^(?: {0,3}>)+[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
 const neverCloses = () => false;
@@ -213,6 +217,21 @@ function opensNonParagraph(text: string, math: boolean): boolean {
     HTML_BLOCK_TAG.test(text) ||
     spanningBlocks(math).some(([open]) => open.test(text))
   );
+}
+
+/** Whether the first unescaped run of at least `size` dollars ends the line, or undefined without one. */
+function dollarRunEndsLine(text: string, size: number): boolean | undefined {
+  if (!text.includes("$$")) return undefined;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") {
+      i++;
+    } else if (text[i] === "$") {
+      const start = i;
+      while (text[i + 1] === "$") i++;
+      if (i + 1 - start >= size) return BLANK_LINE.test(text.slice(i + 1));
+    }
+  }
+  return undefined;
 }
 
 /** Null means the block ends on this line. Undefined means no block opens. */
@@ -497,6 +516,40 @@ const containedContent = (line: string) => line.slice(CONTAINED_PREFIX.exec(line
 const DEFINITION_LITERAL_ESCAPES = /[\\<>"&]/g;
 const escapeDefinitionLiteral = (value: string) =>
   value.replace(DEFINITION_LITERAL_ESCAPES, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
+
+/**
+ * Clears the body-line marks of closed fences written directly in a quote, in the block around
+ * `fenceLine`. Leaves every mark alone when a fence there has unclear limits. Returns the block's end.
+ */
+function clearQuotedFences(lines: readonly string[], fenceLine: number, isBodyLine: Uint8Array) {
+  let line = fenceLine;
+  while (line > 0 && !BLANK_LINE.test(lines[line - 1]!)) line--;
+  const fences: Array<readonly [start: number, end: number]> = [];
+  let marker = "";
+  let opener = 0;
+  let unsure = false;
+  for (; line < lines.length && !BLANK_LINE.test(lines[line]!); line++) {
+    const quoted = lines[line]!.startsWith(">");
+    const content = lines[line]!.replace(/^> ?/, "");
+    if (marker) {
+      const closer = QUOTED_FENCE_CLOSE.exec(content)?.[1];
+      // Leaving the quote ends its fence, and a tab's width decides whether a line closes one.
+      unsure ||= !quoted || /^ *\t[ \t]*(?:```|~~~)/.test(content);
+      if (closer?.startsWith(marker)) {
+        fences.push([opener, line + 1]);
+        marker = "";
+      }
+    } else {
+      // At the quote's own margin a fence ends any list or inner quote before it.
+      marker = (quoted && /^[`~]/.test(content) && FENCE_OPEN.exec(content)?.[1]) || "";
+      opener = line;
+      unsure ||=
+        !marker && (/```|~~~/.test(content) || (quoted ? QUOTED_UNSURE : /^ +>/).test(content));
+    }
+  }
+  if (!unsure && !marker) for (const [from, to] of fences) isBodyLine.fill(0, from, to);
+  return line;
+}
 
 /** Link definitions nested in quotes, lists or footnotes, rebuilt without their container markers. */
 function readContainedLinks(lines: readonly string[], start: number) {
@@ -1149,6 +1202,7 @@ function splitMarkdownBlocks(
   let afterQuotedDefinition = false;
   // A `$$` inside a quoted fence is code; a shallower quote line ends the fence with its quote.
   let quotedFence: { marker: string; depth: number } | undefined;
+  const quotedFenceLines: number[] = [];
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
   let quotedMath = false;
   // Quote depth of the bare `$$` that opened display math, or -1 after a `$$` line this scan cannot pair.
@@ -1239,6 +1293,33 @@ function splitMarkdownBlocks(
 
   // 0 not prose, 1 paragraph text, 2 heading or break, 3 list item or quote opener, 4 table row.
   const isBodyLine = mayHaveFootnotes ? new Uint8Array(sourceLines.length) : null;
+
+  // A failed search for a math closer covers the lines before this one, so none is searched twice.
+  let mathSearchedBefore = 0;
+  /** Finds the closer of multi-line web math in the list item at `column`, or undefined without one. */
+  const closedMath = (opener: string, from: number, column: number) => {
+    const dollars = /^ {0,3}(\${2,})(.*)/.exec(opener);
+    const size = dollars?.[1]!.length ?? 0;
+    if (dollars && dollarRunEndsLine(dollars[2]!, size) !== undefined) return undefined;
+    const closesMath = (line: string) =>
+      dollars ? dollarRunEndsLine(line, size) : BRACKET_MATH_CLOSE.test(line) || undefined;
+    let index = from + 1;
+    for (; index < sourceLines.length; index++) {
+      const next = sourceLines[index]!;
+      if (
+        column > 0 &&
+        !BLANK_LINE.test(next) &&
+        indentationColumn(/^[ \t]*/.exec(next)![0]) < column
+      ) {
+        break;
+      }
+      const endsLine = closesMath(next);
+      if (endsLine) return (line: string) => closesMath(line) === true;
+      if (endsLine === false) break;
+    }
+    mathSearchedBefore = index;
+    return undefined;
+  };
 
   let flowStart = 0;
   let parsedThrough = 0;
@@ -1705,13 +1786,29 @@ function splitMarkdownBlocks(
             : indent >= fenceIndent
               ? continued.slice(fenceIndent)
               : "";
-          const listCloser =
-            fenceIndent &&
-            CLOSER_MARKERS.has(markerAfterIndent(fenceContent)) &&
-            (FENCE_OPEN.test(fenceContent) ||
-              TEXT_SPANNING_BLOCKS.some(([open]) => open.test(fenceContent)))
-              ? blockCloser(fenceContent, math)
-              : null;
+          const fenceMarker = fenceIndent ? markerAfterIndent(fenceContent) : lineMarker;
+          const mathContent = fenceIndent ? fenceContent : line;
+          // The line scan below pairs plain top-level `$$` and `\[`; list items and longer fences need a search.
+          const mathCloser =
+            (fenceMarker === "$" || (fenceMarker === "\\" && fenceIndent > 0)) &&
+            math &&
+            mathHtmlBlocks &&
+            !mathOutOfSync &&
+            canStartBlock &&
+            lineIndex >= mathSearchedBefore &&
+            (fenceIndent
+              ? DISPLAY_MATH_OPEN.test(mathContent) || BRACKET_MATH_OPEN.test(mathContent)
+              : LONG_MATH_OPEN.test(mathContent))
+              ? closedMath(mathContent, lineIndex, fenceIndent)
+              : undefined;
+          const listCloser = !fenceIndent
+            ? null
+            : (mathCloser ??
+              (CLOSER_MARKERS.has(fenceMarker) &&
+              (FENCE_OPEN.test(fenceContent) ||
+                TEXT_SPANNING_BLOCKS.some(([open]) => open.test(fenceContent)))
+                ? blockCloser(fenceContent, math)
+                : null));
           const indentedCode: boolean =
             !canStartBlock &&
             !blank &&
@@ -1738,22 +1835,26 @@ function splitMarkdownBlocks(
               ? (next: string) => listCloser(next.slice(fenceIndent))
               : htmlOnMarkerLine
                 ? closesAtBlankLine
-                : blockCloser(line, math);
+                : (mathCloser ?? blockCloser(line, math));
           // Mobile's renderer reads `$$` lines as paragraph text, and a one-line `$$x$$` is inline math.
           const opensDisplayMath: boolean =
             Boolean(closer) &&
             math &&
             mathHtmlBlocks &&
             (DISPLAY_MATH_OPEN.test(line) || BRACKET_MATH_OPEN.test(line));
-          openedDollarMath = opensDisplayMath && DISPLAY_MATH_OPEN.test(line);
+          openedDollarMath = !mathCloser && opensDisplayMath && DISPLAY_MATH_OPEN.test(line);
           if (
-            LONG_MATH_OPEN.test(line) ||
-            // Indented math can belong to a list item and end with it, which this scan does not see.
-            (opensDisplayMath && line.startsWith(" ")) ||
-            (closer === null &&
-              DISPLAY_MATH_OPEN.test(line) &&
-              !DISPLAY_MATH_CLOSE.test(line) &&
-              !INLINE_MATH_LINE.test(line))
+            !mathCloser &&
+            (LONG_MATH_OPEN.test(line) ||
+              // Math in a list item can end with it, which this scan does not see. After a failed
+              // search it cannot tell whether indented math is still in the item.
+              (opensDisplayMath &&
+                line.startsWith(" ") &&
+                (contentColumn > 0 || mathSearchedBefore > 0)) ||
+              (closer === null &&
+                DISPLAY_MATH_OPEN.test(line) &&
+                !DISPLAY_MATH_CLOSE.test(line) &&
+                !INLINE_MATH_LINE.test(line)))
           ) {
             mathOutOfSync = true;
           }
@@ -1906,6 +2007,7 @@ function splitMarkdownBlocks(
           } else {
             const marker = FENCE_OPEN.exec(quotedContent)?.[1];
             quotedFence = marker === undefined ? undefined : { marker, depth };
+            if (quotedFence && isBodyLine && whitespaceEnd === 0) quotedFenceLines.push(lineIndex);
             quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
             if (depth < quotedMathDepth) quotedMathDepth = 0;
             if (math && QUOTED_MATH_FENCE.test(quotedContent)) {
@@ -2026,6 +2128,10 @@ function splitMarkdownBlocks(
     chunks.length > 1 &&
     capturedFootnoteKeys.size > 0
   ) {
+    let clearedThrough = 0;
+    for (const line of quotedFenceLines) {
+      if (line >= clearedThrough) clearedThrough = clearQuotedFences(sourceLines, line, isBodyLine);
+    }
     let anyRef = false;
     const chunkRefs: string[][] = chunkLineRanges.map(([start, end], index) => {
       // Oversized chunks display as source, so their references have no anchors.
