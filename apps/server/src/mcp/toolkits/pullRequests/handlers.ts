@@ -12,6 +12,7 @@ import type { ProviderApprovalPushHooks } from "@t3tools/contracts/providerPolic
 import {
   type PullRequestActivity,
   type PullRequestDetail,
+  type PullRequestDiffResult,
   type PullRequestRef,
   type PullRequestReviewCommentDraft,
   type PullRequestCheck,
@@ -38,9 +39,11 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../../../config.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
+import { PULL_REQUEST_ENDED_CLOSING } from "../../../orchestration-v2/pullRequestWatch.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
@@ -98,6 +101,7 @@ import {
   snoozedUnwatchNext,
   CHILD_PULL_REQUEST_REPORT_NEXT,
 } from "./tools.ts";
+import { INLINE_PATCH_MAX_CHARS, patchFileName, patchFiles, savePatch } from "./patchFile.ts";
 import { shortenStatusComment } from "./shortenStatusComment.ts";
 
 const ReadCursor = Schema.Union([
@@ -506,6 +510,7 @@ const make = Effect.gen(function* () {
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
 
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
@@ -938,6 +943,34 @@ const make = Effect.gen(function* () {
     };
   });
 
+  // Only a thread on this machine gets here (see `locate`), so its agent can open the file.
+  const readDiff = Effect.fn("PullRequestsToolkit.readDiff")(function* (
+    ref: PullRequestRef,
+    headSha: string | null,
+    cursor: string | undefined,
+    diff: PullRequestDiffResult,
+  ) {
+    const page = {
+      truncated: diff.truncated,
+      nextCursor: diff.nextCursor === null ? null : readCursors.encode({ diff: diff.nextCursor }),
+    };
+    const inline = { patch: diff.patch, ...page };
+    if (diff.patch.length <= INLINE_PATCH_MAX_CHARS) return inline;
+    const name = patchFileName({ repository: ref.repository, number: ref.number, headSha, cursor });
+    return yield* savePatch(attachmentsDir, name, diff.patch).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.map((patchFile) => ({
+        files: patchFiles(diff.patch, diff.omittedFileStats),
+        patchFile,
+        ...page,
+      })),
+      Effect.catch((cause) =>
+        Effect.logWarning("failed to save a pull request patch", { cause }).pipe(Effect.as(inline)),
+      ),
+    );
+  });
+
   const readSections = Effect.fn("PullRequestsToolkit.readSections")(function* (
     ref: PullRequestRef,
     cwd: string,
@@ -1069,16 +1102,7 @@ const make = Effect.gen(function* () {
           }
         : {}),
       ...(Option.isSome(diff)
-        ? {
-            diff: {
-              patch: diff.value.patch,
-              truncated: diff.value.truncated,
-              nextCursor:
-                diff.value.nextCursor === null
-                  ? null
-                  : readCursors.encode({ diff: diff.value.nextCursor }),
-            },
-          }
+        ? { diff: yield* readDiff(ref, detail.headSha ?? null, diffCursor, diff.value) }
         : {}),
     };
     return result;
@@ -1778,12 +1802,17 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
-        if (summary?.state === "merged") return { ...identityOf(target), state: summary.state };
+        const mergeResult = (state: PullRequestState) => ({
+          ...identityOf(target),
+          state,
+          ...(state === "merged" ? { next: PULL_REQUEST_ENDED_CLOSING } : {}),
+        });
+        if (summary?.state === "merged") return mergeResult(summary.state);
         // The host has acted by now, so a failed read is not a failed merge: an error here
         // would invite a second merge.
         return yield* pullRequests.summary({ ...ref, allowStale: false }).pipe(
           Effect.match({
-            onSuccess: (after) => ({ ...identityOf(target), state: after.state }),
+            onSuccess: ({ state }) => mergeResult(state),
             onFailure: (error) => ({
               ...identityOf(target),
               state: null,

@@ -33,7 +33,10 @@ import { SettingsScreen } from "../components/SettingsScreen";
 import { SettingsSection } from "../components/SettingsSection";
 import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 import { pushSettingsPage } from "../settings-navigation";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../../components/EnvironmentMachineSymbol";
+import {
+  ENVIRONMENT_MACHINE_SYMBOLS,
+  EnvironmentMachineSymbol,
+} from "../../../components/EnvironmentMachineSymbol";
 import { PermissionTable } from "./PermissionTable";
 import { AccessSettingsSection } from "./AccessSettings";
 import {
@@ -216,6 +219,7 @@ function NewPairingLink(props: { readonly environments: ReadonlyArray<AccessEnvi
       actions={props.environments.map((environment) => ({
         id: environment.environmentId,
         title: environment.label,
+        image: ENVIRONMENT_MACHINE_SYMBOLS[environment.machine],
       }))}
       onPressAction={({ nativeEvent }) => {
         const picked = props.environments.find(
@@ -267,9 +271,16 @@ function UnreadAccess(props: { readonly environments: ReadonlyArray<AccessEnviro
   if (unread.length === 0) return null;
   return (
     <SettingsSection separated>
-      {unread.map(({ environmentId, label, failure, retrying }) => (
+      {unread.map(({ environmentId, label, machine, failure, retrying }) => (
         <MatrixListRow
           key={environmentId}
+          leading={
+            <EnvironmentMachineSymbol
+              kind={machine}
+              size={22}
+              tintColorClassName="accent-icon-muted"
+            />
+          }
           title={label}
           note={{
             tone: "muted",

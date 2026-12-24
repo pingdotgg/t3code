@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
   type MatrixEnvironment,
   matrixColumnLabels,
@@ -23,7 +24,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 
 // The leading edge of ActionRow, which ends the list.
 const ROW_LEFT = 18;
