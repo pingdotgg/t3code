@@ -70,6 +70,7 @@ import { environmentThreadDetails, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
+import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
@@ -1326,6 +1327,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const answerPreview = history?.preview;
   const displayText =
     readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, messages);
+  const displayLabel = answer ? withTextDirectionMark(displayText) : displayText;
   const expandedRetry = expanded && notice.type === "error" && notice.retry !== undefined;
   const accessiblePreview = [previewText, expandedRetry ? displayText : answerPreview]
     .filter(Boolean)
@@ -1483,17 +1485,22 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </View>
             ) : answerPreview ? (
               <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
-                <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
-                  {displayText}
+                <Text
+                  numberOfLines={1}
+                  className="shrink text-sm text-foreground-muted"
+                  style={{ writingDirection: textDirection(displayText) }}
+                >
+                  {displayLabel}
                 </Text>
                 <Text
                   numberOfLines={1}
+                  style={{ writingDirection: textDirection(answerPreview) }}
                   className={cn(
                     "max-w-[50%] text-sm",
                     expanded ? "text-foreground-muted" : "text-foreground",
                   )}
                 >
-                  {answerPreview}
+                  {withTextDirectionMark(answerPreview)}
                 </Text>
               </View>
             ) : (
@@ -1501,7 +1508,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
                 wrap={expandedRetry}
               >
-                {displayText}
+                {displayLabel}
               </WorkLogLabel>
             )}
           </>

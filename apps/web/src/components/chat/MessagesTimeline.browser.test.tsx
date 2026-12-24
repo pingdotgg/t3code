@@ -1047,6 +1047,56 @@ describe("MessagesTimeline work rows", () => {
     await click(row);
     await vi.waitFor(() => expect(screen.text()).toContain("Which extras?None selected"));
   });
+
+  it.each([
+    {
+      question:
+        "MoltBook הציג את ההודעה בלכידת מסך מלא. האם לבדוק את השיחה ב-Discord ולהפעיל את AudioSync על Mac Studio?",
+      answer: "Mac Studio מתאים לבדיקה, ואחר כך נבדוק את השיחה ב-Discord.",
+      direction: "rtl",
+    },
+    {
+      question: "MoltBook showed the message. Should we check Discord and AudioSync?",
+      answer: "Mac Studio works for the test.",
+      direction: "ltr",
+    },
+  ])(
+    "renders the answered question preview and details as $direction",
+    async ({ question, answer, direction }) => {
+      setup();
+      await using screen = await renderTimeline(
+        deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: [
+            v2Item("user_input_request", {
+              updatedAt: DateTime.makeUnsafe(CREATED_AT),
+              requestId: "question-direction",
+              questions: [{ id: "target", header: "Target", question, options: [] }],
+              questionAnswer: {
+                requestId: "question-direction",
+                answers: { target: answer },
+                attachmentsByQuestionId: {},
+                questionTextById: { target: question },
+              },
+            }),
+          ],
+          optimisticMessages: [],
+        }),
+      );
+      const row = screen.button(/MoltBook/);
+      const preview = [question, answer].map(
+        (text) => getComputedStyle(screen.getByText(text, { exact: true }).element()).direction,
+      );
+
+      await click(row);
+      const details = document.getElementById(row.getAttribute("aria-controls") ?? "");
+      const paragraphs = [...(details?.querySelectorAll("p") ?? [])];
+      expect(paragraphs.map((paragraph) => paragraph.textContent)).toEqual([question, answer]);
+      expect({
+        preview,
+        detail: paragraphs.map((paragraph) => getComputedStyle(paragraph).direction),
+      }).toEqual({ preview: [direction, direction], detail: [direction, direction] });
+    },
+  );
 });
 
 describe("MessagesTimeline messages", () => {

@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UserInputAttachments } from "@t3tools/contracts/providerPolicy";
+import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -45,8 +46,22 @@ export function QuestionAnswerHistory(props: {
     <View className="ms-8 gap-2 pt-1.5">
       {props.entries.map(({ id, question, text, attachments }) => (
         <View key={id} className="gap-1">
-          {question ? <Text className="text-sm text-foreground-muted">{question}</Text> : null}
-          {text ? <Text className="ms-3 text-sm text-foreground">{text}</Text> : null}
+          {question ? (
+            <Text
+              className="text-sm text-foreground-muted"
+              style={{ writingDirection: textDirection(question) }}
+            >
+              {withTextDirectionMark(question)}
+            </Text>
+          ) : null}
+          {text ? (
+            <Text
+              className="ms-3 text-sm text-foreground"
+              style={{ writingDirection: textDirection(text) }}
+            >
+              {withTextDirectionMark(text)}
+            </Text>
+          ) : null}
           {attachments.map((attachment) => (
             <AnswerFile
               key={attachment.id}
