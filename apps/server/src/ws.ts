@@ -59,7 +59,6 @@ import {
   type GitManagerServiceError,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
-  type VcsRefreshStatusResult,
 } from "@t3tools/contracts/git";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
@@ -380,32 +379,6 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
-
-// A submodule's `ignore` setting hides its edits from status, but a forced removal deletes them.
-function withChangedSubmodules(
-  status: VcsRefreshStatusResult,
-  submodulePaths: ReadonlyArray<string>,
-): VcsRefreshStatusResult {
-  const listed = new Set(status.workingTree.files.map((file) => file.path));
-  const added = submodulePaths.filter((path) => !listed.has(path));
-  if (added.length === 0) return status;
-  // The digest no longer matches the file list, so drop it.
-  const { filesDigest: _filesDigest, ...workingTree } = status.workingTree;
-  return {
-    ...status,
-    hasWorkingTreeChanges: true,
-    workingTree: {
-      ...workingTree,
-      files: [
-        ...added.map((path) => ({ path, insertions: 0, deletions: 0 })),
-        ...workingTree.files,
-      ],
-      ...(workingTree.fileCount === undefined
-        ? {}
-        : { fileCount: workingTree.fileCount + added.length }),
-    },
-  };
-}
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 const isOrchestratorThreadAlreadyExistsError = Schema.is(
   Orchestrator.OrchestratorThreadAlreadyExistsError,
@@ -4955,15 +4928,11 @@ const layerWsRpc = (
               .pipe(Effect.map((cancelled) => ({ cancelled }))),
           [WS_METHODS.vcsRefreshStatus]: (input) =>
             vcsStatusBroadcaster
-              .refreshStatus(input.cwd, { localOnly: input.localOnly ?? false })
+              .refreshStatus(input.cwd, {
+                localOnly: input.localOnly ?? false,
+                includeIgnoredSubmodules: input.includeIgnoredSubmodules ?? false,
+              })
               .pipe(
-                Effect.filterOrElse(
-                  (result) => input.includeIgnoredSubmodules !== true || !result.isRepo,
-                  (result) =>
-                    gitWorkflow
-                      .listChangedSubmodules(input.cwd)
-                      .pipe(Effect.map((paths) => withChangedSubmodules(result, paths))),
-                ),
                 Effect.map((result) =>
                   input.omitResult === true
                     ? {
