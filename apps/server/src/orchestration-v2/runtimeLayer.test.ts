@@ -4077,9 +4077,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { name: "blank", text: "blank", settled: false },
     { name: "chip", text: "chip", settled: false },
     { name: "settled", text: "blank", settled: true },
-  ] as const)(
-    "titles a voice-only thread again once its first turn completes ($name)",
-    ({ name, text, settled }) =>
+    { name: "screenshot", text: "blank", settled: true, screenshot: true },
+  ])(
+    "titles a voice thread again once its first turn completes ($name)",
+    ({ name, text, settled, screenshot }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
@@ -4138,7 +4139,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   ],
                 },
               }),
-          attachments: [recording],
+          attachments: screenshot
+            ? [
+                recording,
+                {
+                  type: "image",
+                  id: createAttachmentId(threadId)!,
+                  name: "screenshot.png",
+                  mimeType: "image/png",
+                  sizeBytes: 4_018,
+                },
+              ]
+            : [recording],
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });
@@ -4157,21 +4169,32 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           assert.isNull(projection.thread.titleRegeneration);
         }
 
-        const retitled = yield* orchestrator
-          .streamStoredEventsFrom({
-            threadId,
-            afterSequence: 0,
-            eventType: "thread.metadata-updated",
-          })
-          .pipe(
-            Stream.filter(
-              (stored) =>
-                stored.event.type === "thread.metadata-updated" &&
-                stored.event.payload.titleRegeneration?.requestId === requestId,
-            ),
-            Stream.runHead,
-            Effect.forkChild,
-          );
+        // The queued run starts after the retitle decision in the same reaction.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`runtime-layer-voice-title-${name}-queue`),
+          threadId,
+          messageId: MessageId.make(`runtime-layer-voice-title-${name}-queued`),
+          text: "Then summarize it.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.status === "queued",
+        );
+        if (queuedRun === undefined) return yield* Effect.die(new Error("Queued run missing."));
+        const queuedRunStarted = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === queuedRun.id &&
+              event.payload.status !== "queued",
+          ),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
         const now = yield* DateTime.now;
         yield* eventSink.write({
           commandId: CommandId.make(`runtime-layer-voice-title-${name}-completed`),
@@ -4186,7 +4209,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             },
           ],
         });
-        yield* Fiber.join(retitled);
+        yield* Fiber.join(queuedRunStarted);
 
         const effect = yield* effectOutbox.get(`effect:${requestId}:thread-title.generate`);
         assert.deepEqual(Option.getOrUndefined(effect)?.request, {
