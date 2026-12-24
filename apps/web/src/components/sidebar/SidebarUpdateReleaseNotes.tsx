@@ -64,11 +64,11 @@ export function SidebarUpdateReleaseNotes({
   state,
   tooltip,
 }: {
-  /** Inside a dialog that already scrolls and sets the width. */
+  /** Inside a dialog that already scrolls, sets the width and says what its button does. */
   readonly embedded?: boolean;
   readonly shell: DesktopUpdateShell | undefined;
   readonly state: DesktopUpdateState;
-  readonly tooltip: string;
+  readonly tooltip?: string;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -88,11 +88,13 @@ export function SidebarUpdateReleaseNotes({
       )}
     >
       <div className={cn("shrink-0", !embedded && "px-1")}>
-        {state.status === "available" ? (
+        {embedded || state.status === "available" ? (
           <div>
-            <div className="whitespace-nowrap text-sm leading-5 font-medium">
-              <T>Update ready to download</T>
-            </div>
+            {state.status === "available" ? (
+              <div className="whitespace-nowrap text-sm leading-5 font-medium">
+                <T>Update ready to download</T>
+              </div>
+            ) : null}
             {state.availableVersion ? (
               <div className="mt-0.5 text-xs leading-4 text-muted-foreground">
                 {releasedAt

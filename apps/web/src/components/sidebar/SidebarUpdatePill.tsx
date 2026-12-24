@@ -7,11 +7,11 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
 import { m } from "../../i18n/messages";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
-import { ensureLocalApi } from "../../localApi";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -200,6 +200,43 @@ async function installLocalUpdate(
   }
 }
 
+/** Asks with the update's release notes, then restarts into it or opens its installer. */
+export async function confirmAndInstallLocalUpdate(
+  bridge: DesktopBridge,
+  state: DesktopUpdateState,
+): Promise<void> {
+  try {
+    const confirmed = await requestConfirmDialog(
+      getDesktopUpdateInstallConfirmationMessage(state),
+      {
+        initialFocus: "confirm",
+        details:
+          state.releaseNotes.length > 0 ? (
+            <section aria-label={m(msg("Update release notes"))} className="border-t pt-3">
+              <SidebarUpdateReleaseNotes embedded shell={bridge} state={state} />
+            </section>
+          ) : null,
+      },
+    );
+    if (!confirmed) return;
+  } catch (error) {
+    toastUpdateError(
+      m(msg("Could not confirm update")),
+      thrownErrorMessage(error, m) ?? m(msg("Update confirmation failed.")),
+    );
+    return;
+  }
+  if ((await installLocalUpdate(bridge)) && isDesktopManualInstaller(state)) {
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: m(msg("Installer opened")),
+        description: m(msg("Drag AgentVela into Applications to complete the update.")),
+      }),
+    );
+  }
+}
+
 export function SidebarUpdatePill() {
   return <SidebarUpdateControl />;
 }
@@ -321,40 +358,7 @@ function SidebarUpdateControl() {
 
     if (action === "install") {
       setReleaseNotesOpen(false);
-      let confirmed = false;
-      try {
-        confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(state),
-          { initialFocus: "confirm" },
-        );
-      } catch (error) {
-        setIsActionPending(false);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt("Could not confirm update"),
-            description: thrownErrorMessage(error, m) ?? gt("Update confirmation failed."),
-          }),
-        );
-        return;
-      }
-      if (!confirmed) {
-        setIsActionPending(false);
-        return;
-      }
-      void installLocalUpdate(bridge)
-        .then((opened) => {
-          if (opened && manualInstaller) {
-            toastManager.add(
-              stackedThreadToast({
-                type: "success",
-                title: gt("Installer opened"),
-                description: gt("Drag AgentVela into Applications to complete the update."),
-              }),
-            );
-          }
-        })
-        .finally(() => setIsActionPending(false));
+      void confirmAndInstallLocalUpdate(bridge, state).finally(() => setIsActionPending(false));
       return;
     }
 
@@ -455,12 +459,7 @@ function SidebarUpdateControl() {
       rows={everything.rows}
       releaseNotes={
         localUpdateVersion !== null && state && state.releaseNotes.length > 0 ? (
-          <SidebarUpdateReleaseNotes
-            embedded
-            shell={window.desktopBridge}
-            state={state}
-            tooltip={tooltip}
-          />
+          <SidebarUpdateReleaseNotes embedded shell={window.desktopBridge} state={state} />
         ) : null
       }
       restarts={everything.restarts}
