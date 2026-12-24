@@ -224,6 +224,8 @@ export const hostsNatively = (snapshot: PreviewSessionSnapshot) =>
 export class DesktopPreviewHost extends Context.Service<
   DesktopPreviewHost,
   {
+    /** Whether this is the desktop app, which keeps its own tabs' cookies apart from a server's. */
+    readonly desktop: boolean;
     /** Only the desktop app hosts webviews, and only for its primary environment's tabs. */
     readonly hostsEnvironment: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
     /** Whether this window hosts the tab's webview now. */
@@ -372,6 +374,7 @@ const syncAnnotationTheme = (bridge: DesktopPreviewBridge) =>
   );
 
 const disabled = DesktopPreviewHost.of({
+  desktop: false,
   hostsEnvironment: Effect.fn("DesktopPreviewHost.hostsEnvironment")(function* () {
     return yield* Effect.succeed(false);
   }),
@@ -982,6 +985,7 @@ const make = Effect.gen(function* () {
   );
 
   return DesktopPreviewHost.of({
+    desktop: true,
     hostsEnvironment: Effect.fn("DesktopPreviewHost.hostsEnvironment")(function* (environmentId) {
       return (yield* rpc.environmentId) === environmentId;
     }),

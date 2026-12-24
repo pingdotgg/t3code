@@ -3248,6 +3248,12 @@ export const DiffViewNoDeps = Html.component({
                   keybindings,
                   ...previewContext,
                   findRequest: surface.id === model.activeId ? model.previewFind : null,
+                  otherHeadlessTab: Object.values(model.sessions).some(
+                    (other) =>
+                      other.reveal !== false &&
+                      !model.closingTabIds.includes(other.tabId) &&
+                      (other.headless === true) !== (session.headless === true),
+                  ),
                 },
                 onEmit: (event) =>
                   event._tag === "RequestedShowTab"
