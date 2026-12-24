@@ -6,6 +6,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
 import {
   createContext,
+  startTransition,
   memo,
   type ReactNode,
   useContext,
@@ -15,6 +16,7 @@ import {
   useState,
 } from "react";
 import { Badge } from "../ui/badge";
+import { OpenPopupRegistration } from "../ui/open-popups";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
@@ -35,6 +37,36 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+const PICKER_OFFSET = 4;
+
+// Only anticipate the unshifted placement. Base UI handles collisions and repositions on resize.
+function positionPreparedPicker(trigger: HTMLElement, popup: HTMLElement, align: "start" | "end") {
+  const positioner = popup.parentElement;
+  if (!positioner?.inert) return null;
+  const rect = trigger.getBoundingClientRect();
+  const { clientWidth, clientHeight } = trigger.ownerDocument.documentElement;
+  const { offsetWidth: width, offsetHeight: height } = positioner;
+  const rightAligned = (align === "end") !== (getComputedStyle(positioner).direction === "rtl");
+  const left = rightAligned ? rect.right - width : rect.left;
+  const top = rect.top - height - PICKER_OFFSET;
+  const padding = 5;
+  if (
+    !width ||
+    !height ||
+    left < padding ||
+    top < padding ||
+    left + width > clientWidth - padding ||
+    top + height > clientHeight - padding
+  )
+    return null;
+  positioner.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+  positioner.style.setProperty(
+    "--transform-origin",
+    `${rightAligned ? "100%" : "0%"} calc(100% + ${PICKER_OFFSET}px)`,
+  );
+  return positioner;
+}
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
@@ -141,6 +173,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
+  const [preparing, setPreparing] = useState(false);
+  if (preparing && (isMenuOpen || props.disabled || !props.effortColumn)) setPreparing(false);
   const registry = useContext(RegistryContext);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -159,6 +193,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   }, [isMenuOpen]);
   const gt = useGT();
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const openedOnPress = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
@@ -315,6 +351,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const picker = (
     <ModelPickerContent
+      preparing={preparing}
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
       workspaceCwd={props.workspaceCwd ?? null}
@@ -379,6 +416,65 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       }}
     >
       <PopoverTrigger
+        onPointerEnter={(event) => {
+          if (
+            docked &&
+            !isMenuOpen &&
+            !props.disabled &&
+            !popupRef.current &&
+            event.pointerType === "mouse"
+          )
+            startTransition(() => setPreparing(true));
+        }}
+        onPointerLeave={() => startTransition(() => setPreparing(false))}
+        onPointerDown={(event) => {
+          openedOnPress.current =
+            docked &&
+            !isMenuOpen &&
+            !props.disabled &&
+            event.pointerType === "mouse" &&
+            event.button === 0 &&
+            !event.ctrlKey;
+          if (!openedOnPress.current) return;
+          const popup = popupRef.current;
+          const positioner =
+            preparing &&
+            popup &&
+            positionPreparedPicker(event.currentTarget, popup, props.popupAlign ?? "start");
+          if (!positioner || !popup) {
+            setIsMenuOpen(true);
+            return;
+          }
+          // Start the prepared fade at press time, before the composer reconciles its open state.
+          positioner.inert = false;
+          positioner.style.removeProperty("opacity");
+          for (const animation of popup.getAnimations()) {
+            if (
+              "transitionProperty" in animation &&
+              (animation.transitionProperty === "opacity" ||
+                animation.transitionProperty === "scale")
+            )
+              animation.startTime = event.timeStamp;
+          }
+          if (!isCoarsePointer && searchInputRef.current) {
+            event.preventDefault();
+            searchInputRef.current.focus({ preventScroll: true });
+          }
+          startTransition(() => setIsMenuOpen(true));
+        }}
+        onClick={(event) => {
+          // Ignore the release of the opening mouse press, but keep keyboard and shortcut clicks.
+          if (event.detail > 0 && openedOnPress.current) {
+            openedOnPress.current = false;
+            event.preventBaseUIHandler();
+            return;
+          }
+          if (!isMenuOpen || !docked) return;
+          const target = takeOpenTarget(triggerRef.current);
+          if (!target) return;
+          event.preventBaseUIHandler();
+          openTarget(target);
+        }}
         render={
           <ComposerControl
             ref={triggerRef}
@@ -391,16 +487,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             size={size}
             data-chat-provider-model-picker="true"
             data-composer-shortcut={props.triggerShortcuts}
-            onClick={(event) => {
-              if (!isMenuOpen || !docked) return;
-              const target = takeOpenTarget(triggerRef.current);
-              if (!target) return;
-              // A shortcut aimed at the open picker moves within it instead of closing it.
-              (
-                event as typeof event & { preventBaseUIHandler?: () => void }
-              ).preventBaseUIHandler?.();
-              openTarget(target);
-            }}
             className={cn(
               "min-w-0 shrink justify-between whitespace-nowrap",
               props.compact
@@ -485,7 +571,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         aria-label={gt`Choose model`}
         ref={(popup) => {
           popupRef.current = popup;
-          const unlock = lockBackgroundScroll(popup);
+          if (popup && preparing && triggerRef.current) {
+            positionPreparedPicker(triggerRef.current, popup, props.popupAlign ?? "start");
+          }
+          const unlock = preparing ? undefined : lockBackgroundScroll(popup);
           return () => {
             popupRef.current = null;
             unlock?.();
@@ -493,6 +582,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         }}
         initialFocus={isCoarsePointer ? popupRef : searchInputRef}
         align={props.popupAlign ?? "start"}
+        sideOffset={PICKER_OFFSET}
         // Docked, the popup opens above the composer and slides over it when that space is short,
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
         {...(docked
@@ -500,10 +590,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           : {})}
         className="before:hidden"
         padding="none"
+        // Keep the portal through the opening commit, before Base UI marks it mounted.
+        keepMounted={preparing || (docked && isMenuOpen)}
+        animateContentChanges={!docked}
         touchBackdrop
       >
         {props.effortColumn ? (
           <DockedPickerContext value={{ modelLabel: triggerTitle }}>
+            {isMenuOpen ? <OpenPopupRegistration /> : null}
             <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col">
               {/* One fixed height, so a model with more options never resizes the popup. Short
                   windows shrink it and keep the footer. */}

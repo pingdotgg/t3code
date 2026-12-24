@@ -113,6 +113,7 @@ export function resolveModelPickerSelectedModel(input: {
 
 function shouldIncludeModelPickerOption(input: {
   readonly entry: ProviderInstanceEntry;
+  readonly ready: boolean;
   readonly option: ModelEsque;
   readonly activeInstanceId: ProviderInstanceId;
   readonly activeModel: string;
@@ -120,7 +121,7 @@ function shouldIncludeModelPickerOption(input: {
   if (input.entry.driverKind === "antigravity" && input.option.slug === ANTIGRAVITY_DEFAULT_MODEL) {
     return false;
   }
-  if (isProviderInstancePickerReady(input.entry)) return true;
+  if (input.ready) return true;
   return (
     input.entry.enabled &&
     hasRuntimeModelCatalog(input.entry.driverKind) &&
@@ -312,7 +313,7 @@ function ModelPickerList({
           keyExtractor={(modelKey) => modelKey}
           renderItem={renderItem}
           estimatedItemSize={MODEL_LIST_ESTIMATED_ITEM_SIZE}
-          drawDistance={480}
+          drawDistance={MODEL_LIST_ESTIMATED_ITEM_SIZE * 3}
           recycleItems
           contentContainerClassName="pl-2 pr-px"
           ItemSeparatorComponent={ModelListSeparator}
@@ -348,6 +349,7 @@ function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent
 }
 
 export const ModelPickerContent = memo(function ModelPickerContent(props: {
+  preparing: boolean;
   environmentId: EnvironmentId | null;
   /** Keeps the open provider tab's catalog fresh for this directory. */
   workspaceCwd?: string | null;
@@ -394,7 +396,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const pickerContentRef = useRef<HTMLDivElement>(null);
   const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
-  useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
+  useLayoutEffect(() => {
+    if (!props.preparing) return registerModelPickerContent(view.document);
+  }, [view, props.preparing]);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
   const activeEntry = props.instanceEntries.find(
@@ -424,15 +428,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const activeInstanceHasSelectableUnavailableModel =
     activeEntry !== undefined &&
+    !isProviderInstancePickerReady(activeEntry) &&
     (modelOptionsByInstance.get(props.activeInstanceId) ?? []).some((option) =>
       shouldIncludeModelPickerOption({
         entry: activeEntry,
+        ready: false,
         option,
         activeInstanceId: props.activeInstanceId,
         activeModel: activeModelSlug,
       }),
-    ) &&
-    !isProviderInstancePickerReady(activeEntry);
+    );
   const activeInstanceNeedsSetup =
     onOpenProviderSetup !== undefined &&
     activeEntry !== undefined &&
@@ -458,6 +463,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               option.slug === favorite.model &&
               shouldIncludeModelPickerOption({
                 entry,
+                ready: isProviderInstancePickerReady(entry),
                 option,
                 activeInstanceId: props.activeInstanceId,
                 activeModel: activeModelSlug,
@@ -470,7 +476,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
-    gitCwd: props.workspaceCwd ?? null,
+    gitCwd: props.preparing ? null : (props.workspaceCwd ?? null),
     instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
   });
   const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
@@ -600,12 +606,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       if (!entry) {
         continue;
       }
+      const ready = isProviderInstancePickerReady(entry);
       for (const model of models) {
         const key = modelPickerModelKey(instanceId, model.slug);
         if (
           seenKeys.has(key) ||
           !shouldIncludeModelPickerOption({
             entry,
+            ready,
             option: model,
             activeInstanceId: props.activeInstanceId,
             activeModel: activeModelSlug,
@@ -648,6 +656,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const isSearching = searchQuery.trim().length > 0;
   // Fit the tallest tab so switching tabs never resizes the popup and moves the rail under the cursor.
   const tallestTabUnits = (() => {
+    if (props.docked) return 0;
     const unitsByTab = new Map<ProviderInstanceId | "favorites", number>();
     const addRow = (tab: ProviderInstanceId | "favorites") => {
       const previous = unitsByTab.get(tab);
@@ -847,10 +856,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       : [];
   });
 
-  const modelJumpModelKeys = visibleModels
-    .filter((model) => !getModelDisabledReason?.(model.instanceId, model.slug))
-    .slice(0, MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.length)
-    .map((model) => modelPickerModelKey(model.instanceId, model.slug));
+  const modelJumpModelKeys: string[] = [];
+  for (const model of visibleModels) {
+    if (getModelDisabledReason?.(model.instanceId, model.slug)) continue;
+    modelJumpModelKeys.push(modelPickerModelKey(model.instanceId, model.slug));
+    if (modelJumpModelKeys.length === MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.length) break;
+  }
   const allItemKeys = ((): string[] => [
     ...flatModels.map((model) => modelPickerModelKey(model.instanceId, model.slug)),
     ...new Set(
@@ -972,7 +983,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   return (
     // One provider, so moving between provider icons does not repeat the hover delay.
     <TooltipProvider>
-      <WindowKeyDownListener onKeyDown={onWindowKeyDown} />
+      {!props.preparing && <WindowKeyDownListener onKeyDown={onWindowKeyDown} />}
       <div
         ref={pickerContentRef}
         className={cn(
