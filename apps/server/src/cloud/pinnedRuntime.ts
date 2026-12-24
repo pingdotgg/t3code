@@ -866,6 +866,29 @@ export const readPosixLauncherTarget = Effect.fn("cloud.pinned_runtime.read_posi
   },
 );
 
+const MAX_SYMLINK_HOPS = 40;
+
+/** Each link from `launchedAs` on and where it points, in the order the kernel follows them. */
+export const readLauncherLinks = Effect.fn("cloud.pinned_runtime.read_launcher_links")(function* (
+  launchedAs: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const links: Array<{ readonly launcher: string; readonly target: string }> = [];
+  let launcher = launchedAs;
+  while (links.length < MAX_SYMLINK_HOPS) {
+    const link = yield* fs.readLink(launcher).pipe(Effect.option);
+    if (Option.isNone(link)) break;
+    // A relative target resolves from the link's real directory, not the spelling that reached it.
+    const realDir = yield* fs.realPath(path.dirname(launcher)).pipe(Effect.option);
+    if (Option.isNone(realDir)) break;
+    const target = path.resolve(realDir.value, link.value);
+    links.push({ launcher, target });
+    launcher = target;
+  }
+  return links;
+});
+
 /**
  * The `t3` launchers that may have started this executable on macOS or Linux: the legacy symlink
  * into this home's runtime/versions it was run through, if any, then, since a script execs the
@@ -880,19 +903,20 @@ export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_lau
     const realPath = (file: string) =>
       fs.realPath(file).pipe(Effect.orElseSucceed(() => undefined));
     const realVersionsDir = yield* realPath(input.versionsDir);
-    const linkTarget = yield* fs.readLink(input.launchedAs).pipe(Effect.option);
-    if (Option.isSome(linkTarget)) {
-      const resolved = path.resolve(path.dirname(input.launchedAs), linkTarget.value);
+    const links = yield* readLauncherLinks(input.launchedAs);
+    for (const { launcher, target } of links) {
       // The link and the T3 home may name the same directory through different symlinks.
-      const realDir = yield* realPath(path.dirname(resolved));
+      const realDir = yield* realPath(path.dirname(target));
       const intoVersionsDir =
-        isVersionExecutable(path, input.versionsDir, resolved) ||
+        isVersionExecutable(path, input.versionsDir, target) ||
         (realDir !== undefined &&
           realVersionsDir !== undefined &&
-          isVersionExecutable(path, realVersionsDir, path.join(realDir, path.basename(resolved))));
-      if (!intoVersionsDir) return launchers;
-      launchers.push(input.launchedAs);
+          isVersionExecutable(path, realVersionsDir, path.join(realDir, path.basename(target))));
+      if (!intoVersionsDir) continue;
+      launchers.push(launcher);
+      break;
     }
+    if (links.length > 0 && launchers.length === 0) return launchers;
     const executable = yield* realPath(input.launchedAs);
     if (
       executable === undefined ||

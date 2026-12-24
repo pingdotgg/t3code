@@ -11,34 +11,12 @@ import { resolveCommandPath } from "@t3tools/shared/shell";
 import packageJson from "../../package.json" with { type: "json" };
 import {
   findPosixLauncher,
+  readLauncherLinks,
   readPosixLauncherTarget,
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
 
 const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/t3$/;
-const MAX_SYMLINK_HOPS = 40;
-
-/** Follows a chain of links to the one that points into a runtime/versions dir, like the kernel would. */
-const followLauncherSymlinks = Effect.fn("invocation.followLauncherSymlinks")(function* (
-  launchedAs: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  let current = launchedAs;
-  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
-    const link = yield* fs.readLink(current).pipe(Effect.option);
-    if (Option.isNone(link)) return undefined;
-    // A relative target resolves from the link's real directory, not the spelling that reached it.
-    const realDir = yield* fs.realPath(path.dirname(current)).pipe(Effect.option);
-    if (Option.isNone(realDir)) return undefined;
-    const target = path.resolve(realDir.value, link.value);
-    if (PINNED_RUNTIME_ENTRY.test(target)) {
-      return { launcher: path.join(realDir.value, path.basename(current)), target };
-    }
-    current = target;
-  }
-  return undefined;
-});
 
 /** A launcher script execs the runtime itself, so look for the script that runs it. */
 const findLauncherScript = Effect.fn("invocation.findLauncherScript")(function* (
@@ -113,12 +91,17 @@ export const resolveServerInstallation = Effect.gen(function* () {
   if (runtime) {
     const launchedAs = yield* resolveLauncherPath;
     if (launchedAs === undefined) return null;
-    const isLink = yield* fs.readLink(launchedAs).pipe(Effect.isSuccess);
-    const found = isLink
-      ? yield* followLauncherSymlinks(launchedAs)
-      : yield* findLauncherScript(launchedAs, path.join(runtime[1] || "/", "runtime/versions"));
+    const links = yield* readLauncherLinks(launchedAs);
+    const found =
+      links.length > 0
+        ? links.find(({ target }) => PINNED_RUNTIME_ENTRY.test(target))
+        : yield* findLauncherScript(launchedAs, path.join(runtime[1] || "/", "runtime/versions"));
     if (found === undefined) return null;
-    const { launcher, target } = found;
+    const { target } = found;
+    const launcher = path.join(
+      yield* fs.realPath(path.dirname(found.launcher)),
+      path.basename(found.launcher),
+    );
     // Keep the home as the launcher spells it; `t3 update` only repoints launchers into that spelling.
     const linked = PINNED_RUNTIME_ENTRY.exec(target);
     if (!linked || (yield* fs.realPath(linked[1] || "/")) !== (runtime[1] || "/")) return null;

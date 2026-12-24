@@ -292,6 +292,39 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
+  it.effect("repoints the legacy symlink an alias links to and keeps the alias", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs
+        .makeTempDirectoryScoped({ prefix: "t3-update-" })
+        .pipe(Effect.flatMap(fs.realPath));
+      const oldExe = path.join(root, "runtime/versions/1.0.0/t3");
+      const newExe = path.join(root, "runtime/versions/2.0.0/t3");
+      const launcher = path.join(root, "bin/t3");
+      const alias = path.join(root, "nested/alias-bin/t3");
+      for (const file of [oldExe, newExe, launcher, alias]) {
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+      }
+      for (const file of [oldExe, newExe]) yield* fs.writeFileString(file, "");
+      yield* fs.symlink(oldExe, launcher);
+      yield* fs.symlink("../../bin/t3", alias);
+      // The relative link resolves from its real folder, not from the one PATH names.
+      const linkedDir = path.join(root, "alias-bin");
+      yield* fs.symlink(path.dirname(alias), linkedDir);
+
+      const repointed = yield* repointLauncher({
+        launchedAs: path.join(linkedDir, "t3"),
+        baseDir: root,
+        targetEntryPath: newExe,
+      });
+
+      assert.deepStrictEqual(Option.getOrUndefined(repointed), launcher);
+      assert.equal(yield* fs.readFileString(launcher), posixLauncherScript(newExe));
+      assert.equal(yield* fs.readLink(alias), "../../bin/t3");
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
   it.effect("repoints a recorded Windows launcher outside PATH", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
