@@ -250,12 +250,20 @@ export const layer = Layer.effect(
       },
     );
 
+    let timedOutWslPid: number | undefined;
     const handlePrimaryStartupFailure = Effect.fn("desktop.backendPool.primaryStartupFailed")(
       function* (failure: DesktopBackendManager.BackendStartupFailure) {
         const config = yield* primary.currentConfig;
         const isWsl = Option.isSome(config) && config.value.runningDistro !== undefined;
         // Refusals carry their own remedy, and a window that already used WSL cannot switch endpoints.
         if (!isWsl || primaryWasReady || failure.kind !== "generic") {
+          yield* SubscriptionRef.set(primaryBackendStartup, { _tag: "Failing", ...failure });
+          return;
+        }
+        // A live backend may be on a slow cold boot, so it gets a second readiness window.
+        const livePid = Option.getOrUndefined((yield* primary.snapshot).activePid);
+        if (livePid !== undefined && livePid !== timedOutWslPid) {
+          timedOutWslPid = livePid;
           yield* SubscriptionRef.set(primaryBackendStartup, { _tag: "Failing", ...failure });
           return;
         }
@@ -269,7 +277,7 @@ export const layer = Layer.effect(
         );
         yield* appSettings.useWindowsForLaunch;
         // After an exit the scheduled restart picks up Windows; an unreachable backend never exits.
-        if (Option.isNone((yield* primary.snapshot).activePid)) return;
+        if (livePid === undefined) return;
         // Forked: the run being stopped is the one reporting this failure.
         yield* primary.stop().pipe(
           Effect.andThen(Ref.get(quitting)),

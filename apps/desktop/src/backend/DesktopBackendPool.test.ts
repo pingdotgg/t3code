@@ -1,6 +1,7 @@
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -492,20 +493,33 @@ describe("DesktopBackendPool", () => {
     }),
   );
 
-  it.effect("a WSL-only backend that never becomes reachable is replaced by Windows", () =>
+  it.effect.each([
+    { name: "stays on WSL when it answers in the second readiness window", answersAfter: 190 },
+    { name: "is replaced by Windows when it never answers", answersAfter: Infinity },
+  ])("a live WSL-only backend $name", ({ answersAfter }) =>
     Effect.gen(function* () {
       const launches = yield* Queue.unbounded<void>();
+      const ready = yield* Deferred.make<void>();
       const errorBox = yield* Deferred.make<string>();
+      const startedAt = yield* Clock.currentTimeMillis;
       yield* Effect.gen(function* () {
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
         const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
         yield* primary.start;
         yield* Queue.take(launches);
         yield* TestClock.adjust(Duration.minutes(3));
-        assert.include(yield* Deferred.await(errorBox), "did not become ready in time");
-        yield* Queue.take(launches);
+        yield* TestClock.adjust(Duration.minutes(3));
+        const answers = Number.isFinite(answersAfter);
+        if (answers) {
+          yield* Deferred.await(ready);
+          assert.isFalse(yield* Deferred.isDone(errorBox));
+          assert.isTrue(Option.isNone(yield* Queue.poll(launches)));
+        } else {
+          assert.include(yield* Deferred.await(errorBox), "did not become ready in time");
+          yield* Queue.take(launches);
+        }
         assert.isTrue((yield* settings.getPreferences).wslOnly);
-        assert.isFalse((yield* settings.get).wslOnly);
+        assert.equal((yield* settings.get).wslOnly, answers);
       }).pipe(
         Effect.provide(
           layerPool(Ref.makeUnsafe("WSL (Ubuntu)"), {
@@ -518,8 +532,19 @@ describe("DesktopBackendPool", () => {
             resolvePrimary: Queue.offer(launches, undefined).pipe(
               Effect.as({ ...runningConfig, runningDistro: "Ubuntu" }),
             ),
-            httpClient: HttpClient.make(() => Effect.never),
+            httpClient: HttpClient.make((request) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.flatMap((now) =>
+                  now - startedAt < answersAfter * 1000
+                    ? Effect.never
+                    : Effect.succeed(
+                        HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+                      ),
+                ),
+              ),
+            ),
             spawner: makeRunningSpawner(),
+            onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
             onErrorBox: (_title, content) =>
               Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
           }),
