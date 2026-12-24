@@ -369,6 +369,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
             textField.smartDashesType = .no
             textField.smartInsertDeleteType = .no
             textField.textContentType = UITextContentType(rawValue: "")
+            textField.pasteDelegate = TrimmedPaste.shared
             textField.addAction(validate, for: .editingChanged)
             guard field.secure else { return }
             let reveal = UIButton(type: .system)
@@ -1551,4 +1552,27 @@ enum WorkspaceComposeAction {
   typealias Action = (title: String, systemImage: String, run: () -> Void)
   static let changed = Notification.Name("T3WorkspaceComposeActionChanged")
   static var action: Action?
+}
+
+/// UIKit turns a line break pasted into a one-line field into a space, which JS cannot tell from a
+/// typed one, so the breaks at the ends of a paste are dropped before UIKit inserts it.
+private final class TrimmedPaste: NSObject, UITextPasteDelegate {
+  /// Fields hold their paste delegate weakly.
+  @MainActor static let shared = TrimmedPaste()
+
+  func textPasteConfigurationSupporting(
+    _ textPasteConfigurationSupporting: any UITextPasteConfigurationSupporting,
+    transform item: any UITextPasteItem
+  ) {
+    guard item.itemProvider.canLoadObject(ofClass: NSString.self) else {
+      item.setDefaultResult()
+      return
+    }
+    _ = item.itemProvider.loadObject(ofClass: NSString.self) { text, _ in
+      let trimmed = (text as? String)?.trimmingCharacters(in: .newlines)
+      DispatchQueue.main.async {
+        if let trimmed { item.setResult(string: trimmed) } else { item.setDefaultResult() }
+      }
+    }
+  }
 }

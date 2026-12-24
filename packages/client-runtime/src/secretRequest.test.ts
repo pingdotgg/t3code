@@ -46,20 +46,24 @@ describe("secretRequestAnswerInput", () => {
     [" ", " "],
     ["  pw  ", "  pw  "],
     ["ghp_abc\r\n", "ghp_abc"],
-  ])("keeps the spaces of a masked value but no pasted line break: %j", (value, saved) => {
-    expect(
-      secretRequestAnswerInput(single as never, { type: "save", values: { "": value } }),
-    ).toEqual({ ...ids, answer: { type: "save", secret: saved } });
-    expect(
-      secretRequestAnswerInput(login as never, {
-        type: "save",
-        values: { email: "a@acme.dev", password: value },
-      }),
-    ).toEqual({
-      ...ids,
-      answer: { type: "save", values: { email: "a@acme.dev", password: saved } },
-    });
-  });
+    ["\nBEGIN\nQUJD\nEND\n", "BEGIN\nQUJD\nEND"],
+  ])(
+    "keeps the spaces of a masked value but not the line breaks at its ends: %j",
+    (value, saved) => {
+      expect(
+        secretRequestAnswerInput(single as never, { type: "save", values: { "": value } }),
+      ).toEqual({ ...ids, answer: { type: "save", secret: saved } });
+      expect(
+        secretRequestAnswerInput(login as never, {
+          type: "save",
+          values: { email: "a@acme.dev", password: value },
+        }),
+      ).toEqual({
+        ...ids,
+        answer: { type: "save", values: { email: "a@acme.dev", password: saved } },
+      });
+    },
+  );
 
   it("answers a fields request once every required field has a value, keyed by name", () => {
     expect(
