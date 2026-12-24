@@ -10,6 +10,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  RunAttemptId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -487,6 +488,143 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       assert.equal(archived.subagents[0]?.completionDelivery?.state, "disposed");
       assert.isNull(archived.runs[0]?.delegatedCompletion?.delivery);
     }),
+  );
+
+  it.effect.each(["interrupt", "stop"] as const)(
+    "a shared remote reply survives a turn interrupt but not Stop (%s)",
+    (action) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const first = yield* seedLiveThread(`shared-reply-${action}`);
+        const { threadId } = first;
+        const delegate = Effect.fn("delegate")(function* (
+          parent: { readonly runId: RunId; readonly rootNodeId: NodeId },
+          task: string,
+        ) {
+          yield* orchestrator.dispatch({
+            type: "delegated_task.remote.request",
+            commandId: CommandId.make(`command:shared-delegate:${action}:${task}`),
+            parentThreadId: threadId,
+            parentRunId: parent.runId,
+            parentNodeId: parent.rootNodeId,
+            task,
+            driver: ProviderDriverKind.make("remote"),
+            modelSelection,
+            remoteChild,
+            completionWake: "always",
+          });
+          const { subagents } = yield* orchestrator.getThreadProjection(threadId);
+          return subagents.find((candidate) => candidate.prompt === task)!.id;
+        });
+        const docs = yield* delegate(first, "docs");
+
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const firstRun = before.runs[0]!;
+        const firstNode = before.nodes.find((node) => node.id === first.rootNodeId)!;
+        const second = {
+          runId: RunId.make(`run:shared-reply-${action}:second`),
+          rootNodeId: NodeId.make(`node:shared-reply-${action}:second`),
+        };
+        const attemptId = RunAttemptId.make(`attempt:shared-reply-${action}:second`);
+        const now = yield* DateTime.now;
+        const runEvent = (id: string, payload: typeof firstRun) => ({
+          id: EventId.make(`event:shared-reply-${action}:${id}`),
+          type: "run.updated" as const,
+          threadId,
+          runId: payload.id,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload,
+        });
+        yield* sink.write({
+          commandId: CommandId.make(`command:seed-second:${action}`),
+          events: [
+            runEvent("first-completed", { ...firstRun, status: "completed", completedAt: now }),
+            {
+              id: EventId.make(`event:shared-reply-${action}:second-node`),
+              type: "node.updated",
+              threadId,
+              runId: second.runId,
+              nodeId: second.rootNodeId,
+              driver,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                ...firstNode,
+                id: second.rootNodeId,
+                rootNodeId: second.rootNodeId,
+                runId: second.runId,
+              },
+            },
+            runEvent("second", {
+              ...firstRun,
+              id: second.runId,
+              ordinal: 2,
+              rootNodeId: second.rootNodeId,
+              userMessageId: MessageId.make(`message:shared-reply-${action}:second`),
+              activeAttemptId: attemptId,
+              delegatedCompletion: undefined,
+            }),
+            {
+              id: EventId.make(`event:shared-reply-${action}:second-attempt`),
+              type: "run-attempt.created",
+              threadId,
+              runId: second.runId,
+              nodeId: second.rootNodeId,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: attemptId,
+                runId: second.runId,
+                attemptOrdinal: 1,
+                rootNodeId: second.rootNodeId,
+                providerInstanceId: instanceId,
+                providerThreadId: firstRun.providerThreadId!,
+                providerTurnId: null,
+                reason: "initial",
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+          ],
+        });
+        const tests = yield* delegate(second, "tests");
+
+        // Both follow-ups landed in one remote turn. The second caller claims its reply first.
+        for (const taskId of [tests, docs]) {
+          yield* orchestrator.dispatch({
+            type: "delegated_task.remote.complete",
+            commandId: CommandId.make(`command:shared-complete:${taskId}`),
+            parentThreadId: threadId,
+            taskId,
+            status: "completed",
+            result: "BOTH_DONE",
+            remoteResultRunId: RunId.make("run:answer"),
+            stoppedThere: "ran-out",
+          });
+        }
+        const states = orchestrator
+          .getThreadProjection(threadId)
+          .pipe(
+            Effect.map(({ subagents }) =>
+              [docs, tests].map(
+                (id) => subagents.find((task) => task.id === id)?.completionDelivery?.state,
+              ),
+            ),
+          );
+        assert.deepEqual(yield* states, ["disposed", "claimed"]);
+
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make(`command:shared-interrupt:${action}`),
+          threadId,
+          runId: second.runId,
+          holdQueue: action === "stop",
+        });
+        assert.deepEqual(yield* states, [action === "stop" ? "disposed" : "claimed", "disposed"]);
+      }),
   );
 });
 

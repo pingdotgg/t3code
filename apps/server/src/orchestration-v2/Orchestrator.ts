@@ -4663,12 +4663,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const emitEvent = emit(input.events, input.command);
     const wakeTaskIds = input.interruptedWakeTaskIds;
+    // A turn interrupt leaves other runs waiting for their answers. Stop ends every wait.
+    const interruptedRunId =
+      input.command.type === "run.interrupt" && !input.command.holdQueue
+        ? input.command.runId
+        : undefined;
     const keptTaskIds = new Set<NodeId>();
-    if (wakeTaskIds !== undefined && cohort?.disposition === "open") {
-      const interrupted = new Set(wakeTaskIds);
+    if (
+      cohort?.disposition === "open" &&
+      (wakeTaskIds !== undefined || interruptedRunId === parentRun.id)
+    ) {
+      const interrupted = wakeTaskIds && new Set(wakeTaskIds);
       for (const task of tasks) {
         const state = task.completionDelivery?.state;
-        if (!interrupted.has(task.id)) {
+        if (interrupted && !interrupted.has(task.id)) {
           if (state === undefined || state === "pending" || state === "claimed") {
             keptTaskIds.add(task.id);
           }
@@ -4689,11 +4697,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
         for (const sibling of subagents) {
-          if (
-            interrupted.has(sibling.id) ||
-            (input.command.type === "run.interrupt" && input.command.runId === sibling.runId)
-          )
-            continue;
+          if (interrupted?.has(sibling.id) || sibling.runId === interruptedRunId) continue;
           const transferred = yield* emitRemoteTaskCompletion(
             input.command,
             input.events,
@@ -15715,7 +15719,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             now,
           })
         : Effect.gen(function* () {
-            for (const parentRunId of new Set([completionCohortRunId, run.id])) {
+            // The run's own waits go first: a reply it hands to the wake's parent keeps that cohort open.
+            for (const parentRunId of new Set([run.id, completionCohortRunId])) {
               yield* disposeStoppedCompletionCohort({
                 command,
                 events,
