@@ -273,9 +273,6 @@ export function ReopenClosedViewShortcut() {
       }
       useClosedViewStore.getState().remove(restore.id);
     }
-    // Workflows need a navigation to restore. Leave the entry for the next press
-    // if the user has already moved elsewhere.
-    if (router.history.location !== request.location) return;
 
     let destination;
     if (workflowRun) {
@@ -315,7 +312,15 @@ export function ReopenClosedViewShortcut() {
         useClosedViewStore.getState().remove(restore.id);
       }
     };
-    if (router.buildLocation(destination).publicHref === history.location.href) {
+    const alreadyThere = router.buildLocation(destination).publicHref === history.location.href;
+    // Workflows need a navigation to restore. Leave the entry for the next press
+    // if the user has already moved elsewhere.
+    if (history.location !== request.location) {
+      // A workflow run that shows this thread goes to its page as soon as the tab opens.
+      if (alreadyThere) request.location = history.location;
+      return;
+    }
+    if (alreadyThere) {
       const { reopenedViewId } = history.location.state;
       await navigate({ ...destination, state: reopenedViewId ? { reopenedViewId } : {} });
       consumeWorkflowRun();
