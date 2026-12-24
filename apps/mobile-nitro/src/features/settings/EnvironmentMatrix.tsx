@@ -276,6 +276,9 @@ export function MatrixListRow(props: {
   readonly value?: string;
   /** Drawn as text. The whole row performs it, unless a menu takes the rest. */
   readonly action?: string;
+  readonly actionTone?: "danger";
+  /** Drawn last, such as a chevron that turns when the row opens. */
+  readonly trailing?: ReactNode;
   readonly leading?: ReactNode;
   readonly chevron?: boolean;
   readonly dimmed?: boolean;
@@ -307,7 +310,10 @@ export function MatrixListRow(props: {
   const style = { opacity: props.dimmed === true || disabled ? 0.45 : 1 };
   const actionText =
     action === undefined ? null : (
-      <Text fontSize={size("body")} color={theme.primaryText}>
+      <Text
+        fontSize={size("body")}
+        color={props.actionTone === "danger" ? theme.danger : theme.primaryText}
+      >
         {action}
       </Text>
     );
@@ -388,6 +394,7 @@ export function MatrixListRow(props: {
           />
         </>
       )}
+      {props.trailing}
       {props.chevron === true ? (
         <Icon name="chevron.right" size={16} color={theme.chevron} />
       ) : null}

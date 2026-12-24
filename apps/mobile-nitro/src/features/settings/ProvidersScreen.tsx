@@ -50,7 +50,6 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirm, showAlert } from "../../ui/uikit.ts";
@@ -58,7 +57,7 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { startAddProvider } from "./addProviderEditor.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
-import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { ProblemRow } from "./ProblemRow.tsx";
 import { useProviderAccounts } from "./providers.ts";
 
@@ -66,7 +65,6 @@ import { useProviderAccounts } from "./providers.ts";
 export function ProvidersScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const environmentMenu = useSettingsEnvironmentMenu();
   const { scopeConfigPending } = useSettingsScopeFilter();
   const { environments, online, rows, projectSelected } = useProviderAccounts();
   const { featured, more, agents } = newProviderOptions(
@@ -97,11 +95,7 @@ export function ProvidersScreen() {
   };
   return (
     <>
-      <NavigationBar
-        itemStyle="standard"
-        title={{ text: m(msg("Providers")) }}
-        {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
-      />
+      <SettingsFilterBar title={m(msg("Providers"))} />
       <SettingsPage lazy>
         {online.length === 0 ? (
           <Note key="none">

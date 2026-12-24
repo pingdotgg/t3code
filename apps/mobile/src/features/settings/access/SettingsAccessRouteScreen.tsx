@@ -54,7 +54,8 @@ export function SettingsAccessRouteScreen({
   const messages = useMessages();
   const navigation = useNavigation();
   const menu = useSettingsEnvironmentMenu();
-  const { availableTargets, selectAll, selectOnly } = useSettingsEnvironmentFilter();
+  const { availableTargets, selectedTargets, selectAll, selectOnly } =
+    useSettingsEnvironmentFilter();
   const access = useAccessClients();
   const { environments } = access;
   const scope = route.params?.scope;
@@ -75,7 +76,9 @@ export function SettingsAccessRouteScreen({
     <AccessPage
       title={gt`Sharing & access`}
       subtitle={
-        environments.length === 1 && availableTargets.length > 1 ? environments[0]!.label : null
+        selectedTargets.length === 1 && availableTargets.length > 1
+          ? selectedTargets[0]!.label
+          : null
       }
       menus={[menu]}
     >
