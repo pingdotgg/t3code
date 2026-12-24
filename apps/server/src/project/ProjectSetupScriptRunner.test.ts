@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -37,6 +38,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as NodePtyAdapter from "../terminal/NodePtyAdapter.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
@@ -104,6 +106,7 @@ const makeHarness = Effect.fn(function* (options: {
   readonly command?: string;
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSessionHistory?: string;
+  readonly ptyAdapter?: PtyAdapter.PtyAdapter["Service"];
   readonly shell?: string;
 }) {
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -142,7 +145,7 @@ const makeHarness = Effect.fn(function* (options: {
 
   const realManager = yield* TerminalManager.makeWithOptions({
     logsDir,
-    ptyAdapter,
+    ptyAdapter: options.ptyAdapter ?? ptyAdapter,
     shellResolver: () => options.shell ?? "/bin/zsh",
     subprocessInspector: () => Effect.succeed(subprocessState),
     foregroundProcessGroup: (pid) => Effect.succeed(pid),
@@ -363,6 +366,7 @@ const setup = Effect.fn(function* (
     readonly canWriteCommand?: Effect.Effect<boolean>;
     readonly command?: string;
     readonly previousSessionHistory?: string;
+    readonly ptyAdapter?: PtyAdapter.PtyAdapter["Service"];
     readonly shell?: string;
   } = {},
 ) {
@@ -685,5 +689,28 @@ describe.skipIf(!pwshAvailable)("PowerShell setup completion", () => {
       assert.deepEqual(result.lines, ["it's ready", "it\u2019s $literal"]);
       assert.equal(result.exitCode, 0);
     }),
+  );
+});
+
+const fishAvailable =
+  NodeChildProcess.spawnSync("fish", ["--no-config", "-c", "exit 0"]).status === 0;
+
+describe.skipIf(!fishAvailable)("fish setup completion", () => {
+  // Interactive fish parses each submitted line on its own, which `fish -c` bypasses.
+  it.live.each([
+    { name: "a valid command", command: "true", failed: false },
+    {
+      name: "a command fish cannot parse",
+      command: 'node "${HOME:-.}/x.mjs" setup',
+      failed: true,
+    },
+  ])("reports completion for $name", ({ command, failed }) =>
+    Effect.gen(function* () {
+      const ptyAdapter = yield* PtyAdapter.PtyAdapter;
+      const { completion } = yield* setup({ command, shell: "fish", ptyAdapter });
+      const result = yield* completion.pipe(Effect.timeoutOption("8 seconds"));
+      assert.isTrue(Option.isSome(result), "setup never reported completion");
+      if (Option.isSome(result)) assert.equal(result.value.exitCode !== 0, failed);
+    }).pipe(Effect.provide(NodePtyAdapter.layer.pipe(Layer.provide(NodeServices.layer)))),
   );
 });
