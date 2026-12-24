@@ -1,8 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  isProviderSendTurnSupportedImageMimeType,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts/chatAttachment";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   indirectUploadRoute,
@@ -20,7 +17,7 @@ import type { ComposerFileAttachment, ComposerImageAttachment } from "../../comp
 import type { MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
-import { GENERIC_MIME_TYPES, imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
+import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 
 type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
@@ -59,17 +56,9 @@ export function environmentFileUploadLimit(
  * Some sources (drags from other apps, files piped through a shell) hand over a
  * `File` with an empty, generic, or legacy MIME type.
  */
-function composerImageMimeTypeOverride(file: Pick<File, "name" | "type">): string | null {
-  const mimeType = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if (mimeType !== "" && !GENERIC_MIME_TYPES.has(mimeType) && mimeType !== "image/jpg") {
-    return null;
-  }
-  return imageMimeType({ name: file.name, mimeType });
-}
-
 export function normalizeComposerImageFileMimeType(file: File): File {
-  const inferredMimeType = composerImageMimeTypeOverride(file);
-  if (!inferredMimeType) {
+  const inferredMimeType = imageMimeType({ name: file.name, mimeType: file.type });
+  if (!inferredMimeType || inferredMimeType === file.type) {
     return file;
   }
   return new File([file], file.name, {
@@ -198,13 +187,12 @@ export function classifyComposerAttachmentFile(
   if (isHeicImageFile(file)) {
     return "image";
   }
-  if (composerImageMimeTypeOverride(file)) {
+  if (imageMimeType({ name: file.name, mimeType: file.type })) {
     return "image";
   }
   if (!file.type.toLowerCase().startsWith("image/")) {
     return "file";
   }
-  if (isProviderSendTurnSupportedImageMimeType(file.type)) return "image";
   // These can be previewed as files, but providers must not receive them as images.
   return isWorkspaceImagePreviewPath(file.name) ? "file" : "unsupported-image";
 }
