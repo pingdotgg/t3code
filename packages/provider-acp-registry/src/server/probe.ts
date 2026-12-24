@@ -16,6 +16,7 @@ import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -23,6 +24,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -400,8 +402,8 @@ export interface AcpRegistryConfigurationProbeInput {
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
-  /** Where the agent process starts when that is not the workspace in `cwd`. */
-  readonly launchCwd?: string;
+  /** Where to start the agent when it cannot start in `cwd`. */
+  readonly launchFallbackCwd?: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly modelDiscovery?: AcpRegistryModelDiscovery;
 }
@@ -522,20 +524,18 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
 
     // Downloads and package installs have their own bounded timeouts inside AcpRegistryCatalog.
-    const resolved = yield* catalog.resolve(input.settings, input.cwd, input.environment).pipe(
-      Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError),
-      Effect.map((agent) =>
-        input.launchCwd === undefined
-          ? agent
-          : { ...agent, spawn: { ...agent.spawn, cwd: input.launchCwd } },
-      ),
-    );
+    const resolved = yield* catalog
+      .resolve(input.settings, input.cwd, input.environment)
+      .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
 
-    const openSession = Effect.gen(function* () {
-      const spawn = yield* isolateDeepSeekProbeHistory(
-        input.settings.commandPath,
-        resolved.spawn,
-      ).pipe(
+    const openSessionIn = Effect.fnUntraced(function* (
+      launchCwd: string | undefined,
+      initialized: Ref.Ref<boolean>,
+    ) {
+      const spawn = yield* isolateDeepSeekProbeHistory(input.settings.commandPath, {
+        ...resolved.spawn,
+        ...(launchCwd === undefined ? {} : { cwd: launchCwd }),
+      }).pipe(
         Effect.mapError(
           (cause) =>
             new AcpRegistryOperationError({
@@ -564,12 +564,16 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           clientInfo: { name: "t3-code-provider-test", version: "0.0.0" },
           authenticateOnAuthRequired: false,
           onInitialized: (initializeResult) =>
-            Ref.set(
-              authMethodsRef,
-              normalizeAcpRegistryAuthMethods(initializeResult.authMethods, {
-                command: resolved.spawn.command,
-                args: resolved.spawn.args,
-              }),
+            Ref.set(initialized, true).pipe(
+              Effect.andThen(
+                Ref.set(
+                  authMethodsRef,
+                  normalizeAcpRegistryAuthMethods(initializeResult.authMethods, {
+                    command: resolved.spawn.command,
+                    args: resolved.spawn.args,
+                  }),
+                ),
+              ),
             ),
           ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
         }).pipe(
@@ -687,6 +691,30 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         liveConfiguration,
         runtime,
       };
+    });
+    const openSession = Effect.gen(function* () {
+      const initialized = yield* Ref.make(false);
+      const launchFallbackCwd = input.launchFallbackCwd;
+      if (launchFallbackCwd === undefined) {
+        return yield* openSessionIn(resolved.spawn.cwd, initialized);
+      }
+      const attempt = yield* Scope.make();
+      yield* Effect.addFinalizer(() => Scope.close(attempt, Exit.void));
+      return yield* openSessionIn(resolved.spawn.cwd, initialized).pipe(
+        Effect.provideService(Scope.Scope, attempt),
+        Effect.catch((error) =>
+          Ref.get(initialized).pipe(
+            Effect.flatMap((answered) =>
+              answered
+                ? Effect.fail(error)
+                : // It did not answer initialize: it may need files relative to the fallback directory.
+                  Scope.close(attempt, Exit.void).pipe(
+                    Effect.andThen(openSessionIn(launchFallbackCwd, initialized)),
+                  ),
+            ),
+          ),
+        ),
+      );
     }).pipe(
       Effect.timeoutOrElse({
         duration: probeTimeoutMs,

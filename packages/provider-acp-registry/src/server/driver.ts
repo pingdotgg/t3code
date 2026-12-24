@@ -552,7 +552,7 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
     input: SnapshotIdentity & {
       readonly settings: AcpRegistrySettings;
       readonly cwd: string;
-      readonly launchCwd?: string;
+      readonly launchFallbackCwd?: string;
       readonly environment: NodeJS.ProcessEnv;
       readonly modelDiscovery?: Omit<AcpRegistryModelDiscovery, "onProbed"> & {
         readonly onProbed: (provider: ServerProvider) => Effect.Effect<ReadonlyArray<string>>;
@@ -590,7 +590,9 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
         instanceId: input.instanceId,
         settings: input.settings,
         cwd: input.cwd,
-        ...(input.launchCwd === undefined ? {} : { launchCwd: input.launchCwd }),
+        ...(input.launchFallbackCwd === undefined
+          ? {}
+          : { launchFallbackCwd: input.launchFallbackCwd }),
         environment: providerProbeEnvironment(input.environment),
         ...(modelDiscovery === undefined
           ? {}
@@ -725,7 +727,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           config,
         }),
     });
-    // Status checks and sign-in run without a project. An agent that indexes its workspace gets
+    // Status checks and sign-in run without a project. An agent that indexes its directory gets
     // an empty one instead of the directory the server started in, which is often the home folder.
     const backgroundCwd = path.join(
       host.paths.stateDir,
@@ -733,12 +735,19 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       "acp-registry",
       "background-workspace",
     );
-    yield* fileSystem.makeDirectory(backgroundCwd, { recursive: true }).pipe(Effect.ignore);
+    // Created by the first background launch, so creating the instance does not wait for it.
+    const ensureBackgroundCwd = yield* Effect.cached(
+      fileSystem.makeDirectory(backgroundCwd, { recursive: true }).pipe(Effect.ignore),
+    );
+    const backgroundCatalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] = {
+      ...catalog,
+      resolve: (...input) => ensureBackgroundCwd.pipe(Effect.andThen(catalog.resolve(...input))),
+    };
     // A command the user configured can name files relative to where the server started, in its
-    // arguments or inside a wrapper script, so only its workspace moves.
-    const backgroundLaunchCwd =
+    // arguments or inside a wrapper script. Only one that cannot start elsewhere is started there.
+    const backgroundLaunchFallback =
       effectiveConfig.source === "local" || effectiveConfig.commandPath.trim().length > 0
-        ? { launchCwd: host.paths.cwd }
+        ? { launchFallbackCwd: host.paths.cwd }
         : {};
     const readinessInput = {
       ...identity,
@@ -900,7 +909,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         {
           ...readinessInput,
           cwd: backgroundCwd,
-          ...backgroundLaunchCwd,
+          ...backgroundLaunchFallback,
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
@@ -931,7 +940,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ),
           ),
       ).pipe(
-        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, backgroundCatalog),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -1309,7 +1318,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       instanceId,
       settings: effectiveConfig,
       cwd: backgroundCwd,
-      ...backgroundLaunchCwd,
+      ...backgroundLaunchFallback,
       environment: processEnvironment,
       onChanged: (authenticated) =>
         confirmedAuthentication
@@ -1321,7 +1330,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             Effect.asVoid,
           ),
     }).pipe(
-      Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+      Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, backgroundCatalog),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(SecureRandom.SecureRandom, random),
     );

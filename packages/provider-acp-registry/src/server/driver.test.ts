@@ -742,12 +742,17 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  // Logs where each process started and the workspace each session was given.
+  // Logs where each process started and the workspace each session was given. With a third
+  // argument it exits when started anywhere else, like a command that names a relative file.
   const directoryLoggingAgentSource = `
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
 const log = (entry) => appendFileSync(process.argv[2], JSON.stringify(entry) + "\\n");
+if (process.argv[3] !== undefined && process.cwd() !== process.argv[3]) {
+  log({ refused: process.cwd() });
+  process.exit(1);
+}
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
@@ -781,9 +786,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const probeDirectories = Effect.fn("probeDirectories")(function* (
     config: Parameters<typeof decodeSettings>[0],
     distribution: "local" | "npx",
+    startsOnlyInServerCwd = false,
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const serverCwd = yield* fileSystem.realPath((yield* ProviderHost.ProviderHost).paths.cwd);
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-cwd-" });
     const agentPath = path.join(directory, "agent.mjs");
     const logPath = path.join(directory, "directories.log");
@@ -805,7 +812,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         resolve: (_settings, cwd) =>
           Effect.succeed({
             distribution,
-            spawn: { command: process.execPath, args: [agentPath, logPath], cwd },
+            spawn: {
+              command: process.execPath,
+              args: [agentPath, logPath, ...(startsOnlyInServerCwd ? [serverCwd] : [])],
+              cwd,
+            },
           }),
       }),
     );
@@ -822,7 +833,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       .split("\n")
       .filter((line) => line.length > 0)
       .map(
-        (line) => JSON.parse(line) as { readonly launched?: string; readonly workspace?: string },
+        (line) =>
+          JSON.parse(line) as {
+            readonly launched?: string;
+            readonly refused?: string;
+            readonly workspace?: string;
+          },
       );
     const realPaths = (paths: ReadonlyArray<string | undefined>) =>
       Effect.forEach(
@@ -833,9 +849,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return {
       launches: entries.filter((entry) => entry.launched !== undefined).length,
       launched: yield* realPaths(entries.map((entry) => entry.launched)),
+      refused: yield* realPaths(entries.map((entry) => entry.refused)),
       workspaces,
       workspaceEntries: yield* fileSystem.readDirectory(workspaces[0]!),
-      serverCwd: yield* fileSystem.realPath((yield* ProviderHost.ProviderHost).paths.cwd),
+      serverCwd,
     };
   });
 
@@ -849,20 +866,34 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }),
   );
 
-  // Its arguments or wrapper script may name files relative to where the server started.
-  it.effect("starts a user's command where the server started, with an empty workspace", () =>
+  it.effect("starts a user's command in an empty directory for status and sign-in checks", () =>
     Effect.gen(function* () {
       for (const config of [
-        { source: "local", commandPath: "/local/agent" },
-        { source: "local", commandPath: "node", commandArgs: ["./agent.mjs"] },
+        { source: "local", commandPath: "agent", commandArgs: ["acp"] },
         { agentId: "test-agent", commandPath: "/local/wrapper" },
       ] as const) {
         const seen = yield* probeDirectories(config, "local");
         expect(seen.launches).toBeGreaterThan(1);
         expect(seen.workspaces).not.toContain(seen.serverCwd);
         expect(seen.workspaceEntries).toEqual([]);
-        expect(seen.launched).toEqual([seen.serverCwd]);
+        expect(seen.launched).toEqual(seen.workspaces);
       }
+    }),
+  );
+
+  // Its arguments or wrapper script may name files relative to where the server started.
+  it.effect("starts a user's command where the server started when it starts nowhere else", () =>
+    Effect.gen(function* () {
+      const seen = yield* probeDirectories(
+        { source: "local", commandPath: "node", commandArgs: ["./agent.mjs"] },
+        "local",
+        true,
+      );
+      expect(seen.launches).toBeGreaterThan(1);
+      expect(seen.refused).toEqual(seen.workspaces);
+      expect(seen.workspaces).not.toContain(seen.serverCwd);
+      expect(seen.workspaceEntries).toEqual([]);
+      expect(seen.launched).toEqual([seen.serverCwd]);
     }),
   );
 

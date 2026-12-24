@@ -90,8 +90,8 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
-  /** Where the agent process starts when that is not the workspace in `cwd`. */
-  readonly launchCwd?: string;
+  /** Where to start the agent when it cannot start in `cwd`. */
+  readonly launchFallbackCwd?: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
   readonly makeRuntime?: (
@@ -120,14 +120,14 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       try: module,
       catch: (cause) => failure(operation, "Could not load the ACP runtime.", cause),
     });
-  const launchCwd = options.launchCwd ?? options.cwd;
-  const resolve = catalog.resolve(options.settings, options.cwd, options.environment).pipe(
-    Effect.mapError((cause) =>
-      failure("start", "Could not prepare the selected ACP agent.", cause),
-    ),
-    Effect.map((agent) => ({ ...agent, spawn: { ...agent.spawn, cwd: launchCwd } })),
-  );
-  const makeRuntime =
+  const resolve = catalog
+    .resolve(options.settings, options.cwd, options.environment)
+    .pipe(
+      Effect.mapError((cause) =>
+        failure("start", "Could not prepare the selected ACP agent.", cause),
+      ),
+    );
+  const makeRuntimeIn =
     options.makeRuntime ??
     ((spawn) =>
       Effect.gen(function* () {
@@ -155,6 +155,27 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           failure("start", "Could not start the selected ACP agent.", cause),
         ),
       ));
+  const launchFallbackCwd = options.launchFallbackCwd;
+  // The sign-in terminal starts where the agent last could.
+  let launchCwd = options.cwd;
+  const makeRuntime =
+    launchFallbackCwd === undefined
+      ? makeRuntimeIn
+      : (spawn: AcpSessionRuntime.AcpSpawnInput) =>
+          Effect.gen(function* () {
+            const attempt = yield* Scope.make();
+            yield* Effect.addFinalizer(() => Scope.close(attempt, Exit.void));
+            const started = yield* makeRuntimeIn(spawn).pipe(
+              Effect.tap((runtime) => runtime.initialize()),
+              Effect.provideService(Scope.Scope, attempt),
+              Effect.option,
+            );
+            launchCwd = Option.isSome(started) ? options.cwd : launchFallbackCwd;
+            if (Option.isSome(started)) return started.value;
+            // It did not answer initialize: it may need files relative to the fallback directory.
+            yield* Scope.close(attempt, Exit.void);
+            return yield* makeRuntimeIn({ ...spawn, cwd: launchFallbackCwd });
+          });
 
   let knownMethods:
     | { readonly version: string | null; readonly methods: ReadonlyArray<ProviderAuthMethod> }
