@@ -253,6 +253,7 @@ interface ComposerSendInput {
   readonly isGitRepo: boolean;
   /** Undefined until the project folder's Git status has loaded. */
   readonly knownIsGitRepo: boolean | undefined;
+  readonly checkoutHasNoCommit: boolean;
   readonly phase: SessionPhase;
   readonly runtimeMode: RuntimeMode;
   readonly sendEnvMode: DraftThreadEnvMode;
@@ -359,6 +360,7 @@ export function useComposerSend(input: ComposerSendInput) {
     isLocalDraftThread,
     isGitRepo,
     knownIsGitRepo,
+    checkoutHasNoCommit,
     phase,
     runtimeMode,
     sendEnvMode,
@@ -1093,9 +1095,10 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
-    let projectIsGitRepo = knownIsGitRepo;
+    // Without a commit there is no base to pick; the server decides where the thread runs.
+    let projectIsGitRepo = checkoutHasNoCommit ? undefined : knownIsGitRepo;
     if (
-      knownIsGitRepo === undefined &&
+      projectIsGitRepo === undefined &&
       readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
         .worktreeLaunchWithoutBaseRef !== true &&
       sendEnvMode === "worktree" &&

@@ -598,11 +598,16 @@ export const layer = Layer.effect(
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since changed, still carry a worktree strategy.
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
-      function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
+      function* (
+        projectId: ProjectId,
+        strategy: ScheduledTask["workspaceStrategy"],
+        firing = false,
+      ) {
         if (strategy.type !== "worktree") return strategy;
         if (yield* managedFolders.isScratchProject(projectId)) return { type: "root" } as const;
         if ((strategy.repositories ?? []).length > 0) return strategy;
-        if (!(yield* threadLaunch.isNonGitProject(projectId))) return strategy;
+        // A repository with no commits can get one before the task fires, so saving keeps its worktree.
+        if (!firing && !(yield* threadLaunch.isNonGitProject(projectId))) return strategy;
         const resolved = yield* threadLaunch
           .resolveClientWorkspaceStrategy({ projectId, workspaceStrategy: strategy })
           .pipe(Effect.orElseSucceed(() => strategy));
@@ -1731,7 +1736,7 @@ export const layer = Layer.effect(
         const dispatch =
           boundThreadId === null
             ? yield* Effect.exit(
-                resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
+                resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy, true).pipe(
                   Effect.flatMap((workspaceStrategy) =>
                     threadLaunch.launch({
                       commandId,

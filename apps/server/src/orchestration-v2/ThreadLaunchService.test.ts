@@ -315,21 +315,49 @@ it.live("bounds concurrent first launches to one thread per command and replays 
 );
 
 it.live(
-  "a client without a base can launch in a plain folder but must choose a branch in a Git repository",
+  "a client without a base can launch in a plain folder or a repository with no commits but must choose a branch in one with commits",
   () =>
-    withGitRepo("launch-check-project-", ({ tmp, repo }) =>
+    withGitRepo("launch-check-project-", ({ tmp, repo, git }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const plain = (yield* Path.Path).join(tmp, "plain");
         yield* fs.makeDirectory(plain);
+        const unborn = `${tmp}/unborn`;
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: tmp,
+          args: ["init", "-b", "main", unborn],
+        });
         const request = { projectId, workspaceStrategy: { type: "worktree" } } as const;
         const resolve = Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
           launches.resolveClientWorkspaceStrategy(request),
         );
-        assert.deepEqual(
-          yield* resolve.pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: plain }).layer)),
-          { type: "root" },
-        );
+        for (const workspaceRoot of [plain, unborn]) {
+          assert.deepEqual(
+            yield* resolve.pipe(Effect.provide(makeLaunchFixture({ workspaceRoot }).layer)),
+            { type: "root" },
+          );
+        }
+        // An agent asked for isolation, so its launch is refused instead of sharing the folder.
+        const refused = yield* Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+          launches.checkWorktreeBase({
+            projectId,
+            workspaceStrategy: { type: "worktree", baseRef: "main" },
+          }),
+        ).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: unborn }).layer), Effect.flip);
+        assert.instanceOf(refused, ThreadLaunch.ThreadLaunchBaseRefError);
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: unborn,
+          args: ["remote", "add", "origin", repo],
+        });
+        const unfetched = yield* Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+          launches.resolveClientWorkspaceStrategy({
+            projectId,
+            workspaceStrategy: { type: "worktree", startFromOrigin: true },
+          }),
+        ).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: unborn }).layer));
+        assert.deepEqual(unfetched, { type: "worktree", baseRef: "main", startFromOrigin: true });
         const error = yield* resolve.pipe(
           Effect.provide(makeLaunchFixture({ workspaceRoot: repo }).layer),
           Effect.flip,

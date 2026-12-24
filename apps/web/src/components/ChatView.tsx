@@ -158,6 +158,7 @@ import {
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
+import { checkoutHasNoCommit } from "@t3tools/client-runtime/checkout-branch";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow, PendingMergeBackRow } from "./chat/V2LifecycleRow";
 import {
@@ -3662,6 +3663,7 @@ export default function ChatView(props: ChatViewProps) {
     isLocalDraftThread,
     isGitRepo,
     knownIsGitRepo,
+    checkoutHasNoCommit: checkoutHasNoCommit(gitStatusQuery.data),
     phase,
     runtimeMode,
     sendEnvMode,
