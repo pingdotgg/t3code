@@ -115,7 +115,7 @@ export class ConnectionDriver extends Context.Service<
 
 const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
-  checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
+  checkRoute: (route: ConnectionRoute, askAgain: () => boolean) => Effect.Effect<RouteCheck>,
   connectRoute: (
     route: ConnectionRoute,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
@@ -134,6 +134,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   let relayRefused: ConnectionAttemptError | undefined;
   // The host or T3 Connect answered at all, so the link is not what keeps a route silent.
   let heardBack = false;
+  // The first request after a wake can hang on a pooled connection that died, so the first attempt
+  // asks a silent route twice. A retry has fresh connections, and a host that is off stays cheap.
+  const isRetry = (options?.silentRouteOffset ?? 0) > 0;
   const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
   const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
@@ -224,7 +227,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       }
     });
     const checks = yield* Effect.forEach(routes, (route) =>
-      checkRoute(route).pipe(
+      checkRoute(route, () => !isRetry && !heardBack).pipe(
         Effect.tap((check) =>
           Effect.sync(() => {
             if (check === "answered") heardBack = true;
@@ -453,14 +456,13 @@ export const make = Effect.gen(function* () {
     httpBaseUrl: string,
     environmentId: string,
     keepsItsHost: boolean,
-    listensForLateAnswer = false,
+    askAgain?: () => boolean,
   ) =>
     fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
-      timeoutMs: listensForLateAnswer ? LATE_ANSWER_TIMEOUT_MS : ROUTE_CHECK_TIMEOUT_MS,
-      // A request can hang on a pooled connection that died, so a long check asks once more after
-      // 2s. A short one ends at 2.5s, which leaves a second request no time.
-      hedge: listensForLateAnswer,
+      timeoutMs: askAgain === undefined ? ROUTE_CHECK_TIMEOUT_MS : LATE_ANSWER_TIMEOUT_MS,
+      // Hedging sends its second request after 2s, which leaves it no time in a short check.
+      hedge: askAgain ?? false,
     }).pipe(
       Effect.option,
       // The connect this check leads to skips its own read. Every answer, even a
@@ -481,7 +483,7 @@ export const make = Effect.gen(function* () {
   const checkRoute = (
     entry: ConnectionCatalogEntry,
     route: ConnectionRoute,
-    listensForLateAnswer?: boolean,
+    askAgain?: () => boolean,
   ) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
@@ -489,7 +491,7 @@ export const make = Effect.gen(function* () {
       httpBaseUrl,
       entry.target.environmentId,
       routeKeepsItsHost(route),
-      listensForLateAnswer,
+      askAgain,
     ).pipe(
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
@@ -554,7 +556,7 @@ export const make = Effect.gen(function* () {
     yield* reportProgress({ stage: "preparing" });
     return yield* connectOverRoutes(
       entry,
-      (route) => checkRoute(entry, route, true),
+      (route, askAgain) => checkRoute(entry, route, askAgain),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
         const prepared = yield* resolver.prepare(routeEntry(entry, route));
