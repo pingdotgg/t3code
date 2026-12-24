@@ -1053,7 +1053,7 @@ it.effect.each([
   }).pipe(Effect.provide(makeLayer())),
 );
 
-it.effect("forceStopThread spares a newer run and ends an earlier turn that ignored Stop", () => {
+it.effect("forceStopThread spares a newer run and ends earlier turns that ignored Stop", () => {
   const projectId = ProjectId.make("project:thread-management:force-stop");
   const threadId = ThreadId.make("thread:thread-management:force-stop");
   let killed = false;
@@ -1124,7 +1124,7 @@ it.effect("forceStopThread spares a newer run and ends an earlier turn that igno
     expect(error.reason).toBe("superseded");
     expect(killed).toBe(false);
 
-    // Both runs failed while the first one's turn ignored every stop.
+    // Both runs failed while the first one's turns ignored every stop.
     const providerThreadId = ProviderThreadId.make("provider-thread:force-stop");
     const run2 = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
     yield* eventSink.write({
@@ -1137,29 +1137,29 @@ it.effect("forceStopThread spares a newer run and ends an earlier turn that igno
           occurredAt: now,
           payload: { ...run, providerThreadId, status: "failed" as const, completedAt: now },
         })),
-        {
-          id: EventId.make("force-stop:stuck-turn"),
-          type: "provider-turn.updated",
+        ...[1, 2].map((ordinal) => ({
+          id: EventId.make(`force-stop:stuck-turn:${ordinal}`),
+          type: "provider-turn.updated" as const,
           threadId,
           runId: run1.id,
           occurredAt: now,
           payload: {
-            id: ProviderTurnId.make("provider-turn:force-stop"),
+            id: ProviderTurnId.make(`provider-turn:force-stop:${ordinal}`),
             providerThreadId,
             nodeId: run1.rootNodeId!,
             runAttemptId: run1.activeAttemptId,
             nativeTurnRef: null,
-            ordinal: 1,
-            status: "running",
+            ordinal,
+            status: "running" as const,
             startedAt: now,
             completedAt: null,
           },
-        },
+        })),
       ],
     });
     yield* threads.forceStopThread({ threadId, runId: run2.id });
     const { providerTurns } = yield* orchestrator.getThreadProjection(threadId);
-    expect(providerTurns.map((turn) => turn.status)).toEqual(["interrupted"]);
+    expect(providerTurns.map((turn) => turn.status)).toEqual(["interrupted", "interrupted"]);
   }).pipe(Effect.provide(layer));
 });
 

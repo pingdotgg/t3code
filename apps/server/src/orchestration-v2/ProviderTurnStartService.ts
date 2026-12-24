@@ -1240,9 +1240,7 @@ export const layer: Layer.Layer<
           readonly error: Error;
           readonly message?: string;
           readonly code?: string;
-          readonly earlierTurnIgnoredStop?: true;
         }) {
-          const now = yield* DateTime.now;
           yield* writeBeforeStart({
             run,
             rootNode,
@@ -1250,7 +1248,7 @@ export const layer: Layer.Layer<
             turnItems: projection.turnItems,
             signal: failed.signal,
             status: "failed",
-            now,
+            now: yield* DateTime.now,
             providerInstanceId: run.providerInstanceId,
             itemProviderThreadId: providerThread.id,
             item: {
@@ -1263,50 +1261,6 @@ export const layer: Layer.Layer<
                 code: failed.code,
               }),
             },
-            // Clients offer Force stop from the latest run's unanswered Stop.
-            ...(failed.earlierTurnIgnoredStop === undefined
-              ? {}
-              : {
-                  additionalEvents: [
-                    {
-                      id: yield* idAllocator.allocate.event({ threadId: run.threadId }),
-                      type: "turn-item.updated" as const,
-                      threadId: run.threadId,
-                      runId: run.id,
-                      nodeId: rootNode.id,
-                      providerInstanceId: run.providerInstanceId,
-                      occurredAt: now,
-                      payload: {
-                        id: idAllocator.derive.runSignalTurnItem({
-                          runId: run.id,
-                          signal: "interrupt-request",
-                        }),
-                        threadId: run.threadId,
-                        runId: run.id,
-                        nodeId: rootNode.id,
-                        providerThreadId: providerThread.id,
-                        providerTurnId: null,
-                        nativeItemRef: null,
-                        parentItemId: null,
-                        ordinal:
-                          Math.max(
-                            0,
-                            ...projection.turnItems
-                              .filter((item) => item.runId === run.id)
-                              .map((item) => item.ordinal),
-                          ) + 2,
-                        status: "completed" as const,
-                        title: "Interrupt requested",
-                        startedAt: now,
-                        completedAt: now,
-                        updatedAt: now,
-                        type: "run_interrupt_request" as const,
-                        message: "The agent did not stop its previous turn.",
-                        unresponsiveAt: now,
-                      },
-                    },
-                  ],
-                }),
           });
         },
       );
@@ -1631,7 +1585,6 @@ export const layer: Layer.Layer<
               signal: "provider-turn-recovery-failure",
               title: "Provider turn recovery failed",
               error: recovered.failure,
-              earlierTurnIgnoredStop: true,
             });
             return;
           }

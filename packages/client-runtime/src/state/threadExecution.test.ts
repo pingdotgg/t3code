@@ -457,6 +457,19 @@ describe("presentRunStop", () => {
   });
   const running = run("run-stopping", 1, "running");
   const request = signal("run_interrupt_request", running.id);
+  const ignoredEveryStop = {
+    ...request,
+    id: TurnItemId.make("turn-item:run:run-stopping:signal:provider-turn-recovery-failure"),
+    type: "error" as const,
+    status: "failed" as const,
+    title: "Provider turn recovery failed",
+    failure: {
+      class: "provider_error" as const,
+      message: "Timed out",
+      code: null,
+      retryable: null,
+    },
+  };
 
   it.each([
     {
@@ -492,12 +505,18 @@ describe("presentRunStop", () => {
     {
       name: "a failed run held up by an earlier turn that ignored Stop",
       runs: [{ ...running, status: "failed" as const, completedAt: now }],
-      turnItems: [{ ...request, unresponsiveAt: now }],
+      turnItems: [ignoredEveryStop],
       providerTurns: [
         { providerThreadId: null, status: "running" },
       ] as unknown as ThreadStructure["providerTurns"],
       state: "unresponsive",
       background: false,
+    },
+    {
+      name: "nothing once that earlier turn has ended",
+      runs: [{ ...running, status: "failed" as const, completedAt: now }],
+      turnItems: [ignoredEveryStop],
+      state: null,
     },
   ])("presents $name", ({ runs, turnItems, providerTurns = [], state, background }) => {
     const stop = presentRunStop({ runs, turnItems, providerTurns });
