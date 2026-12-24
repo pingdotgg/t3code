@@ -1855,6 +1855,33 @@ export function userOpenedInPanel(
   );
 }
 
+let panelOpenWatches = 0;
+let finishingEarlierOpen = false;
+
+/**
+ * Calls `onOpen` when the user opens something in the thread's panel. An open that was already under
+ * way when the watch started belongs to the view the user left, so it does not count.
+ */
+export function watchUserPanelOpens(threadKey: string, onOpen: () => void): () => void {
+  panelOpenWatches += 1;
+  return useRightPanelStore.subscribe((state, previous) => {
+    if (!finishingEarlierOpen && userOpenedInPanel(state, previous, threadKey)) onOpen();
+  });
+}
+
+/** Call when the user starts a panel open that has to wait, and finish it through the result. */
+export function startPanelOpen(): (open: () => void) => void {
+  const startedAt = panelOpenWatches;
+  return (open) => {
+    finishingEarlierOpen = startedAt !== panelOpenWatches;
+    try {
+      open();
+    } finally {
+      finishingEarlierOpen = false;
+    }
+  };
+}
+
 function isConversationSurface(surface: RightPanelSurface) {
   return surface.kind === "thread" || surface.kind === "linked-thread";
 }

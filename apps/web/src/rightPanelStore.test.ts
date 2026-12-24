@@ -14,8 +14,9 @@ import {
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
+  startPanelOpen,
   useRightPanelStore,
-  userOpenedInPanel,
+  watchUserPanelOpens,
 } from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
@@ -854,17 +855,23 @@ describe("rightPanelStore", () => {
     expect(state.surfaces[0]).not.toHaveProperty("revealUrl");
   });
 
-  it("does not take a replaced pull request for one the user opened", () => {
+  it("tells what the user opens now from a replaced pull request and an earlier slow open", () => {
     const store = useRightPanelStore.getState();
     const first = { projectId: "project-a", repository: "pingdotgg/t3code", number: 4909 };
-    const byUser: boolean[] = [];
-    const unsubscribe = useRightPanelStore.subscribe((state, previous) =>
-      byUser.push(userOpenedInPanel(state, previous, scopedThreadKey(refA))),
-    );
+    let opened = 0;
+    const finishEarlier = startPanelOpen();
+    const stop = watchUserPanelOpens(scopedThreadKey(refA), () => (opened += 1));
     store.openPullRequest(refA, first);
+    expect(opened).toBe(1);
     store.openPullRequest(refA, { ...first, number: 4910 }, true);
-    unsubscribe();
-    expect(byUser).toEqual([true, false]);
+    finishEarlier(() => store.openThread(refA, ThreadId.make("side-chat")));
+    expect(opened).toBe(1);
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({ kind: "thread", threadId: "side-chat" });
+    startPanelOpen()(() => store.openThread(refA, ThreadId.make("side-chat-2")));
+    expect(opened).toBe(2);
+    stop();
   });
 
   it("tracks split panes and the active pane within a terminal surface", () => {

@@ -7,7 +7,7 @@ import { useEffect, useEffectEvent } from "react";
 
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
-import { useRightPanelStore, userOpenedInPanel } from "../../rightPanelStore";
+import { watchUserPanelOpens } from "../../rightPanelStore";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentShellStatus } from "../../state/shell";
@@ -86,17 +86,10 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   // So does the side panel: a subagent or folder opened in it would stay out of sight here.
   const threadKey = scopedThreadKey(threadRef);
   const showPanel = useEffectEvent(openFull);
-  const dropPendingOpen = useEffectEvent(() => {
-    useRightPanelStore.getState().markUserAction(threadRef);
-  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows what the user opens in this thread's panel
   useEffect(() => {
     if (poppedOut) return;
-    // A file link clicked on the thread's page may still be looking up its file.
-    dropPendingOpen();
-    return useRightPanelStore.subscribe((state, previous) => {
-      if (userOpenedInPanel(state, previous, threadKey)) showPanel();
-    });
+    return watchUserPanelOpens(threadKey, () => showPanel());
   }, [poppedOut, threadKey]);
   if (poppedOut) return <PoppedOutThreadState threadRef={threadRef} />;
   return shell === null ? (

@@ -7,6 +7,7 @@ import {
   rightPanelHostRef,
   type RightPanelSurface,
   selectThreadRightPanelState,
+  startPanelOpen,
   type ThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
@@ -98,6 +99,7 @@ export async function reopenClosedView(
   const ref = view.threadRef;
 
   if (view.kind === "browser") {
+    const openPanel = startPanelOpen();
     const url = view.snapshot.navStatus._tag === "Idle" ? undefined : view.snapshot.navStatus.url;
     const result = await openPreviewSession({
       openPreview: options.openPreview,
@@ -111,7 +113,7 @@ export async function reopenClosedView(
         : { colorScheme: view.snapshot.colorScheme }),
     });
     if (result._tag === "Failure") return false;
-    panels.openBrowser(ref, result.value.tabId);
+    openPanel(() => panels.openBrowser(ref, result.value.tabId));
     return true;
   }
   const surface = view.surface;
