@@ -226,6 +226,7 @@ import { toastManager } from "../ui/toast";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
+import { ThreadDetailsContext } from "./ThreadDetailsUsage";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -591,4 +592,28 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("gives screen readers the context row's details in its name, on an element with a role", async () => {
+  await using _screen = await render(
+    <ThreadDetailsContext
+      usage={{
+        usedTokens: 91_325,
+        maxTokens: 1_000_000,
+        usedPercentage: 9.1325,
+        remainingTokens: 908_675,
+        remainingPercentage: 90.8675,
+        inputTokens: 91_273,
+        cachedInputTokens: 90_810,
+        outputTokens: 52,
+        autoCompactThreshold: 967_000,
+        updatedAt: "2026-12-24T00:00:00.000Z",
+      }}
+    />,
+  );
+
+  const row = page.getByLabelText(/^Context: 9% used/);
+  // NVDA browse mode ignores the name of an element without a role.
+  await expect.element(row).toHaveAttribute("role");
+  await expect.element(row).toHaveAccessibleName(/cached.*output.*compact/i);
 });
