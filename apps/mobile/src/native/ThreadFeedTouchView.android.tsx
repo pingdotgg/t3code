@@ -8,7 +8,7 @@ const NativeThreadFeedTouchView = requireOptionalNativeModule<{
   ? requireNativeView<ViewProps>("T3NativeControls", "ThreadFeedTouchView")
   : View;
 
-/** Stops the feed's fling on touch and hands horizontal swipes near wide Markdown blocks to them. */
+/** Stops the feed's fling on touch and hands horizontal swipes on wide Markdown blocks to them. */
 export function ThreadFeedTouchView(props: ViewProps) {
   return <NativeThreadFeedTouchView {...props} />;
 }
