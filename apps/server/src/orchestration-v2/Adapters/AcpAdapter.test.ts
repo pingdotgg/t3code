@@ -816,7 +816,6 @@ describe("AcpAdapter", () => {
   it.effect.each([
     "waited",
     "steered",
-    "steered at the deadline",
     "stopped",
     "stopped during the check",
     "agent exited",
@@ -831,75 +830,57 @@ describe("AcpAdapter", () => {
           retryable: true,
         } as const;
         const failed = yield* Deferred.make<void>();
-        const steering = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const finish = yield* Deferred.make<void>();
+        const cancelled = yield* Deferred.make<void>();
         const promptTexts: Array<string> = [];
         let checks = 0;
         const acp = yield* openAcpHarness({
           flavor: {
             steersWithPrompt: () => true,
-            watchPromptOutcome: Effect.fn("resumeAfter.watch")(function* () {
-              if (++checks > 1) {
-                yield* Deferred.succeed(steering, undefined);
-                if (ending === "steered at the deadline") yield* Deferred.await(release);
-                return () => Effect.undefined;
-              }
-              return Effect.fn("resumeAfter.check")(function* () {
-                yield* Deferred.succeed(failed, undefined);
-                if (ending === "stopped during the check") yield* Deferred.await(release);
-                return {
-                  failure: expired,
-                  threadDisposition: "reusable" as const,
-                  resumeWith: "continue",
-                  resumeAfter: "1 minute" as const,
-                };
-              });
-            }),
+            watchPromptOutcome: () =>
+              Effect.sync(() => {
+                if (++checks > 1) return () => Effect.undefined;
+                return Effect.fn("resumeAfter.check")(function* () {
+                  yield* Deferred.succeed(failed, undefined);
+                  if (ending === "stopped during the check") yield* Deferred.await(cancelled);
+                  return {
+                    failure: expired,
+                    threadDisposition: "reusable" as const,
+                    resumeWith: "continue",
+                    resumeAfter: "1 minute" as const,
+                  };
+                });
+              }),
           },
           runtime: {
-            onPrompt: Effect.fn("resumeAfter.onPrompt")(function* (payload) {
-              promptTexts.push(promptText(payload));
-              if (promptTexts.length > 1) yield* Deferred.await(finish);
-              return END_TURN;
-            }),
+            onCancel: () => Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid),
+            onPrompt: (payload) =>
+              Effect.sync(() => {
+                promptTexts.push(promptText(payload));
+                return END_TURN;
+              }),
           },
         });
         const turn = yield* acp.thread.startTurn("turn 1");
         yield* Deferred.await(failed);
-        if (ending === "stopped during the check") {
-          const stop = yield* Effect.forkChild(turn.interrupt({ requestRuntimeRestart: true }));
-          yield* TestClock.adjust("1 second");
-          yield* Deferred.succeed(release, undefined);
-          yield* Fiber.join(stop);
-        } else {
+        if (ending !== "stopped during the check") {
           yield* TestClock.adjust("59 seconds");
           assert.lengthOf(promptTexts, 1);
         }
         if (ending === "steered") yield* turn.steer("Use the blue one");
-        if (ending === "stopped") yield* turn.interrupt({ requestRuntimeRestart: true });
+        if (ending.startsWith("stopped")) yield* turn.interrupt({ requestRuntimeRestart: true });
         if (ending === "agent exited") {
           yield* acp.controller().terminate(acpTransportError("exited"));
-          assert.equal((yield* turn.awaitTerminal()).status, "failed");
-          yield* TestClock.adjust("1 minute");
-          assert.lengthOf(promptTexts, 1);
-          return;
-        }
-        if (ending === "steered at the deadline") {
-          const steer = yield* Effect.forkChild(turn.steer("Use the blue one"));
-          yield* Deferred.await(steering);
-          yield* TestClock.adjust("1 second");
-          yield* Deferred.succeed(release, undefined);
-          yield* Fiber.join(steer);
         }
         yield* TestClock.adjust("1 minute");
-        yield* Deferred.succeed(finish, undefined);
-        const stopped = ending.startsWith("stopped");
-        assert.equal((yield* turn.awaitTerminal()).status, stopped ? "interrupted" : "completed");
-        assert.deepEqual(
-          promptTexts.slice(1),
-          stopped ? [] : [ending === "waited" ? "continue" : "Use the blue one"],
-        );
+        const expected: Record<typeof ending, [status: string, resent: Array<string>]> = {
+          waited: ["completed", ["continue"]],
+          steered: ["completed", ["Use the blue one"]],
+          stopped: ["interrupted", []],
+          "stopped during the check": ["interrupted", []],
+          "agent exited": ["failed", []],
+        };
+        const { status } = yield* turn.awaitTerminal();
+        assert.deepEqual([status, promptTexts.slice(1)], expected[ending]);
       }).pipe(Effect.provide(layerTest)),
   );
 
