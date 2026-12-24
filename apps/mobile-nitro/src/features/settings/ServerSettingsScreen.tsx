@@ -1,4 +1,9 @@
 import {
+  AgentFeedbackSection,
+  BackgroundActivitySection,
+  StorageCleanupSections,
+} from "./MaintenanceSections.tsx";
+import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
   projectToolApprovals,
@@ -9,10 +14,8 @@ import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtim
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
-  type AgentFeedbackMode,
   type ProjectScopedServerSettingKey,
   type ResponseStreamingMode,
   type ServerSettings,
@@ -33,11 +36,7 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import {
-  readEnvironmentScope,
-  serverEnvironment,
-  useEnvironmentScope,
-} from "../../state/server.ts";
+import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -658,7 +657,7 @@ export function ServerSettingsScreen() {
     const envOnlyNote =
       projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
-        ? m(msg("Environment-wide setting. Select All projects to change it."))
+        ? m(msg("Change it under All projects."))
         : description;
     return (
       <ToggleRow
@@ -959,6 +958,10 @@ export function ServerSettingsScreen() {
             toggle={toggle}
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
             targets={selectedTargets}
+            scoped={displayTargets}
+            disabled={!canWrite || pending}
+            pending={pending}
+            write={write}
           />
         ) : null}
 
@@ -973,6 +976,10 @@ const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { 
 function MaintenanceSections(props: {
   readonly projectSelected: boolean;
   readonly targets: ReadonlyArray<SettingsTarget>;
+  readonly scoped: ReadonlyArray<ScopedMobileSettingsTarget<SettingsTarget>>;
+  readonly disabled: boolean;
+  readonly pending: boolean;
+  readonly write: (patch: ServerSettingsPatch) => void;
   readonly toggle: (
     key:
       | "enableProviderUpdateChecks"
@@ -984,11 +991,6 @@ function MaintenanceSections(props: {
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
-  const feedback = props.projectSelected
-    ? []
-    : props.targets.filter(
-        (entry) => entry.serverConfig.environment.capabilities.agentFeedback === true,
-      );
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {props.projectSelected ? null : (
@@ -1005,7 +1007,6 @@ function MaintenanceSections(props: {
               key={target.environmentId}
               icon="server.rack"
               title={target.label}
-              detail={m(msg("Server and provider updates"))}
               chevron
               onPress={() => props.onOpenEnvironment(target.environmentId)}
             />
@@ -1016,101 +1017,40 @@ function MaintenanceSections(props: {
         {props.toggle(
           "enableProviderUpdateChecks",
           m(msg("Check provider updates")),
-          m(
-            msg(
-              "Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.",
-            ),
-          ),
+          m(msg("Also finds new models.")),
         )}
         {props.toggle(
           "continueThreadsAfterServerUpdate",
           m(msg("Continue after restart")),
-          m(msg("Resume interrupted threads after an update or restart.")),
+          m(msg("Resumes interrupted threads.")),
         )}
         {props.toggle(
           "keepAwakeWhileAgentsWork",
-          m(msg("Keep awake while agents work")),
-          m(
-            msg(
-              "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
-            ),
-          ),
+          m(msg("Keep computer awake")),
+          m(msg("While agents work, lid open.")),
         )}
       </GroupedSection>
-      {feedback.map((entry) => (
-        <AgentFeedbackSection
-          key={`feedback:${entry.environmentId}`}
-          environment={entry}
-          single={props.targets.length === 1}
-        />
-      ))}
-      {feedback.length === 0 ? null : (
-        <Note key="feedback-note">
-          {m(
-            msg(
-              "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
-            ),
-          )}
-        </Note>
+      {props.projectSelected ? null : (
+        <>
+          <BackgroundActivitySection
+            targets={props.scoped}
+            disabled={props.disabled}
+            write={props.write}
+          />
+          <StorageCleanupSections
+            targets={props.scoped}
+            environments={props.targets}
+            pending={props.pending}
+            disabled={props.disabled}
+            write={props.write}
+          />
+          <AgentFeedbackSection
+            targets={props.scoped}
+            disabled={props.disabled}
+            write={props.write}
+          />
+        </>
       )}
     </View>
-  );
-}
-
-const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
-  readonly mode: AgentFeedbackMode;
-  readonly title: string;
-  readonly description: string;
-}> = [
-  { mode: "off", title: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
-  {
-    mode: "on-request",
-    title: msg("When I ask"),
-    description: msg("When you ask, you see a short report and send it if you approve."),
-  },
-  {
-    mode: "auto",
-    title: msg("Automatic"),
-    description: msg("Agents also report T3 Code problems they hit on their own."),
-  },
-];
-
-function AgentFeedbackSection(props: {
-  readonly environment: SettingsTarget;
-  readonly single: boolean;
-}) {
-  const { environment } = props;
-  const m = useMessages();
-  const writable = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
-  const policy = environment.serverConfig.managedPolicy;
-  const managed = isManagedSettingPath(policy, "agentFeedback");
-  const mode = environment.serverConfig.settings.agentFeedback.mode;
-  return (
-    <GroupedSection
-      title={
-        props.single
-          ? m(msg("Agent feedback"))
-          : m(msg`Agent feedback · ${{ label: environment.label }}`)
-      }
-      {...(managed
-        ? { footer: m(msg`Managed by ${{ organization: policy?.organization }}.`) }
-        : {})}
-    >
-      {AGENT_FEEDBACK_CHOICES.map((choice) => (
-        <ChoiceRow
-          key={choice.mode}
-          title={m(choice.title)}
-          description={m(choice.description)}
-          selected={mode === choice.mode}
-          disabled={managed || !writable}
-          onPress={() =>
-            void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-              environmentId: environment.environmentId,
-              input: { patch: { agentFeedback: { mode: choice.mode } } },
-            })
-          }
-        />
-      ))}
-    </GroupedSection>
   );
 }
