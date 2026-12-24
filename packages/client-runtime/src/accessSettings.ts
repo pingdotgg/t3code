@@ -114,6 +114,12 @@ const pendingAccessChangesAtom = Atom.make<ReadonlyArray<PendingAccessChange>>([
   Atom.withLabel("access-settings:pending"),
 );
 
+/**
+ * How long a saved value stands in for a report that hasn't come. An environment can skip straight
+ * to a newer value, which looks the same as an old report, so its word counts after this.
+ */
+const REPORT_WAIT = "5 seconds";
+
 /** What a switch is read from, by identity: it is replaced when the environment reports again. */
 const settingSource = (id: AccessSettingId, { config, link }: AccessSettingsEnvironment): unknown =>
   id === "approval" || id === "preview" ? (config?.settings ?? null) : link;
@@ -582,6 +588,12 @@ export function createAccessSettingWriter(app: {
             : [{ ...change, settledOver: settingSource(id, entry) }];
         }),
       );
+      const forget = Effect.sync(() =>
+        registry.update(pendingAccessChangesAtom, (changes) =>
+          changes.filter((change) => change.save !== key),
+        ),
+      );
+      Effect.runFork(Effect.delay(forget, REPORT_WAIT));
     }
   };
   return { save, refreshLink, refreshLinks };
