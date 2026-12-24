@@ -894,6 +894,7 @@ describe("a permission pick on an existing thread", () => {
   type Shown = NonNullable<Atom.Type<ReturnType<Picked["threadShellAtom"]>>>;
   type Listed = Atom.Type<ReturnType<Picked["shellStateAtom"]>>;
   const at = (status: "idle" | "running", runtimeMode: RuntimeMode): Shown => ({
+    title: "Fix sign-in",
     runtimeMode,
     runtime: {
       status,
@@ -1012,6 +1013,8 @@ describe("a permission pick on an existing thread", () => {
     h.show(at("idle", "full-access"));
     await h.saves[0]!.reply(false);
     expect(h.told).toEqual(["info", "error"]);
+    // Another thread can be on screen by now.
+    expect(h.descriptions[1]).toMatch(/^Fix sign-in: .*Refused$/);
     h.show(at("running", "full-access"));
     expect(h.told).toEqual(["info", "error"]);
   });
