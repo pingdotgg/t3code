@@ -5379,9 +5379,14 @@ const make = Effect.gen(function* () {
     detail: credentialCached(detail),
     checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
     pollsChecks: (kind) =>
-      registry
-        .loaded()
-        .some((api) => api.kind === kind && api.getChangeRequestChecks !== undefined),
+      registry.loaded().some(
+        (api) =>
+          api.kind === kind &&
+          api.getChangeRequestChecks !== undefined &&
+          // A feed can be missing for an account; only a fingerprint makes polling then cheap.
+          (api.changeRequestEvents === undefined ||
+            api.getChangeRequestWatchFingerprint !== undefined),
+      ),
     watchFingerprint: credentialCached((input) =>
       Cache.get(watchFingerprintCache, refCacheKey(input)),
     ),

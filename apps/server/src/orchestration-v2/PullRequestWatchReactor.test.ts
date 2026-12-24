@@ -797,6 +797,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     ["forgejo", "none"],
     ["github", "connected"],
     ["github", "refused"],
+    ["github", "refused, late required check fails"],
   ] as const)(
     "polls running checks only without a live feed, even with cached PR detail: %s, feed %s",
     ([kind, feed]) =>
@@ -860,18 +861,31 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         };
         let status: "pending" | "success" = "pending";
         let required: "pending" | "success" = "pending";
-        const run = "https://github.com/team/repo/actions/runs/1";
+        const lateFailure = feed === "refused, late required check fails";
+        const runs = "https://github.com/team/repo/actions/runs";
         const checks = () =>
           github
             ? [
                 {
-                  name: "test",
+                  name: "lint",
                   status: required,
                   description: null,
-                  url: `${run}/job/1`,
+                  url: `${runs}/1/job/1`,
                   required: true,
                 },
-                { name: "ci", status, description: null, url: `${run}/job/2` },
+                { name: "setup", status, description: null, url: `${runs}/2/job/2` },
+                // Needs setup, so GitHub does not list it before.
+                ...(lateFailure && status === "success"
+                  ? [
+                      {
+                        name: "integration",
+                        status: "failure" as const,
+                        description: null,
+                        url: `${runs}/2/job/3`,
+                        required: true,
+                      },
+                    ]
+                  : []),
               ]
             : [{ name: "ci", status, description: null, url: null }];
         let probes = 0;
@@ -946,8 +960,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         assert.deepEqual(yield* summaries, ["#470: new comments"]);
         assert.equal(details, 1);
         const probesWhileRunning = probes;
-        if (feed === "refused") {
-          // The run still has a job going, so GitHub may not list all its required ones yet.
+        if (github && !live) {
+          // Another run still has a job going, so GitHub may not list every required one yet.
           required = "success";
           yield* TestClock.adjust("17 seconds");
           yield* worker.drain();
@@ -955,7 +969,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           status = "success";
           yield* TestClock.adjust("30 seconds");
           yield* worker.drain();
-          assert.deepEqual(yield* summaries, ["#470: new comments", "#470: checks passed"]);
+          const settled = [
+            "#470: new comments",
+            lateFailure ? "#470: checks failed, checks finished" : "#470: checks passed",
+          ];
+          assert.deepEqual(yield* summaries, settled);
+          yield* TestClock.adjust("35 seconds");
+          yield* worker.drain();
+          assert.deepEqual(yield* summaries, settled);
           yield* setWatching(false);
           return;
         }

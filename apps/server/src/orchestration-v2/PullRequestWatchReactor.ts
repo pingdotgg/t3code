@@ -148,6 +148,7 @@ interface LastRead {
   readonly runWithoutJobs: boolean;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
+  readonly threadIds: ReadonlyArray<ThreadId>;
   readonly status: string | null;
   readonly remarks: string | null;
 }
@@ -916,12 +917,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         ? remarks !== null && !reread
         : (last?.remarksComplete ?? false),
       watches: new Set(targets.map(watchKey)),
+      threadIds: targets.map(({ thread }) => thread.id),
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
-    // Polls often land between jobs. Failures still wake, but a pass waits for the run or a sweep.
+    // Polls often land between jobs. Failures still wake, but a pass waits for the runs or a sweep.
+    // Other polled hosts list the required checks that are still missing.
     const evaluated =
-      polled && mayLackRequiredChecks(detail.checks)
+      polled && detail.provider === "github" && mayLackRequiredChecks(detail.checks)
         ? { ...detail, checks: [...detail.checks, UNLISTED_CHECKS] }
         : detail;
     yield* eachTarget({ ...group, targets }, (target) => {
@@ -963,8 +966,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     )
       return;
     // GitLab's fingerprint sees pipeline changes before its cached detail and checks expire.
-    const probes = last.status !== null;
-    const fingerprint = probes ? yield* fingerprintOf(group) : null;
+    const fingerprint = last.status === null ? null : yield* fingerprintOf(group);
     if (fingerprint === "paused") return;
     if (fingerprint !== null) {
       if (fingerprint.status !== last.status) return yield* readGroup(group, fingerprint, true);
@@ -980,7 +982,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       return;
     // Check results carry no head SHA. Confirm the transition against fresh detail before waking.
     yield* pullRequests.invalidate({ reference });
-    yield* readGroup(group, fingerprint, probes);
+    yield* readGroup(group, fingerprint, true);
   });
 
   const inBackgroundVcs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -993,11 +995,17 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 
   // Each trigger names its own span.
   const pass = Effect.fnUntraced(function* (trigger: "sweep" | "checks" | { pullRequest: string }) {
-    if (trigger === "checks" && !lastReads.values().some(needsChecksPoll)) {
-      return;
-    }
+    const polledThreads =
+      trigger === "checks"
+        ? new Set([...lastReads.values()].filter(needsChecksPoll).flatMap((read) => read.threadIds))
+        : undefined;
+    if (polledThreads?.size === 0) return;
     held = [];
-    const threads = yield* projections.getThreadsWithPullRequests();
+    const threads = polledThreads
+      ? (yield* Effect.forEach(polledThreads, (id) =>
+          projections.getThreadsWithPullRequests(id),
+        )).flat()
+      : yield* projections.getThreadsWithPullRequests();
     const targets = threads.flatMap((thread) =>
       visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
         link.watch === undefined ||
