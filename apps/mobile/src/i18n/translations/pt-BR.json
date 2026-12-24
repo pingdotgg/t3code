@@ -7810,7 +7810,7 @@
   "64c54bc5fecc68d1": "Diretório home e de configuração personalizado do Claude. Mantém .claude.json e .claude separados.",
   "a3b693fb7ca3174e": "Argumentos de CLI adicionais passados no início da sessão.",
   "551d98dc74df638a": "Compactar após 100.000 a 1.000.000 tokens. Deixe vazio para usar o padrão do Claude.",
-  "82b13c46005c2eab": "Quando compactar uma thread ociosa com mais de 200.000 tokens: depois que você voltar, pouco antes de o cache do prompt expirar ou nunca. Substitui o padrão em Provedores > Avançado.",
+  "79e3da4169408b9e": "Quando compactar uma thread ociosa com mais de 200.000 tokens (100.000 em uma janela de contexto de 200k): depois que você voltar, pouco antes de o cache do prompt expirar ou nunca. Substitui o padrão em Provedores > Avançado.",
   "64565bcf0b25ff9e": "Conta Google e Gemini Enterprise usam seu plano atual. Chave de API do Gemini e Agent Platform cobram por uso na sua chave ou projeto do Google Cloud.",
   "d7577da004121503": "Chave express do Gemini ou do Vertex AI. Armazenada separadamente no host.",
   "2dffea5b1668724a": "Obrigatório para o Gemini Enterprise. O Agent Platform usa quando nenhuma chave de API está definida.",

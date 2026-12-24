@@ -8453,7 +8453,7 @@
   "64c54bc5fecc68d1": "Niestandardowy katalog domowy i konfiguracyjny Claude. Trzyma .claude.json i .claude osobno.",
   "a3b693fb7ca3174e": "Dodatkowe argumenty CLI przekazywane przy starcie sesji.",
   "551d98dc74df638a": "Kompaktuj po 100 000 do 1 000 000 tokenów. Zostaw puste, aby użyć domyślnej wartości Claude.",
-  "82b13c46005c2eab": "Kiedy kompaktować bezczynny wątek powyżej 200 000 tokenów: po Twoim powrocie, tuż przed wygaśnięciem jego cache promptów czy nigdy. Nadpisuje domyślne ustawienie w Dostawcy > Zaawansowane.",
+  "79e3da4169408b9e": "Kiedy kompaktować bezczynny wątek powyżej 200 000 tokenów (100 000 w oknie kontekstu 200k): po Twoim powrocie, tuż przed wygaśnięciem jego cache promptów czy nigdy. Nadpisuje domyślne ustawienie w Dostawcy > Zaawansowane.",
   "64565bcf0b25ff9e": "Konto Google i Gemini Enterprise korzystają z Twojego obecnego planu. Klucz API Gemini i Agent Platform naliczają opłaty za użycie na Twój klucz lub projekt Google Cloud.",
   "d7577da004121503": "Klucz express Gemini lub Vertex AI. Przechowywany osobno na hoście.",
   "2dffea5b1668724a": "Wymagany dla Gemini Enterprise. Agent Platform używa go, gdy nie ustawiono klucza API.",

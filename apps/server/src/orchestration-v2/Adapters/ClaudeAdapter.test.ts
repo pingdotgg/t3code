@@ -7330,6 +7330,11 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         .eventsOf("provider_turn.updated")
         .flatMap((e) => (e.providerTurn.tokenUsage ? [e.providerTurn.tokenUsage.maxTokens] : []));
       assert.equal(windows.at(-1), 200_000);
+      const selection = { ...CLAUDE_TEST_MODEL_SELECTION, model };
+      const cwd = CLAUDE_TEST_RUNTIME_POLICY.cwd;
+      assert.equal(h.runtime.getModelContextWindow?.(selection, cwd), 200_000);
+      // Another folder can have other project settings.
+      assert.equal(h.runtime.getModelContextWindow?.(selection, "/another-project"), 1_000_000);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

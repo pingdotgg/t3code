@@ -7354,7 +7354,7 @@
   "64c54bc5fecc68d1": "Custom Claude home and config directory. Keeps .claude.json and .claude separate.",
   "a3b693fb7ca3174e": "Additional CLI arguments passed on session start.",
   "551d98dc74df638a": "Compact after 100,000 to 1,000,000 tokens. Leave empty to use Claude's default.",
-  "82b13c46005c2eab": "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
+  "79e3da4169408b9e": "When to compact an idle thread over 200,000 tokens (100,000 in a 200k context window): after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
   "64565bcf0b25ff9e": "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
   "d7577da004121503": "Gemini or Vertex AI express key. Stored separately on the host.",
   "2dffea5b1668724a": "Required for Gemini Enterprise. Agent Platform uses it when no API key is set.",

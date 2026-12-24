@@ -39,8 +39,10 @@ export function claudeResumeCompactionAge(questionAnswer: {
 }
 
 /**
- * Context size below which T3 does not suggest or run a Claude compaction:
- * the stale-thread Compact chip and idle compaction. Matches Claude Code's
- * idleCompaction default of 200K.
+ * Context size below which T3 does not suggest or run a Claude compaction: the stale-thread Compact
+ * chip and idle compaction. Claude Code's idleCompaction defaults to 200K, which a 200K window never
+ * reaches, so smaller windows use half, but not below Claude Code's own 100K floor.
  */
-export const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+export function compactionSuggestionMinTokens(maxTokens: number | null | undefined): number {
+  return maxTokens == null ? 200_000 : Math.min(200_000, Math.max(100_000, maxTokens / 2));
+}

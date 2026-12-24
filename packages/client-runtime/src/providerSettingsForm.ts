@@ -144,9 +144,9 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Compact after 100,000 to 1,000,000 tokens. Leave empty to use Claude's default."),
   ],
   [
-    "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
+    "When to compact an idle thread over 200,000 tokens (100,000 in a 200k context window): after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
     msg(
-      "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
+      "When to compact an idle thread over 200,000 tokens (100,000 in a 200k context window): after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
     ),
   ],
   [

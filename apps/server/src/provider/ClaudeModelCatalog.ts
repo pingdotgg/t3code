@@ -327,6 +327,28 @@ export function resolveClaudeReportedModelSlug(
   );
 }
 
+/**
+ * One key for a model id Claude Code reports on any backend: the catalog slug, keeping a `[1m]`
+ * suffix where the model also runs without it in another window.
+ */
+export function resolveClaudeWireModelKey(catalog: ClaudeModelCatalog, wireModel: string): string {
+  const base = stripClaudeContextWindowSuffix(wireModel);
+  const slug = resolveClaudeReportedModelSlug(catalog, stripClaudeBackendDecoration(base));
+  const entry = resolveClaudeCatalogModel(catalog, slug);
+  return entry && !entry.runtime.modelSuffixes ? slug : `${slug}${wireModel.slice(base.length)}`;
+}
+
+/** The `resolveClaudeWireModelKey` that reports for this selection are stored under. */
+export function resolveClaudeSelectionWireKey(
+  catalog: ClaudeModelCatalog,
+  modelSelection: ModelSelection,
+): string {
+  const apiModelId = resolveClaudeCatalogApiModelId(catalog, modelSelection);
+  const suffix = apiModelId.slice(stripClaudeContextWindowSuffix(apiModelId).length);
+  const slug = resolveClaudeModelSlug(catalog, modelSelection.model);
+  return `${stripClaudeContextWindowSuffix(slug)}${suffix}`;
+}
+
 export function getClaudeCatalogModelCapabilities(
   catalog: ClaudeModelCatalog,
   slugOrAlias: string | null | undefined,

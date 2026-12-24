@@ -7606,7 +7606,7 @@
   "64c54bc5fecc68d1": "Anpassad hem- och konfigurationskatalog för Claude. Håller .claude.json och .claude separata.",
   "a3b693fb7ca3174e": "Extra CLI-argument som skickas när sessionen startar.",
   "551d98dc74df638a": "Komprimera efter 100 000 till 1 000 000 token. Lämna tomt för att använda Claudes standard.",
-  "82b13c46005c2eab": "När en inaktiv tråd över 200 000 token ska komprimeras: när du kommer tillbaka, precis innan dess promptcache går ut, eller aldrig. Åsidosätter standardvärdet i Leverantörer > Avancerat.",
+  "79e3da4169408b9e": "När en inaktiv tråd över 200 000 token (100 000 i ett kontextfönster på 200k) ska komprimeras: när du kommer tillbaka, precis innan dess promptcache går ut, eller aldrig. Åsidosätter standardvärdet i Leverantörer > Avancerat.",
   "64565bcf0b25ff9e": "Google-konto och Gemini Enterprise använder din befintliga plan. Gemini API-nyckel och Agent Platform debiteras per användning via din nyckel eller ditt Google Cloud-projekt.",
   "d7577da004121503": "Express-nyckel för Gemini eller Vertex AI. Lagras separat på värden.",
   "2dffea5b1668724a": "Krävs för Gemini Enterprise. Agent Platform använder den när ingen API-nyckel är angiven.",

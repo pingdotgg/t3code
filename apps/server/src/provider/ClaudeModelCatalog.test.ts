@@ -12,6 +12,8 @@ import {
   normalizeClaudeCatalogEffort,
   resolveClaudeCatalogApiModelId,
   resolveClaudeCatalogContextWindowTokens,
+  resolveClaudeSelectionWireKey,
+  resolveClaudeWireModelKey,
   resolveClaudeCatalogEffort,
   resolveClaudeModelCatalog,
   resolveClaudeModelsForVersion,
@@ -371,6 +373,20 @@ describe("Claude model catalog", () => {
     assert.strictEqual(apiModel(configuredBedrock, "claude-sonnet-5-5"), "sonnet");
     assert.strictEqual(apiModel(configuredBedrock, "claude-opus-5-5"), "opus");
     assert.strictEqual(apiModel(configuredBedrock, "claude-opus-5"), "claude-opus-5");
+    const wireKey = (
+      catalog: Parameters<typeof resolveClaudeSelectionWireKey>[0],
+      model: string,
+      contextWindow?: string,
+    ) =>
+      resolveClaudeSelectionWireKey(catalog, {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model,
+        ...(contextWindow ? { options: [{ id: "contextWindow", value: contextWindow }] } : {}),
+      });
+    assert.strictEqual(
+      resolveClaudeWireModelKey(configuredBedrock, "global.anthropic.claude-sonnet-5-5[1m]"),
+      wireKey(configuredBedrock, "claude-sonnet-5-5"),
+    );
 
     // Bedrock with no model settings: Claude Code's `haiku` is Haiku 4.5 there.
     const defaultBedrock = withClaudeCodeModelRoutes(BUNDLED_CLAUDE_MODEL_CATALOG, [
@@ -391,6 +407,19 @@ describe("Claude model catalog", () => {
     assert.strictEqual(
       apiModel(defaultBedrock, "claude-opus-4-6", [{ id: "contextWindow", value: "200k" }]),
       "us.anthropic.claude-opus-4-6-v1",
+    );
+    for (const [reported, contextWindow] of [
+      ["us.anthropic.claude-opus-4-6-v1[1m]", "1m"],
+      ["us.anthropic.claude-opus-4-6-v1", "200k"],
+    ] as const) {
+      assert.strictEqual(
+        resolveClaudeWireModelKey(defaultBedrock, reported),
+        wireKey(defaultBedrock, "claude-opus-4-6", contextWindow),
+      );
+    }
+    assert.notStrictEqual(
+      wireKey(defaultBedrock, "claude-opus-4-6", "1m"),
+      wireKey(defaultBedrock, "claude-opus-4-6", "200k"),
     );
     assert.strictEqual(apiModel(defaultBedrock, "claude-haiku-4-5"), "haiku");
     assert.strictEqual(apiModel(defaultBedrock, "claude-haiku-5-5"), "claude-haiku-5-5");
