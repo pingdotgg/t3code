@@ -744,12 +744,18 @@ export const layer = Layer.effect(
 
           for (const provider of nextProvidersWithUpdateState) {
             const key = snapshotInstanceKey(provider);
+            const previous = mergedProviders.get(key);
+            // A queued stream snapshot can arrive after a newer probe; keep the fresher check.
+            if (
+              previous !== undefined &&
+              Date.parse(provider.checkedAt) < Date.parse(previous.checkedAt)
+            ) {
+              continue;
+            }
             updatedKeys.add(key);
             mergedProviders.set(
               key,
-              options?.replace === true
-                ? provider
-                : mergeProviderSnapshot(mergedProviders.get(key), provider),
+              options?.replace === true ? provider : mergeProviderSnapshot(previous, provider),
             );
           }
 

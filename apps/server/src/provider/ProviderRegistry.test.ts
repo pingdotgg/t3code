@@ -2821,6 +2821,121 @@ it.layer(
       }),
     );
 
+    it.effect("ignores a queued stale snapshot that lands after a post-update probe", () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("antigravity");
+        const instanceId = ProviderInstanceId.make("antigravity");
+        const make = (version: string, second: number, message: string): ServerProvider => ({
+          instanceId,
+          driver,
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: `2026-06-10T00:00:0${second}.000Z`,
+          version,
+          message,
+          models: [],
+          slashCommands: [],
+          skills: [],
+        });
+        const oldSessionStarted = make("1.6.2", 1, "old session started");
+        const queuedStale = make("1.6.2", 2, "old session options");
+        const postUpdateProbe = make("1.6.3", 3, "post-update probe");
+        const snapshotRef = yield* Ref.make<ServerProvider>(make("1.6.2", 0, "boot"));
+        const releaseFirst = yield* Deferred.make<void>();
+        const streamHandled = yield* Deferred.make<void>();
+        const instance = {
+          instanceId,
+          driverKind: driver,
+          continuationIdentity: { driverKind: driver, continuationKey: "antigravity" },
+          displayName: undefined,
+          enabled: true,
+          snapshot: {
+            resolveMaintenance: () =>
+              Effect.succeed(
+                makeManualOnlyProviderMaintenanceCapabilities({
+                  provider: driver,
+                  packageName: null,
+                }),
+              ),
+            getSnapshot: Ref.get(snapshotRef),
+            refresh: Ref.set(snapshotRef, postUpdateProbe).pipe(Effect.as(postUpdateProbe)),
+            streamChanges: Stream.concat(
+              Stream.fromEffect(Deferred.await(releaseFirst).pipe(Effect.as(oldSessionStarted))),
+              Stream.fromEffect(Effect.succeed(queuedStale)),
+            ).pipe(Stream.onEnd(Deferred.succeed(streamHandled, undefined))),
+            applyUsageLimits: () => Effect.void,
+          },
+          orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+          textGeneration: {} as ProviderInstance["textGeneration"],
+        } satisfies ProviderInstance;
+
+        const gated = yield* Ref.make(false);
+        const writes = yield* Queue.unbounded<Deferred.Deferred<void>>();
+        const layerSlowDisk = Layer.effect(
+          FileSystem.FileSystem,
+          Effect.map(FileSystem.FileSystem, (fs) =>
+            FileSystem.FileSystem.of({
+              ...fs,
+              makeTempDirectory: (options) =>
+                Effect.gen(function* () {
+                  if (yield* Ref.get(gated)) {
+                    const release = yield* Deferred.make<void>();
+                    yield* Queue.offer(writes, release);
+                    yield* Deferred.await(release);
+                  }
+                  return yield* fs.makeTempDirectory(options);
+                }),
+            }),
+          ),
+        ).pipe(Layer.provide(NodeServices.layer));
+
+        yield* Effect.gen(function* () {
+          const registry = yield* ProviderRegistry.ProviderRegistry;
+          assert.strictEqual((yield* registry.getProviders)[0]?.version, "1.6.2");
+          yield* Ref.set(gated, true);
+          yield* Deferred.succeed(releaseFirst, undefined);
+          const firstWrite = yield* Queue.take(writes);
+
+          const update = yield* registry
+            .refreshAfterUpdate(driver, instanceId)
+            .pipe(Effect.forkChild);
+          const probeWrite = yield* Queue.take(writes);
+          assert.strictEqual((yield* registry.getProviders)[0]?.version, "1.6.3");
+
+          // Let the stale snapshot drain after the probe without holding its cache write.
+          yield* Ref.set(gated, false);
+          yield* Deferred.succeed(firstWrite, undefined);
+          yield* Deferred.await(streamHandled);
+          yield* Deferred.succeed(probeWrite, undefined);
+          const verified = (yield* Fiber.join(update))[0];
+          assert.strictEqual(verified?.version, "1.6.3");
+          assert.strictEqual((yield* registry.getProviders)[0]?.version, "1.6.3");
+        }).pipe(
+          Effect.provide(
+            ProviderRegistry.layer.pipe(
+              Layer.provide(layerUnusedMutator),
+              Layer.provideMerge(
+                Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+                  getInstance: (id) => Effect.succeed(id === instanceId ? instance : undefined),
+                  listInstances: Effect.succeed([instance]),
+                  listUnavailable: Effect.succeed([]),
+                  streamChanges: Stream.empty,
+                  subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+                }),
+              ),
+              Layer.provideMerge(
+                ServerConfig.layerTest(process.cwd(), { prefix: "t3-stale-snapshot-" }),
+              ),
+              Layer.provideMerge(layerSlowDisk),
+              Layer.provideMerge(NodeServices.layer),
+            ),
+          ),
+        );
+      }),
+    );
+
     it.effect("keeps an enriched snapshot that streams in before a manual refresh returns", () =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("acpRegistry");
