@@ -5,6 +5,7 @@ import * as DesktopIpc from "./DesktopIpc.ts";
 import { installMenuBarSummary } from "./methods/menuBarSummary.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { startDictation, stopDictation } from "./methods/dictation.ts";
+import { showSystemNotification } from "./methods/systemNotification.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import {
@@ -95,6 +96,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(AppActivationIpc.setReady);
   yield* ipc.handle(AppActivationIpc.complete);
   yield* ipc.handle(WebLinksIpc.setReady);
+  yield* ipc.handle(showSystemNotification);
   yield* ipc.handle(startDictation);
   yield* ipc.handle(stopDictation);
 

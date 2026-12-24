@@ -1096,6 +1096,8 @@ export interface DesktopBridge {
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   setMenuBarSummary?: (summary: DesktopMenuBarSummary) => Promise<void>;
+  /** macOS only: posts through the system when the app itself may not notify. */
+  showSystemNotification?: (notification: { title: string; body: string }) => Promise<void>;
   /** On-device macOS speech recognition; absent on other platforms. */
   dictation?: {
     start: (input: { locale?: string }) => Promise<void>;

@@ -206,8 +206,9 @@ function setup() {
       .spyOn(document, "visibilityState", "get")
       .mockImplementation(() => visibility as DocumentVisibilityState),
   );
+  const route = { params: {} as Record<string, string> };
   const router = {
-    state: { matches: [{ params: {} }] },
+    state: { matches: [route] },
     navigate: state.navigate,
   } as unknown as AnyRouter;
   return {
@@ -215,6 +216,9 @@ function setup() {
       stack.defer(startThreadNotifications(testRegistry, router));
     },
     setEnvironmentIds: (ids: ReadonlyArray<string>) => testRegistry.set(environmentIdsAtom, ids),
+    view: (params: Record<string, string>) => {
+      route.params = params;
+    },
     changeSettings: () => {
       for (const listener of state.settingsListeners) listener();
     },
@@ -393,3 +397,63 @@ it.each([false, true])(
     expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
   },
 );
+
+const finished = (turnId: string, completedAt: string) => ({
+  latestTurn: { turnId, state: "completed", completedAt },
+});
+
+it("notifies while the app is focused, except for the thread on screen", async () => {
+  await using app = setup();
+  state.inApp = true;
+  focused = true;
+  app.start();
+  app.view({ environmentId: "one", threadId: "thread" });
+  state.shells.set("one", shell(finished("turn", "2026-09-13T07:00:01.000Z")));
+  expect(TestNotification.sent).toEqual([]);
+  app.view({ environmentId: "one", threadId: "other" });
+  state.shells.set("one", shell(finished("next", "2026-09-13T07:00:02.000Z")));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+  expect(state.toast).not.toHaveBeenCalled();
+});
+
+it.each(["denied", "error"] as const)(
+  "posts through the desktop shell when the app may not notify (%s)",
+  async (failure) => {
+    await using app = setup();
+    const showSystemNotification = vi.fn(() => Promise.resolve());
+    using _bridge = stubGlobal("desktopBridge", {
+      showSystemNotification,
+      onNotificationBadgeClear: () => () => undefined,
+      setNotificationBadge: () => Promise.resolve(),
+    });
+    if (failure === "denied") TestNotification.permission = "denied";
+    app.start();
+    state.shells.set("one", shell(finished("turn", "2026-09-13T07:00:01.000Z")));
+    TestNotification.sent[0]?.dispatchEvent(new Event("error"));
+    expect(showSystemNotification).toHaveBeenCalledExactlyOnceWith({
+      title: "Thread completed",
+      body: "Test thread",
+    });
+    expect(state.badge).toHaveBeenLastCalledWith(0);
+  },
+);
+
+it("notifies when a delegated agent finishes, but not when it asks or for provider subagents", async () => {
+  await using app = setup();
+  const child = (id: string, creationSource: string, overrides: Partial<typeof thread>) => ({
+    ...toV2ThreadShell({ ...thread, id, ...overrides }),
+    creationSource,
+    lineage: { rootThreadId: "thread", parentThreadId: "thread", relationshipToParent: "subagent" },
+  });
+  const children = (overrides: Partial<typeof thread>) => ({
+    status: "live",
+    snapshot: Option.some({
+      threads: [child("delegated", "agent", overrides), child("native", "provider", overrides)],
+    }),
+  });
+  app.start();
+  state.shells.set("one", children({}));
+  state.shells.set("one", children({ hasPendingApprovals: true }));
+  state.shells.set("one", children(finished("turn", "2026-09-13T07:00:01.000Z")));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Background agent finished"]);
+});

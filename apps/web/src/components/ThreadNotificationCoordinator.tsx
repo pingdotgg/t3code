@@ -6,7 +6,12 @@ import {
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  isProviderNativeSubagentThread,
+  type OrchestrationV2ThreadShell,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -41,6 +46,8 @@ import {
 import { toastManager } from "./ui/toast";
 
 interface NotificationState extends ThreadNotificationObservation {
+  /** A background agent shown under the thread that started it. */
+  readonly child: boolean;
   readonly raw: OrchestrationV2ThreadShell;
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
@@ -132,7 +139,9 @@ export function startThreadNotifications(
     };
     const title =
       kind === "completion"
-        ? "Thread completed"
+        ? state.child
+          ? "Background agent finished"
+          : "Thread completed"
         : status === "approval"
           ? "Approval needed"
           : status === "limited"
@@ -147,54 +156,65 @@ export function startThreadNotifications(
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
+    const focused = document.visibilityState === "visible" && document.hasFocus();
+    if (focused && active.environmentId === environmentId && active.threadId === thread.id) return;
     if (
-      inAppNotificationsEnabled &&
-      document.visibilityState === "visible" &&
-      document.hasFocus() &&
-      (active.environmentId !== environmentId || active.threadId !== thread.id)
-    ) {
-      const toastKey = threadKey({ environmentId, threadId: thread.id });
-      const toastId: ToastId = toastManager.add({
-        onRemove: (): void => forgetToast(toastKey, toastId),
-        type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
-        title,
-        description: thread.title,
-        data: {
-          hideCopyButton: true,
-          leadingIcon:
-            kind === "completion" ? (
-              <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
-            ) : status === "approval" ? (
-              <ShieldQuestionIcon aria-hidden className="size-4 text-warning-foreground" />
-            ) : status === "limited" ? (
-              <CircleAlertIcon aria-hidden className="size-4 text-warning-foreground" />
-            ) : status === "failed" ? (
-              <CircleAlertIcon aria-hidden className="size-4 text-destructive-foreground" />
-            ) : (
-              <MessageCircleQuestionIcon aria-hidden className="size-4 text-info-foreground" />
-            ),
-        },
-        actionProps: {
-          children: "Open thread",
-          onClick: () => {
-            toastManager.close(toastId);
-            void router.navigate({
-              to: "/$environmentId/$threadId",
-              params: { environmentId, threadId: thread.id },
-            });
-          },
-        },
-      });
-      openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
-      return;
-    }
-    if (
-      !hasDesktopNotifications(mode) ||
-      (document.visibilityState === "visible" && document.hasFocus()) ||
-      typeof Notification === "undefined" ||
-      Notification.permission !== "granted"
+      hasDesktopNotifications(mode) &&
+      showDesktopNotification(environmentId, thread, kind, title)
     )
       return;
+    if (!inAppNotificationsEnabled || !focused) return;
+    const toastKey = threadKey({ environmentId, threadId: thread.id });
+    const toastId: ToastId = toastManager.add({
+      onRemove: (): void => forgetToast(toastKey, toastId),
+      type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
+      title,
+      description: thread.title,
+      data: {
+        hideCopyButton: true,
+        leadingIcon:
+          kind === "completion" ? (
+            <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
+          ) : status === "approval" ? (
+            <ShieldQuestionIcon aria-hidden className="size-4 text-warning-foreground" />
+          ) : status === "limited" ? (
+            <CircleAlertIcon aria-hidden className="size-4 text-warning-foreground" />
+          ) : status === "failed" ? (
+            <CircleAlertIcon aria-hidden className="size-4 text-destructive-foreground" />
+          ) : (
+            <MessageCircleQuestionIcon aria-hidden className="size-4 text-info-foreground" />
+          ),
+      },
+      actionProps: {
+        children: "Open thread",
+        onClick: () => {
+          toastManager.close(toastId);
+          void router.navigate({
+            to: "/$environmentId/$threadId",
+            params: { environmentId, threadId: thread.id },
+          });
+        },
+      },
+    });
+    openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
+  };
+
+  /** Shows a system notification, falling back to the desktop shell when the app may not post one. */
+  const showDesktopNotification = (
+    environmentId: EnvironmentId,
+    thread: EnvironmentThreadShell,
+    kind: ThreadNotificationKind,
+    title: string,
+  ): boolean => {
+    const showSystemNotification = window.desktopBridge?.showSystemNotification;
+    const fallback = () => {
+      if (!showSystemNotification) return false;
+      void showSystemNotification({ title, body: thread.title }).catch(() => undefined);
+      return true;
+    };
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") {
+      return fallback();
+    }
     try {
       const notification = new Notification(title, {
         body: thread.title,
@@ -204,6 +224,13 @@ export function startThreadNotifications(
         requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
       });
       trackNotification(environmentId, thread.id, notification);
+      notification.addEventListener("error", () => {
+        if (pending.get(notification.tag)?.notification === notification) {
+          pending.delete(notification.tag);
+          setNotificationBadge(pending.size);
+        }
+        fallback();
+      });
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();
@@ -213,8 +240,10 @@ export function startThreadNotifications(
           params: { environmentId, threadId: thread.id },
         });
       });
+      return true;
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
+      return fallback();
     }
   };
 
@@ -232,13 +261,13 @@ export function startThreadNotifications(
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
     for (const rawThread of threads) {
-      if (
-        isShownUnderParent(
-          { environmentId, threadId: rawThread.id },
-          rawThread.lineage,
-          delegatedUnderParent,
-        )
-      ) {
+      const child = isShownUnderParent(
+        { environmentId, threadId: rawThread.id },
+        rawThread.lineage,
+        delegatedUnderParent,
+      );
+      // Provider subagents and side chats finish inside the parent's turn, which notifies.
+      if (child && (isProviderNativeSubagentThread(rawThread) || rawThread.lineage.sideChat)) {
         continue;
       }
       const prior = previous.get(rawThread.id);
@@ -254,12 +283,14 @@ export function startThreadNotifications(
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
       let status = resolveSidebarThreadStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
+      // A delegated agent's questions already notify through its parent.
       const needsAttention =
-        status === "input" ||
-        status === "request" ||
-        status === "approval" ||
-        status === "failed" ||
-        status === "limited";
+        !child &&
+        (status === "input" ||
+          status === "request" ||
+          status === "approval" ||
+          status === "failed" ||
+          status === "limited");
       const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
       const attention = needsAttention
         ? `${thread.latestRun?.runId ?? ""}:${status}:${requestId ?? ""}`
@@ -269,6 +300,7 @@ export function startThreadNotifications(
       const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
       const state = {
+        child,
         raw: rawThread,
         subagentRequest,
         thread,

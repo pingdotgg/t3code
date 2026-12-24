@@ -49,13 +49,19 @@ export function NotificationSettings() {
               setRequesting(true);
               const permission = await settlePromise(() => Notification.requestPermission());
               setRequesting(false);
-              if (permission._tag === "Failure") {
+              // The desktop shell can still post when the system denies the app itself.
+              const systemFallback = window.desktopBridge?.showSystemNotification !== undefined;
+              if (permission._tag === "Failure" && !systemFallback) {
                 setPermissionMessage(
                   "Notifications are unavailable in this browser. Sound only is still available.",
                 );
                 return;
               }
-              if (permission.value !== "granted") {
+              if (
+                permission._tag === "Success" &&
+                permission.value !== "granted" &&
+                !systemFallback
+              ) {
                 setPermissionMessage(
                   "Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.",
                 );

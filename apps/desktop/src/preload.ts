@@ -108,6 +108,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   ...(clientPlatform === "darwin"
     ? {
+        showSystemNotification: (notification) =>
+          ipcRenderer.invoke(IpcChannels.SHOW_SYSTEM_NOTIFICATION_CHANNEL, notification),
         dictation: {
           start: (input) => ipcRenderer.invoke(IpcChannels.DICTATION_START_CHANNEL, input),
           stop: (input) => ipcRenderer.invoke(IpcChannels.DICTATION_STOP_CHANNEL, input),
