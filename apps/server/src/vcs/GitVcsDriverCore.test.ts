@@ -10130,6 +10130,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("prepares and commits selected ignored files that git rm --cached untracked", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, ".env", "KEY=old\n");
+        yield* writeTextFile(cwd, "dist/out.js", "old\n");
+        yield* git(cwd, ["add", "-A"]);
+        yield* git(cwd, ["commit", "-m", "Track too much"]);
+        yield* writeTextFile(cwd, ".gitignore", ".env\ndist\n");
+        yield* git(cwd, ["rm", "-r", "--cached", ".env", "dist"]);
+        yield* writeTextFile(cwd, ".env", "KEY=new-secret\n");
+        yield* writeTextFile(cwd, "README.md", "staged for later\n");
+        yield* git(cwd, ["add", "README.md"]);
+        const filePaths = [".env", ".gitignore", "dist/out.js"];
+        const removed = "D\t.env\nA\t.gitignore\nD\tdist/out.js";
+
+        const context = yield* driver.prepareCommitContext(cwd, filePaths);
+        assert.equal(context?.stagedSummary, removed);
+        assert.notInclude(context?.stagedPatch ?? "", "new-secret");
+
+        yield* driver.commit(cwd, "Stop tracking", "", { stage: { filePaths } });
+        assert.equal(yield* git(cwd, ["show", "--format=", "--name-status", "HEAD"]), removed);
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "M  README.md");
+      }),
+    );
+
     it.effect.each(["root", "aliased-nested"] as const)(
       "prepares selected files without staging and commits only those files from %s",
       (location) =>
