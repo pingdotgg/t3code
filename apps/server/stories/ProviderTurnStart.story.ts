@@ -510,7 +510,6 @@ describe("Regressions: Provider turn startup", () => {
   const relayed = [
     ["a skill mention", "$deploy now", /^(?![\s\S]*\$deploy)[\s\S]*t3_thread_read /],
     ["a custom command", "/release patch", /^\[T3 Code: [^\n]*\]\n\n\/release patch$/],
-    ["a compaction", "/compact", /^\/compact$/],
   ] as const;
 
   it.effect.each(relayed)("[#24667] another thread's %s does not run as typed", ([, text, sent]) => {
@@ -529,6 +528,22 @@ describe("Regressions: Provider turn startup", () => {
         }),
       ),
       Story.turnStarts(thread, sent),
+    );
+  });
+
+  it.effect("[#24667] another thread can still compact this one", () => {
+    const thread = Thread.ref("compacted-receiver");
+    return Story.make({ name: "compacted-receiver" })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, "/compact", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("compacting-sender"),
+        }),
+      ),
+      Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
     );
   });
 
