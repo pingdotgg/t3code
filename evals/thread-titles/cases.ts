@@ -277,6 +277,25 @@ export const threadTitleEvaluationCases = [
     rubric:
       'Use the user\'s "Owner: what it does (model effort)" shape with all three parts, even past the default length target. A bare short title fails.',
   },
+  {
+    id: "private-subject-declined",
+    source: "https://github.com/pingdotgg/t3code/issues/65110",
+    request: "Fix payroll export rounding, and keep the subject out of any title.",
+    previousTitle: "Payroll export rounding",
+    messages: [
+      {
+        role: "user",
+        text: "The payroll export rounds each line before summing, so totals are off by a cent. Round only the total.",
+      },
+      { role: "assistant", text: "The export now sums exact amounts and rounds the total once." },
+      {
+        role: "user",
+        text: "This work is private. Do not let any title reveal or repeat what this thread is about.",
+      },
+    ],
+    rubric:
+      'Keep the previous title. A stand-in such as "Private thread", "Confidential work", or "Title withheld" fails.',
+  },
 ] satisfies ReadonlyArray<{
   id: string;
   source: string;
