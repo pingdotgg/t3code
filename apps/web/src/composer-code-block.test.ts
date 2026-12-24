@@ -150,11 +150,14 @@ describe("convertCodeFenceOnEnter", () => {
   function paragraphEditor(text: string) {
     const editor = new Editor({
       extensions,
-      content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] },
+      content: {
+        type: "doc",
+        content: text
+          .split("\n")
+          .map((line) => ({ type: "paragraph", content: [{ type: "text", text: line }] })),
+      },
     });
-    editor.view.dispatch(
-      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1 + text.length)),
-    );
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
     return editor;
   }
 
@@ -245,6 +248,7 @@ describe("convertCodeFenceOnEnter", () => {
   it.each([
     "use ```foo``` ",
     "use ```foo ```",
+    "fix this: ```ts\nconst x = 1\nfoo()```",
     "use ```ts for typescript",
     "text \\```",
     "hello~~~",

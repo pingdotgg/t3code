@@ -1,4 +1,9 @@
-import type { ContentMatch, Node as ProseMirrorNode, NodeType } from "@tiptap/pm/model";
+import type {
+  ContentMatch,
+  Node as ProseMirrorNode,
+  NodeType,
+  ResolvedPos,
+} from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
@@ -180,25 +185,37 @@ export function indentCodeBlock(
   return true;
 }
 
-const TRAILING_FENCE = /(`{3,}|(?<![^\s\uFFFC])~{3,})([^\s`~]*)[ \t]*$/;
-// Escaped delimiters, and backtick or tilde runs that a later run of the same length closes.
-const ESCAPED_OR_CLOSED = /\\(?:`+|~+|.)|(?<![`~])(([`~])\2*)(?!\2)[^]*?(?<!\2)\1(?!\2)/g;
+const TRAILING_FENCE = /((?<!`)`{3,}|(?<![^\s\uFFFC])~{3,})([^\s`~]*)[ \t]*$/;
+// Enter also sends, so only this much of the paragraph's end is checked before every send.
+const TRAILING_FENCE_WINDOW = 100;
+// Escaped delimiters, inline code closed on its line, and fence runs closed on any later line.
+const ESCAPED_OR_CLOSED =
+  /\\(?:`+|~+|.)|(?<![`~])(?:(`{1,2})(?!`).*?(?<!`)\1(?!`)|(([`~])\3{2,})(?!\3)[^]*?(?<!\3)\2(?!\3))/g;
 
-function parseTrailingOpeningFence(paragraph: ProseMirrorNode) {
-  const last = paragraph.lastChild;
-  if (!last?.isText || last.marks.length > 0 || !TRAILING_FENCE.test(last.text!)) return null;
-  // One character per position, so offsets in `text` are offsets in the paragraph.
-  const text = paragraph.textBetween(0, paragraph.content.size, null, (leaf) =>
-    leaf.type.name === "hardBreak" ? "\n" : "\uFFFC",
-  );
-  const match = TRAILING_FENCE.exec(
-    text.replace(ESCAPED_OR_CLOSED, (closed) => "x".repeat(closed.length)),
-  );
-  if (!match) return null;
+function parseTrailingOpeningFence(doc: ProseMirrorNode, $end: ResolvedPos) {
+  const last = $end.parent.lastChild;
+  if (!last?.isText || last.marks.length > 0) return null;
+  if (!TRAILING_FENCE.test(last.text!.slice(-TRAILING_FENCE_WINDOW))) return null;
+
+  // One character per position, so offsets within a line's text are offsets in its node.
+  const lineText = (node: ProseMirrorNode) =>
+    node.textBetween(0, node.content.size, null, (leaf) =>
+      leaf.type.name === "hardBreak" ? "\n" : "\uFFFC",
+    );
+  // Each composer line is its own block, so the fence may close one opened in an earlier block.
+  const earlier: string[] = [];
+  doc.nodesBetween(0, $end.before(), (node) => {
+    if (node.isTextblock && !node.type.spec.code) earlier.push(`${lineText(node)}\n`);
+  });
+  const before = earlier.join("");
+  const text = lineText($end.parent);
+  const open = (before + text).replace(ESCAPED_OR_CLOSED, (closed) => "x".repeat(closed.length));
+  const match = TRAILING_FENCE.exec(open);
+  if (!match || open.slice(0, match.index).includes(match[1]!.slice(0, 3))) return null;
   return {
     fence: match[1]!,
     language: match[2]!,
-    prefixEnd: text.slice(0, match.index).replace(/\n?[ \t]*$/, "").length,
+    prefixEnd: text.slice(0, match.index - before.length).replace(/\n?[ \t]*$/, "").length,
   };
 }
 
@@ -219,7 +236,7 @@ export function convertCodeFenceOnEnter(
 
   const { parent } = $from;
   const whole = parseOpeningFence(serializeSelection(state.doc, $from.start(), $from.end()));
-  const opening = whole ? { ...whole, prefixEnd: 0 } : parseTrailingOpeningFence(parent);
+  const opening = whole ? { ...whole, prefixEnd: 0 } : parseTrailingOpeningFence(state.doc, $from);
   if (!opening) return false;
 
   if (dispatch) {
