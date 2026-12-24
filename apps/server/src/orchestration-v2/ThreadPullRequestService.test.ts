@@ -18,7 +18,10 @@ import type {
   OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import {
+  SourceControlProviderError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1031,6 +1034,140 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             ]
           : [],
       );
+    }),
+  );
+
+  it.effect("cools down missing-repository 404 errors across turns until the cooldown expires", () =>
+    Effect.gen(function* () {
+      const thread = makeThread("missing-repo-thread", {
+        branch: "feature/missing-repo",
+      });
+      const project = defaultProject({ id: thread.projectId });
+      const activation = yield* Deferred.make<void>();
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const sweeps = yield* Queue.unbounded<void>();
+      let lookupCalls = 0;
+      const dependencies = makeHarnessLayer({
+        projects: [project],
+        threads: [thread],
+        domainEvents: Stream.fromQueue(events),
+        onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
+        gitManager: {
+          branchPullRequest: () => {
+            lookupCalls += 1;
+            return Effect.fail(
+              new SourceControlProviderError({
+                provider: SourceControlProviderKind.make("github"),
+                operation: "listChangeRequests",
+                cwd: project.workspaceRoot,
+                reason: "not-found",
+                detail: "GitHub could not find the repository acme/project on github.com.",
+              }),
+            );
+          },
+        },
+        resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+        backgroundPolicy: {
+          shouldRunOpportunisticWork: Effect.succeed(false),
+        },
+        activation: Deferred.await(activation),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Deferred.succeed(activation, undefined);
+        yield* Queue.take(sweeps);
+        yield* service.drain;
+        expect(lookupCalls).toBe(1);
+
+        // Subsequent automatic turn refresh during cooldown must not re-query the missing repo.
+        yield* Queue.offer(events, checkpointCapturedEvent(thread.id, "event:cooldown-1"));
+        yield* Queue.take(sweeps);
+        yield* service.drain;
+        expect(lookupCalls).toBe(1);
+
+        // After the 1-hour cooldown expires, a new turn refresh retries the lookup.
+        yield* TestClock.adjust("1 hour");
+        yield* Queue.offer(events, checkpointCapturedEvent(thread.id, "event:cooldown-2"));
+        yield* Queue.take(sweeps);
+        yield* service.drain;
+        expect(lookupCalls).toBe(2);
+      }).pipe(Effect.provide(dependencies));
+    }),
+  );
+
+  it.effect("separates missing-repository 404 cooldowns by canonical host-qualified key", () =>
+    Effect.gen(function* () {
+      const enterpriseProject = defaultProject({
+        id: ProjectId.make("project-enterprise"),
+        workspaceRoot: "/workspace/enterprise",
+      });
+      const githubProject = defaultProject({
+        id: ProjectId.make("project-github"),
+        workspaceRoot: "/workspace/github",
+      });
+      const enterpriseThread = makeThread("enterprise-thread", {
+        projectId: enterpriseProject.id,
+        branch: "feature/shared-name",
+      });
+      const githubThread = makeThread("github-thread", {
+        projectId: githubProject.id,
+        branch: "feature/shared-name",
+      });
+      const enterpriseIdentity = {
+        ...acmeIdentity,
+        canonicalKey: "github.example.com/acme/project",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: "git@github.example.com:acme/project.git",
+        },
+      };
+      const activation = yield* Deferred.make<void>();
+      const sweeps = yield* Queue.unbounded<void>();
+      const lookedUpCwds: Array<string> = [];
+      const dependencies = makeHarnessLayer({
+        projects: [enterpriseProject, githubProject],
+        threads: [enterpriseThread, githubThread],
+        onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
+        gitManager: {
+          branchPullRequest: (input) => {
+            lookedUpCwds.push(input.cwd);
+            if (input.cwd === enterpriseProject.workspaceRoot) {
+              return Effect.fail(
+                new SourceControlProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "listChangeRequests",
+                  cwd: input.cwd,
+                  reason: "not-found",
+                  detail: "Repository not found.",
+                }),
+              );
+            }
+            return Effect.succeed(null);
+          },
+        },
+        resolveRepositoryIdentity: (workspaceRoot) =>
+          Effect.succeed(
+            workspaceRoot === enterpriseProject.workspaceRoot ? enterpriseIdentity : acmeIdentity,
+          ),
+        backgroundPolicy: {
+          shouldRunOpportunisticWork: Effect.succeed(false),
+        },
+        activation: Deferred.await(activation),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Deferred.succeed(activation, undefined);
+        yield* Queue.take(sweeps);
+        yield* service.drain;
+      }).pipe(Effect.provide(dependencies));
+
+      expect(lookedUpCwds).toContain(enterpriseProject.workspaceRoot);
+      expect(lookedUpCwds).toContain(githubProject.workspaceRoot);
     }),
   );
 });

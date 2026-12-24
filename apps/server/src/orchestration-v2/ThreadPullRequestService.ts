@@ -5,6 +5,7 @@ import type {
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderError } from "@t3tools/contracts/sourceControl";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as Cause from "effect/Cause";
@@ -113,6 +114,16 @@ function projectWorkspaceMatchesSnapshot(
 const BACKFILL_ATTEMPTS = 5;
 const BACKFILL_THREADS = 64;
 const REPOSITORY_LOOKUP_CONCURRENCY = 4;
+const MISSING_REPOSITORY_COOLDOWN_MS = 60 * 60 * 1_000;
+
+function isMissingRepositoryCause(cause: Cause.Cause<unknown>): boolean {
+  const error = Cause.squash(cause);
+  return (
+    error instanceof SourceControlProviderError &&
+    (error.reason === "not-found" ||
+      /could not find the repository|repository not found/i.test(error.detail))
+  );
+}
 
 interface RefreshRequest {
   readonly threadId: ThreadId | null;
@@ -134,6 +145,26 @@ export const make = Effect.gen(function* () {
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const pendingBackfill = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const missingRepositoryCooldowns = new Map<string, number>();
+
+  const pruneMissingRepositoryCooldowns = (nowMs: number) => {
+    for (const [key, until] of missingRepositoryCooldowns) {
+      if (nowMs >= until) missingRepositoryCooldowns.delete(key);
+    }
+  };
+  const isRepositoryInCooldown = (canonicalRepositoryKey: string, nowMs: number): boolean => {
+    const until = missingRepositoryCooldowns.get(canonicalRepositoryKey);
+    if (until === undefined) return false;
+    if (nowMs >= until) {
+      missingRepositoryCooldowns.delete(canonicalRepositoryKey);
+      return false;
+    }
+    return true;
+  };
+  const recordMissingRepositoryCooldown = (canonicalRepositoryKey: string, nowMs: number) => {
+    pruneMissingRepositoryCooldowns(nowMs);
+    missingRepositoryCooldowns.set(canonicalRepositoryKey, nowMs + MISSING_REPOSITORY_COOLDOWN_MS);
+  };
 
   const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
     for (const thread of threads) pendingBackfill.delete(thread.id);
@@ -335,15 +366,45 @@ export const make = Effect.gen(function* () {
               refresh: request.refresh,
             });
           if (first.branch !== null && repository === null) return finishBackfill(group);
+          const canonicalRepositoryKey =
+            resolvedProject.repositoryIdentity != null
+              ? sourceControlDefinitions.canonicalRepositoryKey(
+                  resolvedProject.repositoryIdentity.canonicalKey,
+                )
+              : null;
+          if (
+            first.branch !== null &&
+            canonicalRepositoryKey !== null &&
+            isRepositoryInCooldown(canonicalRepositoryKey, nowMs)
+          ) {
+            return;
+          }
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
           // A detected PR is confirmed against fresh git state before it is saved.
           const detected =
             first.branch === null
               ? null
-              : yield* git.branchPullRequest(
-                  { cwd, branch: first.branch },
-                  { refresh: request.refresh, confirmTerminal: false },
-                );
+              : yield* git
+                  .branchPullRequest(
+                    { cwd, branch: first.branch },
+                    { refresh: request.refresh, confirmTerminal: false },
+                  )
+                  .pipe(
+                    Effect.tap((found) =>
+                      Effect.sync(() => {
+                        if (found !== null && canonicalRepositoryKey !== null) {
+                          missingRepositoryCooldowns.delete(canonicalRepositoryKey);
+                        }
+                      }),
+                    ),
+                    Effect.tapCause((cause) =>
+                      Effect.sync(() => {
+                        if (canonicalRepositoryKey !== null && isMissingRepositoryCause(cause)) {
+                          recordMissingRepositoryCooldown(canonicalRepositoryKey, nowMs);
+                        }
+                      }),
+                    ),
+                  );
           if (first.branch !== null) noPullRequestRechecks.record(key, nowMs, detected !== null);
           if (detected !== null && !pullRequestMatchesProject(detected, resolvedProject)) {
             return finishBackfill(group);
@@ -521,7 +582,10 @@ export const make = Effect.gen(function* () {
         ),
       );
     }
-    if (request.threadId === null) noPullRequestRechecks.retain(groups);
+    if (request.threadId === null) {
+      noPullRequestRechecks.retain(groups);
+      pruneMissingRepositoryCooldowns(nowMs);
+    }
   });
 
   // At most one queued request per thread, so a turn end's events share one lookup.
