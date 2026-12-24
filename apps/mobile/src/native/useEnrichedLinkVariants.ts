@@ -6,7 +6,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { Image } from "react-native";
 import type { LinkPillContent, MarkdownStyle } from "react-native-enriched-markdown";
-import type { ComposerContextRecord } from "@t3tools/contracts";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { MessageResolver } from "../i18n/messages";
 import { contextChipAccent, contextChipPresentation } from "../lib/composerChipPresentation";
 import { CONTEXT_CHIP_ICON_SOURCES } from "../lib/contextChipIcons.generated";
@@ -68,7 +68,10 @@ export function withChipIcon(
 
 function presentation(
   url: string,
-  props: Pick<SelectableMarkdownTextProps, "linkCustomization" | "skills" | "models" | "textStyle">,
+  props: Pick<
+    SelectableMarkdownTextProps,
+    "linkCustomization" | "skills" | "models" | "textStyle" | "localFileLinks"
+  >,
   bare: boolean,
 ): MarkdownLinkCustomization | undefined {
   const custom = props.linkCustomization?.(url);
@@ -102,7 +105,7 @@ function presentation(
     };
   }
   const link = resolveMarkdownLinkPresentation(url);
-  if (link.kind === "file")
+  if (link.kind === "file" && props.localFileLinks !== false)
     return {
       label: link.label,
       icon: markdownFileIconSource(link.icon),
@@ -126,7 +129,14 @@ export function useEnrichedLinkVariants(
   fileHrefs: ReadonlySet<string>,
   bareUrls: ReadonlyArray<string>,
 ) {
-  const { linkCustomization, skills, models, textStyle, fileEmbedLabel } = props;
+  const {
+    linkCustomization,
+    skills,
+    models,
+    textStyle,
+    fileEmbedLabel,
+    localFileLinks = true,
+  } = props;
   const theme = useUniwindTheme();
   const { fontFamilies } = useAppearancePreferences();
   const links = useMemo(() => {
@@ -145,13 +155,23 @@ export function useEnrichedLinkVariants(
           }
         : presentation(
             url,
-            { linkCustomization, skills, models, textStyle },
+            { linkCustomization, skills, models, textStyle, localFileLinks },
             bareUrls.includes(url),
           );
       if (value) byUrl.set(url, value);
     }
     return byUrl;
-  }, [urls, linkCustomization, skills, models, textStyle, fileHrefs, fileEmbedLabel, bareUrls]);
+  }, [
+    urls,
+    linkCustomization,
+    skills,
+    models,
+    textStyle,
+    fileHrefs,
+    fileEmbedLabel,
+    localFileLinks,
+    bareUrls,
+  ]);
   const chipForegrounds = useMemo(
     () =>
       new Map(

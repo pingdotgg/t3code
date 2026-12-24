@@ -14,6 +14,7 @@ import {
   markdownLinksJson,
   markdownCitationRange,
   markdownParts,
+  markdownWithoutFileLinks,
   preparedMarkdown,
 } from "./markdownDocument.ts";
 import {
@@ -74,12 +75,23 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 });
 
 // Only the iOS renderer parses with md4c; Android's links bare URLs itself.
-const preparedForRenderer = (text: string, windowsDrivePaths: boolean | undefined) =>
-  preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+function preparedForRenderer(
+  text: string,
+  theme: Theme,
+  variant: MarkdownStyleVariant | undefined,
+  windowsDrivePaths: boolean | undefined,
+) {
+  if (variant === "forge") {
+    return { preparedText: markdownWithoutFileLinks(text, Platform.OS === "ios"), fileLinks: "" };
+  }
+  const preparedText = preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+  return { preparedText, fileLinks: markdownLinksJson(preparedText, fileLinkColor(theme)) };
+}
 
-/** The document's own `linksJson`: its file links and, in a chat message, its short links. */
+/** The document's own `linksJson`: its `fileLinks` and, in a chat message, its short links. */
 function documentLinksJson(
   text: string,
+  fileLinks: string,
   theme: Theme,
   options: {
     readonly shortLinks?: boolean | undefined;
@@ -88,13 +100,9 @@ function documentLinksJson(
   },
 ): string {
   const { shortLinks, variant, windowsDrivePaths } = options;
-  const files = markdownLinksJson(
-    preparedForRenderer(text, windowsDrivePaths),
-    fileLinkColor(theme),
-  );
-  if (!shortLinks) return files;
+  if (!shortLinks) return fileLinks;
   const marked = preparedMarkdown(text, true, windowsDrivePaths);
-  return joinLinksJson(shortLinksJson(marked, linkColor(theme, variant)), files);
+  return joinLinksJson(shortLinksJson(marked, linkColor(theme, variant)), fileLinks);
 }
 
 let prewarmHost: T3MarkdownView | null = null;
@@ -105,6 +113,7 @@ export function prewarmMarkdown(
   theme: Theme,
   m: MessageResolver,
   options?: {
+    readonly variant?: MarkdownStyleVariant;
     readonly splitImages?: boolean;
     readonly shortLinks?: boolean;
     readonly width?: number;
@@ -112,21 +121,26 @@ export function prewarmMarkdown(
   },
 ): void {
   if (text.trim().length === 0) return;
-  prewarmHost ??= new T3MarkdownView();
+  const host = (prewarmHost ??= new T3MarkdownView());
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
-  const windowsDrivePaths = options?.windowsDrivePaths;
-  const styleJson = markdownStyleJson(theme, m, typography, undefined, windowsDrivePaths);
-  const width = options?.width ?? 0;
-  const prewarm = (markdown: string) =>
-    prewarmHost?.prewarm(
-      preparedForRenderer(markdown, windowsDrivePaths),
+  const { variant, windowsDrivePaths, width = 0, splitImages } = options ?? {};
+  const styleJson = markdownStyleJson(theme, m, typography, variant, windowsDrivePaths);
+  const prewarm = (source: string) => {
+    const { preparedText, fileLinks } = preparedForRenderer(
+      source,
+      theme,
+      variant,
+      windowsDrivePaths,
+    );
+    host.prewarm(
+      preparedText,
       styleJson,
-      documentLinksJson(markdown, theme, options ?? {}),
+      documentLinksJson(source, fileLinks, theme, options ?? {}),
       width,
     );
-  if (options?.splitImages) {
-    const parts = markdownParts(text);
-    for (const part of parts) {
+  };
+  if (splitImages) {
+    for (const part of markdownParts(text)) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
       prewarm(part.text);
     }
@@ -275,10 +289,15 @@ const MarkdownText = memo(function MarkdownText(props: {
   const typography = useAppearanceTypography();
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
-  const preparedText = preparedForRenderer(props.text, props.windowsDrivePaths);
+  const { preparedText, fileLinks } = preparedForRenderer(
+    props.text,
+    theme,
+    props.variant,
+    props.windowsDrivePaths,
+  );
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
-    documentLinksJson(props.text, theme, props),
+    documentLinksJson(props.text, fileLinks, theme, props),
   );
   const {
     citationGroup,

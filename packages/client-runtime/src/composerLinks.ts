@@ -1,4 +1,5 @@
 import { markdownLinkExclusionRanges } from "@t3tools/shared/composerContextReferences";
+import { excludeOverlappingRanges } from "@t3tools/shared/composerInlineTokens";
 import { externalLinkLabel } from "@t3tools/shared/externalLinkLabel";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 
@@ -44,11 +45,5 @@ export function collectComposerLinks(
     );
   });
   if (links.length === 0) return links;
-  const excluded = markdownLinkExclusionRanges(text);
-  return links.filter((link) => !excluded.some((range) => overlaps(link, range)));
+  return excludeOverlappingRanges(links, markdownLinkExclusionRanges(text));
 }
-
-const overlaps = (
-  left: { readonly start: number; readonly end: number },
-  right: { readonly start: number; readonly end: number },
-) => left.start < right.end && left.end > right.start;

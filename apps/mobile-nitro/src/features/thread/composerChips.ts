@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import type { ComposerContextRecord } from "@t3tools/contracts";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
@@ -14,6 +14,7 @@ import { collectComposerContextReferences } from "@t3tools/shared/composerContex
 import {
   collectComposerInlineTokens,
   composerMathRanges,
+  excludeOverlappingRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
 import { externalLinkLabel } from "@t3tools/shared/externalLinkLabel";
@@ -189,39 +190,25 @@ export function composerChips(input: ComposerChipInputs): {
     ...secret,
     source: text.slice(secret.start, secret.end),
   }));
-  const overlaps = (
-    range: { readonly start: number; readonly end: number },
-    others: ReadonlyArray<{ readonly start: number; readonly end: number }>,
-  ) => others.some((other) => range.start < other.end && range.end > other.start);
-  const inline = inlineTokens.filter(
-    (token) =>
-      // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
-      (token.type !== "skill" || input.skillLabels.has(token.value)) &&
-      !overlaps(token, references) &&
-      !overlaps(token, citations) &&
-      !overlaps(token, secrets),
+  const links = [...references, ...citations, ...secrets];
+  const inline = excludeOverlappingRanges(
+    // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
+    inlineTokens.filter((token) => token.type !== "skill" || input.skillLabels.has(token.value)),
+    links,
   );
-  const taken = [
-    ...inline,
-    ...references,
-    ...citations,
-    ...secrets,
-    ...(findMath ? composerMathRanges(text, findMath) : []),
-  ];
+  const taken = [...inline, ...links, ...(findMath ? composerMathRanges(text, findMath) : [])];
   // Like `$skill`, a typed model waits for whitespace so `gpt-6` cannot chip on the way to `gpt-6.1`,
   // and a chip already shown stays one when backspace removes the space after it.
-  const models = collectComposerModelMentions(text).filter(
+  const modelMentions = collectComposerModelMentions(text).filter(
     (mention) =>
       input.modelLabels.has(mention.source) &&
       (/\s/u.test(text[mention.end] ?? "") ||
         input.previousModels.some(
           (token) => token.start === mention.start && token.source === mention.source,
-        )) &&
-      !overlaps(mention, taken),
+        )),
   );
-  const links = collectComposerLinks(text, input.previousLinks).filter(
-    (link) => !overlaps(link, taken),
-  );
+  const models = excludeOverlappingRanges(modelMentions, taken);
+  const urls = excludeOverlappingRanges(collectComposerLinks(text, input.previousLinks), taken);
   const chip = (
     range: { readonly source: string; readonly start: number; readonly end: number },
     label: string,
@@ -281,7 +268,7 @@ export function composerChips(input: ComposerChipInputs): {
         icon: "bot",
       }),
     ),
-    ...links.map((link) =>
+    ...urls.map((link) =>
       chip(link, externalLinkLabel(link.source)?.namedLabel ?? link.source, {
         accent: "",
         symbol: "link",
@@ -293,5 +280,5 @@ export function composerChips(input: ComposerChipInputs): {
     ),
     ...secrets.map((secret) => chip(secret, secret.name, PRESENTATIONS.secret)),
   ].sort((left, right) => left.start - right.start);
-  return { chips, inlineTokens, models, links: { text, links } };
+  return { chips, inlineTokens, models, links: { text, links: urls } };
 }
