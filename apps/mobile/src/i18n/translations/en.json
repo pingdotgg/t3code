@@ -2792,6 +2792,7 @@
   "cc49f30722bb861a": "Voice transcription does not support any of your languages.",
   "48660c6ed5220a17": ["Voice transcription requires a supported device with ", ["platform"], " or later."],
   "71c5c59d780cc21a": "Voice transcription failed.",
+  "b20d7fba1d01f61b": "Voice input finished",
   "d5c3087874b4aaba": "Could not send the answer",
   "a39bd5adbd093b60": "Needs you",
   "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",

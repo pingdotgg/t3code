@@ -3725,6 +3725,7 @@
   "1b97c33e42a717f1": "The draft's environment is unavailable for transcript cleanup.",
   "1db011556ef33d67": "The original transcript was added.",
   "6efe47ed9a984825": "Transcript cleanup failed",
+  "b20d7fba1d01f61b": "Voice input finished",
   "148bdf408bc16284": "The t3 command is unavailable.",
   "1fd1fd941607f813": "Failed to load the t3 command state.",
   "9b0bc9933df21dd0": "Desktop network access is unavailable.",

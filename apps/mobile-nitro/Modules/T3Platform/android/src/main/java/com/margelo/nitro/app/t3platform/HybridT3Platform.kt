@@ -351,6 +351,13 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
   }
 
+  @Suppress("DEPRECATION")
+  override fun announceForAccessibility(message: String) {
+    mainHandler.post {
+      runCatching { AndroidHost.activity }.getOrNull()?.window?.decorView?.announceForAccessibility(message)
+    }
+  }
+
   override fun pastedText(): Promise<String?> =
     Promise.async {
       val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

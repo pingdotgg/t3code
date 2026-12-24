@@ -2792,6 +2792,7 @@
   "cc49f30722bb861a": "A transcrição de voz não suporta nenhum dos seus idiomas.",
   "48660c6ed5220a17": ["A transcrição de voz exige um dispositivo compatível com ", ["platform"], " ou posterior."],
   "71c5c59d780cc21a": "A transcrição de voz falhou.",
+  "b20d7fba1d01f61b": "Entrada de voz concluída",
   "d5c3087874b4aaba": "Não foi possível enviar a resposta",
   "a39bd5adbd093b60": "Precisam de você",
   "b309ef79a47395cb": "O motivo, em uma frase. Ele acompanha a resposta que você escolher.",

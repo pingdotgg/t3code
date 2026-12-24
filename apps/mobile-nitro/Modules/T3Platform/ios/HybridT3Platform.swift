@@ -283,6 +283,15 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
+  func announceForAccessibility(message: String) throws {
+    DispatchQueue.main.async {
+      UIAccessibility.post(
+        notification: .announcement,
+        argument: NSAttributedString(
+          string: message, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
+    }
+  }
+
   func getAppBuild() throws -> AppBuild {
     let info = Bundle.main.infoDictionary ?? [:]
     #if DEBUG
