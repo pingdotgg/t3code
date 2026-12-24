@@ -88,9 +88,11 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     AgentNotifications.receive(context, update("grouped", false) + ("alert_at" to "43"))
     AgentNotifications.receive(context, read)
     assertEquals("environment/thread", manager.activeNotifications.single().notification.group)
-    AgentNotifications.receive(context, read + ("dismiss_through" to "43"))
+    val through = System.currentTimeMillis().toString()
+    AgentNotifications.receive(context, read + ("dismiss_through" to through))
     assertTrue(manager.activeNotifications.isEmpty())
-    AgentNotifications.receive(context, update("late", true) + ("alert_at" to "43"))
+    repeat(64) { AgentNotifications.receive(context, read + ("dismiss_group" to "other-$it")) }
+    AgentNotifications.receive(context, update("late", true) + ("alert_at" to through))
     AgentNotifications.receive(context, read + ("active" to "true"))
     assertEquals("t3-agent-activity", manager.activeNotifications.single().tag)
   }

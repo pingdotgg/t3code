@@ -282,7 +282,12 @@ object T3AgentNotifications {
   ): Map<String, Long>? {
     val times = threadTimes(prefs.getString(key, null)).toMutableMap()
     if (at < (times.remove(group) ?: Long.MIN_VALUE)) return null
-    if (times.size >= 64) times.keys.filterNot { it in active }.dropLast(63).forEach(times::remove)
+    if (key == "threadReadTimes") {
+      val oldest = System.currentTimeMillis() - MAX_LIFETIME_MS - MAX_MESSAGE_AGE_MS
+      times.entries.removeAll { (id, through) -> through < oldest && id !in active }
+    } else if (times.size >= 64) {
+      times.remove(times.keys.first())
+    }
     times[group] = at
     val encoded = times.entries.joinToString("\n") { "${it.value}\t${it.key}" }
     prefs.edit().putString(key, encoded).apply()
