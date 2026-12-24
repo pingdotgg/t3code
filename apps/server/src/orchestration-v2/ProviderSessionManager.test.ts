@@ -2383,10 +2383,11 @@ it.effect("a pull request watch started by the current run counts as a pending w
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread-provider-session-manager-watch-wake");
       const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+      const threadCreated = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
 
       yield* eventSink.write({
         events: [
-          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          threadCreated,
           {
             id: yield* idAllocator.allocate.event({ threadId }),
             type: "run.created",
@@ -2399,12 +2400,13 @@ it.effect("a pull request watch started by the current run counts as a pending w
           },
         ],
       });
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
       yield* manager.open({
         threadId,
-        providerSessionId: yield* idAllocator.allocate.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-          threadId,
-        }),
+        providerSessionId,
         modelSelection,
         runtimePolicy,
       });
@@ -2431,19 +2433,24 @@ it.effect("a pull request watch started by the current run counts as a pending w
           events: [
             {
               id: yield* idAllocator.allocate.event({ threadId }),
-              type: "thread.pull-request-link-updated",
+              type: "thread.pull-request-synced",
               threadId,
               occurredAt: now,
               payload: {
-                host: "github.com",
-                repository: "pingdotgg/t3code",
-                number: 1,
-                url: "https://github.com/pingdotgg/t3code/pull/1",
-                source: "agent",
-                linkedAt: later,
-                snapshot: null,
-                stack: null,
-                ...fields,
+                ...threadCreated.payload,
+                pullRequests: [
+                  {
+                    host: "github.com",
+                    repository: "pingdotgg/t3code",
+                    number: 1,
+                    url: "https://github.com/pingdotgg/t3code/pull/1",
+                    source: "agent",
+                    linkedAt: later,
+                    snapshot: null,
+                    stack: null,
+                    ...fields,
+                  },
+                ],
               },
             },
           ],
@@ -2454,6 +2461,30 @@ it.effect("a pull request watch started by the current run counts as a pending w
       assert.isFalse(yield* hasPendingWakeWith({}));
       assert.isFalse(yield* hasPendingWakeWith({ endedWatch: watch }));
       assert.isTrue(yield* hasPendingWakeWith({ watch }));
+      assert.isFalse(yield* hasPendingWakeWith({ watch: { ...watch, checksPending: false } }));
+
+      const earlier = DateTime.formatIso(DateTime.subtract(now, { minutes: 1 }));
+      const olderWatch = { ...watch, startedAt: earlier };
+      assert.isFalse(yield* hasPendingWakeWith({ watch: olderWatch }));
+      assert.isTrue(yield* hasPendingWakeWith({ watch: { ...olderWatch, requestedAt: later } }));
+
+      // A goal woken by its own watch waits for it again in the next run.
+      yield* eventSink.write({
+        events: [
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "provider-thread.updated",
+            threadId,
+            driver: CODEX_DRIVER,
+            occurredAt: now,
+            payload: {
+              ...makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+              goal: { objective: "Land the PR", status: "active", startedAt: earlier },
+            },
+          },
+        ],
+      });
+      assert.isTrue(yield* hasPendingWakeWith({ watch: olderWatch }));
     }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
   }),
 );

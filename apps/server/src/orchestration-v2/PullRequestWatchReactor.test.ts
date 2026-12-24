@@ -324,6 +324,18 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       });
       assert.deepEqual(yield* watchOf, started);
 
+      yield* TestClock.adjust("1 second");
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-again"),
+        threadId,
+        ...key,
+        watching: true,
+      });
+      const requestedAt = DateTime.formatIso(yield* DateTime.now);
+      assert.deepEqual(yield* watchOf, { ...started, requestedAt });
+
+      // A read from before the repeated request does not drop it.
       const recorded = { ...started, headSha: "abc123", failedChecks: ["lint"], wakes: 1 };
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.sync",
@@ -333,9 +345,9 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         startedAt: started.startedAt,
         watch: recorded,
       });
-      assert.deepEqual(yield* watchOf, recorded);
+      assert.deepEqual(yield* watchOf, { ...recorded, requestedAt });
       assert.isTrue((yield* maintenance.rebuild).valid);
-      assert.deepEqual(yield* watchOf, recorded);
+      assert.deepEqual(yield* watchOf, { ...recorded, requestedAt });
 
       yield* orchestrator.dispatch({
         type: "thread.pull-request.watch",
