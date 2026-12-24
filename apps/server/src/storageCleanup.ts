@@ -19,7 +19,7 @@ import {
   type WorktreeCleanupRules,
   type StorageCleanupReport,
 } from "@t3tools/contracts/settings";
-import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
+import { TaskFolderError, type TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -1660,11 +1660,19 @@ const make = Effect.gen(function* () {
     // Keys are only compared, never opened, so they take pathKey's Windows case folding.
     const canonicalPaths = new Map<string, string>();
     const canonical = Effect.fnUntraced(function* (target: string) {
-      if (isWslSharePath(target)) return pathKey(target);
+      if (TaskFolders.isNetworkWorktreePath(path, target)) return pathKey(target);
       const resolved = path.resolve(target);
       const cached = canonicalPaths.get(resolved);
       if (cached !== undefined) return cached;
-      const realPath = yield* fs.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
+      // Once Git removes a checkout, its parent still resolves the owner's layout link.
+      const realPath = yield* fs.realPath(resolved).pipe(
+        Effect.catchReason("PlatformError", "NotFound", () =>
+          fs
+            .realPath(path.dirname(resolved))
+            .pipe(Effect.map((parent) => path.join(parent, path.basename(resolved)))),
+        ),
+        Effect.orElseSucceed(() => resolved),
+      );
       const key = pathKey(realPath);
       canonicalPaths.set(resolved, key);
       return key;
@@ -1850,8 +1858,9 @@ const make = Effect.gen(function* () {
         const taskFolder = yield* taskFolders.find(worktreePath);
         // Terminals, sessions and project folders anywhere in a task folder protect all of it.
         const guardedPath = taskFolder?.root ?? worktreePath;
-        const guardedPaths =
+        const folderPaths =
           taskFolder === null ? worktreePaths : [guardedPath, yield* canonical(guardedPath)];
+        const guardedPaths = taskFolder === null ? worktreePaths : [...folderPaths, worktreeKey];
         const exists = yield* fs.exists(guardedPath).pipe(
           // A stored path under a regular file cannot exist, but access() fails with ENOTDIR.
           Effect.catchIf(
@@ -1862,14 +1871,30 @@ const make = Effect.gen(function* () {
             () => Effect.succeed(false),
           ),
         );
-        // Threads bound to another checkout or a subdirectory inside the removed folder share it.
-        const threadsElsewhereInFolder = (keys: ReadonlyArray<string>) =>
-          Effect.filter(keys, (key) =>
-            key === worktreeKey ? Effect.succeed(false) : occupies(guardedPaths, key),
-          ).pipe(Effect.map((nested) => nested.length));
+        // A link can point outside the folder, or its original destination can be relinked into it.
+        const threadsElsewhereInFolder = (
+          bindings: ReadonlyArray<{ readonly worktreePath: string | null }>,
+          keys: ReadonlyArray<string>,
+        ) =>
+          Effect.filter(keys, (key: string, index: number) => {
+            if (key === worktreeKey) return Effect.succeed(false);
+            const stored = bindings[index]!.worktreePath!;
+            if (taskFolder !== null)
+              return TaskFolders.usesWorktreePath(path, guardedPath, stored, canonical).pipe(
+                Effect.provideService(FileSystem.FileSystem, fs),
+                Effect.filterOrElse(
+                  (used) =>
+                    used || stored === key || TaskFolders.isNetworkWorktreePath(path, stored),
+                  () => occupies(guardedPaths, key),
+                ),
+              );
+            return stored !== key && guardedPaths.some((root) => inside(root, stored))
+              ? Effect.succeed(true)
+              : occupies(guardedPaths, key);
+          }).pipe(Effect.map((nested) => nested.length));
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
+        const elsewhere = yield* threadsElsewhereInFolder(liveThreads, liveKeys);
         if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
           return keep(`shared by ${members.length + elsewhere} threads`);
         if (project === undefined) return keep("project is unavailable");
@@ -1950,11 +1975,13 @@ const make = Effect.gen(function* () {
           const bindings = fresh
             ? yield* projections.getThreadWorktreePaths({ includeArchived: true })
             : [];
+          // A link can be redirected while teardown or Git is running.
+          if (fresh) canonicalPaths.clear();
           const bindingKeys = yield* Effect.forEach(bindings, (binding) =>
             canonical(binding.worktreePath),
           );
           const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
-          const latestElsewhere = yield* threadsElsewhereInFolder(bindingKeys);
+          const latestElsewhere = yield* threadsElsewhereInFolder(bindings, bindingKeys);
           if (latestElsewhere > 0) return `shared by ${members.length + latestElsewhere} threads`;
           if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
           const latestThreadIds = fresh
@@ -2107,8 +2134,6 @@ const make = Effect.gen(function* () {
           return yield* withWorkspaceLease(
             worktreePath,
             Effect.gen(function* () {
-              const blockedSinceLease = yield* blockedSinceCheck(true);
-              if (blockedSinceLease !== null) return keep(blockedSinceLease);
               if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
               const checkoutBytes = new Map<string, number | null>();
               const adminDirs = new Map<string, string>();
@@ -2117,7 +2142,31 @@ const make = Effect.gen(function* () {
                 root: taskFolder.root,
                 force: false,
                 forget: deleted,
+                branch: thread.branch ?? undefined,
+                projectOwner:
+                  group.length > 0 &&
+                  thread.branch !== null &&
+                  worktreePath === taskFolder.projectPath &&
+                  !folderPaths.some(
+                    (root) => pathKey(root) === worktreeKey || inside(root, worktreeKey),
+                  )
+                    ? {
+                        threadIds: new Set(group.map((member) => member.id)),
+                        branch: thread.branch,
+                        path: worktreeKey,
+                      }
+                    : undefined,
                 projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
+                checkUnused: blockedSinceCheck(true).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new TaskFolderError({
+                        operation: "remove",
+                        detail: "Could not check whether the task folder is in use.",
+                        cause,
+                      }),
+                  ),
+                ),
                 inspect: (checkout, phase) =>
                   worktreeAdminDir(checkout.worktreePath).pipe(
                     Effect.map((adminDir) => adminDirs.set(checkout.worktreePath, adminDir)),
@@ -2164,6 +2213,7 @@ const make = Effect.gen(function* () {
                 entries.push({
                   ...entry,
                   path: keptCheckout.path,
+                  outcome: keptCheckout.failed ? "failed" : "kept",
                   reason: sentence(keptCheckout.reason),
                 });
                 const adminDir = adminDirs.get(keptCheckout.path);

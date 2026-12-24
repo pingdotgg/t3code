@@ -10552,7 +10552,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     resolveCommonDir: ReturnType<typeof readGitCommonDir>,
     reason: string,
-    remove: boolean,
+    rollback?: (path: string) => Effect.Effect<void, GitCommandError>,
   ) {
     for (const adminDir of yield* findLockedRegistrations(resolveCommonDir, reason)) {
       // gitdir can be relative to the registration with worktree.useRelativePaths enabled.
@@ -10564,7 +10564,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--",
         registered,
       ]);
-      if (remove) yield* removeWorktree({ cwd, path: registered, force: true });
+      if (rollback) yield* rollback(registered);
     }
   });
 
@@ -10947,6 +10947,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let createdBranch = false;
     let claimed = false;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
+    const rollback = (path: string) =>
+      removeWorktree({ cwd: input.cwd, path, force: true, checkUnused: options?.checkUnused });
     const { worktreePath, cloned } = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
       Effect.gen(function* () {
@@ -11034,8 +11036,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 // so one that carries the lock reason is unlocked first.
                 Effect.onError(() =>
                   (lockReason
-                    ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, true)
-                    : removeWorktree({ cwd: input.cwd, path: worktreePath, force: true })
+                    ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, rollback)
+                    : rollback(worktreePath)
                   ).pipe(Effect.ignore),
                 ),
               );
@@ -11049,6 +11051,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   refName: checkoutRef,
                   checkoutWorkers,
                   lockReason,
+                  rollback,
                 })
                 .pipe(
                   Effect.filterOrElse(
@@ -11085,7 +11088,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? // A failed hook keeps its worktree, as Git does; only a cancel abandons it.
               (Cause.hasInterrupts(cause)
                 ? lockReason
-                  ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, true)
+                  ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, rollback)
                   : Effect.void
                 : Effect.void
               ).pipe(
@@ -11102,7 +11105,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ),
         Effect.onExit(() =>
           lockReason
-            ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, false).pipe(
+            ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("could not unlock a created worktree", { cause }),
                 ),
@@ -11727,6 +11730,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       worktreePath: target,
       force: input.force === true,
       allowUntracked: input.allowUntracked === true,
+      checkUnused: input.checkUnused,
       execute,
       run: (args, cwd) =>
         executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {
@@ -11803,7 +11807,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (yield* fileSystem.exists(target)) &&
         (yield* fileSystem.readDirectory(target)).length > 0
       ) {
-        return yield* releaseWorktreeRegistration(cwd, readGitCommonDir(cwd), reason, false);
+        return yield* releaseWorktreeRegistration(cwd, readGitCommonDir(cwd), reason);
       }
       for (const adminDir of yield* findLockedRegistrations(readGitCommonDir(cwd), reason)) {
         yield* fileSystem.remove(adminDir, { recursive: true });
