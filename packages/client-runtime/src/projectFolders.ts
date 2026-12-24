@@ -34,6 +34,42 @@ export const WORKTREE_LAYOUT_COMMAND_LABELS: Record<WorktreeLayoutCommandKind, s
   remove: msg("Runs when a thread's worktree is removed"),
 };
 
+/** Each path's folder name, with the first parent that tells it apart from the others if needed. */
+export function distinctFolderNames(paths: ReadonlyArray<string>): ReadonlyArray<string> {
+  const split = paths.map((path) => path.split(/[\\/]+/).filter((segment) => segment !== ""));
+  const suffix = (segments: ReadonlyArray<string>, length: number) =>
+    segments.slice(-length).join("/");
+  return split.map((segments, index) => {
+    const name = segments.at(-1) ?? paths[index] ?? "";
+    const others = split.filter((_, other) => paths[other] !== paths[index]);
+    for (let length = 1; length <= segments.length; length += 1) {
+      const own = suffix(segments, length);
+      if (others.some((other) => suffix(other, length) === own)) continue;
+      return length < 3 ? own : `${segments.at(-length)}/…/${name}`;
+    }
+    return name;
+  });
+}
+
+/** Names each checkout by its environment, and by its folder too where one has several. */
+export function checkoutLabels<C extends Checkout>(
+  checkouts: ReadonlyArray<C>,
+  environmentLabel: (checkout: C) => string,
+): ReadonlyMap<C, string> {
+  const folders = distinctFolderNames(checkouts.map((checkout) => checkout.workspaceRoot));
+  return new Map(
+    checkouts.map((checkout, index) => {
+      const label = environmentLabel(checkout);
+      const alone =
+        checkouts.filter((other) => other.environmentId === checkout.environmentId).length === 1;
+      return [checkout, alone ? label : `${label} · ${folders[index]}`];
+    }),
+  );
+}
+
+export const checkoutKey = ({ environmentId, id }: Pick<Checkout, "environmentId" | "id">) =>
+  `${environmentId}:${id}`;
+
 /** Relative to the project folder when inside it, absolute otherwise. */
 export function trackedFolderDisplayPath(path: string, workspaceRoot: string): string {
   const relative = workspaceRelativeFilePath(path, workspaceRoot);
@@ -152,12 +188,13 @@ export function projectFolderRows<C extends Checkout>(
 ): ReadonlyArray<ProjectFolderRow<C>> {
   const rows = new Map<string, ProjectFolderRow<C>>();
   const add = (checkout: C, folder: DiskFolder, kind: ProjectFolderRow<C>["kind"]) => {
-    const key = `${kind}\n${folder.name}\n${trackedFolderDisplayPath(folder.path, checkout.workspaceRoot)}`;
+    // The path names a folder; each checkout may call it something else.
+    const key = `${kind}\n${trackedFolderDisplayPath(folder.path, checkout.workspaceRoot)}`;
     const row = rows.get(key);
     const copies = [...(row?.copies ?? []), { checkout, folder }];
     rows.set(key, {
       key,
-      name: folder.name,
+      name: row?.name ?? folder.name,
       kind,
       state: row?.state === "missing" ? "missing" : (folder.state ?? null),
       copies,
@@ -181,6 +218,8 @@ export interface LayoutCommandRow<C extends Checkout> {
   readonly command: string;
   /** Every checkout that declares it may run it. */
   readonly approved: boolean;
+  /** Some checkout may, so there is something to revoke. */
+  readonly anyApproved: boolean;
   readonly checkouts: ReadonlyArray<C>;
   readonly everywhere: boolean;
 }
@@ -203,6 +242,7 @@ export function layoutCommandRows<C extends Checkout>(
         kind,
         command,
         approved: approved && row?.approved !== false,
+        anyApproved: approved || row?.anyApproved === true,
         checkouts: having,
         everywhere: having.length === checkouts.length,
       });

@@ -1,6 +1,8 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  checkoutKey,
+  checkoutLabels,
   FOLDER_STATE_LABELS,
   type ProjectFolderRow,
   projectFolderRows,
@@ -142,8 +144,11 @@ export function ProjectRepositoriesSection(props: {
       failure: read?.list._tag === "Failure" ? read.list.cause : null,
     };
   });
-  const labelOf = (checkout: EnvironmentProject) =>
-    props.labelOf(checkout) ?? m(msg("Environment"));
+  const labels = checkoutLabels(
+    members,
+    (checkout) => props.labelOf(checkout) ?? m(msg("Environment")),
+  );
+  const labelOf = (checkout: EnvironmentProject) => labels.get(checkout) ?? "";
   const editable = new Set(
     saving ? [] : checkouts.filter((entry) => entry.ready).map((entry) => entry.checkout),
   );
@@ -203,11 +208,7 @@ export function ProjectRepositoriesSection(props: {
       footer={
         open.size === 0
           ? m(msg`A project can cover up to ${{ max: PROJECT_TRACKED_FOLDERS_MAX }} folders.`)
-          : m(
-              msg(
-                "Repositories inside the project folder are part of it on their own. Add a folder to bring in one from somewhere else.",
-              ),
-            )
+          : m(msg("Repositories in the project folder are included. Add others from anywhere."))
       }
     >
       {projectFolderRows(checkouts).map((row) =>
@@ -260,14 +261,14 @@ export function ProjectRepositoriesSection(props: {
           <MenuOverlay
             accessibilityTitle={m(msg("Add folder"))}
             items={members.map((member) => ({
-              id: member.environmentId,
+              id: checkoutKey(member),
               title: labelOf(member),
               group: "environments",
               on: false,
               disabled: !addable.includes(member),
             }))}
             onSelect={(id) => {
-              const member = members.find((entry) => entry.environmentId === id);
+              const member = members.find((entry) => checkoutKey(entry) === id);
               if (member !== undefined) add(member);
             }}
           />
@@ -276,6 +277,7 @@ export function ProjectRepositoriesSection(props: {
       {failure === null ? null : (
         <ProblemRow
           key="failure"
+          icon="exclamationmark.triangle"
           title={m(msg("Could not read the folders"))}
           reason={formatQueryError(failure, m)}
         />
@@ -318,6 +320,8 @@ export function ProjectFolderScreen() {
   const [fieldKey, setFieldKey] = useState(0);
   const { saving, write } = useProjectFolderChange();
   const [browsing] = useState(createBrowseNavigationCoordinator);
+  // A picked folder is not in the field until it loaded; adding would take the one before it.
+  const [opening, setOpening] = useState(false);
   const workspaceRoot = checkout?.workspaceRoot ?? "";
   // Repositories next to the project folder are the common case, so the listing starts there.
   const query =
@@ -354,11 +358,13 @@ export function ProjectFolderScreen() {
   const type = (text: string) => {
     if (text === query) return;
     browsing.invalidate();
+    setOpening(false);
     setDraft(resolvePastedPath(query, text));
     setError(null);
   };
   // Loads the folder before showing it, so the list doesn't blink empty in between.
-  const open = (path: string) =>
+  const open = (path: string) => {
+    setOpening(true);
     void browsing.run(
       async () => {
         await executeAtomQuery(
@@ -371,13 +377,15 @@ export function ProjectFolderScreen() {
         );
       },
       () => {
+        setOpening(false);
         setDraft(path);
         setError(null);
         setFieldKey((key) => key + 1);
       },
     );
+  };
   const add = async () => {
-    if (folder === null || !canEdit || saving) return;
+    if (folder === null || opening || !canEdit || saving) return;
     dismissKeyboard();
     const failure = await write([{ checkout, folder }], "add");
     if (failure !== null) {
@@ -399,7 +407,7 @@ export function ProjectFolderScreen() {
         title={{ text: m(msg("Add folder")) }}
         confirm={{
           label: m(msg("Add")),
-          disabled: folder === null || !canEdit,
+          disabled: folder === null || opening || !canEdit,
           busyLabel: saving ? m(msg("Adding…")) : undefined,
           onPress: () => void add(),
         }}
@@ -449,6 +457,7 @@ export function ProjectFolderScreen() {
             {listing._tag === "Failure" ? (
               <ProblemRow
                 key="failure"
+                icon="exclamationmark.triangle"
                 title={m(msg("Could not list this folder"))}
                 reason={formatQueryError(listing.cause, m)}
               />

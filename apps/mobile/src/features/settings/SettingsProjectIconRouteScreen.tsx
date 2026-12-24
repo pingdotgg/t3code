@@ -18,6 +18,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
@@ -50,7 +51,8 @@ export function SettingsProjectIconRouteScreen() {
   const navigation = useNavigation();
   const project = useSelectedProject();
   const updateMembers = useProjectMembersUpdate();
-  const [stored, setDraft] = useAtom(projectIconDraftAtom(project?.group.key ?? ""));
+  const draftAtom = projectIconDraftAtom(project?.group.key ?? "");
+  const [stored, setDraft] = useAtom(draftAtom);
   const [saving, setSaving] = useState(false);
   if (project === null) {
     return (
@@ -69,7 +71,10 @@ export function SettingsProjectIconRouteScreen() {
     const saved = await updateMembers(members, input);
     setSaving(false);
     if (!saved) return;
-    setDraft(null);
+    // The editor stays usable while this saves; newer edits keep the page and the draft.
+    const current = appAtomRegistry.get(draftAtom);
+    if (current !== stored) return;
+    appAtomRegistry.set(draftAtom, null);
     if (navigation.isFocused()) navigation.goBack();
   };
   return (
@@ -172,7 +177,9 @@ export function SettingsProjectIconFileRouteScreen() {
     setSaving(path);
     const saved = await updateMembers(project.members, { faviconPath: path, projectIcon: null });
     setSaving(null);
-    if (saved && navigation.isFocused()) navigation.dispatch(StackActions.pop(2));
+    if (!saved) return;
+    appAtomRegistry.set(projectIconDraftAtom(project.group.key), null);
+    if (navigation.isFocused()) navigation.dispatch(StackActions.pop(2));
   };
   const entries = files.data?.entries ?? [];
   return (

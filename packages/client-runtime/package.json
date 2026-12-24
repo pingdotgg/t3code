@@ -57,6 +57,7 @@
     "./project-actions": "./src/projectActions.ts",
     "./project-folders": "./src/projectFolders.ts",
     "./project-import": "./src/projectImport.ts",
+    "./worktree-layout-approval": "./src/worktreeLayoutApproval.ts",
     "./project-icon-settings": "./src/projectIconSettings.ts",
     "./project-favicon-cache": "./src/projectFaviconCache.ts",
     "./project-content-search": "./src/projectContentSearch.ts",

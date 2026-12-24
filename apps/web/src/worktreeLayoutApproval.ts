@@ -1,9 +1,10 @@
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AuthFilesystemReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import {
+  ensureLayoutCommandsApproved,
+  type WorktreeLayoutApprovalOutcome,
+} from "@t3tools/client-runtime/worktree-layout-approval";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { WorktreeLayoutCommand } from "@t3tools/contracts/workspaceFolders";
-import { getMessages, msg } from "gt-react";
+import { getMessages } from "gt-react";
 
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { filesystemEnvironment } from "./state/filesystem";
@@ -69,74 +70,25 @@ function requestWorktreeLayoutApproval(
   });
 }
 
-export type WorktreeLayoutApprovalOutcome =
-  /** Nothing is left to ask here; the server decides. */
-  | { readonly status: "proceed" }
-  | { readonly status: "cancelled" }
-  | { readonly status: "blocked"; readonly message: string };
-
-/**
- * Before a worktree thread starts: when the project's layout commands are not approved as
- * written, shows them and records the user's approval. The server refuses unapproved commands
- * either way, so a read that fails here lets the send go on to that answer.
- */
+/** Before a worktree thread starts: asks for the project's layout commands if they need approval. */
 export async function ensureWorktreeLayoutApproved(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly projectTitle: string;
 }): Promise<WorktreeLayoutApprovalOutcome> {
-  const m = await getMessages();
-  const { environmentId, projectId } = input;
-  if (!readEnvironmentScope(environmentId, AuthFilesystemReadScope)) return { status: "proceed" };
-  const read = await runAtomCommand(
-    appAtomRegistry,
-    filesystemEnvironment.readLayoutCommands,
-    { environmentId, input: { projectId } },
-    { reportFailure: false, reportDefect: false },
-  );
-  if (read._tag !== "Success") return { status: "proceed" };
-  const commands = read.value.commands.filter((command) => !command.approved);
-  if (commands.length === 0) return { status: "proceed" };
-  // An approval would change nothing; the server's refusal names the policy.
-  const policy = appAtomRegistry
-    .get(environmentPresentations.serverConfigsAtom)
-    .get(environmentId)?.managedPolicy;
-  if (managedCapabilityDenial(policy, "worktreeLayoutCommands", m) !== undefined)
-    return { status: "proceed" };
-  if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
-    return {
-      status: "blocked",
-      message: m(
-        msg(
-          "This project sets up worktrees with its own command, which nobody has approved as it is written now. This connection cannot approve it: approve it from a client that can use the terminal.",
-        ),
-      ),
-    };
-  }
-  if (!(await requestWorktreeLayoutApproval({ projectTitle: input.projectTitle, commands }))) {
-    return { status: "cancelled" };
-  }
-  const approved = await runAtomCommand(
-    appAtomRegistry,
-    filesystemEnvironment.approveLayoutCommands,
+  const { environmentId, projectId, projectTitle } = input;
+  return ensureLayoutCommandsApproved(
     {
+      registry: appAtomRegistry,
+      filesystem: filesystemEnvironment,
       environmentId,
-      input: {
-        projectId,
-        approvals: commands.map(({ kind, command }) => ({ kind, command })),
-      },
+      projectId,
+      hasScope: readEnvironmentScope,
+      readManagedPolicy: () =>
+        appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(environmentId)
+          ?.managedPolicy,
+      ask: (commands) => requestWorktreeLayoutApproval({ projectTitle, commands }),
     },
-    { reportFailure: false },
+    await getMessages(),
   );
-  if (approved._tag !== "Success") {
-    const error = squashAtomCommandFailure(approved);
-    return {
-      status: "blocked",
-      message:
-        error instanceof Error
-          ? error.message
-          : m(msg("Could not approve the worktree layout command.")),
-    };
-  }
-  return { status: "proceed" };
 }

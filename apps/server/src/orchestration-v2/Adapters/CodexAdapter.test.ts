@@ -44,6 +44,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -64,6 +65,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
+import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
@@ -120,7 +122,51 @@ describe("CodexAdapter context usage", () => {
   });
 });
 
-describe("CodexAdapter restart steer receipts", () => {
+describe("CodexAdapter steer receipts", () => {
+  it("acknowledges a delegated completion without replacing the last prompt for Tab", () => {
+    const threadId = ThreadId.make("parent");
+    const runId = RunId.make("run");
+    const messageId = MessageId.make("completion");
+    const followUp = AdapterHarness.turnMessage("Use the smaller change.", {
+      messageId: MessageId.make("follow-up"),
+    });
+    const turn: Parameters<typeof recordCodexSteers>[0] = {
+      subagent: null,
+      input: { threadId, runId, message: AdapterHarness.turnMessage("Work.") },
+      lastRecordedSteer: followUp,
+      pendingSteers: new Map([
+        [
+          messageId,
+          {
+            update: {
+              type: "steer.updated",
+              driver: CODEX_DRIVER_KIND,
+              threadId,
+              runId,
+              messageId,
+              status: "pending",
+            },
+            message: {
+              ...AdapterHarness.turnMessage("Task finished.", {
+                messageId,
+                createdBy: "agent",
+                creationSource: "server",
+              }),
+              delegatedCompletion: {
+                parentRunId: runId,
+                generation: 1,
+                taskIds: [NodeId.make("task")],
+              },
+            },
+          },
+        ],
+      ]),
+    };
+    assert.equal(recordCodexSteers(turn, messageId)[0]?.status, "completed");
+    assert.equal(turn.lastRecordedSteer, followUp);
+    assert.deepEqual(recordCodexSteers(turn, messageId), []);
+  });
+
   it("only the replacement prompt's own receipt consumes its pending steers, once", () => {
     const messageId = MessageId.make("replacement");
     const carriedSteerMessageIds = [MessageId.make("one"), MessageId.make("two")];
@@ -409,6 +455,7 @@ describe("CodexAdapter native protocol logging", () => {
               "X-Access-Key": "secret-access-key",
             },
             env: { AWS_ACCESS_KEY_ID: "secret-aws-key" },
+            _meta: { "openai/downloadUrl": "signed-link" },
             usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
           },
         },
@@ -438,6 +485,7 @@ describe("CodexAdapter native protocol logging", () => {
               // A user MCP server's variables are hidden whatever they're called.
               http_headers: { Authorization: "[REDACTED]", "X-Access-Key": "[REDACTED]" },
               env: { AWS_ACCESS_KEY_ID: "[REDACTED]" },
+              _meta: { "openai/downloadUrl": "[REDACTED]" },
               usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
             },
           },
@@ -5943,6 +5991,148 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       const lastConfigRead = controller.requests().findLast((r) => r.method === "config/read");
       assert.deepEqual(lastConfigRead?.params, { cwd: "/weather-project", includeLayers: false });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("finishes a pending Sound download after turn completion", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      const wav = Buffer.from(soundWire.wavHex, "hex");
+      const response = Promise.withResolvers<Response>();
+      const urls: string[] = [];
+      // Recorded Sound response with private fields replaced and the byte count matched to the test WAV.
+      const url = soundWire.item.result.content[0]!._meta!["openai/downloadUrl"];
+      yield* Effect.gen(function* () {
+        const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
+          scenario: "codex-sound",
+          attachmentsDir,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: soundWire.item,
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        yield* thread.turn("Make a clip.");
+        assert.isTrue(yield* hasPendingBackgroundWork);
+        response.resolve(new Response(wav));
+        const { message } = yield* harness.awaitEventOf("message.updated");
+        const attachment = message.attachments[0]!;
+        const path = resolveAttachmentPath({ attachmentsDir, attachment })!;
+        assert.deepEqual(Buffer.from(yield* fs.readFile(path)), wav);
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "dynamic_tool" && e.turnItem.status === "completed",
+        );
+        assert.isFalse(yield* hasPendingBackgroundWork);
+        assert.deepEqual(urls, [url]);
+      }).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, (input, init) => {
+          urls.push(String(input));
+          assert.equal(init?.redirect, "manual");
+          return response.promise;
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("reports a pending Sound download interrupted before delivery", () =>
+    Effect.gen(function* () {
+      const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
+        scenario: "codex-sound-interrupted",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: soundWire.item,
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "interrupted" });
+            }),
+        },
+      });
+      const { terminal } = yield* thread.turn("Recover my clip.");
+      assert.equal(terminal.status, "interrupted");
+      const item = harness.turnItems().findLast((entry) => entry.type === "dynamic_tool");
+      assert.equal(item?.status, "failed");
+      assert.deepEqual(item?.output, {
+        error: "The turn ended before T3 Code could deliver the audio.",
+      });
+      assert.isEmpty(harness.eventsOf("message.updated"));
+      assert.isFalse(yield* hasPendingBackgroundWork);
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, () => Promise.withResolvers<Response>().promise),
+      Effect.scoped,
+      Effect.provide(layerAdapterTest),
+    ),
+  );
+
+  it.effect("shows Sound errors and failed WAV downloads without exposing resource metadata", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-sound-errors",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const emit = (id: string, content: unknown[]) =>
+                controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    ...soundWire.item,
+                    tool: "sound.generate_audio",
+                    id,
+                    result: { content },
+                  },
+                });
+              const link = soundWire.item.result.content[0]!;
+              yield* emit("quota", [
+                { type: "text", text: "Quota exceeded", isError: true, _meta: link._meta },
+              ]);
+              yield* emit("invalid-host", [
+                {
+                  ...link,
+                  _meta: {
+                    "openai/downloadUrl": "https://sdmnttest.oaiusercontent.com.example.org/clip",
+                  },
+                },
+              ]);
+              yield* emit("expired", [link]);
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("Recover my clip.");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        ({ turnItem }) =>
+          turnItem.nativeItemRef?.nativeId === "expired" && turnItem.status === "failed",
+      );
+      const failures = harness
+        .turnItems()
+        .flatMap((item) =>
+          item.type === "dynamic_tool" && item.status === "failed" ? [item.output] : [],
+        );
+      const notice = { error: "T3 Code could not save the generated audio." };
+      assert.deepEqual(failures, [[{ type: "text", text: "Quota exceeded" }], notice, notice]);
+      assert.isEmpty(harness.eventsOf("message.updated"));
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, (input) => {
+        assert.equal(String(input), soundWire.item.result.content[0]!._meta!["openai/downloadUrl"]);
+        return Promise.resolve(new Response(null, { status: 403 }));
+      }),
+      Effect.scoped,
+      Effect.provide(layerAdapterTest),
+    ),
   );
 
   it.effect("captures an MCP app's resource and holds the turn open until it lands", () =>
