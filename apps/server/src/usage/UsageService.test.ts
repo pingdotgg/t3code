@@ -3758,6 +3758,159 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect(
+    "evicts stale keyless sessions/ cache entries superseded by archived Codex rollouts without dropping sessions that only have sample receipts",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+        const { home, settings } = yield* setup;
+        const codexHome = NodePath.join(home, "codex");
+        const dayDir = NodePath.join(codexHome, "sessions", "2026", "08", "01");
+        const archived = NodePath.join(codexHome, "archived_sessions");
+        const archivedName = "rollout-2026-08-01T10-00-00-legacy-archived.jsonl";
+        const oldArchivedPath = NodePath.join(dayDir, archivedName);
+        const liveArchivedPath = NodePath.join(archived, `${archivedName}.zst`);
+        const sampleOnlyPath = NodePath.join(
+          dayDir,
+          "rollout-2026-08-01T10-00-00-sample-only-live.jsonl",
+        );
+
+        const legacyRollout = (sessionId: string, outputTokens: number, timestamp: string) =>
+          [
+            { type: "session_meta", payload: { id: sessionId } },
+            { type: "turn_context", payload: { model: "gpt-6-astra" } },
+            {
+              type: "event_msg",
+              timestamp,
+              payload: {
+                type: "token_count",
+                info: { last_token_usage: { input_tokens: 100, output_tokens: outputTokens } },
+              },
+            },
+          ]
+            .map((line) => encodeUnknownJsonString(line))
+            .join("\n") + "\n";
+
+        const keyedRollout = (
+          sessionId: string,
+          turns: ReadonlyArray<{ readonly id: string; readonly ts: string; readonly out: number }>,
+        ) =>
+          [
+            { type: "session_meta", payload: { id: sessionId } },
+            { type: "turn_context", payload: { model: "gpt-6-astra" } },
+            ...turns.map((turn) => ({
+              type: "token_usage_record",
+              timestamp: turn.ts,
+              payload: {
+                response_id: turn.id,
+                usage: { input_tokens: 100, output_tokens: turn.out },
+              },
+            })),
+          ]
+            .map((line) => encodeUnknownJsonString(line))
+            .join("\n") + "\n";
+
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(dayDir, { recursive: true });
+          await NodeFSP.mkdir(archived, { recursive: true });
+          await NodeFSP.writeFile(
+            oldArchivedPath,
+            legacyRollout("legacy-archived", 30, "2026-08-01T10:00:11Z"),
+          );
+          await NodeFSP.writeFile(
+            sampleOnlyPath,
+            legacyRollout("sample-only-live", 25, "2026-08-01T10:00:11Z"),
+          );
+        });
+
+        yield* Effect.gen(function* () {
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const receipts = yield* CodexSampleUsage.CodexSampleUsage.pipe(
+            Effect.provide(CodexSampleUsage.layer),
+          );
+          const firstService = yield* UsageService.make;
+          const initial = yield* firstService.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(initial), 55);
+          yield* firstService.awaitPersisted;
+
+          // Move & compress the first rollout with token_usage_record (different timestamp than token_count),
+          // delete the second rollout while adding a supplemental CodexSampleUsage receipt for it.
+          yield* Effect.promise(async () => {
+            await NodeFSP.rm(oldArchivedPath);
+            await NodeFSP.rm(sampleOnlyPath);
+            await NodeFSP.writeFile(
+              liveArchivedPath,
+              NodeZlib.zstdCompressSync(
+                keyedRollout("legacy-archived", [
+                  { id: "resp_1", ts: "2026-08-01T10:00:00Z", out: 30 },
+                  { id: "resp_2", ts: "2026-08-01T10:01:00Z", out: 12 },
+                ]),
+              ),
+            );
+          });
+          yield* receipts.record({
+            instanceId: ProviderInstanceId.make("codex"),
+            nativeThreadId: "sample-only-live",
+            nativeTurnId: "turn-1",
+            model: "gpt-6-astra",
+            serviceTier: undefined,
+            response: {
+              responseId: "resp_sample",
+              inputTokens: 100,
+              cachedInputTokens: 0,
+              outputTokens: 7,
+            },
+          });
+
+          const service = yield* UsageService.make;
+          const afterArchive = yield* service.readSummary(WINDOW);
+          // 42 (archived keyed rollout, replacing stale 30) + 25 (retained rollout) + 7 (sample receipt)
+          assert.strictEqual(totalOutputTokens(afterArchive), 74);
+          yield* service.awaitPersisted;
+
+          // Verify the superseded sessions/ entry was evicted from the persisted scan cache.
+          const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+          const persisted = decodeUnknownJsonString(
+            yield* Effect.promise(() => NodeFSP.readFile(cachePath, "utf8")),
+          ) as { files: Record<string, unknown> };
+          const realOldArchivedPath = NodePath.join(
+            yield* Effect.promise(() => NodeFSP.realpath(dayDir)),
+            archivedName,
+          );
+          assert.isFalse(realOldArchivedPath in persisted.files);
+
+          // Even if archived_sessions is later removed, usage stays 74 with no stale duplicate.
+          yield* Effect.promise(() => NodeFSP.rm(archived, { recursive: true }));
+          const restarted = yield* UsageService.make;
+          assert.strictEqual(
+            totalOutputTokens(yield* restarted.readSummary({ ...WINDOW, provisional: true })),
+            74,
+          );
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 74);
+
+          // A distinct later keyed rollout does not drop an earlier deleted keyless rollout,
+          // and an earlier keyed rollout with more records does not drop a later disjoint keyless rollout.
+          yield* Effect.promise(async () => {
+            await NodeFSP.mkdir(archived, { recursive: true });
+            await NodeFSP.writeFile(
+              NodePath.join(archived, "rollout-2026-08-01T12-00-00-sample-only-live.jsonl"),
+              keyedRollout("sample-only-live", [
+                { id: "resp_later", ts: "2026-08-01T12:00:00Z", out: 9 },
+              ]),
+            );
+            await NodeFSP.writeFile(
+              NodePath.join(dayDir, "rollout-2026-08-01T14-00-00-legacy-archived.jsonl"),
+              legacyRollout("legacy-archived", 11, "2026-08-01T14:00:00Z"),
+            );
+          });
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 94);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-codex-superseded", home, settings })),
+        );
+      }),
+  );
+
   it.effect("reads each archive when two Codex homes share one sessions directory", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));

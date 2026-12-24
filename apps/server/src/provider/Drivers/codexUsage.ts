@@ -576,9 +576,8 @@ export const codexUsageReader: ProviderUsageReader<
     return [
       {
         dir: sessionsDir,
-        transcriptDirs: [
-          sessionsDir,
-          path.resolve(layout.sharedHomePath, "archived_sessions"),
+        transcriptDirs: [sessionsDir, path.resolve(layout.sharedHomePath, "archived_sessions")],
+        supplementalDirs: [
           CodexSampleUsage.instanceDirectory(path, (yield* ServerConfig).stateDir, instanceId),
         ],
       },

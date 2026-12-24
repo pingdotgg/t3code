@@ -138,6 +138,7 @@ interface TranscriptSource {
   readonly dir: string;
   readonly volumeId: string;
   readonly transcriptDirs: readonly string[];
+  readonly supplementalDirs?: readonly string[];
   readonly physicalSourceId?: string;
   readonly fileName?: string;
 }
@@ -229,6 +230,7 @@ const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
 interface FileMeta {
   readonly minTimestampMs: number;
   readonly maxTimestampMs: number;
+  readonly recordCount: number;
   readonly uniqueDedupeKeys: readonly string[];
   readonly hasDedupeKey: boolean;
   readonly allHaveDedupeKey: boolean;
@@ -248,7 +250,8 @@ function getFileMeta(entry: CachedFile): FileMeta {
   let minTimestampMs = Number.POSITIVE_INFINITY;
   let maxTimestampMs = Number.NEGATIVE_INFINITY;
   let hasUnresolvedTier = false;
-  let allHaveDedupeKey = true;
+  const recordCount = entry.records.length + entry.tailRecords.length;
+  let allHaveDedupeKey = recordCount > 0;
   let hasInternalDuplicateKey = false;
   const dedupeKeys = new Set<string>();
   const sessionIds = new Set<string>();
@@ -284,6 +287,7 @@ function getFileMeta(entry: CachedFile): FileMeta {
   meta = {
     minTimestampMs,
     maxTimestampMs,
+    recordCount,
     uniqueDedupeKeys,
     hasDedupeKey: uniqueDedupeKeys.length > 0,
     allHaveDedupeKey,
@@ -296,6 +300,87 @@ function getFileMeta(entry: CachedFile): FileMeta {
   };
   fileMetaCache.set(entry, meta);
   return meta;
+}
+
+interface SessionKeySummary {
+  readonly sessionIds: readonly string[];
+  readonly hasDedupeKey: boolean;
+  readonly allHaveDedupeKey: boolean;
+  readonly recordCount: number;
+  readonly minTimestampMs: number;
+  readonly maxTimestampMs: number;
+}
+
+function summarizeSessionKeys(
+  records: readonly UsageRecord[],
+  cached?: CachedFile,
+): SessionKeySummary {
+  if (cached !== undefined) return getFileMeta(cached);
+  let minTimestampMs = Number.POSITIVE_INFINITY;
+  let maxTimestampMs = Number.NEGATIVE_INFINITY;
+  let hasDedupeKey = false;
+  let allHaveDedupeKey = records.length > 0;
+  const sessionIds = new Set<string>();
+  for (const record of records) {
+    if (record.timestampMs < minTimestampMs) minTimestampMs = record.timestampMs;
+    if (record.timestampMs > maxTimestampMs) maxTimestampMs = record.timestampMs;
+    if (record.dedupeKey !== null) hasDedupeKey = true;
+    else allHaveDedupeKey = false;
+    if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
+  }
+  return {
+    sessionIds: [...sessionIds],
+    hasDedupeKey,
+    allHaveDedupeKey,
+    recordCount: records.length,
+    minTimestampMs,
+    maxTimestampMs,
+  };
+}
+
+// token_usage_record timestamps precede paired token_count snapshots by a few seconds.
+const KEYED_COVERAGE_TIME_SLACK_MS = 60_000;
+
+interface RolloutCoverageSpan {
+  readonly recordCount: number;
+  readonly minTimestampMs: number;
+  readonly maxTimestampMs: number;
+}
+
+function recordKeyedRolloutCoverage(
+  coverage: Map<string, RolloutCoverageSpan[]>,
+  summary: SessionKeySummary,
+) {
+  if (!summary.allHaveDedupeKey || summary.recordCount === 0) return;
+  const span: RolloutCoverageSpan = {
+    recordCount: summary.recordCount,
+    minTimestampMs: summary.minTimestampMs,
+    maxTimestampMs: summary.maxTimestampMs,
+  };
+  for (const sessionId of summary.sessionIds) {
+    const existing = coverage.get(sessionId);
+    if (existing === undefined) coverage.set(sessionId, [span]);
+    else existing.push(span);
+  }
+}
+
+function isSupersededByKeyedCoverage(
+  coverage: ReadonlyMap<string, readonly RolloutCoverageSpan[]>,
+  summary: SessionKeySummary,
+): boolean {
+  if (summary.hasDedupeKey || summary.sessionIds.length === 0) return false;
+  return summary.sessionIds.every((sessionId) => {
+    const spans = coverage.get(sessionId);
+    return (
+      spans !== undefined &&
+      spans.some(
+        (span) =>
+          span.recordCount >= summary.recordCount &&
+          span.minTimestampMs <= summary.minTimestampMs + KEYED_COVERAGE_TIME_SLACK_MS &&
+          span.maxTimestampMs >= summary.maxTimestampMs - KEYED_COVERAGE_TIME_SLACK_MS,
+      )
+    );
+  });
 }
 
 // Only shared sessions need cross-file dedupe; per-file occurrence counts make other keys unique.
@@ -515,6 +600,27 @@ export const make = Effect.gen(function* () {
   const isWithinDirectory = (filePath: string, dir: string) => {
     const relative = path.relative(dir, filePath);
     return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+  };
+  // Saved paths are files below a scanned root, so their folder decides; folders repeat thousands of times.
+  const withinDir = (dir: string) => {
+    const foldersWithin = new Map<string, boolean>();
+    return (filePath: string) => {
+      const folder = path.dirname(filePath);
+      let within = foldersWithin.get(folder);
+      if (within === undefined) {
+        within = isWithinDirectory(folder, dir);
+        foldersWithin.set(folder, within);
+      }
+      return within;
+    };
+  };
+  const withinDirs = (roots: readonly string[]) => {
+    const checks = roots.map(withinDir);
+    return (filePath: string) => checks.some((check) => check(filePath));
+  };
+  const transcriptBasenameStem = (filePath: string) => {
+    const base = path.basename(filePath);
+    return base.endsWith(".zst") ? base.slice(0, -4) : base;
   };
 
   const ratesCachePath = path.join(config.stateDir, "usage-model-rates.json");
@@ -793,7 +899,14 @@ export const make = Effect.gen(function* () {
         const paths =
           reader.kind === "transcripts"
             ? (yield* reader.directories(instance, { awaitRefresh: false })).flatMap((entry) =>
-                entry.refreshing ? [] : (entry.transcriptDirs ?? [entry.dir]),
+                entry.refreshing
+                  ? []
+                  : [
+                      ...new Set([
+                        ...(entry.transcriptDirs ?? [entry.dir]),
+                        ...(entry.supplementalDirs ?? []),
+                      ]),
+                    ],
               )
             : [];
         requests.push({
@@ -868,7 +981,13 @@ export const make = Effect.gen(function* () {
     );
     sources.push({ provider: "grok", format: grokUsageFormat, directories: grokDirectories });
     for (const { provider, format, directories } of sources) {
-      for (const { dir: directory, transcriptDirs, fileName, refreshing } of directories) {
+      for (const {
+        dir: directory,
+        transcriptDirs,
+        supplementalDirs,
+        fileName,
+        refreshing,
+      } of directories) {
         if (refreshing) {
           const key = `${provider}\0${directory}`;
           if (seen.has(key)) continue;
@@ -879,8 +998,12 @@ export const make = Effect.gen(function* () {
         const sourceKey = provider + "\0" + directory;
         const previous = sourceCache.get(sourceKey);
         const dir = yield* resolvePathWithFallback(directory, previous?.dir);
-        const requestedRoots =
+        const baseRoots =
           transcriptDirs !== undefined && transcriptDirs.length > 0 ? transcriptDirs : [directory];
+        const requestedRoots =
+          supplementalDirs !== undefined && supplementalDirs.length > 0
+            ? [...new Set([...baseRoots, ...supplementalDirs])]
+            : baseRoots;
         const resolvedRoots = Object.fromEntries(
           yield* Effect.forEach(
             requestedRoots,
@@ -916,7 +1039,11 @@ export const make = Effect.gen(function* () {
           previous?.dir === dir && (hasRetainedHistory || !currentVolumeId)
             ? previous.volumeId || currentVolumeId
             : currentVolumeId;
-        const storedRoots = transcriptDirs === undefined ? undefined : resolvedRoots;
+        const storedRoots =
+          transcriptDirs === undefined &&
+          (supplementalDirs === undefined || supplementalDirs.length === 0)
+            ? undefined
+            : resolvedRoots;
         const previousRoots = previous?.transcriptDirs;
         const rootsChanged =
           storedRoots === undefined
@@ -941,14 +1068,22 @@ export const make = Effect.gen(function* () {
           seenRoots.add(rootKey);
           return true;
         });
+        const uniqueSupplemental =
+          supplementalDirs === undefined || supplementalDirs.length === 0
+            ? []
+            : [...new Set(supplementalDirs.map((root) => resolvedRoots[root] ?? root))];
         // Homes can share an active directory yet keep separate archives; fold those into one source.
         const sharedIndex = sourceIndexByKey.get(key);
         if (sharedIndex !== undefined) {
           const shared = dirs[sharedIndex];
-          if (shared !== undefined && uniqueRoots.length > 0) {
+          if (shared !== undefined && (uniqueRoots.length > 0 || uniqueSupplemental.length > 0)) {
+            const mergedSupplemental = [
+              ...new Set([...(shared.supplementalDirs ?? []), ...uniqueSupplemental]),
+            ];
             dirs[sharedIndex] = {
               ...shared,
               transcriptDirs: [...shared.transcriptDirs, ...uniqueRoots],
+              ...(mergedSupplemental.length === 0 ? {} : { supplementalDirs: mergedSupplemental }),
             };
           }
           continue;
@@ -963,6 +1098,7 @@ export const make = Effect.gen(function* () {
           dir,
           volumeId,
           transcriptDirs: uniqueRoots,
+          ...(uniqueSupplemental.length === 0 ? {} : { supplementalDirs: uniqueSupplemental }),
           ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
           ...(fileName === undefined ? {} : { fileName }),
         });
@@ -1567,6 +1703,7 @@ export const make = Effect.gen(function* () {
     readonly dir: string;
     readonly volumeId: string;
     readonly transcriptDirs?: readonly string[];
+    readonly supplementalDirs?: readonly string[];
     readonly physicalSourceId?: string;
     readonly hostId?: string;
     readonly status?: UsageSource["status"];
@@ -1582,12 +1719,22 @@ export const make = Effect.gen(function* () {
     windowStartMs: number,
     fromMemory: boolean,
   ) {
-    const { provider, format, dir, volumeId, transcriptDirs, physicalSourceId, fileName } = source;
+    const {
+      provider,
+      format,
+      dir,
+      volumeId,
+      transcriptDirs,
+      supplementalDirs,
+      physicalSourceId,
+      fileName,
+    } = source;
     const identity = {
       provider,
       dir,
       volumeId,
       transcriptDirs,
+      ...(supplementalDirs === undefined ? {} : { supplementalDirs }),
       ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
     };
     const rootPresence = yield* Effect.forEach(
@@ -1676,12 +1823,73 @@ export const make = Effect.gen(function* () {
           return { path, records, malformedRecords };
         },
       );
-      const livePaths = new Set(files.map((file) => file.path));
+      const livePaths = new Set(walked);
       for (const file of read) {
         if (file.failed || !file.path.endsWith(".jsonl.zst")) continue;
         const originalPath = file.path.slice(0, -4);
         // A successfully read archive replaces the original's saved records and diagnostics.
         if (!livePaths.has(originalPath) && deleteFileCache(originalPath)) cacheDirty = true;
+      }
+      if (sharedSessionProviders.has(provider) && failedPaths === 0) {
+        const isWithinSource = withinDirs(transcriptDirs);
+        const isSupplemental = withinDirs(supplementalDirs ?? []);
+        const keyedCoverage = new Map<string, RolloutCoverageSpan[]>();
+        const liveStemsBySession = new Map<string, Map<string, number>>();
+        const recordLiveRollout = (filePath: string, summary: SessionKeySummary) => {
+          if (summary.recordCount === 0) return;
+          recordKeyedRolloutCoverage(keyedCoverage, summary);
+          const stem = transcriptBasenameStem(filePath);
+          for (const sessionId of summary.sessionIds) {
+            let stems = liveStemsBySession.get(sessionId);
+            if (stems === undefined) {
+              stems = new Map();
+              liveStemsBySession.set(sessionId, stems);
+            }
+            const previousCount = stems.get(stem) ?? 0;
+            if (summary.recordCount > previousCount) stems.set(stem, summary.recordCount);
+          }
+        };
+        for (const file of read) {
+          if (file.failed || file.records.length === 0 || isSupplemental(file.path)) continue;
+          const entry = fileCache.get(file.path);
+          recordLiveRollout(
+            file.path,
+            summarizeSessionKeys(
+              file.records,
+              entry !== undefined && entry.provider === provider ? entry : undefined,
+            ),
+          );
+        }
+        const deletedCandidates: Array<{
+          readonly filePath: string;
+          readonly summary: SessionKeySummary;
+        }> = [];
+        for (const [filePath, entry] of fileCache) {
+          if (entry.provider !== provider || !isWithinSource(filePath) || isSupplemental(filePath))
+            continue;
+          const summary = getFileMeta(entry);
+          if (livePaths.has(filePath)) {
+            if (entry.size >= 0) recordLiveRollout(filePath, summary);
+          } else if (summary.sessionIds.length > 0) {
+            deletedCandidates.push({ filePath, summary });
+          }
+        }
+        if (
+          deletedCandidates.length > 0 &&
+          (keyedCoverage.size > 0 || liveStemsBySession.size > 0)
+        ) {
+          for (const { filePath, summary } of deletedCandidates) {
+            const stem = transcriptBasenameStem(filePath);
+            const supersededByKeyed = isSupersededByKeyedCoverage(keyedCoverage, summary);
+            const supersededByMovedStem = summary.sessionIds.every((id) => {
+              const liveCount = liveStemsBySession.get(id)?.get(stem);
+              return liveCount !== undefined && liveCount >= summary.recordCount;
+            });
+            if ((supersededByKeyed || supersededByMovedStem) && deleteFileCache(filePath)) {
+              cacheDirty = true;
+            }
+          }
+        }
       }
       return { read, parsedFiles };
     }).pipe(Effect.ensuring(Effect.sync(releaseColdReads)));
@@ -2054,35 +2262,34 @@ export const make = Effect.gen(function* () {
 
     // Deleted transcripts' saved usage still aggregates and deduplicates normally.
     const retainedSinceMs = Math.max(windowStartMs, retentionCutoffMs);
-    // Saved paths are files below a scanned root, so their folder decides; folders repeat thousands of times.
-    const withinDir = (dir: string) => {
-      const foldersWithin = new Map<string, boolean>();
-      return (filePath: string) => {
-        const folder = path.dirname(filePath);
-        let within = foldersWithin.get(folder);
-        if (within === undefined) {
-          within = isWithinDirectory(folder, dir);
-          foldersWithin.set(folder, within);
-        }
-        return within;
-      };
-    };
-
-    const withinDirs = (roots: readonly string[]) => {
-      const checks = roots.map(withinDir);
-      return (filePath: string) => checks.some((check) => check(filePath));
-    };
 
     interface DirFileEntry extends ScannedFile {
       readonly preFiltered: boolean;
     }
 
     const filesByDir: DirFileEntry[][] = scannedDirs.map(
-      ({ provider, dir, transcriptDirs, files }) => {
-        const retainedFiles: ScannedFile[] = [...(files ?? [])];
+      ({ provider, dir, transcriptDirs, supplementalDirs, files }) => {
+        let retainedFiles: ScannedFile[] = [...(files ?? [])];
+        const livePaths = new Set(retainedFiles.map((file) => file.path));
+        const isRetained = withinDirs(transcriptDirs ?? [dir]);
+        const isSharedSessionProvider = sharedSessionProviders.has(provider);
+        const isSupplemental = isSharedSessionProvider
+          ? withinDirs(supplementalDirs ?? [])
+          : () => false;
+        const keyedCoverage = isSharedSessionProvider
+          ? new Map<string, RolloutCoverageSpan[]>()
+          : undefined;
+        if (keyedCoverage !== undefined) {
+          for (const file of retainedFiles) {
+            if (isSupplemental(file.path)) continue;
+            if (file.cached !== undefined && file.cached.size < 0) continue;
+            recordKeyedRolloutCoverage(
+              keyedCoverage,
+              summarizeSessionKeys(file.records, file.cached),
+            );
+          }
+        }
         if (transcriptFormats.has(provider)) {
-          const livePaths = new Set(retainedFiles.map((file) => file.path));
-          const isRetained = withinDirs(transcriptDirs ?? [dir]);
           for (const [filePath, entry] of fileCache) {
             if (
               entry.provider !== provider ||
@@ -2091,6 +2298,9 @@ export const make = Effect.gen(function* () {
               !isRetained(filePath)
             )
               continue;
+            if (keyedCoverage !== undefined && entry.size >= 0 && !isSupplemental(filePath)) {
+              recordKeyedRolloutCoverage(keyedCoverage, getFileMeta(entry));
+            }
             retainedFiles.push({
               path: filePath,
               records:
@@ -2101,6 +2311,15 @@ export const make = Effect.gen(function* () {
               cached: entry,
             });
           }
+        }
+        if (keyedCoverage !== undefined && keyedCoverage.size > 0) {
+          retainedFiles = retainedFiles.filter((file) => {
+            if (isSupplemental(file.path)) return true;
+            return !isSupersededByKeyedCoverage(
+              keyedCoverage,
+              summarizeSessionKeys(file.records, file.cached),
+            );
+          });
         }
         const kept: DirFileEntry[] = [];
         for (const file of retainedFiles) {
@@ -2451,6 +2670,7 @@ export const make = Effect.gen(function* () {
           const record = correctedRecord(rawRecord);
           let usageRecord = record;
           if (
+            record.dedupeKey === null &&
             sharedSessionProviders.has(record.provider) &&
             crossFileSessions.has(record.sessionId)
           ) {
