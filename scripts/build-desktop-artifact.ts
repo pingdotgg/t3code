@@ -1014,6 +1014,12 @@ interface StagePackageJson {
 }
 
 export const STAGE_INSTALL_ARGS = ["install", "--prod"] as const;
+// Every language Chromium ships except the right-to-left ar, fa, he and ur: those move the macOS
+// window buttons to the right, onto the app's panel controls. A base code keeps its regions too.
+const MAC_ELECTRON_LANGUAGES = (
+  "af am bg bn ca cs da de el en es et fil fi fr gu hi hr hu id it ja kn ko lt lv ml mr ms nb nl " +
+  "pl pt ro ru sk sl sr sv sw ta te th tr uk vi zh"
+).split(" ");
 export const DESKTOP_FILE_EXCLUSIONS = [
   // Cursor walks from argv[1] to platform assets; helpers and native addons need real paths outside ASAR.
   "!**/node_modules/@cursor/sdk-*/**/*",
@@ -2965,8 +2971,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: "T3-Code-${version}-${arch}.${ext}",
-    // No electronLanguages: Chromium falls back to en-US for any locale it does not ship, and
-    // built-in browser pages then get US dates whatever the OS language.
+    // Chromium falls back to en-US for any locale it does not ship, and built-in browser pages then
+    // get US dates whatever the OS language.
+    ...(platform === "mac" ? { electronLanguages: MAC_ELECTRON_LANGUAGES } : {}),
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
     electronFuses: {

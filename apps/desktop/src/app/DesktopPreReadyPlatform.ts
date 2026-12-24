@@ -87,9 +87,11 @@ export const make = Effect.gen(function* () {
   const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
     Electron.app.on("child-process-gone", keepAliveAfterLastGpuFallback);
-    // A right-to-left OS language would move the macOS window buttons onto the panel controls. This
-    // keeps only native UI left to right; pages still get the OS language and their own direction.
-    Electron.app.commandLine.appendSwitch("force-ui-direction", "ltr");
+    // Keeps the window buttons on their side under a right-to-left OS language; pages keep their own
+    // direction. AppKit ignores this, so macOS builds leave those locales out instead.
+    if (platform !== "darwin") {
+      Electron.app.commandLine.appendSwitch("force-ui-direction", "ltr");
+    }
     const linuxPasswordStoreCommandLine =
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")

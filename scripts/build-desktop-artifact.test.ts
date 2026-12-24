@@ -413,6 +413,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it.effect("keeps right-to-left Chromium locales out of macOS builds", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.0.33",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      const languages = config.electronLanguages as readonly string[];
+      assert.isNotEmpty(languages);
+      assert.isFalse(languages.some((language) => /^(ar|fa|he|ur)\b/.test(language)));
+    }),
+  );
+
   it.effect("names updatable AppImages without a version and apart per channel", () =>
     Effect.gen(function* () {
       const appImageName = (version: string) =>
