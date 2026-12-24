@@ -1,5 +1,6 @@
 import * as Function from "effect/Function";
 import {
+  dropEndedSecretRequestDraft,
   EMPTY_SECRET_REQUEST_DRAFT,
   secretRequestAnswerInput,
   secretRequestDisplay,
@@ -40,6 +41,7 @@ import {
 import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { secretRequestDraftAtom } from "../../state/threads";
@@ -57,8 +59,12 @@ export function SecretRequestCard(props: {
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
   readonly readOnlyView: boolean;
 }) {
-  const { item } = props;
+  const { environmentId, item } = props;
   const messages = useMessages();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- another window or the server can end the request
+  useEffect(() => {
+    dropEndedSecretRequestDraft(appAtomRegistry, secretRequestDraftAtom(environmentId, item), item);
+  }, [environmentId, item]);
   const display = secretRequestDisplay(item, props.visibility, messages);
   if (display.kind === "answered" || display.kind === "pending-elsewhere") {
     const Icon =

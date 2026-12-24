@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   feedbackCardPreview,
   feedbackConversationHint,
@@ -10,6 +10,8 @@ import {
   feedbackTraceSummary,
 } from "@t3tools/client-runtime/feedback-request";
 import {
+  dropEndedSecretRequestDraft,
+  EMPTY_SECRET_REQUEST_DRAFT,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -40,7 +42,6 @@ import type { AgentFeedbackPreview } from "@t3tools/contracts/agentFeedback";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -50,6 +51,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { secretRequestDraftAtom } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -165,7 +167,13 @@ function SecretRequestCard(props: {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
   const m = useMessages();
+  const { environmentId } = props;
   const { item, visibility } = props.projectedItem;
+  // Another device or the server can end the request.
+  useEffect(() => {
+    if (item.type !== "secret_request") return;
+    dropEndedSecretRequestDraft(appAtomRegistry, secretRequestDraftAtom(environmentId, item), item);
+  }, [environmentId, item]);
   if (item.type !== "secret_request") return null;
   const display = secretRequestDisplay(item, visibility, m);
   if (display.kind === "pending") {
@@ -216,10 +224,11 @@ function PendingSecretRequest(props: {
     multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
       : configuredSecretSources(secretProviders, m);
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
+  // The typed values never enter it: only the chosen provider and its reference.
+  const [{ sourceId, reference, submitting }, setDraft] = useAtom(
+    secretRequestDraftAtom(props.environmentId, item),
+  );
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
-  const [reference, setReference] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.
   const inFlight = useRef(false);
@@ -230,7 +239,7 @@ function PendingSecretRequest(props: {
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
     if (input === null) return;
-    setSubmitting(true);
+    setDraft((current) => ({ ...current, submitting: true }));
     setError(null);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -239,10 +248,10 @@ function PendingSecretRequest(props: {
       // The failure cause holds the request; keep it out of the console.
       answerOptions,
     );
-    setSubmitting(false);
-    if (result._tag === "Success") {
-      setReference("");
-    } else if (!isAtomCommandInterrupted(result)) {
+    setDraft((current) =>
+      result._tag === "Success" ? EMPTY_SECRET_REQUEST_DRAFT : { ...current, submitting: false },
+    );
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
     }
   };
@@ -258,7 +267,8 @@ function PendingSecretRequest(props: {
   // With no inline field to fill, a pasted key is confirmed in an alert, then answers the request.
   const fill = useEffectEvent((value: string, consume: () => void) => {
     const [input] = inputs;
-    if (inFlight.current || source !== null || multiple || input === undefined) return false;
+    if (inFlight.current || submitting || source !== null || multiple || input === undefined)
+      return false;
     void guarded(async () => {
       const confirmed = await confirmAlert({
         title: item.label,
@@ -341,7 +351,7 @@ function PendingSecretRequest(props: {
             selected={source === null}
             disabled={submitting}
             onPress={() => {
-              setSourceId(null);
+              setDraft((current) => ({ ...current, sourceId: null }));
               setError(null);
             }}
           />
@@ -352,7 +362,7 @@ function PendingSecretRequest(props: {
               selected={candidate.id === source?.id}
               disabled={submitting}
               onPress={() => {
-                setSourceId(candidate.id);
+                setDraft((current) => ({ ...current, sourceId: candidate.id }));
                 setError(null);
               }}
             />
@@ -363,9 +373,10 @@ function PendingSecretRequest(props: {
         <RequestField
           key={source.id}
           placeholder={source.referencePlaceholder}
+          defaultValue={reference}
           editable={!submitting}
           onChange={(text) => {
-            setReference(text);
+            setDraft((current) => ({ ...current, reference: text }));
             setError(null);
           }}
         />

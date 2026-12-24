@@ -19,6 +19,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -290,6 +291,20 @@ export function createSecretRequestDraftAtoms(
         DateTime.formatIso(item.startedAt ?? item.updatedAt),
       ]),
     );
+}
+
+/**
+ * Clears the draft of a request whose card shows that it ended. The shell misses that while the
+ * thread waits on something else. An old card has no draft, and this creates none.
+ */
+export function dropEndedSecretRequestDraft(
+  registry: AtomRegistry.AtomRegistry,
+  draftAtom: ReturnType<ReturnType<typeof createSecretRequestDraftAtoms>>,
+  item: Pick<SecretRequestItem, "secretStatus">,
+) {
+  if (item.secretStatus !== "pending" && registry.getNodes().has(draftAtom)) {
+    registry.set(draftAtom, EMPTY_SECRET_REQUEST_DRAFT);
+  }
 }
 
 /** A configured secret provider a pending card can read its answer from. */

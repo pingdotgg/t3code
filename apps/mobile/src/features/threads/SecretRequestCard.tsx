@@ -1,4 +1,5 @@
 import {
+  dropEndedSecretRequestDraft,
   EMPTY_SECRET_REQUEST_DRAFT,
   secretRequestAnswerInput,
   secretRequestDisplay,
@@ -33,6 +34,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import * as Dialog from "../../components/ui/Dialog";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { secretRequestDraftAtom } from "../../state/threads";
@@ -65,7 +67,13 @@ export function SecretRequestCard(props: {
   readonly iconColor: ColorValue;
 }) {
   const m = useMessages();
+  const { environmentId } = props;
   const { item, visibility } = props.projectedItem;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- another device or the server can end the request
+  useEffect(() => {
+    if (item.type !== "secret_request") return;
+    dropEndedSecretRequestDraft(appAtomRegistry, secretRequestDraftAtom(environmentId, item), item);
+  }, [environmentId, item]);
   if (item.type !== "secret_request") return null;
   const display = secretRequestDisplay(item, visibility, m);
   if (display.kind === "pending") {

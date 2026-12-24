@@ -11,6 +11,7 @@ import {
   createSecretRequestDraftAtoms,
   detectPastedSecret,
   detectPastedSecrets,
+  dropEndedSecretRequestDraft,
   pastedSecretsInEdit,
   secretRequestAnswerInput,
   secretRequestDisplay,
@@ -54,6 +55,7 @@ describe("createSecretRequestDraftAtoms", () => {
         updatedAt: startedAt,
       });
       return {
+        atom,
         type: (value: string) =>
           registry.update(atom, (current) => ({ ...current, values: { password: value } })),
         read: () => registry.get(atom).values.password,
@@ -75,6 +77,16 @@ describe("createSecretRequestDraftAtoms", () => {
     waitOn("2026-11-01T10:05:00.000Z");
     waitOn(null, true);
     expect(card.read()).toBe("hunter2");
+
+    // Its own card can still see it end; an old card has nothing to clear and creates nothing.
+    dropEndedSecretRequestDraft(registry, card.atom, { secretStatus: "pending" });
+    expect(card.read()).toBe("hunter2");
+    dropEndedSecretRequestDraft(registry, card.atom, { secretStatus: "declined" });
+    expect(card.read()).toBeUndefined();
+    const old = draft("env", "old-item");
+    dropEndedSecretRequestDraft(registry, old.atom, { secretStatus: "saved" });
+    expect(registry.getNodes().has(old.atom)).toBe(false);
+    card.type("hunter2");
 
     // An older question shows again once this request has ended.
     waitOn("2026-11-01T09:00:00.000Z");
