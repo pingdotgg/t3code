@@ -37,6 +37,7 @@ import {
   nativeImage,
   shell,
   webContents,
+  WebContentsView,
 } from "electron";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -735,10 +736,43 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         ),
       );
     });
+  /**
+   * Wayland never asks a window nobody sees to draw, so Chromium stops drawing it and its Browser
+   * tabs unless the window counts as captured. Focus emulation on any of its views does that. On the
+   * app's own page it would also make T3 Code think it always has focus, so an empty view gets it.
+   */
+  let captureLock: { contents: Electron.WebContents; debugger: Electron.Debugger } | undefined;
+  const holdCaptureLock = (window: BrowserWindow, held: boolean) => {
+    const previous = captureLock?.contents;
+    captureLock = undefined;
+    // Also takes the view out of the window.
+    if (previous && !previous.isDestroyed()) previous.close();
+    if (!held) return;
+    const view = new WebContentsView();
+    const contents = view.webContents;
+    try {
+      view.setVisible(false);
+      window.contentView.addChildView(view);
+      contents.debugger.attach("1.3");
+      // Keeps the attached debugger referenced, as BrowserControlSession does.
+      captureLock = { contents, debugger: contents.debugger };
+      // Applied on receipt. With no page to answer, it settles only when the view closes.
+      contents.debugger
+        .sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true })
+        .catch(() => {});
+    } finally {
+      if (!captureLock) contents.close();
+    }
+  };
   const setWindowBackgroundThrottling = Effect.fnUntraced(function* (
     window: BrowserWindow,
     enabled: boolean,
   ) {
+    if (hostPlatform === "linux") {
+      yield* attempt({ operation: "frameCapture.holdCaptureLock" }, () =>
+        holdCaptureLock(window, !enabled),
+      ).pipe(Effect.ignore({ log: "Warn" }));
+    }
     if (window.isDestroyed()) return;
     yield* attempt({ operation: "frameCapture.setBackgroundThrottling" }, () =>
       holdBackgroundThrottlingOff(window.webContents, "frame-capture", !enabled),
