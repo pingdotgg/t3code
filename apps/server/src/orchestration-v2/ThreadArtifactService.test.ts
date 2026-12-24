@@ -83,7 +83,6 @@ const makeHarness = Effect.fn("makeThreadArtifactHarness")(function* () {
         ...real,
         dispatch: (command) =>
           real.dispatch(command).pipe(Effect.tap(() => Queue.offer(commands, command))),
-        // Replays from the cursor, so an item written before the listener subscribes is not lost.
         streamReactorEvents: (reactor) =>
           Stream.suspend(() => real.streamReactorEvents(reactor, cursor)),
       }),
@@ -131,6 +130,11 @@ const makeHarness = Effect.fn("makeThreadArtifactHarness")(function* () {
           rootThreadId: ThreadId.make("top"),
         },
       }),
+    writeFromBuildWithoutArtifacts: (id: string) =>
+      write({
+        ...threadCreatedEvent(`dropped:${id}`, makeThread(ThreadId.make(id), at(0))),
+        type: "thread.issue-synced",
+      }),
     items: (...items: ReadonlyArray<ReturnType<typeof toolItem>>) =>
       write(...items.map((item) => turnItemUpdatedEvent(`item:${eventCount++}`, item))),
     listen: Effect.gen(function* () {
@@ -139,7 +143,11 @@ const makeHarness = Effect.fn("makeThreadArtifactHarness")(function* () {
     }),
     commandIds: (count: number) =>
       Queue.takeN(commands, count).pipe(
-        Effect.map((taken) => taken.map(({ commandId }) => String(commandId))),
+        Effect.map((taken) =>
+          taken.map(({ commandId }) =>
+            commandId.replace(/^(server:artifact-scan:.+):[^:]+$/, "$1"),
+          ),
+        ),
       ),
     pendingCommands: Queue.size(commands),
     historyReads: Effect.sync(() => [...historyReads]),
@@ -243,6 +251,11 @@ describe("ThreadArtifactService", () => {
 
         yield* harness.artifacts.scan(threadId);
         assert.equal(yield* harness.pendingCommands, 0);
+
+        yield* harness.writeFromBuildWithoutArtifacts("top");
+        assert.isUndefined((yield* harness.read("top")).artifacts);
+        yield* harness.artifacts.scan(threadId);
+        assert.deepEqual((yield* harness.read("top")).artifacts, [row("A2", 2), row("A4", 5)]);
       }),
     ),
   );
@@ -257,7 +270,6 @@ describe("ThreadArtifactService", () => {
         yield* harness.listen;
 
         yield* harness.artifacts.scan(ThreadId.make("missing"));
-        // Creating a fork scans it too, whichever of the two comes first.
         for (const [fork, source] of [
           ["fork", "top"],
           ["fork-of-fork", "fork"],
@@ -271,7 +283,6 @@ describe("ThreadArtifactService", () => {
         assert.equal(yield* harness.pendingCommands, 0);
         assert.deepEqual(yield* harness.historyReads, ["top", "fork", "fork-of-fork", "side-chat"]);
 
-        // Both are stored before the publish is handled, so its scan finds nothing to list.
         yield* harness.items(
           publish("top", "short-lived", 2, "A1"),
           deletion("top", "deleted", 3, "A1"),
