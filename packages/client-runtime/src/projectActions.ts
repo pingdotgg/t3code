@@ -277,6 +277,15 @@ export function findProjectActionRow(
   return { key, script, targets: having, everywhere: having.length === targets.length };
 }
 
+/** The checkouts `row` was opened for, with the settings `targets` hold for them now. */
+export const projectActionRowTargets = (
+  targets: ReadonlyArray<ProjectActionTarget>,
+  row: ProjectActionRow,
+): ReadonlyArray<ProjectActionTarget> => {
+  const keys = new Set(row.targets.map(targetKey));
+  return targets.filter((target) => keys.has(targetKey(target)));
+};
+
 /** Each action of several checkouts once, with the checkouts it is in. */
 export function projectActionRows(
   targets: ReadonlyArray<ProjectActionTarget>,
@@ -344,11 +353,14 @@ export async function writeProjectActions({
   commands,
   transform,
   scriptId,
+  removedIds = [],
   keybinding,
   onSettingsSaved,
 }: WriteInput & {
   readonly transform: (current: readonly ProjectScript[]) => readonly ProjectScript[] | null;
   readonly scriptId?: string | undefined;
+  /** Actions an earlier try removed, whose shortcuts may still have to go. */
+  readonly removedIds?: ReadonlyArray<string> | undefined;
   readonly keybinding?: string | null | undefined;
   readonly onSettingsSaved?: (() => void) | undefined;
 }): Promise<AtomCommandResult<void, unknown>> {
@@ -379,9 +391,9 @@ export async function writeProjectActions({
     onSettingsSaved?.();
     const changedIds = scriptId
       ? [scriptId]
-      : current
-          .filter((script) => !effectiveScripts.some((next) => next.id === script.id))
-          .map((script) => script.id);
+      : [...new Set([...current.map((script) => script.id), ...removedIds])].filter(
+          (id) => !effectiveScripts.some((next) => next.id === id),
+        );
     for (const id of changedIds) {
       if (keybinding === undefined && effectiveScripts.some((script) => script.id === id)) {
         continue;
@@ -432,7 +444,7 @@ export const missingProjectActions = (
   );
 
 /** Adds a `t3.json` action to the checkouts without it, under the id it has in the others. */
-export function importProjectAction({
+export async function importProjectAction({
   file,
   targets,
   ...write
@@ -440,6 +452,7 @@ export function importProjectAction({
   const lacks = (target: ProjectActionTarget) =>
     importableProjectActions([file], targetScripts(target)).length > 0;
   const missing = targets.filter(lacks);
+  if (missing.length === 0) return AsyncResult.success(undefined);
   const taken = (id: string) =>
     missing.some((target) => targetScripts(target).some((script) => script.id === id));
   const having = targets.find((target) => !lacks(target));
@@ -447,11 +460,13 @@ export function importProjectAction({
     having &&
     targetScripts(having).find((script) => importableProjectActions([file], [script]).length === 0);
   const scriptId = known === undefined || taken(known.id) ? null : known.id;
+  // Without a word on shortcuts, another project's action with this id keeps its own.
+  const { keybinding: _keybinding, ...action } = projectActionFromFile(file);
   return submitProjectAction({
     ...write,
     targets: missing,
     scriptId,
-    action: projectActionFromFile(file),
+    action,
     retryingCreation: scriptId !== null,
   });
 }
