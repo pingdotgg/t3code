@@ -152,19 +152,20 @@ function parseLine(rawLine: string): Pattern | undefined {
     } else tokens.push({ type: "char", char });
   }
   const fast = compileFastMatcher(tokens);
-  let prefix = "";
-  if (!fast) {
-    // Only leading ASCII literals compare identically before UTF-8 encoding.
-    for (const token of tokens) {
-      if (token.type !== "char" || token.char.charCodeAt(0) > 0x7f) break;
-      prefix += token.char;
-    }
-  }
   // After the leading `folders`, no token of a slash-free rule can consume `/`, so it can only
   // match the last segment.
   const basenameOnly =
     !anchored && !line.includes("/") && !tokens.some((token) => token.type === "any");
-  return { tokens, fast, prefix, negated, folderOnly, basenameOnly };
+  const matchTokens = !fast && basenameOnly ? tokens.slice(1) : tokens;
+  let prefix = "";
+  if (!fast) {
+    // Only leading ASCII literals compare identically before UTF-8 encoding.
+    for (const token of matchTokens) {
+      if (token.type !== "char" || token.char.charCodeAt(0) > 0x7f) break;
+      prefix += token.char;
+    }
+  }
+  return { tokens: matchTokens, fast, prefix, negated, folderOnly, basenameOnly };
 }
 
 // `matches` is synchronous and per-call allocations regress against Sets; the 4,096-state cap
@@ -275,16 +276,24 @@ export function parseIgnoreFile(contents: string): IgnoreFile {
     decide: (relativePath, isFolder) => {
       let path: string | undefined;
       let basename: string | undefined;
+      let basenameStart: number | undefined;
       for (let index = patterns.length - 1; index >= 0; index -= 1) {
         const pattern = patterns[index]!;
         if (pattern.folderOnly && !isFolder) continue;
-        if (pattern.prefix && !relativePath.startsWith(pattern.prefix)) continue;
+        if (pattern.prefix) {
+          const start = pattern.basenameOnly
+            ? (basenameStart ??= relativePath.lastIndexOf("/") + 1)
+            : 0;
+          if (!relativePath.startsWith(pattern.prefix, start)) continue;
+        }
         const matched = pattern.fast
           ? pattern.fast(relativePath)
           : matches(
               pattern.tokens,
               pattern.basenameOnly
-                ? (basename ??= globBytes(relativePath.slice(relativePath.lastIndexOf("/") + 1)))
+                ? (basename ??= globBytes(
+                    relativePath.slice((basenameStart ??= relativePath.lastIndexOf("/") + 1)),
+                  ))
                 : (path ??= globBytes(relativePath)),
             );
         if (matched) return pattern.negated ? "included" : "ignored";

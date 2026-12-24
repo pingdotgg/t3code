@@ -4,8 +4,8 @@ import {
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
-  type PreviewAutomationLoadError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBrowser";
+import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -78,7 +78,7 @@ const trackFrameSession = (
   },
   method: string,
   params: unknown,
-) => {
+): string | undefined => {
   if (method === "Target.attachedToTarget") {
     const { sessionId, targetInfo } = params as {
       readonly sessionId?: string;
@@ -86,17 +86,19 @@ const trackFrameSession = (
     };
     if (targetInfo?.type === "iframe" && targetInfo.targetId && sessionId) {
       tab.frameSessions.set(targetInfo.targetId, sessionId);
+      return sessionId;
     }
   } else if (method === "Target.detachedFromTarget") {
     const { sessionId } = params as { readonly sessionId?: string };
     for (const [frameId, frameSession] of tab.frameSessions) {
       if (frameSession === sessionId) tab.frameSessions.delete(frameId);
     }
-    if (sessionId === undefined) return;
+    if (sessionId === undefined) return undefined;
     const listeners = tab.frameDetachListeners.get(sessionId);
     tab.frameDetachListeners.delete(sessionId);
     for (const listener of listeners ?? []) listener();
   }
+  return undefined;
 };
 
 /**
@@ -222,6 +224,7 @@ export class DesktopBrowserHost extends Context.Service<
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
     readonly isShown: (key: DesktopBrowserTabKey) => boolean;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
+    readonly setRecording: (key: DesktopBrowserTabKey, recording: boolean) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
@@ -271,12 +274,23 @@ export const make = Effect.gen(function* () {
   /** Threads whose agent turn runs, by the server's account. */
   const agentTurns = new Set<string>();
   // Kept apart from attachment: the renderer can show a webview before its debugger attaches,
-  // and the server forgets `shown` on detach, for example while DevTools holds the debugger.
+  // and the server forgets these on detach, for example while DevTools holds the debugger.
   const shownTabs = new Map<string, boolean>();
+  const recordingTabs = new Set<string>();
   const isShown = (key: DesktopBrowserTabKey) => shownTabs.get(keyOf(key)) === true;
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
+  const announcement = (key: DesktopBrowserTabKey): ReadonlyArray<DesktopBrowserEventType> => {
+    const shown = shownTabs.get(keyOf(key));
+    return [
+      { type: "attached", ...key },
+      ...(shown === undefined ? [] : [{ type: "shown" as const, ...key, shown }]),
+      ...(recordingTabs.has(keyOf(key))
+        ? [{ type: "recording" as const, ...key, recording: true }]
+        : []),
+    ];
+  };
 
   const nextScreenshot = (tab: AttachedTab) => {
     tab.screenshotTurn = null;
@@ -327,6 +341,13 @@ export const make = Effect.gen(function* () {
       }
     });
 
+  // Cross-site frames run their own FocusController and need the emulation too. A frame can detach
+  // without answering, so its reply must not gate the relay; its session keeps the order anyway.
+  const emulateFrameFocus = (tab: AttachedTab, sessionId: string, enabled: boolean) =>
+    void tab.debuggee.debugger
+      .sendCommand("Emulation.setFocusEmulationEnabled", { enabled }, sessionId)
+      .catch(() => undefined);
+
   /**
    * Chromium counts a focus-emulated guest as captured, so a guest the panel hides would
    * never throttle. Without it, a hidden guest paints no frames and focus() fires no focus
@@ -335,6 +356,7 @@ export const make = Effect.gen(function* () {
   const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
     if (tab.focusEmulated === enabled) return;
     tab.focusEmulated = enabled;
+    for (const sessionId of tab.frameSessions.values()) emulateFrameFocus(tab, sessionId, enabled);
     // A guest that refuses it, or a debugger already gone, behaves as unfocused.
     const change: Promise<void> = tab.debuggee.debugger
       .sendCommand("Emulation.setFocusEmulationEnabled", { enabled })
@@ -917,7 +939,10 @@ export const make = Effect.gen(function* () {
             return;
           }
         }
-        trackFrameSession(tab, method, params);
+        const attachedFrameSession = trackFrameSession(tab, method, params);
+        if (attachedFrameSession !== undefined && tab.focusEmulated) {
+          emulateFrameFocus(tab, attachedFrameSession, true);
+        }
         if (method === "Target.detachedFromTarget") {
           const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;
           if (typeof detached === "string") dropTargetHolds(tab, detached);
@@ -959,9 +984,7 @@ export const make = Effect.gen(function* () {
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
     const announce = () => {
-      emit({ type: "attached", ...key });
-      const shown = shownTabs.get(id);
-      if (shown !== undefined) emit({ type: "shown", ...key, shown });
+      for (const event of announcement(key)) emit(event);
     };
     if (!debuggee.webContents.isLoadingMainFrame()) {
       announce();
@@ -1011,6 +1034,14 @@ export const make = Effect.gen(function* () {
     if (shownTabs.get(id) === shown) return;
     shownTabs.set(id, shown);
     if (tabs.get(id)?.stopWaiting === null) emit({ type: "shown", ...key, shown });
+  };
+
+  const setRecording = (key: DesktopBrowserTabKey, recording: boolean) => {
+    const id = keyOf(key);
+    if (recordingTabs.has(id) === recording) return;
+    if (recording) recordingTabs.add(id);
+    else recordingTabs.delete(id);
+    if (tabs.get(id)?.stopWaiting === null) emit({ type: "recording", ...key, recording });
   };
 
   const setCaptureDrawn = (key: DesktopBrowserTabKey, drawn: boolean | undefined) => {
@@ -1075,14 +1106,7 @@ export const make = Effect.gen(function* () {
         dropRelay(tab);
         // Announced once its first page is up.
         if (tab.stopWaiting !== null) return Effect.void;
-        const shown = shownTabs.get(keyOf(tab.key));
-        return PubSub.publish(outbox, { type: "attached", ...tab.key }).pipe(
-          Effect.andThen(
-            shown !== undefined
-              ? PubSub.publish(outbox, { type: "shown", ...tab.key, shown })
-              : Effect.void,
-          ),
-        );
+        return PubSub.publishAll(outbox, announcement(tab.key));
       },
       { discard: true },
     );
@@ -1114,6 +1138,7 @@ export const make = Effect.gen(function* () {
     loadFailed,
     isShown,
     setShown,
+    setRecording,
     setCaptureDrawn,
     placeDownload,
     humanStartedDownload,

@@ -55,9 +55,16 @@ jobs:
         run: |
           base_sha=$(git rev-parse HEAD^1)
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+          # Only what @expo/fingerprint hashes. The test and Markdown exclusions mirror
+          # apps/mobile/.fingerprintignore: other such files in native modules are hashed.
+          # App source is not, not even widget layouts (only their configured path is).
           paths=$(git diff --no-renames --name-only "$base_sha" HEAD -- \
-            apps/mobile/ packages/client-runtime/ packages/contracts/ packages/shared/ \
-            assets/ scripts/ patches/ package.json pnpm-lock.yaml pnpm-workspace.yaml \
+            apps/mobile/ ':(exclude)apps/mobile/src/' \
+            ':(glob,exclude)apps/mobile/**/*.test.ts' ':(glob,exclude)apps/mobile/**/*.test.tsx' \
+            ':(glob,exclude)apps/mobile/*.md' \
+            native/apple-speech/AppleSpeechEngine.swift \
+            scripts/lib/brand-assets.ts scripts/lib/public-config.ts \
+            assets/ patches/ package.json pnpm-lock.yaml pnpm-workspace.yaml \
             .github/workflows/mobile-fingerprint-check.yml)
           if [[ -n "$paths" ]]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
@@ -109,13 +116,9 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=@t3tools/mobile...
+          install-args: --filter=@t3tools/mobile...
 
       - name: Expose pnpm
         run: |

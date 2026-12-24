@@ -1,6 +1,8 @@
+import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import { useMessages } from "../i18n/messages.ts";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
@@ -28,6 +30,7 @@ const STOP_HIT = 44;
 export const TREE_TEXT_INSET = PAD_X + MARK + MARK_GAP;
 
 export interface TreeRowStop {
+  readonly accessibilityTitle: string;
   readonly disabled: boolean;
   readonly onPress: () => void;
 }
@@ -104,6 +107,7 @@ const ELBOW_LAYOUT = {
  */
 export function TreeRow(props: TreeRowProps) {
   const theme = useTheme();
+  const m = useMessages();
   const { level, onPress, stop, branch, stem } = props;
   const indent = indentOf(level);
   const step = indent - indentOf(level - 1);
@@ -153,6 +157,7 @@ export function TreeRow(props: TreeRowProps) {
               onPress={() => {
                 if (!stop.disabled) stop.onPress();
               }}
+              accessibilityTitle={stop.accessibilityTitle}
               layout={STOP_HIT_LAYOUT}
             >
               <View
@@ -170,7 +175,15 @@ export function TreeRow(props: TreeRowProps) {
               </View>
             </Pressable>
             {onPress === undefined ? null : (
-              <Pressable onPress={onPress} layout={DISCLOSURE_HIT_LAYOUT}>
+              <Pressable
+                onPress={onPress}
+                accessibilityTitle={
+                  props.disclosure === "chevron.up"
+                    ? m(msg`Close ${{ title: props.title }}`)
+                    : m(msg`Open ${{ title: props.title }}`)
+                }
+                layout={DISCLOSURE_HIT_LAYOUT}
+              >
                 {disclosure}
               </Pressable>
             )}
@@ -225,10 +238,31 @@ export function TreeRow(props: TreeRowProps) {
 }
 
 /** apps/mobile's ListSection body: the grouped card a tree's rows sit in. */
-export function TreeCard(props: { readonly children: ReactNode }) {
+export function TreeCard(props: {
+  readonly children: ReactNode;
+  /** The card runs on from the list cell above, or into the one below, so that edge is square. */
+  readonly joinsAbove?: boolean;
+  readonly joinsBelow?: boolean;
+}) {
   const theme = useTheme();
+  const joinsAbove = props.joinsAbove === true;
+  const joinsBelow = props.joinsBelow === true;
   return (
-    <View layout={CARD_LAYOUT} style={{ background: theme.groupedCard, cornerRadius: 24 }}>
+    <View
+      layout={CARD_LAYOUT}
+      style={{
+        background: theme.groupedCard,
+        cornerRadius: joinsAbove && joinsBelow ? 0 : 24,
+        ...(joinsAbove || joinsBelow
+          ? {
+              maskedCorners: [
+                ...(joinsAbove ? [] : (["topLeft", "topRight"] as const)),
+                ...(joinsBelow ? [] : (["bottomLeft", "bottomRight"] as const)),
+              ],
+            }
+          : {}),
+      }}
+    >
       {props.children}
     </View>
   );
