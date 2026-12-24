@@ -544,6 +544,22 @@ export const layer: Layer.Layer<
               currentRunOrdinal: input.runOrdinal,
             })
             .pipe(Effect.catchCause(() => Effect.succeed(input.inheritedBackgroundTurnItems))),
+        loadPendingBackgroundTasks: (
+          fallback: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
+        ) =>
+          projectionStore.getThreadRecords(input.threadId, ["providerThreads"]).pipe(
+            Effect.map(
+              ({ providerThreads }) =>
+                providerThreads.find((stored) => stored.id === input.providerThreadId)
+                  ?.pendingBackgroundTasks,
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to read stored background tasks before a turn start.", {
+                threadId: input.threadId,
+                cause,
+              }).pipe(Effect.as(fallback)),
+            ),
+          ),
         readLatestProviderTurnOrdinal: (turn: {
           readonly threadId: ThreadId;
           readonly providerThreadId: OrchestrationV2ProviderThread["id"];
@@ -3598,7 +3614,7 @@ export const layer: Layer.Layer<
           )
             return undefined;
           const freshContext = handoffContextForThread(replacement);
-          const { nativeMetadata: _lostMetadata, ...running } = runningProviderThread;
+          const { nativeMetadata: _lostMetadata, ...running } = turnInput.providerThread;
           const recoveredThread: OrchestrationV2ProviderThread = {
             ...running,
             ...(replacement.nativeMetadata === undefined
@@ -3696,6 +3712,8 @@ export const layer: Layer.Layer<
         ),
         recoverLostNativeSession,
         loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
+        loadPendingBackgroundTasks: () =>
+          runControls.loadPendingBackgroundTasks(runningProviderThread.pendingBackgroundTasks),
         relatedThreadIds: routableSubagents.flatMap((subagent) =>
           subagent.childThreadId === null ? [] : [subagent.childThreadId],
         ),

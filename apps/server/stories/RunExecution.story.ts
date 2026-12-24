@@ -180,6 +180,36 @@ describe("Spec: Run Execution", () => {
     );
   });
 
+  it.effect("[#38930] completes a delegated task whose work ends before a follow-up starts", () => {
+    const parent = Thread.ref("roster-clear-parent");
+    const child = Thread.ref("roster-clear-child");
+    return story(
+      Story.runningTurn(parent, "delegate the build"),
+      Story.when(Thread.delegate(parent, "build it", { as: child })),
+      Story.turnStarts(child, /build it/),
+      Story.emit(
+        Provider.backgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
+      ),
+      Story.emit(Provider.turnCompleted(child)),
+
+      Story.whenBeforeEffects(
+        Thread.send(child, "also check the migration"),
+        Provider.noWait(Provider.backgroundTasks(child, [])),
+      ),
+      Story.turnStarts(child, "also check the migration"),
+      Story.emit(Provider.assistantMessage(child, "DONE")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.steerTurn, { threadId: parent, text: /DONE/, delegatedCompletion: true }),
+      Story.succeed(Provider.steerTurn),
+      Story.projection(parent, (p) => {
+        assert.deepEqual(
+          p.subagents.map((task) => task.status),
+          ["completed"],
+        );
+      }),
+    );
+  });
+
   it.effect.each([true, false] as const)(
     "records lost background work on idle session exit and wakes only when awaited (%s)",
     (awaited) => {
