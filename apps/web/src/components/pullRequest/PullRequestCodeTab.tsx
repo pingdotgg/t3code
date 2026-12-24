@@ -68,6 +68,8 @@ import {
 import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
 import { observeIntersection } from "~/lib/observeIntersection";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
@@ -149,7 +151,11 @@ import {
   toViewerSide,
 } from "./PullRequestReviewAnnotation";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
-import { getFileViewedRange, isLineInFileDiff } from "./pullRequestDiff.logic";
+import {
+  getFileViewedRange,
+  isLineInFileDiff,
+  resolveFileViewedStep,
+} from "./pullRequestDiff.logic";
 import { PullRequestDiffStat, PullRequestMetaLine } from "./pullRequestPresentation";
 import { PullRequestDiffUnavailableState } from "./PullRequestDiffUnavailableState";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
@@ -165,6 +171,7 @@ import {
 } from "./pullRequestReviewStore";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
+import { ShortcutHint } from "../ShortcutHint";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
 
@@ -539,6 +546,7 @@ function PullRequestCodeTab({
     wordWrap: settings.wordWrap,
   }));
   const [lastViewedFileKey, setLastViewedFileKey] = useState<string | null>(null);
+  const [shortcutViewedPaths, setShortcutViewedPaths] = useState<ReadonlyArray<string>>(NO_PATHS);
   const [visibleCommitCount, setVisibleCommitCount] = useState(COMMIT_PAGE_SIZE);
   const diffLayout = settings.diffLayout;
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
@@ -596,6 +604,7 @@ function PullRequestCodeTab({
   if (stateScopeKey !== scopeKey) {
     setStateScopeKey(scopeKey);
     setLastViewedFileKey(null);
+    setShortcutViewedPaths(NO_PATHS);
     setDraft(null);
     setSelectedLines(null);
     setFoldsState(foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
@@ -1119,8 +1128,10 @@ function PullRequestCodeTab({
     loadedSlices.length > 0 && nextCursor === null,
     canLoadNextSlice ? loadNextSlice : null,
   );
+  const codeViewRef = useRef<CodeViewHandle<ReviewAnnotationGroup, undefined> | null>(null);
   const attachCodeView = useStableCallback(
     (handle: CodeViewHandle<ReviewAnnotationGroup, undefined> | null) => {
+      codeViewRef.current = handle;
       codeViewScroll.attach(handle);
       codeViewReveal.attach(handle);
     },
@@ -1177,6 +1188,63 @@ function PullRequestCodeTab({
     if (range) setSelectedLines({ id: item.id, range });
     codeViewReveal.request(item.id, range);
   };
+
+  const markFileViewedFromShortcut = useStableCallback((event: KeyboardEvent) => {
+    const viewer = codeViewRef.current?.getInstance();
+    if (!viewer) return false;
+    event.preventDefault();
+    if (event.repeat) return;
+    const step = resolveFileViewedStep(items, (id) => viewer.getTopForItem(id), {
+      top: viewer.getScrollTop(),
+      height: viewer.getHeight(),
+    });
+    const marked = items.find((item) => item.id === step.mark);
+    if (marked) {
+      if (!marked.viewed) {
+        const path = resolveFileDiffPath(marked.fileDiff);
+        setShortcutViewedPaths((current) => [...current, path]);
+      }
+      setFileViewed(marked.id, true, false);
+    }
+    const next = items.find((item) => item.id === step.next);
+    if (next) revealFile(resolveFileDiffPath(next.fileDiff));
+  });
+  const undoFileViewedFromShortcut = useStableCallback((event: KeyboardEvent) => {
+    event.preventDefault();
+    if (event.repeat) return;
+    const viewedItem = (path: string) =>
+      items.find((item) => item.viewed && resolveFileDiffPath(item.fileDiff) === path);
+    const index = shortcutViewedPaths.findLastIndex((path) => viewedItem(path) !== undefined);
+    const path = shortcutViewedPaths[index];
+    const item = path === undefined ? undefined : viewedItem(path);
+    setShortcutViewedPaths(shortcutViewedPaths.slice(0, Math.max(index, 0)));
+    if (path === undefined || item === undefined) return;
+    setFileViewed(item.id, false, false);
+    revealFile(path);
+  });
+  const view = useOwnerWindow();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the viewed-file shortcuts with the command registry while the tab is mounted
+  useEffect(() => {
+    if (!filesViewedEnabled) return;
+    return registerCommands(
+      {
+        "pullRequest.markFileViewed": markFileViewedFromShortcut,
+        "pullRequest.undoFileViewed": undoFileViewedFromShortcut,
+      },
+      {
+        view,
+        when: (event) => {
+          const container = codeViewRef.current?.getInstance()?.getContainerElement();
+          // The panel keeps this tab mounted, but invisible, behind its other tabs.
+          if (!container?.checkVisibility({ visibilityProperty: true })) return false;
+          const popup = isElementOfAnyWindow(event.target)
+            ? event.target.closest('[role="dialog"], [aria-modal="true"], [data-slot$="popup"]')
+            : null;
+          return popup === null || popup.contains(container);
+        },
+      },
+    );
+  }, [filesViewedEnabled, markFileViewedFromShortcut, undoFileViewedFromShortcut, view]);
 
   const toggleAllFiles = () => {
     const shownTestKeys = annotatedFiles.flatMap((file) =>
@@ -1671,6 +1739,7 @@ function PullRequestCodeTab({
           </span>
           {filesViewed.enabled && files.length > 0 ? (
             <span className="flex min-w-0 items-center gap-1 tabular-nums">
+              <ShortcutHint command="pullRequest.markFileViewed" />
               <span className="shrink-0">
                 {viewedCount}
                 {viewedCountSuffix} / {fileCount}
