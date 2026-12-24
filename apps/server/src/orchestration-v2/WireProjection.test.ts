@@ -334,6 +334,17 @@ describe("orchestration V2 wire projection", () => {
     },
   );
 
+  it("preserves Claude's explicit success when output contains failure words", () => {
+    const projected = projectTurnItemForWire({
+      ...base,
+      type: "command_execution" as const,
+      input: 'rg "ENOENT" logs fixtures',
+      output: "ENOENT command not found exit code 1",
+      outputIndicatesFailure: false,
+    });
+    expect(projected).toMatchObject({ outputIndicatesFailure: false, outputOmitted: true });
+  });
+
   it("omits inline file bodies but preserves file identity and change counts", () => {
     const item = {
       ...base,

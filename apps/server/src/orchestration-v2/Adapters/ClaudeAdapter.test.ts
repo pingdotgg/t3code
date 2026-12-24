@@ -5999,6 +5999,37 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("records Claude's successful command result without scanning its output", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Search the logs");
+      const id = "bash-search-call";
+      const output = "ENOENT command not found exit code 1";
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: "Bash", input: { command: 'rg "ENOENT" logs' } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: id, content: output, isError: false },
+          { toolUseResult: { stdout: output, stderr: "", interrupted: false } },
+        ),
+      );
+      yield* h.finishTurn("Found it");
+
+      const item = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === id);
+      assert.deepInclude(item, {
+        type: "command_execution",
+        status: "completed",
+        output,
+        outputIndicatesFailure: false,
+      });
+      assert.isUndefined(item?.type === "command_execution" ? item.exitCode : undefined);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps Claude's inline command preview and the path to the saved output", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();

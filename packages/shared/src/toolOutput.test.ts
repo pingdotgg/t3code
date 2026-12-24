@@ -138,6 +138,15 @@ describe("toolOutputIndicatesFailure", () => {
 });
 
 describe("commandIndicatesFailure", () => {
+  it("honors an explicit provider success without inventing an exit code", () => {
+    expect(
+      commandIndicatesFailure({
+        output: "search result: ENOENT, command not found, exit code 1",
+        outputIndicatesFailure: false,
+      }),
+    ).toBe(false);
+  });
+
   it("reads a failure at the end of long output without an exit code", () => {
     const log = "compiling module\n".repeat(4_000);
     expect(commandIndicatesFailure({ output: `${log}<exited with exit code 1>` })).toBe(true);
