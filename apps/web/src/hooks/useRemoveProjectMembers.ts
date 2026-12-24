@@ -42,12 +42,13 @@ export function useRemoveProjectMembers() {
 
     const hasOtherMembers = group.memberProjects.length < allMembers.length;
     const threads = readThreadShells();
-    const { projectThreads, isWholeGroup, confirmationMessage, confirmedThreads } =
+    const { projectThreads, isWholeGroup, confirmationMessage, confirmedThreads, nextCheckout } =
       planProjectRemoval(
         {
           members,
           groupMemberCount: group.memberProjects.length,
           hasOtherMembers,
+          checkouts: allMembers,
           displayName: group.displayName,
           threads,
           unloadedThreadCount: readUnloadedThreadCount(members, threads),
@@ -66,13 +67,6 @@ export function useRemoveProjectMembers() {
     if (checkProjectConnection(members, gt`Failed to remove project`, resolveMessage)) return false;
 
     const draftStore = useComposerDraftStore.getState();
-    const remainingMember = allMembers.find(
-      (candidate) =>
-        !members.some(
-          (member) =>
-            member.environmentId === candidate.environmentId && member.id === candidate.id,
-        ),
-    );
     for (const member of members) {
       if (checkProjectAccess([member], gt`Failed to remove project`, resolveMessage)) return false;
       const memberThreads = projectThreads.filter(
@@ -99,10 +93,7 @@ export function useRemoveProjectMembers() {
       }
       const projectRef = scopeProjectRef(member.environmentId, member.id);
       await waitForProjectRemoval(projectRef);
-      releaseProjectDraftUploads(
-        projectRef,
-        memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
-      );
+      const remainingMember = nextCheckout(member);
       // A checkout holds its ordinary draft plus one draft per thread group; move them all.
       if (remainingMember) {
         const drafts = Object.entries(useComposerDraftStore.getState().draftThreadsByThreadKey);
@@ -118,6 +109,11 @@ export function useRemoveProjectMembers() {
           });
         }
       }
+      // After the move, so only drafts that go with the checkout lose their files.
+      releaseProjectDraftUploads(
+        projectRef,
+        memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
+      );
       draftStore.clearProjectDraftThreadId(projectRef);
     }
 

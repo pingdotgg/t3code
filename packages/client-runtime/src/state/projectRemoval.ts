@@ -16,6 +16,8 @@ export function planProjectRemoval<
     >;
     readonly groupMemberCount: number;
     readonly hasOtherMembers: boolean;
+    /** Every checkout of the project, `members` included; only `nextCheckout` reads it. */
+    readonly checkouts?: ReadonlyArray<Pick<EnvironmentProject, "id" | "environmentId">>;
     readonly displayName: string;
     readonly threads: ReadonlyArray<Thread>;
     /** The members' threads this client does not hold: older settled threads its shell left out. */
@@ -111,5 +113,22 @@ export function planProjectRemoval<
         };
   };
 
-  return { projectThreads, isWholeGroup, targetKind, confirmationMessage, confirmedThreads };
+  let left = options.checkouts ?? [];
+  /** Call once a member is gone: the checkout its unsent work moves to, if any is left by then. */
+  const nextCheckout = (removed: Pick<EnvironmentProject, "id" | "environmentId">) => {
+    left = left.filter(
+      (checkout) => checkout.environmentId !== removed.environmentId || checkout.id !== removed.id,
+    );
+    // Uploads stay usable only on their own machine, so prefer another checkout there.
+    return left.find((checkout) => checkout.environmentId === removed.environmentId) ?? left[0];
+  };
+
+  return {
+    projectThreads,
+    isWholeGroup,
+    targetKind,
+    confirmationMessage,
+    confirmedThreads,
+    nextCheckout,
+  };
 }

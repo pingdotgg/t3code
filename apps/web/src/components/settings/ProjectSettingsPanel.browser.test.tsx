@@ -455,11 +455,17 @@ describe("project settings permissions", () => {
       { group: { id: "release", name: "Release work" } },
     );
     drafts.setPrompt(groupDraftId, "keep this group prompt");
+    let ownerAtRelease: EnvironmentId | undefined;
+    state.releaseUploads.mockImplementationOnce(() => {
+      ownerAtRelease = drafts.getDraftSession(draftId)?.environmentId;
+    });
     await using screen = await mountPanel();
 
     await userEvent.click(removeCheckout(screen, "/work/remote"));
     await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
 
+    // Released any earlier, the draft's files would go with the checkout.
+    expect(ownerAtRelease).toBe(primaryId);
     for (const [id, prompt] of [
       [draftId, "keep this prompt"],
       [groupDraftId, "keep this group prompt"],

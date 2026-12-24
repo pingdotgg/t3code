@@ -94,7 +94,7 @@ describe("scopeProjectSettingsGroup", () => {
   });
 });
 
-describe("project removal confirmation", () => {
+describe("project removal", () => {
   const local = {
     id: ProjectId.make("shared-id"),
     environmentId: EnvironmentId.make("local"),
@@ -149,5 +149,22 @@ describe("project removal confirmation", () => {
     expect(plan.confirmationMessage).toBe(
       'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
     );
+  });
+
+  it("hands each removed checkout's unsent work to one still there, on its own machine first", () => {
+    const clone = { ...remote, id: ProjectId.make("clone") };
+    const checkouts = [local, remote, clone];
+    const { nextCheckout } = planProjectRemoval({
+      members: checkouts,
+      groupMemberCount: 3,
+      hasOtherMembers: false,
+      checkouts,
+      displayName: "Repo",
+      threads: [],
+    });
+    expect(nextCheckout(remote)).toBe(clone);
+    // Should the last removal fail, the work is with the checkout that stayed.
+    expect(nextCheckout(clone)).toBe(local);
+    expect(nextCheckout(local)).toBeUndefined();
   });
 });
