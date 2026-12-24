@@ -829,7 +829,8 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
   private val quoteIndent = (QUOTE_INDENT_DP * density).roundToInt()
   private val quoteBar = (QUOTE_BAR_DP * density).roundToInt().coerceAtLeast(2)
   private val barPaint = Paint()
-  private var segments: List<MarkdownSegment> = emptyList()
+  private var shownDocument = RenderedDocument(emptyList(), false)
+  private val segments get() = shownDocument.segments
   private var shownStyle: MarkdownStyle? = null
   private var cachedWidth = Float.NaN
   private var cachedWidthMode = -1
@@ -994,6 +995,9 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     shownStyle = style
     for (index in next.indices) {
       val segment = next[index]
+      // A streaming delta can see cached formulas before the worker's queued bind runs.
+      // Identical source can then replace fallback text in either a paragraph or a table.
+      val refreshMath = shownDocument.needsMath && (segment is TextSegment || segment is TableSegment)
       var child: View? = getChildAt(index)
       if (child != null && !matches(child, segment)) {
         // Everything from here on is another kind of block: start over from this index.
@@ -1004,7 +1008,8 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
         child = obtain(segment)
         addViewInLayout(child, index, generateDefaultLayoutParams(), true)
       } else if (
-        keepUnchanged && sameStyle && segment.linkStamp == segments[index].linkStamp && segment.sameContent(segments[index])
+        keepUnchanged && sameStyle && !refreshMath &&
+          segment.linkStamp == segments[index].linkStamp && segment.sameContent(segments[index])
       ) {
         continue
       }
@@ -1016,7 +1021,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
       }
     }
     for (stale in childCount - 1 downTo next.size) recycle(stale)
-    segments = next
+    shownDocument = document
     barPaint.color = style.blockquoteBorder
     invalidateMeasureCache()
     requestLayout()
