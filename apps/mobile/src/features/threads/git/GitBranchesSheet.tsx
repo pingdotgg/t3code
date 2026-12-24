@@ -1,6 +1,6 @@
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
-import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -102,7 +102,7 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
           tone="primary"
           disabled={!canChangeThreadBranch || busy || newBranchName.trim().length === 0}
           onPress={() => {
-            const branch = sanitizeFeatureBranchName(newBranchName.trim());
+            const branch = sanitizeNewRefName(newBranchName);
             if (branch.length === 0) return;
             void gitActions.onCreateSelectedThreadBranch(branch).then((result) => {
               if (result === null || !navigation.isFocused()) return;

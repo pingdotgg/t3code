@@ -3,7 +3,7 @@ import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import type { VcsRef } from "@t3tools/contracts/git";
-import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -125,7 +125,7 @@ export function GitBranchesScreen() {
             fullWidth
             disabled={!allowed || newBranch.trim().length === 0}
             onPress={() => {
-              const branch = sanitizeFeatureBranchName(newBranch.trim());
+              const branch = sanitizeNewRefName(newBranch);
               if (branch.length === 0 || target === null) return;
               dismissKeyboard();
               void createThreadBranch(target, branch).then(finish);
