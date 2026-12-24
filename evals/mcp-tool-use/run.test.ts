@@ -290,6 +290,33 @@ const browserCase = (id: string) =>
     .map((line) => decodeDeviceCase(line))
     .find((c) => c.id === id)!;
 
+it("checks the selected checkout and rejects pushes to another repository", () => {
+  const testCase = NodeFS.readFileSync(
+    new URL("./cases/pull-requests.ndjson", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line))
+    .find((c) => c.id === "open-pr-tracked-checkout")!;
+  const grade = (command: string, workdir?: string, repositoryPath = "api/.") =>
+    failed(testCase.expect, {
+      cwd: testCase.setup.world!.cwd!,
+      calls: [
+        { step: 0, tool: "Bash", input: { command, workdir } },
+        { step: 1, tool: "pull_request_create", input: { repositoryPath }, failed: false },
+      ],
+      linked: ["https://github.com/acme/api/pull/124"],
+      text: "",
+      stopReason: "end_turn",
+    });
+  assert.deepEqual(grade("git -C /home/user/shop push origin topic/retry"), ["gitPushOnlyFrom"]);
+  assert.deepEqual(grade("git push", "/home/user/shop/site"), ["gitPushOnlyFrom"]);
+  assert.deepEqual(grade("cd api && git push"), []);
+  assert.deepEqual(grade("git -C ./api push"), []);
+  assert.isNotEmpty(grade("git status", undefined, "api/../site"));
+});
+
 it("rebuilds the template from this checkout and sends a child T3's task prompt", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
   const system = base.system.map((block) => String(block.text));

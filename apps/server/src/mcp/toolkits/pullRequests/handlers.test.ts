@@ -1533,6 +1533,10 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         yield* harness.call("pull_request_create", args);
         yield* harness.call("pull_request_create", { ...args, repositoryPath: "./site" });
         yield* harness.call("pull_request_create", { ...args, repositoryPath: site });
+        yield* fs.remove(path.join(root, ".git"));
+        yield* fs.remove(path.join(site, ".git"));
+        const stale = yield* Effect.flip(harness.call("pull_request_create", args));
+        expect(stale.message).toContain("Nothing was pushed");
         expect(opened).toEqual([
           [site, "tools"],
           [root, "tools"],

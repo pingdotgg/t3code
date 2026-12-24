@@ -808,7 +808,12 @@ const make = Effect.gen(function* () {
       }
       return yield* new RepositoryNotInThreadError({ repositoryPath: selected });
     }
-    if (repositories.length <= 1) return repositories[0]?.path ?? root;
+    if (repositories.length === 0) return root;
+    if (repositories.length === 1) {
+      const checkout = repositories[0]!.path;
+      if (yield* exists(path.join(checkout, ".git"))) return checkout;
+      return yield* new RepositoryNotInThreadError({ repositoryPath: checkout });
+    }
     return yield* new SeveralRepositoriesError({
       candidates: repositories.map((folder) => path.relative(root, folder.path)),
     });
