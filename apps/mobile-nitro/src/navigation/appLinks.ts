@@ -124,6 +124,8 @@ export type SettingsLinkScreen =
         | "ScheduledTaskBranch"
         | "ScheduledTaskThread"
         | "ToolsServer"
+        | "ServerProcess"
+        | "ServerResources"
         | "McpServer"
         | "McpServerVariable"
         | "Project"
@@ -167,6 +169,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   maintenance: { name: "ServerSettings", page: "maintenance" },
   "scheduled-tasks": { name: "ScheduledTasks" },
   tools: { name: "Tools" },
+  "server-diagnostics": { name: "ServerDiagnostics" },
   "home-widgets": { name: "HomeWidgets" },
   project: { name: "Projects" },
   about: { name: "About" },

@@ -134,6 +134,17 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Word timing"),
     msg("Speech API key"),
   ],
+  SettingsServerDiagnostics: [
+    msg("Processes"),
+    msg("Resources"),
+    msg("Traces"),
+    msg("OpenTelemetry export"),
+    msg("CPU"),
+    msg("Memory"),
+    msg({ context: "settings search keyword" })`logs`,
+    msg({ context: "settings search keyword" })`failures`,
+    "OTLP",
+  ],
   SettingsTools: [
     "mcp",
     msg({ context: "settings search keyword" })`MCP servers`,

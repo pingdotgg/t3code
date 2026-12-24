@@ -19,6 +19,8 @@ export interface ListRowContentProps {
   readonly disabled?: boolean;
   /** Keeps what is under the label to one line, for a row that shows all of it when tapped. */
   readonly oneLine?: boolean;
+  /** Also keeps the label to one line, for names that can be long, such as a span's. */
+  readonly oneLineLabel?: boolean;
 }
 
 export function ListRowLayout({
@@ -31,6 +33,7 @@ export function ListRowLayout({
   meta,
   disabled,
   oneLine,
+  oneLineLabel,
   accessory,
   tone = "default",
 }: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
@@ -61,6 +64,7 @@ export function ListRowLayout({
         <AppText
           textRole="body"
           className={tone === "danger" ? "text-danger-foreground" : "text-foreground"}
+          numberOfLines={oneLineLabel ? 1 : undefined}
         >
           {label}
         </AppText>
