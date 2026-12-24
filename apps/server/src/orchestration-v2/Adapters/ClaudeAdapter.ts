@@ -11932,10 +11932,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
           const liveQuery = yield* Ref.get(queryContext);
+          // Agents and background tasks outlive a failed turn while the process that ran it stays open.
+          const processKeepsTasks =
+            input.status === "failed" &&
+            liveQuery !== null &&
+            !liveQuery.stopping &&
+            liveQuery.lastTurn === input.context;
+          // Agents do not outlive a stalled turn, whose process T3 is closing, or a replayed failure
+          // from a process that has since exited.
+          const resultSource = input.result && bufferedWakeSources.get(input.result);
+          const agentsContinue =
+            processKeepsTasks &&
+            requested.status === "failed" &&
+            (resultSource === undefined || resultSource === liveQuery.query);
           const runningChildThreadIds = new Set(
             [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].flatMap((subagent) =>
               subagent.task.status === "running" &&
               (input.status === "completed" ||
+                agentsContinue ||
                 (liveQuery !== null && subagent.task.runId !== input.context.input.runId)) &&
               liveQuery?.subagentsFromEarlierProcesses.has(subagent) !== true
                 ? [subagent.childThreadId]
@@ -12101,6 +12115,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       }),
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
+                  ...(agentsContinue && runningChildThreadIds.size > 0
+                    ? { childTurnsContinue: true as const }
+                    : {}),
                 }
               : {
                   type: "turn.terminal",
@@ -12149,12 +12166,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Effect.gen(function* () {
                 const nativeThreadId = input.context.nativeThreadId;
                 const liveQuery = yield* Ref.get(queryContext);
-                // Background tasks outlive a failed turn while the process that ran it stays open.
-                const processKeepsTasks =
-                  input.status === "failed" &&
-                  liveQuery !== null &&
-                  !liveQuery.stopping &&
-                  liveQuery.lastTurn === input.context;
                 const held = heldTurnNotificationsByNativeThread.get(nativeThreadId);
                 if (held !== undefined) {
                   const heldForTurn = [...held.entries()].flatMap(([taskId, entry]) =>
@@ -12284,7 +12295,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           yield* reportCliGone;
           yield* clearUnansweredRequestWatch(input.context);
-          if (input.status === "completed") {
+          if (input.status === "completed" || agentsContinue) {
             settledTurnByNativeThread.set(input.context.nativeThreadId, input.context);
           } else {
             settledTurnByNativeThread.delete(input.context.nativeThreadId);

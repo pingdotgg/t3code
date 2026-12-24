@@ -11311,6 +11311,37 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("shows a background agent's work after its turn fails, then releases the process", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const TASK_ID = "agent-after-failure";
+      const TOOL_USE_ID = "toolu-agent-after-failure";
+
+      yield* h.startTurn("Start an agent.");
+      yield* h.claude.emitAll([
+        subagentStarted({ taskId: TASK_ID, toolUseId: TOOL_USE_ID }),
+        F.result({ result: "API Error: 500", isError: true, terminalReason: "api_error" }),
+      ]);
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status === "failed") assert.isTrue(terminal.childTurnsContinue);
+
+      yield* h.claude.emitAll(
+        subagentAssistant({ parentToolUseId: TOOL_USE_ID, text: "Still working." }),
+      );
+      yield* h.harness.awaitEventOf("message.updated", (e) => e.message.text === "Still working.");
+
+      // The agent finishes inside a user turn, which never drains the wake buffer.
+      yield* h.startTurn("Continue.");
+      yield* h.claude.emitAndWait(
+        F.taskNotification({ taskId: TASK_ID, toolUseId: TOOL_USE_ID, summary: "Audit done." }),
+      );
+      yield* h.finishTurn();
+      assert.equal(h.harness.eventsOf("subagent.updated").at(-1)?.subagent.status, "completed");
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["requested", "observed-after", "synthetic-after"] as const)(
     "records the subagent model from %s without inheriting parent override or <synthetic>",
     (source) =>
