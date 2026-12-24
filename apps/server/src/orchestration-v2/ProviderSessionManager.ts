@@ -1581,7 +1581,17 @@ export const layerWithOptions = (
       // to a replacement session.
       const writeReleasedSubagentEvents = Effect.fn(
         "ProviderSessionManager.writeReleasedSubagentEvents",
-      )(function* (released: ReleasedProviderThread, releasedAt: DateTime.Utc) {
+      )(function* (
+        released: Pick<
+          ReleasedProviderThread,
+          "threadId" | "providerSessionId" | "providerThreadId" | "driver"
+        >,
+        releasedAt: DateTime.Utc,
+        ended?: {
+          readonly subagentId: string;
+          readonly outcome: ProviderAdapter.ProviderAdapterSubagentOutcome;
+        },
+      ) {
         const { threadId, providerSessionId, providerThreadId, driver } = released;
         const readCutOff = Effect.gen(function* () {
           const { subagents, turnItems } = yield* projectionStore.getThreadRecords(
@@ -1595,6 +1605,7 @@ export const layerWithOptions = (
           );
           const cutOff = subagents.filter((subagent) => {
             if (
+              (ended !== undefined && subagent.id !== ended.subagentId) ||
               subagent.origin !== "provider_native" ||
               subagent.driver !== driver ||
               (subagent.parked !== true && !isOrchestrationV2WorkActive(subagent.status)) ||
@@ -1635,6 +1646,7 @@ export const layerWithOptions = (
               projection: pending,
               subagentId: subagent.id,
               status: "interrupted",
+              ...ended?.outcome,
               now,
               emitted: [],
               allocateEventId,
@@ -1656,7 +1668,8 @@ export const layerWithOptions = (
                     threadId: subagent.childThreadId,
                     providerInstanceId: subagent.providerInstanceId,
                     projection: child,
-                    status: "interrupted",
+                    status: ended?.outcome.status ?? "interrupted",
+                    ...(ended === undefined ? {} : { completedAt: ended.outcome.completedAt }),
                     now,
                     emitted: events,
                     allocateEventId,
@@ -1676,6 +1689,59 @@ export const layerWithOptions = (
           openSubagents: pending.subagents.length,
         });
       });
+
+      // A subagent can outlive the session that watched it. Its end is asked for once its thread
+      // is loaded again.
+      const settleLeftoverSubagents = Effect.fn("ProviderSessionManager.settleLeftoverSubagents")(
+        function* (
+          runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+          threadId: ThreadId,
+          providerThreadId: ProviderThreadId,
+          loadedAt: DateTime.Utc,
+        ) {
+          const { subagentOutcome, driver, providerSessionId } = runtime;
+          if (subagentOutcome === undefined) return;
+          const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
+            subagentStatuses: ACTIVE_SUBAGENT_STATUSES,
+          });
+          const settle = Effect.fnUntraced(function* (subagent: OrchestrationV2Subagent) {
+            const { childThreadId, startedAt } = subagent;
+            if (
+              subagent.origin !== "provider_native" ||
+              childThreadId === null ||
+              startedAt === null ||
+              DateTime.isGreaterThan(startedAt, loadedAt)
+            )
+              return;
+            const child = (yield* projectionStore.getThreadRecords(childThreadId, [
+              "providerThreads",
+            ])).providerThreads.find((thread) => thread.id === subagent.providerThreadId);
+            const nativeThreadId = child?.nativeThreadRef?.nativeId;
+            if (nativeThreadId == null) return;
+            const outcome = yield* subagentOutcome({ nativeThreadId, startedAt });
+            if (outcome === undefined) return;
+            yield* writeReleasedSubagentEvents(
+              { threadId, providerSessionId, providerThreadId, driver },
+              loadedAt,
+              { subagentId: subagent.id, outcome },
+            );
+          });
+          yield* Effect.forEach(
+            subagents,
+            (subagent) =>
+              settle(subagent).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("orchestration-v2.leftover-subagent-settle-failed", {
+                    threadId,
+                    subagentId: subagent.id,
+                    cause,
+                  }),
+                ),
+              ),
+            { concurrency: "unbounded", discard: true },
+          );
+        },
+      );
 
       // Like restart recovery: an unexpected exit records the work it cancelled on the run that
       // started it and wakes that run, so the agent restarts awaited work instead of waiting on it.
@@ -3144,7 +3210,22 @@ export const layerWithOptions = (
                 isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
               ),
               Effect.flatMap((loaded) =>
-                loaded ? Effect.succeed(input.providerThread) : runtime.resumeThread(input),
+                loaded
+                  ? Effect.succeed(input.providerThread)
+                  : Effect.gen(function* () {
+                      const loadedAt = yield* DateTime.now;
+                      const resumed = yield* runtime.resumeThread(input);
+                      const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
+                      if (entry?.runtime === runtime) {
+                        yield* settleLeftoverSubagents(
+                          runtime,
+                          threadId,
+                          input.providerThread.id,
+                          loadedAt,
+                        ).pipe(Effect.ignore({ log: true }), Effect.forkIn(entry.scope));
+                      }
+                      return resumed;
+                    }),
               ),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({

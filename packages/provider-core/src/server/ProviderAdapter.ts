@@ -964,6 +964,14 @@ export interface ProviderAdapterSessionRuntime {
     readonly restartContinuationRunId?: RunId;
   }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
   /**
+   * How a native subagent's first run since `startedAt` ended, waiting for it if it still runs.
+   * Undefined while the session itself tracks the subagent.
+   */
+  readonly subagentOutcome?: (input: {
+    readonly nativeThreadId: string;
+    readonly startedAt: NonNullable<OrchestrationV2Subagent["startedAt"]>;
+  }) => Effect.Effect<ProviderAdapterSubagentOutcome | undefined, ProviderAdapterError>;
+  /**
    * Stops what a restart load keeps running for `runId`, once that run ended for good before
    * its turn started. A load for another run is left alone.
    */

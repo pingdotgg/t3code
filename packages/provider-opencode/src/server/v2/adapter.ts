@@ -1005,6 +1005,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const strays = new Map<string, ThreadState>();
     const busy = new Set<string>();
     const commandStarts = new Map<string, Deferred.Deferred<void>>();
+    /** Subagents left from before their thread was loaded whose end is awaited. */
+    const leftoverEnds = new Map<string, Deferred.Deferred<void>>();
     const pending = new Map<RuntimeRequestId, PendingRequest>();
     const lock = yield* Semaphore.make(1);
     const clearing = new Map<string, Deferred.Deferred<void>>();
@@ -3890,6 +3892,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (commandStart !== undefined) yield* Deferred.succeed(commandStart, undefined);
         } else if (event.type === "unreadable.execution.ended" || executionEnd(event.type)) {
           busy.delete(sessionId);
+          const leftoverEnd = leftoverEnds.get(sessionId);
+          leftoverEnds.delete(sessionId);
+          if (leftoverEnd !== undefined) yield* Deferred.succeed(leftoverEnd, undefined);
         }
       }
       if (event.type === "session.created" && event.data.parentID !== undefined) {
@@ -6217,6 +6222,49 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
         );
       }),
+      subagentOutcome: Effect.fn("OpenCode2Adapter.subagentOutcome")(
+        function* ({ nativeThreadId, startedAt }) {
+          if (ownerOf(nativeThreadId) !== undefined) return undefined;
+          const sessionID = Session.ID.make(nativeThreadId);
+          // Registered before the check, so an end in between is not missed.
+          const end = leftoverEnds.get(nativeThreadId) ?? (yield* Deferred.make<void>());
+          leftoverEnds.set(nativeThreadId, end);
+          const active = yield* client.session.active().pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
+          if (nativeThreadId in active) yield* Deferred.await(end);
+          else leftoverEnds.delete(nativeThreadId);
+          const { data } = yield* client.message
+            .list({ sessionID, order: "desc", limit: 100 })
+            .pipe(Effect.timeout(INVENTORY_TIMEOUT));
+          const index = data.findLastIndex(
+            (message) =>
+              message.type === "idle" &&
+              DateTime.isGreaterThanOrEqualTo(message.time.created, startedAt),
+          );
+          const idle = data[index];
+          const ended = idle?.type === "idle" ? idle : undefined;
+          const answer = ended && data.slice(index).find((message) => message.type === "assistant");
+          const outcome: ProviderAdapter.ProviderAdapterSubagentOutcome = {
+            // Without an idle item, OpenCode was cut off and never finished the run.
+            status:
+              ended?.outcome === "succeeded"
+                ? "completed"
+                : ended?.outcome === "failed"
+                  ? "failed"
+                  : "cancelled",
+            completedAt: ended?.time.created ?? (yield* DateTime.now),
+            result: answer === undefined ? null : textOf(answer.content),
+          };
+          return outcome;
+        },
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapter.ProviderAdapterProtocolError({
+              driver,
+              detail: "Could not read how an OpenCode subagent ended.",
+              cause,
+            }),
+        ),
+      ),
       unloadThread: Effect.fn("OpenCode2Adapter.unloadThread")(function* ({ providerThread }) {
         const nativeId = providerThread.nativeThreadRef?.nativeId;
         const state = nativeId == null ? undefined : threads.get(nativeId);
