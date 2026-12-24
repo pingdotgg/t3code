@@ -991,16 +991,13 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
           ? m(msg("Installing Codex."))
           : installation?.phase === "verifying"
             ? m(msg("Checking Codex."))
-            : view.installed
-              ? installation?.installedVersion
-                ? installation.source === "local"
-                  ? m(
-                      msg`Using your installed Codex · v${{ version: installation.installedVersion }}.`,
-                    )
-                  : m(msg`Managed by T3 Code · v${{ version: installation.installedVersion }}.`)
-                : installation?.source === "local"
-                  ? m(msg("Using your installed Codex."))
-                  : m(msg("Managed by T3 Code."))
+            : // apps/web's managedCodexStatus: a version says which Codex runs; without one, why.
+              installation?.installedVersion
+              ? installation.source === "local"
+                ? m(
+                    msg`Using your installed Codex · v${{ version: installation.installedVersion }}.`,
+                  )
+                : m(msg`Managed by T3 Code · v${{ version: installation.installedVersion }}.`)
               : (installation?.message ?? m(msg("T3 Code downloads and manages Codex for you.")));
     const accountDescription = view.finishingSignIn
       ? m(msg("Finishing sign-in..."))

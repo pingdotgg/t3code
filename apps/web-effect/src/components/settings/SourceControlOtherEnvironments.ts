@@ -1,5 +1,5 @@
 import * as Command from "effect/ui/Command";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -40,9 +40,9 @@ const others = Effect.gen(function* () {
 const readOthers = Effect.flatMap(others, (targets) =>
   Effect.forEach(
     targets,
-    ({ label, layer }) =>
+    ({ environmentId, label, layer }) =>
       Effect.flatMap(SettingsAgentsApi.SettingsAgentsApi, (api) => api.sourceControlSettings).pipe(
-        Effect.map((settings) => ({ label, settings })),
+        Effect.map((settings) => ({ environmentId, label, settings })),
         Effect.provide(layer),
         // An environment that can't answer drops out, as apps/web's offline targets do.
         Effect.option,
@@ -51,8 +51,26 @@ const readOthers = Effect.flatMap(others, (targets) =>
   ),
 ).pipe(Effect.map((answers) => answers.flatMap((answer) => Option.toArray(answer))));
 
+/** The other connected environments' ids, each time that set changes. */
+export const connectedOtherIds: Stream.Stream<string> = Stream.unwrap(
+  Effect.map(Effect.serviceOption(Environments.Environments), (environments) =>
+    Option.isNone(environments)
+      ? Stream.empty
+      : environments.value.entries.pipe(
+          Stream.map((list) =>
+            list
+              .filter((entry) => !entry.primary && entry.phase === "connected")
+              .map((entry) => entry.environmentId)
+              .join("\u0000"),
+          ),
+          Stream.changes,
+        ),
+  ),
+);
+
 /** Another connected environment's settings and the name it shows. */
 export const OtherEnvironment = Schema.Struct({
+  environmentId: EnvironmentId,
   label: Schema.String,
   settings: AgentsSourceControlSettings,
 });
@@ -66,20 +84,20 @@ export class ReadOtherEnvironments extends Command.Service<ReadOtherEnvironments
   static readonly layer = this.toLayer(Effect.succeed(() => readOthers));
 }
 
-/** Writes a patch to every other connected environment, then reads them back. */
+/** Writes a patch to every other connected environment but `skip`, then reads them back. */
 export class SaveOtherEnvironments extends Command.Service<SaveOtherEnvironments>()(
   "settings/SourceControlSettings/SaveOtherEnvironments",
   {
-    args: { patch: AgentsSourceControlPatch },
+    args: { patch: AgentsSourceControlPatch, skip: Schema.Array(EnvironmentId) },
     success: Schema.Array(OtherEnvironment),
     mode: "queue",
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ patch }) =>
+    Effect.succeed(({ patch, skip }) =>
       Effect.flatMap(others, (targets) =>
         Effect.forEach(
-          targets,
+          targets.filter((target) => !skip.includes(target.environmentId)),
           ({ layer }) =>
             Effect.flatMap(SettingsAgentsApi.SettingsAgentsApi, (api) =>
               api.saveSourceControlSettings(patch),

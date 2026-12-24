@@ -1,5 +1,7 @@
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -14,6 +16,7 @@ import { AppRoute } from "../src/routes.ts";
 import { scopeProjectKey } from "../src/components/settings/CoreScopeSentence.ts";
 import type { ProjectItem } from "../src/model.ts";
 import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+import { replay } from "../testkit/fixtures/ServerData.ts";
 
 const projectKey = scopeProjectKey({
   environmentId: PRIMARY_ENVIRONMENT_ID,
@@ -121,4 +124,69 @@ it.effect(
       assert.isFalse(settings.defaultAutoPull);
       assert.isTrue(settings.projectSettingsOverrides[ProjectId.make("proj-1")]?.defaultAutoPull);
     }).pipe(Effect.provide(sourceControlApp("/settings/source-control"))),
+);
+
+const STUDIO = EnvironmentId.make("studio");
+
+it.effect(
+  "with every environment picked, the layers menu groups them by value and applies one to all, and a model is saved only where it runs (#63539)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const servers = yield* PlayServers;
+      yield* play.click(
+        HtmlLocator.role("button", {
+          name: "Mixed across selected environments. Show where this value comes from",
+        }),
+      );
+      yield* play.expect(Locator.text("Studio")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Apply to all" }));
+      assert.isTrue(servers.primary.host.serverConfig.settings.defaultAutoPull);
+
+      // Studio has no Codex, so the writer model Local seeds stays off it.
+      yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+      yield* play.click(
+        HtmlLocator.role("switch", { name: "Use a separate source control writer model" }),
+      );
+      yield* play
+        .expect(Locator.text("Model unavailable on Studio. Kept the existing selection there."))
+        .toExist();
+      assert.strictEqual(
+        servers.primary.host.serverConfig.settings.sourceControlWriterModelSelection?.model,
+        "gpt-5",
+      );
+      assert.isNull(
+        servers.get(STUDIO).host.serverConfig.settings.sourceControlWriterModelSelection,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/source-control",
+            primary: {
+              serverConfig: {
+                settings: {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  textGenerationModelSelection: {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    model: "gpt-5",
+                  },
+                },
+              },
+            },
+            saved: [
+              {
+                environmentId: STUDIO,
+                label: "Studio",
+                serverConfig: {
+                  providers: [replay],
+                  settings: { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+                },
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );

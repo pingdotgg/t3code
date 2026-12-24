@@ -3,6 +3,11 @@ import {
   deriveAvailableInstanceId,
   deriveInstanceId,
 } from "@t3tools/client-runtime/provider-instance-ids";
+import {
+  newProviderInstanceId,
+  newProviderInstanceIdProblem,
+  takenProviderInstanceIds,
+} from "@t3tools/client-runtime/new-provider";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { acceptsSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import {
@@ -266,41 +271,25 @@ export function nextInstanceId(
   );
 }
 
-/** apps/web's AddProviderInstanceDialog: the driver's own label keeps the bare driver id. */
-export function addDialogInstanceId(
+const takenIds = (environment: AgentsEnvironment) =>
+  takenProviderInstanceIds({ providerInstances: environment.providerInstances });
+
+/** apps/web's AddProviderInstanceDialog: the id that follows the label and isn't taken. */
+export const addDialogInstanceId = (
   driver: string,
   label: string,
-  driverLabel: string,
   environment: AgentsEnvironment,
-): string {
-  const existing = new Set(["codex", "claudeAgent", ...Object.keys(environment.providerInstances)]);
-  return deriveAvailableInstanceId(
-    (candidate) =>
-      !candidate.trim() || candidate === driverLabel ? driver : deriveInstanceId(driver, candidate),
-    label,
-    existing,
+): string =>
+  newProviderInstanceId(
+    { driver: ProviderDriverKind.make(driver), label, instanceIdOverride: null },
+    takenIds(environment),
   );
-}
 
-const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
-
-export function addDialogInstanceIdError(
+export const addDialogInstanceIdError = (
   m: M,
   id: string,
   environment: AgentsEnvironment,
-): string | null {
-  if (id.length === 0) return m(msg("Instance ID is required."));
-  if (id.length > 64) return m(msg("Instance ID must be 64 characters or fewer."));
-  if (!INSTANCE_ID_PATTERN.test(id)) {
-    return m(
-      msg("Instance ID must start with a letter and use only letters, digits, '-', or '_'."),
-    );
-  }
-  if (id === "codex" || id === "claudeAgent" || id in environment.providerInstances) {
-    return m(msg`An instance named '${{ id }}' already exists.`);
-  }
-  return null;
-}
+): string | null => newProviderInstanceIdProblem(id, takenIds(environment), m);
 
 export interface AgentsRuntimeField {
   readonly key: string;
