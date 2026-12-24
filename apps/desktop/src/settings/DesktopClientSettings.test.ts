@@ -153,10 +153,10 @@ describe("DesktopClientSettings", () => {
 
         const error = yield* settings.set(clientSettings).pipe(Effect.flip);
 
-        assert.equal(error.operation, "replace-settings-file");
+        assert.equal(error.operation, "write-file");
         assert.deepEqual(
           (yield* fileSystem.readDirectory(environment.stateDir)).filter((name) =>
-            name.endsWith(".tmp"),
+            name.startsWith("t3-write-"),
           ),
           [],
         );
@@ -285,6 +285,23 @@ describe("DesktopClientSettings", () => {
           yield* fileSystem.readFileString(environment.clientSettingsPath),
           document.contents,
         );
+      }),
+    ),
+  );
+
+  it.effect("starts from defaults and saves again after power loss zero-fills the file", () =>
+    withClientSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopClientSettings.DesktopClientSettings;
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(environment.clientSettingsPath, "\0".repeat(512));
+
+        assert.deepEqual(yield* settings.get, Option.none());
+
+        yield* settings.set(clientSettings);
+        assert.deepEqual(yield* settings.get, Option.some(clientSettings));
       }),
     ),
   );
