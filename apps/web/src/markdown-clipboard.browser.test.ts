@@ -11,23 +11,35 @@ import {
 } from "@t3tools/shared/markdownClipboard";
 import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
-it("keeps checkbox states as text in the rich copy without copying controls", () => {
+it("keeps checkbox states as text in the rich copy", () => {
   const root = document.createElement("div");
-  root.innerHTML = `<ul><li><input type="checkbox" checked disabled> Ship</li></ul>
+  root.innerHTML = `<ul><li><input type="checkbox" checked disabled> Ship</li><li><p><input type="checkbox"> Test</p></li></ul>
     <table><tbody><tr><td><input type="checkbox"></td></tr></tbody></table>
     <input type="checkbox" aria-hidden="true"><input type="text">`;
   document.body.append(root);
   try {
     const selection = window.getSelection()!;
+    const copied = () => {
+      const payload = chatMarkdownClipboardPayload(selection)!;
+      const { body } = new DOMParser().parseFromString(payload.html, "text/html");
+      expect(body.querySelector("input")).toBeNull();
+      return {
+        text: payload.text,
+        items: [...body.querySelectorAll("li")].map((item) => item.textContent),
+        markers: body.textContent?.match(/\[[x ]\]/g),
+      };
+    };
     selection.selectAllChildren(root);
-    const payload = chatMarkdownClipboardPayload(selection);
-    expect(payload?.text).toContain("[x] Ship");
-    expect(payload?.text).toContain("[ ]");
-    const html = new DOMParser().parseFromString(payload!.html, "text/html");
-    expect(html.querySelector("li")?.textContent).toBe("[x] Ship");
-    expect(html.querySelector("td")?.textContent).toBe("[ ]");
-    expect(html.querySelector("input")).toBeNull();
-    expect(html.body.textContent?.match(/\[[x ]\]/g)).toEqual(["[x]", "[ ]"]);
+    const whole = copied();
+    expect(whole.items).toEqual(["[x] Ship", "[ ] Test"]);
+    expect(whole.markers).toEqual(["[x]", "[ ]", "[ ]"]);
+
+    // Starting after a checkbox restores it in front of the item's text.
+    const [ship, test] = root.querySelectorAll("li");
+    selection.setBaseAndExtent(ship!.lastChild!, 1, test!.querySelector("p")!.lastChild!, 5);
+    const partial = copied();
+    expect(partial.text).toBe("- [x] Ship\n- [ ] Test");
+    expect(partial.items).toEqual(["[x] Ship", "[ ] Test"]);
   } finally {
     root.remove();
   }
