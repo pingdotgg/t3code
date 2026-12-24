@@ -111,7 +111,13 @@ import type { M as Messages } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { isElectron } from "../../lib/desktop.ts";
+import {
+  CopyFile,
+  CopyFileOutcome,
+  copyFileOutcomeToast,
+  copyFileStartedToast,
+} from "../../lib/copyFile.ts";
+import { DesktopWindow, isElectron } from "../../lib/desktop.ts";
 import { commentSendShortcut, isCommentSendKey } from "../../lib/keybindings.ts";
 import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
@@ -381,6 +387,7 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
     readsGroups: Schema.Boolean,
   },
   FailedOpenInEditor: { message: Schema.String },
+  SettledCopyFile: { outcome: CopyFileOutcome },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
   RequestedRevealFile: { path: Schema.String, scope: Schema.String },
@@ -745,6 +752,7 @@ const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)
 // apps/web's file context menu on a diff file's header.
 const headerMenuItemsFor = (
   model: { readonly editors: ReadonlyArray<EditorId>; readonly revealKind: string | null },
+  desktop: boolean,
   m: Messages,
 ) => {
   const revealLabel =
@@ -761,6 +769,7 @@ const headerMenuItemsFor = (
     ...(model.editors.some((id) => id !== "file-manager")
       ? [{ value: "open-with", label: m(msg("Open with")) }]
       : []),
+    ...(desktop ? [{ value: "copy-file", label: m(msg("Copy file")) }] : []),
   ];
 };
 
@@ -1322,6 +1331,7 @@ export const DiffPanelNoDeps = Html.component({
   events: DiffPanelEvents,
   reads: {
     i18n: I18n,
+    desktop: DesktopWindow,
     whitespace: DiffWhitespaceOverride,
     diffView: DiffViewSession,
     // The thread composer's draft comments, drawn under their lines.
@@ -1891,7 +1901,7 @@ export const DiffPanelNoDeps = Html.component({
       $.evolve({ headerMenu: menu, openWithOpen: false }).run(
         ...nativeMenu(
           nativeFileMenuItems(
-            headerMenuItemsFor($.model, messagesFor($.reads.i18n.locale)),
+            headerMenuItemsFor($.model, $.reads.desktop, messagesFor($.reads.i18n.locale)),
             $.model.editors,
           ),
           menu,
@@ -1910,6 +1920,14 @@ export const DiffPanelNoDeps = Html.component({
       const menu = $.model.headerMenu;
       if (menu === null) return $;
       const step = $.evolve({ headerMenu: null, openWithOpen: false });
+      if (value === "copy-file") {
+        return step.send(Toast.Owner, copyFileStartedToast(messagesFor($.reads.i18n.locale))).run(
+          CopyFile.make({
+            environmentId: $.props.environmentId,
+            source: { _tag: "Workspace", cwd: menu.cwd, path: menu.path },
+          }).pipe(Command.map((outcome) => DiffPanelMessage.SettledCopyFile({ outcome }))),
+        );
+      }
       const editor =
         value === "open" || value === "reveal-in-folder"
           ? ("file-manager" as const)
@@ -1932,6 +1950,10 @@ export const DiffPanelNoDeps = Html.component({
       );
     },
     FailedOpenInEditor: ($, { message }) => $.evolve({ error: message }),
+    SettledCopyFile: ($, { outcome }) => {
+      const toast = copyFileOutcomeToast(messagesFor($.reads.i18n.locale), outcome);
+      return toast === null ? $ : $.send(Toast.Owner, toast);
+    },
     PressedRemoveComment: ($, { id }) =>
       $.run(RemoveReviewComment.make({ key: reviewKeyOf($.props), id })),
     SubmittedComment: ($) => {
@@ -3392,7 +3414,7 @@ export const DiffPanelNoDeps = Html.component({
 
     const headerMenu = model.headerMenu;
     const openWithEditors = model.editors.filter((id) => id !== "file-manager");
-    const headerMenuItems = headerMenuItemsFor(model, m);
+    const headerMenuItems = headerMenuItemsFor(model, h.reads.desktop, m);
     const openWithMenu = (parent: Menu.MenuParts) =>
       Menu.Root(h, {
         key: "open-with",
@@ -3454,7 +3476,9 @@ export const DiffPanelNoDeps = Html.component({
                           .children(
                             item.value === "open"
                               ? lucideIcon(h, Pencil, "size-4 opacity-80")
-                              : lucideIcon(h, FolderTree, "size-4 opacity-80"),
+                              : item.value === "copy-file"
+                                ? lucideIcon(h, Copy, "size-4 opacity-80")
+                                : lucideIcon(h, FolderTree, "size-4 opacity-80"),
                             item.label,
                           ),
                   ),
@@ -3639,6 +3663,7 @@ export const DiffPanel = DiffPanelNoDeps.pipe(
     ShowNativeMenu.layer,
     SaveDiffLayout.layer,
     CopyPath.layer,
+    CopyFile.layer,
   ]),
   Component.provide(
     Layer.mergeAll(RefreshDiff.layer, RetryFilePatch.layer, RefreshCommits.layer).pipe(

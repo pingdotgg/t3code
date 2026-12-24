@@ -318,6 +318,8 @@ export const SideChatPaneEvents = UiSchema.TaggedEnum({
   RequestedOpenAttachment: { attachment: AttachmentTarget },
   /** A link pressed in the side chat, opened in its parent's panel as apps/web's rightPanelHostRef. */
   RequestedPanelAsk: { ask: PanelAsk },
+  /** A file link pressed in the side chat; apps/web opens it over its parent (rightPanelHostRef). */
+  RequestedFileLink: { path: Schema.String, line: Schema.Number },
   /** The side chat forked into a regular thread, which the main screen opens. */
   CreatedFork: { threadId: ThreadId },
 });
@@ -971,15 +973,15 @@ const SideChatPaneBase = Html.component({
           ),
         );
       }
+      const resolved =
+        cwd.length > 0 && cwd !== $.props.cwd ? resolveWorkspaceFilePath(path, cwd) : path;
+      // A workflow run's embedded side chat has no parent thread to open a dialog over.
       return $.emit(
-        SideChatPaneEvents.RequestedPanelAsk({
-          ask: PanelAsk.OpenFile({
-            path:
-              cwd.length > 0 && cwd !== $.props.cwd ? resolveWorkspaceFilePath(path, cwd) : path,
-            line,
-            ...(directory ? { directory } : {}),
-          }),
-        }),
+        directory || $.props.embedded === true
+          ? SideChatPaneEvents.RequestedPanelAsk({
+              ask: PanelAsk.OpenFile({ path: resolved, line, ...(directory ? { directory } : {}) }),
+            })
+          : SideChatPaneEvents.RequestedFileLink({ path: resolved, line }),
       );
     },
     PressedAttachment: ($, { attachment }) =>
@@ -1637,6 +1639,12 @@ const SideChatPaneBase = Html.component({
                     });
                   case "DismissedQuestion":
                     return SideChatPaneMessage.DismissedQuestion({ requestId: event.requestId });
+                  case "RequestedOpenFileLink":
+                    return SideChatPaneMessage.PressedFileLink({
+                      path: event.path,
+                      line: event.line ?? 1,
+                      directory: event.isDirectory,
+                    });
                   case "RequestedFork":
                     return SideChatPaneMessage.RequestedForkLatest(event);
                   case "ConfirmedFork":

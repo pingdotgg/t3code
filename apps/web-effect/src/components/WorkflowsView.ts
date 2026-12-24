@@ -121,6 +121,13 @@ import {
 } from "../ui/index.ts";
 import { SegmentedControl } from "../ui/ToggleGroup.ts";
 import { AppClock, appClockMs } from "../lib/appClock.ts";
+import {
+  CopyFile,
+  CopyFileOutcome,
+  copyFileOutcomeToast,
+  copyFileStartedToast,
+} from "../lib/copyFile.ts";
+import { DesktopWindow } from "../lib/desktop.ts";
 
 const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
 const EVERY_WORKFLOW = "";
@@ -346,6 +353,7 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
   PickedFileTitleMenuItem: { value: Schema.String },
   DismissedFileTitleMenu: {},
   FailedFileTitleMenuAction: { title: Schema.String, message: Schema.String },
+  SettledCopyFile: { outcome: CopyFileOutcome },
   RequestedOpenRunFeed: { runId: Schema.String },
   FocusedArea: { area: FocusArea, layer: Schema.NullOr(Schema.Literals(["run", "viewer"])) },
   FocusedReason: {},
@@ -1111,7 +1119,7 @@ const WorkflowsViewBase = Html.component({
   model: WorkflowsModel,
   message: WorkflowsMessage,
   events: WorkflowsEvents,
-  reads: { now: AppClock, i18n: I18n },
+  reads: { now: AppClock, i18n: I18n, desktop: DesktopWindow },
   queries: {
     runs: {
       query: LiveWorkflowRuns,
@@ -1479,7 +1487,10 @@ const WorkflowsViewBase = Html.component({
     // apps/web's Workflows file title menu: Copy path, then the file's Open, Reveal and Open with.
     LoadedFileTitleMenu: ($, { menu }) => {
       if (menu === null || $.model.file === null) return $;
-      const actions = fileTitleMenuActions(configOf($.queries, $.props.environmentId));
+      const actions = fileTitleMenuActions(
+        configOf($.queries, $.props.environmentId),
+        $.reads.desktop,
+      );
       return $.evolve({ fileMenu: menu }).run(
         ...nativeMenu(
           nativeFileTitleMenuItems(actions, messagesFor($.reads.i18n.locale)),
@@ -1497,10 +1508,21 @@ const WorkflowsViewBase = Html.component({
       const file = $.model.file;
       if (menu === null || file === null) return $;
       const step = $.evolve({ fileMenu: null });
-      const actions = fileTitleMenuActions(configOf($.queries, $.props.environmentId));
+      const actions = fileTitleMenuActions(
+        configOf($.queries, $.props.environmentId),
+        $.reads.desktop,
+      );
       const action = fileTitleMenuAction(value, actions);
       if (action === null) return step;
       const m = messagesFor($.reads.i18n.locale);
+      if (action._tag === "copy-file") {
+        return step.send(Toast.Owner, copyFileStartedToast(m)).run(
+          CopyFile.make({
+            environmentId: $.props.environmentId,
+            source: { _tag: "Workspace", cwd: menu.directory, path: file },
+          }).pipe(Command.map((outcome) => WorkflowsMessage.SettledCopyFile({ outcome }))),
+        );
+      }
       if (action._tag === "copy") {
         return step.run(
           CopyTextReportingFailure.make({ text: workspaceHostPath(menu.directory, file) }).pipe(
@@ -1539,6 +1561,10 @@ const WorkflowsViewBase = Html.component({
           }),
         ),
       );
+    },
+    SettledCopyFile: ($, { outcome }) => {
+      const toast = copyFileOutcomeToast(messagesFor($.reads.i18n.locale), outcome);
+      return toast === null ? $ : $.send(Toast.Owner, toast);
     },
     FailedFileTitleMenuAction: ($, { title, message }) =>
       $.send(
@@ -1794,7 +1820,10 @@ const WorkflowsViewBase = Html.component({
                           x: model.fileMenu.x,
                           y: model.fileMenu.y,
                           items: pageFileTitleMenuItems(
-                            fileTitleMenuActions(configOf(h.queries, h.props.environmentId)),
+                            fileTitleMenuActions(
+                              configOf(h.queries, h.props.environmentId),
+                              h.reads.desktop,
+                            ),
                             m,
                           ),
                           onPick: (value) => WorkflowsMessage.PickedFileTitleMenuItem({ value }),
@@ -3058,6 +3087,7 @@ export const WorkflowsView = Component.provide(
       Layer.mergeAll(
         DecideWorkflowQuestion.layer,
         LoadFileTitleMenu.layer,
+        CopyFile.layer,
         OpenFileInEditor.layer,
         ShowNativeMenu.layer,
       ),

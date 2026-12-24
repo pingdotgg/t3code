@@ -966,6 +966,18 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedEditKey: { text: Schema.String, cursor: Schema.Number },
   /** A file mention chip in the prompt, pressed to preview the file. */
   PressedMention: { path: Schema.String },
+  /** A file link in the open question's text or an option's preview. */
+  PressedQuestionFileLink: {
+    path: Schema.String,
+    line: Schema.NullOr(Schema.Number),
+    isDirectory: Schema.Boolean,
+  },
+  /** A question's link to a file outside the workspace, opened or revealed by the host. */
+  PressedQuestionPath: {
+    path: Schema.String,
+    line: Schema.NullOr(Schema.Number),
+    reveal: Schema.Boolean,
+  },
   /** The prompt editor marked the open quote's chip, or none, for its comment editor. */
   AnchoredCitation: { start: Schema.NullOr(Schema.Number) },
   ReceivedPromptToSend: { seq: Schema.Number, value: Schema.String, cursor: Schema.Number },
@@ -1592,6 +1604,18 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   SelectedRuntimeMode: { runtimeMode: RuntimeModeValue },
   /** A file mention chip in the prompt, pressed to preview the file. */
   RequestedOpenFile: { path: Schema.String },
+  /** A file link in the open question, which opens as a chat file link does. */
+  RequestedOpenFileLink: {
+    path: Schema.String,
+    line: Schema.NullOr(Schema.Number),
+    isDirectory: Schema.Boolean,
+  },
+  /** A question's link to a file outside the workspace: its editor, or its folder with `reveal`. */
+  RequestedOpenPath: {
+    path: Schema.String,
+    line: Schema.NullOr(Schema.Number),
+    reveal: Schema.Boolean,
+  },
   /** A pull request chip in the prompt, pressed to open the pull request. */
   RequestedOpenChangeRequest: { url: Schema.String },
   /** The composer acted on `request`. */

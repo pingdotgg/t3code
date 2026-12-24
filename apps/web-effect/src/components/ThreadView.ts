@@ -5317,6 +5317,19 @@ const ThreadViewBase = Html.component({
                                   path: event.path,
                                   line: 1,
                                 });
+                              case "RequestedOpenFileLink":
+                                return ThreadViewMessage.RequestedOpenFileInPanel({
+                                  path: event.path,
+                                  line: event.line ?? 1,
+                                  link: true,
+                                  ...(event.isDirectory ? { directory: true } : {}),
+                                });
+                              case "RequestedOpenPath":
+                                return ThreadViewMessage.RequestedOpenPath({
+                                  path: event.path,
+                                  line: event.line,
+                                  reveal: event.reveal,
+                                });
                               case "RequestedOpenChangeRequest":
                                 return ThreadViewMessage.RequestedOpenChangeRequest({
                                   url: event.url,
@@ -5479,6 +5492,12 @@ const ThreadViewBase = Html.component({
                       return ThreadViewMessage.RequestedFloatPreview({ tabId: event.tabId });
                     case "ShowedPreviewTab":
                       return ThreadViewMessage.PanelShowedPreviewTab({ tabId: event.tabId });
+                    case "RequestedFileLink":
+                      return ThreadViewMessage.RequestedOpenFileInPanel({
+                        path: event.path,
+                        line: event.line,
+                        link: true,
+                      });
                     case "RequestedAddThreadToChat":
                       return ThreadViewMessage.RequestedComposerThreadMention({
                         threadId: event.threadId,

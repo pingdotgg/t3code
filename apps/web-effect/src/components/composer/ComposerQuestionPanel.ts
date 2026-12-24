@@ -94,7 +94,31 @@ const questionMarkdown = (
       className: `t3-words-markdown t3-chat-markdown ${input.className}`,
       findText: false,
       lineBreaks: true,
-      ...(options.cwd.length > 0 ? { cwd: options.cwd } : {}),
+      ...(options.cwd.length > 0 ? { cwd: options.cwd, actions: true } : {}),
+    },
+    // apps/web hosts the panel in FileLinkOpenerContext, so its links open as the chat's do.
+    onEmit: (event) => {
+      switch (event._tag) {
+        case "RequestedOpenFile":
+          return ComposerMessage.PressedQuestionFileLink({
+            path: event.path,
+            line: event.line,
+            isDirectory: event.isDirectory,
+          });
+        case "RequestedOpenInEditor":
+          return ComposerMessage.PressedQuestionPath({
+            path: event.path,
+            line: event.line,
+            reveal: false,
+          });
+        case "RequestedRevealFile":
+          return ComposerMessage.PressedQuestionPath({
+            path: event.path,
+            line: null,
+            reveal: true,
+          });
+      }
+      return undefined;
     },
   });
 
