@@ -772,23 +772,25 @@ export const make = Effect.gen(function* () {
             return command;
           const listed: ReadonlyArray<ProjectTrackedFolder> =
             input.trackedFolders ?? current.trackedFolders;
+          // An agent sends back the whole list it read, so a repository stored as found stays the
+          // scan's to list. A moved project may name one that is now outside it.
           const found = new Set(
             current.trackedFolders
-              .filter((folder) => folder.discovered === true)
+              .filter((folder) => folder.discovered === true && root === current.workspaceRoot)
               .map((folder) => folder.path),
           );
-          // Someone picked these, so they stay added when a scan finds them too. An agent sends
-          // back the whole list it read, so a listed repository already stored as found stays found.
+          // Someone picked these, so they stay added when a scan finds them too.
           const chosen = new Set(
-            [
-              ...[...current.trackedFolders, ...listed].filter(
-                (folder) => folder.discovered === false && !found.has(path.resolve(folder.path)),
-              ),
-              ...tracking,
-            ].map((folder) => path.resolve(folder.path)),
+            [...current.trackedFolders, ...listed]
+              .filter((folder) => folder.discovered === false)
+              .concat(tracking)
+              .map((folder) => path.resolve(folder.path)),
           );
           const kept = listed.filter(
-            (folder) => folder.discovered !== true && !untracked.has(path.resolve(folder.path)),
+            (folder) =>
+              folder.discovered !== true &&
+              !found.has(path.resolve(folder.path)) &&
+              !untracked.has(path.resolve(folder.path)),
           );
           const trackedFolders = yield* normalizeTrackedFolders(
             input.projectId,
