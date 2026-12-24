@@ -1,0 +1,48 @@
+name: Fork test results
+description: Lets pull requests from forks reuse the test results that main recorded.
+inputs:
+  mode:
+    description: '"restore" before the tests, "save" after them'
+    required: true
+  suite:
+    description: Name of the job and shard, such as server-1
+    required: true
+runs:
+  using: composite
+  steps:
+    # Forks get no shared task cache credentials, so without this they rerun every test file.
+    # Vite+ checks each result against its inputs, so a file the pull request affects still runs.
+    # Same-repository pull requests read the shared cache, which is fresher.
+    - name: Restore test results from main
+      if: >-
+        inputs.mode == 'restore' && github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name != github.repository
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: node_modules/.vite/task-cache
+        key: test-results-v1-${{ inputs.suite }}-${{ runner.os }}-${{ runner.arch }}-latest
+        restore-keys: test-results-v1-${{ inputs.suite }}-${{ runner.os }}-${{ runner.arch }}-
+
+    # One save an hour: main gets a push every few minutes, and the repository's cache is 25 GB.
+    # Main never restores this, so each save holds one run's results and does not grow.
+    - name: Resolve save key
+      id: save
+      if: inputs.mode == 'save' && github.event_name == 'push'
+      shell: bash
+      run: echo "hour=$(date -u +%Y%m%d%H)" >> "$GITHUB_OUTPUT"
+
+    - name: Check for this hour's save
+      id: saved
+      if: inputs.mode == 'save' && github.event_name == 'push'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: node_modules/.vite/task-cache
+        key: test-results-v1-${{ inputs.suite }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.save.outputs.hour }}
+        lookup-only: true
+
+    - name: Save test results
+      if: inputs.mode == 'save' && github.event_name == 'push' && steps.saved.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: node_modules/.vite/task-cache
+        key: ${{ steps.saved.outputs.cache-primary-key }}
