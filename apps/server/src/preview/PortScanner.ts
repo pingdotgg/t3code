@@ -780,12 +780,14 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     });
     const readPsListeners = Effect.fnUntraced(function* () {
       const ps = (args: ReadonlyArray<string>) =>
-        processRunner.run({
-          command: "ps",
-          args,
-          timeout: Duration.millis(PS_TIMEOUT_MS),
-          maxOutputBytes: PS_MAX_OUTPUT_BYTES,
-        });
+        processRunner
+          .run({
+            command: "ps",
+            args,
+            timeout: Duration.millis(PS_TIMEOUT_MS),
+            maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+          })
+          .pipe(Effect.filterOrFail((result) => result.code !== null));
       const readRows = (pids: ReadonlyArray<number>) =>
         ps(["-E", "-ww", "-o", "pid=,ppid=,pgid=,command=", "-p", pids.join(",")]).pipe(
           Effect.map((result) => parsePsEnvironmentRows(result.stdout)),
@@ -811,7 +813,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       if (unreadable.length > 0) {
         const table = yield* ps(["-A", "-o", "pid=,ppid=,pgid="]).pipe(
           Effect.map((result) => parseProcessTable(result.stdout)),
-          Effect.orElseSucceed(() => new Map<number, ProcessTableRow>()),
+          Effect.orElseSucceed(() => {
+            requestedAgentScan += 1;
+            return new Map<number, ProcessTableRow>();
+          }),
         );
         const ancestors = new Map(
           unreadable.map(([pid, row]) => [
@@ -824,7 +829,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ancestorPids.length === 0
             ? new Map<number, PsEnvironmentRow>()
             : yield* readRows(ancestorPids).pipe(
-                Effect.orElseSucceed(() => new Map<number, PsEnvironmentRow>()),
+                Effect.orElseSucceed(() => {
+                  requestedAgentScan += 1;
+                  return new Map<number, PsEnvironmentRow>();
+                }),
               );
         for (const [pid, row] of unreadable) {
           const owner = ancestors
@@ -1328,10 +1336,12 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return terminalOwners;
   };
 
-  const emptyUnixScanResult = (): {
+  interface ListenerScan {
     readonly listeners: ReadonlyArray<DiscoveredLocalServer>;
     readonly owners: ReadonlyMap<number, ServerOwner>;
-  } => ({ listeners: [], owners: new Map() });
+    readonly failed?: boolean;
+  }
+  const failedScanResult = (): ListenerScan => ({ listeners: [], owners: new Map(), failed: true });
 
   const scanUnixListeners = Effect.fnUntraced(function* (
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
@@ -1339,7 +1349,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const fromProc = yield* scanProcListeners(resolveOwners);
     if (fromProc !== null) return fromProc;
     const recoverLsofProbeFailure = recoverProcessProbeFailure("lsof");
-    if (yield* Ref.get(lsofMissingRef)) return emptyUnixScanResult();
+    if (yield* Ref.get(lsofMissingRef)) return failedScanResult();
     const lsofResult = yield* processRunner
       .run({
         ...LSOF_PROBE,
@@ -1356,6 +1366,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 Effect.map((owners) => ({
                   listeners: parseLsofOutput(result.stdout, owners),
                   owners,
+                  // It exits 1 when it finds nothing or cannot read some processes.
+                  failed: result.code === null || result.code > 1,
                 })),
               ),
         ),
@@ -1375,7 +1387,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const withoutLsof = (yield* Ref.get(lsofMissingRef))
       ? yield* scanProcListeners(resolveOwners)
       : null;
-    return withoutLsof ?? emptyUnixScanResult();
+    return withoutLsof ?? failedScanResult();
   });
 
   // Routine polling helpers share operation/probe spans instead of tracing every tick.
@@ -1430,12 +1442,26 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     if ([...threads.values()].some((listener) => listener !== null)) requestedAgentScan += 1;
   });
 
+  let ownerRequests = 0;
+  let sharedOwners: {
+    readonly answers: number;
+    readonly owners: ReadonlyMap<number, ServerOwner>;
+  } | null = null;
+
   const hasAgentServerForThreads: PortDiscovery["Service"]["hasAgentServerForThreads"] = Effect.fn(
     "PortDiscovery.hasAgentServerForThreads",
   )(function* (threadIds) {
     if (threadIds.size === 0 || !listenerDiscovery) return false;
-    return yield* scanSemaphore.withPermits(1)(
+    const ownerRequest = ++ownerRequests;
+    const owners = yield* scanSemaphore.withPermits(1)(
       Effect.gen(function* () {
+        // Threads starting together queue here. A scan that began after this request is as fresh
+        // as one of its own, so one scan answers everyone who was waiting when it began. A failed
+        // scan answers only its own caller: "no server" lets a live agent be closed.
+        if (sharedOwners !== null && sharedOwners.answers >= ownerRequest) {
+          return sharedOwners.owners;
+        }
+        const answers = ownerRequests;
         const state = yield* Ref.get(stateRef);
         const terminalOwners = terminalOwnersOf(state);
         // Re-read ownership even while retained: a PID reused between polls must not pin a session.
@@ -1445,7 +1471,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           withAgentOwners(terminalOwners, pids, request);
         // Inspect per-PID owners before presentation port deduplication so two listeners sharing
         // a port (e.g. IPv4 vs IPv6 or an unowned sibling) never mask a live agent server.
-        const owners =
+        const scan: ListenerScan =
           hostPlatform === "win32"
             ? yield* WindowsTcpListeners.queryWindowsTcpListeners(
                 processRunner,
@@ -1454,17 +1480,18 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 Effect.orElseSucceed(() => null),
                 Effect.flatMap((listeners) =>
                   listeners === null
-                    ? Effect.succeed(new Map<number, ServerOwner>())
+                    ? Effect.succeed(failedScanResult())
                     : resolveOwners([
                         ...new Set(listeners.flatMap(({ pid }) => (pid === null ? [] : [pid]))),
-                      ]),
+                      ]).pipe(Effect.map((owners) => ({ listeners: [], owners }))),
                 ),
               )
-            : (yield* scanUnixListeners(resolveOwners)).owners;
-        return [...owners.values()].some(
-          (owner) =>
-            owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),
-        );
+            : yield* scanUnixListeners(resolveOwners);
+        // An owner read that failed asks for another scan.
+        if (!scan.failed && requestedAgentScan === request) {
+          sharedOwners = { answers, owners: scan.owners };
+        }
+        return scan.owners;
       }).pipe(
         Effect.ensuring(
           Effect.gen(function* () {
@@ -1474,6 +1501,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           }),
         ),
       ),
+    );
+    return [...owners.values()].some(
+      (owner) =>
+        owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),
     );
   });
 
