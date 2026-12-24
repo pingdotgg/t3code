@@ -778,6 +778,28 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "[#65141] keeps the socket when a busy host answers HTTP at once but its socket replies take 3 seconds",
+    () => {
+      const busyBox = Story.Host.define("env-busy", {
+        label: "Busy Box",
+        httpBaseUrl: "http://192.168.1.62:3773",
+      });
+
+      return Story.make({ name: "busy-host-keeps-socket", hosts: [busyBox] })(
+        Story.Client.registerBearer(busyBox, { bearerToken: "busy-tok" }),
+        Story.Client.awaitConnected(busyBox, { minGeneration: 1 }),
+        Story.Host.setProbeBehavior(busyBox, { mode: "ok", delay: "3 seconds" }),
+        Connection.remember(busyBox),
+        Connection.sendPendingRpc(busyBox),
+        Story.advance("4 seconds"),
+        Story.advance("2 seconds"),
+        Connection.expectTransport(busyBox, { socketCountUnchanged: true }),
+        Story.Client.expectConnected(busyBox, { generation: 1 }),
+      );
+    },
+  );
+
+  it.effect(
     "reconnects relay on credentials-changed, upgrades to learned LAN, switches back on dead LAN, and manages learned routes from discovery",
     () => {
       const relayLanBox = Story.Host.define("env-relay-lan-deep", {
