@@ -68,7 +68,7 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
-import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
+import { isNonRepositoryGitStderr, upstreamRefreshEnvironment } from "./vcs/GitVcsDriverCore.ts";
 import {
   isLinkedWorktree,
   removeLinkedWorktree,
@@ -379,6 +379,7 @@ const make = Effect.gen(function* () {
   const orphanSizes = new Map<string, number | null>();
 
   const platform = yield* HostProcess.Platform;
+  const backgroundGitEnv = yield* upstreamRefreshEnvironment;
   const isWindows = platform === "win32";
   // Node's callback realpath lstats every ancestor on each call; on Linux the native one does
   // a single lookup. Other platforms keep the adapter, whose case handling the walk relies on.
@@ -1331,7 +1332,9 @@ const make = Effect.gen(function* () {
           operation: "StorageCleanup.submoduleTags",
           cwd,
           args: ["--git-dir", directory, "--work-tree", cwd, ...args],
-          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+          // A sweep nobody asked for must not open a sign-in prompt; a remote that wants one
+          // counts as unreachable, and the checkout is kept.
+          ...(timeoutMs === undefined ? {} : { timeoutMs, env: backgroundGitEnv }),
           maxOutputBytes: 16 * 1024 * 1024,
           appendTruncationMarker: true,
         });

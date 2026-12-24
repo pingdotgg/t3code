@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Git needs a real HTTP remote that answers 401.
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -1938,6 +1941,57 @@ it.live("keeps submodules whose off-branch commits the remote's tags do not hold
       expect(yield* outcome).toBe("kept");
       yield* command(submodule, ["reflog", "expire", "--expire=now", "--all"]);
       expect(yield* outcome).toBe("removed");
+    }),
+  ),
+);
+
+it.live("keeps a submodule without prompting when its remote asks for sign-in", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, submodule, command } = yield* submoduleCleanupFixture();
+      const release = (yield* command(repo, [
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD",
+        "-m",
+        "release",
+      ])).stdout.trim();
+      yield* command(repo, ["tag", "v0.9.1", release]);
+      yield* command(submodule, ["fetch", "origin", "--tags"]);
+      let requests = 0;
+      const server = yield* Effect.acquireRelease(
+        Effect.callback<NodeHttp.Server>((resume) => {
+          const server = NodeHttp.createServer((_request, response) => {
+            requests += 1;
+            response.writeHead(401, { "WWW-Authenticate": 'Basic realm="cleanup"' }).end();
+          });
+          server.listen(0, "127.0.0.1", () => resume(Effect.succeed(server)));
+        }),
+        (server) => Effect.sync(() => server.close()),
+      );
+      const { port } = server.address() as NodeNet.AddressInfo;
+      const prompted = `${repo}-prompted`;
+      const askpass = `${repo}-askpass.sh`;
+      yield* fs.writeFileString(askpass, `#!/bin/sh\necho "$1" >> '${prompted}'\nexit 1\n`);
+      yield* fs.chmod(askpass, 0o755);
+      yield* command(submodule, [
+        "remote",
+        "set-url",
+        "origin",
+        `http://127.0.0.1:${port}/repo.git`,
+      ]);
+      yield* command(submodule, ["config", "core.askPass", askpass]);
+      yield* command(submodule, ["config", "credential.helper", ""]);
+
+      const report = yield* service.runNow;
+
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "kept",
+        reason: "Submodule has commits not on a remote-tracking ref",
+      });
+      expect(requests).toBeGreaterThan(0);
+      expect(yield* fs.exists(prompted)).toBe(false);
     }),
   ),
 );
