@@ -35,6 +35,7 @@ import {
 import {
   isMacPlatform,
   matchesKeybindingShortcut,
+  matchesKeybindingShortcutModifiers,
   normalizeEventKey,
 } from "@t3tools/shared/keybindings";
 import {
@@ -394,6 +395,7 @@ export function HtmlRenderDocument(props: {
   const tooLong = selection && selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const menuRef = useRef<HTMLDivElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingCite = useRef<ReturnType<typeof readHtmlRenderKeyDown>>(undefined);
   const selectionAction = (action: ((text: string) => boolean) | undefined) =>
     action &&
     (() => {
@@ -546,9 +548,10 @@ export function HtmlRenderDocument(props: {
     }
     if (key !== undefined) {
       if (isShortcut(key)) {
-        // A page can report any key. Move focus only, and wait for a trusted release in the host.
+        // A page can report any key. Focus the toolbar so Enter cannot activate a button.
         if (resolveShortcutCommand(key, keybindings) === "chat.citeSelection") {
-          citeButtonRef.current?.focus({ preventScroll: true });
+          pendingCite.current = key;
+          menuRef.current?.focus({ preventScroll: true });
           return;
         }
         frame.dispatchEvent(
@@ -633,14 +636,25 @@ export function HtmlRenderDocument(props: {
           }}
           citeButtonRef={citeButtonRef}
           onKeyUp={(event) => {
+            const key = pendingCite.current;
+            pendingCite.current = undefined;
             if (
+              key &&
               event.isTrusted &&
+              event.target === event.currentTarget &&
+              event.code === key.code &&
+              matchesKeybindingShortcutModifiers(
+                event,
+                { ...key, modKey: false },
+                navigator.platform,
+              ) &&
               resolveShortcutCommand(event.nativeEvent, keybindings) === "chat.citeSelection"
             )
               citeButtonRef.current?.click();
           }}
           className="absolute w-max max-w-full"
           onBlur={(event) => {
+            pendingCite.current = undefined;
             if (
               event.relatedTarget !== frameRef.current &&
               !event.currentTarget.contains(event.relatedTarget)

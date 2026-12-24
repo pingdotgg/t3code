@@ -97,8 +97,16 @@ describe("HtmlRenderDocument", () => {
     await expect.element(cite).toBeVisible();
     const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
-    await expect.element(cite).toHaveFocus();
+    await expect.element(menu).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
     expect(onCite).toHaveBeenCalledTimes(1);
+
+    await revenue.click();
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await expect.element(menu).toHaveFocus();
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
     await expect.element(cite).not.toBeInTheDocument();

@@ -31,6 +31,7 @@ export function AssistantSelectionMenu({
       onBlur={onBlur}
       onKeyUp={onKeyUp}
       role="toolbar"
+      tabIndex={-1}
       aria-label={gt`Selection actions`}
       className={`${className} z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg`}
       onPointerDown={(event) => event.preventDefault()}
