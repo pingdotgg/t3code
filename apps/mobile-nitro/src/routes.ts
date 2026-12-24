@@ -327,8 +327,11 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
-  /** Without an environment, the page lets the user pick one. */
-  Access: { readonly environmentId?: EnvironmentId } | undefined;
+  /** `side` is the list it shows; the page opens without one, on Environments. */
+  Access: { readonly side?: "environments" | "clients" } | undefined;
+  AccessEnvironment: { readonly environmentId: EnvironmentId };
+  /** One client, by its row's key. */
+  AccessClient: { readonly clientKey: string };
   PairingLink: { readonly environmentId: EnvironmentId };
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
   AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
@@ -348,6 +351,15 @@ export type SettingsRoutes = {
   /** One provider account on several environments, by the keys of its row. */
   ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };
   Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
+  ProviderModels: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+  };
+  /** The custom model form and its pages, on the draft `startCustomModel` made. */
+  CustomModel: undefined;
+  CustomModelOption: { readonly optionKey: string };
+  CustomModelChoice: { readonly optionKey: string; readonly choiceKey: string };
+  CustomModelCopy: undefined;
   /** Forms over the Provider page, which holds the instance they save to. */
   ProviderSecret: {
     readonly environmentId: EnvironmentId;
@@ -360,7 +372,14 @@ export type SettingsRoutes = {
     /** Null adds one. */
     readonly name: string | null;
   };
-  ClaudeAccount: undefined;
+  /** The Add provider sheet and its pages, on the form `startAddProvider` made. */
+  AddProvider: undefined;
+  AddProviderEnvironments: undefined;
+  AddProviderAgent: undefined;
+  AddProviderDetails: undefined;
+  AddProviderSecret: { readonly settingId: string };
+  AddProviderVariable: { readonly variableId: number };
+  AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;

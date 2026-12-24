@@ -2,7 +2,11 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
   CommandId,
+  EnvironmentId,
   MessageId,
   EventId,
   NodeId,
@@ -42,6 +46,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -90,7 +95,7 @@ const makeTestLayer = (
     ),
   );
 const layerTest = makeTestLayer();
-const layerLiveSessionTest = makeTestLayer(undefined, {
+const liveSessionAdapter: typeof adapter = {
   ...adapter,
   openSession: ({ providerSessionId, runtimePolicy }) =>
     Effect.map(
@@ -115,7 +120,8 @@ const layerLiveSessionTest = makeTestLayer(undefined, {
           events: Stream.never,
         }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
     ),
-});
+};
+const layerLiveSessionTest = makeTestLayer(undefined, liveSessionAdapter);
 
 it.effect.each(
   (["provider.switch", "thread.model-selection.set"] as const).flatMap((type) =>
@@ -2136,11 +2142,12 @@ it.effect("a delegated question reads neither the parent's nor the task's old re
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layer))));
 });
 
-it.effect("ending a wait on a delegated task does not read the parent's old messages", () =>
+it.effect("ending a wait on or stopping a subagent does not read old records", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const eventSink = yield* EventSink.EventSinkV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
     const sql = yield* SqlClient.SqlClient;
     const parentThreadId = ThreadId.make("thread:ended-wait-parent");
     yield* orchestrator.dispatch({
@@ -2188,6 +2195,31 @@ it.effect("ending a wait on a delegated task does not read the parent's old mess
       (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('obsolete-message', ${parentThreadId}, 'old-run', 'assistant', 0,
         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+    const childThreadId = (yield* projections.getThreadRecords(parentThreadId, ["subagents"]))
+      .subagents[0]!.childThreadId!;
+    const addOldRun = (threadId: ThreadId) =>
+      sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+        VALUES (${`old-run:${threadId}`}, ${threadId}, 0, 'codex', 'completed',
+          '1969-01-01T00:00:00.000Z', '1969-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+    const removeOldRuns = sql`DELETE FROM orchestration_v2_projection_runs
+      WHERE run_id LIKE 'old-run:%'`;
+    const stop = (id: string, subagentId: NodeId) =>
+      orchestrator
+        .dispatch({
+          type: "subagent.stop",
+          commandId: CommandId.make(id),
+          threadId: parentThreadId,
+          runId: parentRun.id,
+          subagentId,
+        })
+        .pipe(
+          Effect.map(({ storedEvents }) =>
+            storedEvents.flatMap(({ event }) =>
+              event.type === "subagent.updated" ? [event.payload.status] : [],
+            ),
+          ),
+        );
     const readTask = projections
       .getThreadRecords(parentThreadId, ["subagents"])
       .pipe(Effect.map(({ subagents }) => subagents[0]!));
@@ -2204,6 +2236,11 @@ it.effect("ending a wait on a delegated task does not read the parent's old mess
       });
     const running = yield* endWait("end-wait-running-task");
     assert.equal(running.completionWake, "always");
+    // The child started for this task, so stopping the child ends it.
+    yield* addOldRun(parentThreadId);
+    yield* addOldRun(childThreadId);
+    assert.deepEqual(yield* stop("stop-running-task", running.id), []);
+    yield* removeOldRuns;
     const now = yield* DateTime.now;
     yield* eventSink.write({
       events: [
@@ -2225,6 +2262,121 @@ it.effect("ending a wait on a delegated task does not read the parent's old mess
     });
     const finished = yield* endWait("end-wait-finished-task");
     assert.equal(finished.completionDelivery?.state, "claimed");
+    yield* addOldRun(parentThreadId);
+    yield* addOldRun(childThreadId);
+    assert.deepEqual(yield* stop("stop-finished-task", finished.id), ["completed"]);
+    yield* removeOldRuns;
+
+    // A follow-up's task is ended by its own run, until the child loses that run's binding.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("follow-up-ended-wait"),
+      threadId: childThreadId,
+      messageId: MessageId.make("message:ended-wait-follow-up"),
+      text: "One more thing",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const followUp = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs.find(
+      (run) => run.userMessageId === "message:ended-wait-follow-up",
+    )!;
+    yield* addOldRun(parentThreadId);
+    assert.deepEqual(yield* stop("stop-follow-up", followUp.delegatedTaskId!), []);
+    const { delegatedTaskId, ...unboundRun } = followUp;
+    const event = { threadId: parentThreadId, runId: parentRun.id, occurredAt: now };
+    yield* projections.apply({
+      ...event,
+      id: EventId.make("event:ended-wait-unbound"),
+      type: "run.updated",
+      threadId: childThreadId,
+      runId: followUp.id,
+      payload: unboundRun,
+    });
+    assert.deepEqual(yield* stop("stop-orphaned-follow-up", delegatedTaskId!), ["cancelled"]);
+
+    // A native stop goes to the latest turn of the provider thread its run used.
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const providerThreadId = ProviderThreadId.make("provider-thread:native-stop:1");
+    const sessionId = ProviderSessionId.make("session:native-stop");
+    yield* projections.apply({
+      ...event,
+      id: EventId.make("event:native-stop:run"),
+      type: "run.updated",
+      payload: { ...parentRun, providerThreadId },
+    });
+    for (const id of [providerThreadId, ProviderThreadId.make("provider-thread:native-stop:2")]) {
+      yield* projections.apply({
+        ...event,
+        id: EventId.make(`event:${id}`),
+        type: "provider-thread.updated",
+        payload: {
+          id,
+          driver,
+          providerInstanceId: instanceId,
+          providerSessionId: sessionId,
+          appThreadId: parentThreadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      for (const ordinal of id === providerThreadId ? [1, 2] : [3]) {
+        yield* projections.apply({
+          ...event,
+          id: EventId.make(`event:${id}:turn:${ordinal}`),
+          type: "provider-turn.updated",
+          payload: {
+            id: ProviderTurnId.make(`${id}:turn:${ordinal}`),
+            providerThreadId: id,
+            nodeId: parentRun.rootNodeId!,
+            runAttemptId: null,
+            nativeTurnRef: null,
+            ordinal,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+      }
+    }
+    yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json = '{"obsolete":true}'
+      WHERE provider_turn_id = ${`${providerThreadId}:turn:1`}`;
+    const nativeId = NodeId.make("node:native-stop");
+    yield* projections.apply({
+      ...event,
+      id: EventId.make("event:native-stop:subagent"),
+      type: "subagent.updated",
+      payload: {
+        ...running,
+        id: nativeId,
+        origin: "provider_native",
+        driver,
+        childThreadId: null,
+        nativeTaskRef: { driver, nativeId: "native-task", strength: "strong" },
+      },
+    });
+    assert.deepEqual(yield* stop("stop-native", nativeId), ["running"]);
+    assert.deepEqual(
+      (yield* outbox.listByCommandId(CommandId.make("stop-native"))).map(({ request }) => request),
+      [
+        {
+          type: "provider-turn.interrupt",
+          providerSessionId: sessionId,
+          providerThreadId,
+          providerTurnId: ProviderTurnId.make(`${providerThreadId}:turn:2`),
+          subagent: { id: nativeId, nativeTaskId: "native-task" },
+        },
+      ],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -3201,11 +3353,17 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
     stopReads.length = 0;
     const commandId = CommandId.make(`${type}:long-history-reads`);
     const result = yield* observed(
-      orchestrator.dispatch(
-        type === "thread.stop"
-          ? { type, commandId, threadId }
-          : { type, commandId, threadId, runId: activeRun.id, holdQueue: true },
-      ),
+      type === "thread.stop"
+        ? orchestrator.dispatch({ type, commandId, threadId })
+        : orchestrator
+            .interruptRunFollowingRestart({
+              type,
+              commandId,
+              threadId,
+              runId: activeRun.id,
+              holdQueue: true,
+            })
+            .pipe(Effect.map(({ dispatch }) => dispatch!)),
     );
     assert.isTrue(
       result.storedEvents.some(
@@ -4047,8 +4205,22 @@ it.effect("control and workspace commands do not read finished runs or answered 
       projectId: sourceProjectId,
     });
 
+    yield* orchestrator.dispatch({
+      type: "thread.handoff.update",
+      commandId: CommandId.make("handoff-control-guards"),
+      threadId,
+      expected: null,
+      handoff: {
+        state: "departing",
+        handoffId: "handoff-control-guards",
+        environmentId: EnvironmentId.make("environment:control-guards"),
+        label: "Laptop",
+      },
+    });
+
     const updated = yield* projections.getThread(threadId);
     assert.equal(updated.runtimeMode, "approval-required");
+    assert.equal(updated.handoff?.state, "departing");
     assert.equal(updated.providerInstanceId, otherInstanceId);
     assert.equal(updated.projectId, sourceProjectId);
   }).pipe(
@@ -4122,6 +4294,258 @@ it.effect("a send to a thread with an unused fork does not read its finished run
     const exit = yield* Effect.exit(send("after-fork"));
     assert.isTrue(Exit.isSuccess(exit), String(exit));
   }).pipe(Effect.provide(layerTest)),
+);
+
+/** A thread whose stable run sits below 25 failed ones. */
+const forkSourceThread = Effect.fn(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const threadId = ThreadId.make("thread:fork-source");
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("create-fork-source"),
+    threadId,
+    projectId: ProjectId.make("project:fork-source"),
+    title: "Fork source",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make("send-fork-source"),
+    threadId,
+    messageId: MessageId.make("message:fork-source"),
+    text: "Work",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const { runs, attempts, providerThreads } = yield* projections.getThreadRecords(threadId, [
+    "runs",
+    "attempts",
+    "providerThreads",
+  ]);
+  const now = yield* DateTime.now;
+  const run = {
+    ...runs[0]!,
+    status: "completed" as const,
+    checkpointId: CheckpointId.make("checkpoint:fork-source"),
+    startedAt: now,
+    completedAt: now,
+  };
+  const attempt = attempts[0]!;
+  const turnId = ProviderTurnId.make("provider-turn:fork-source");
+  yield* projections.apply({
+    id: EventId.make("fork-source:run"),
+    type: "run.updated",
+    threadId,
+    runId: run.id,
+    occurredAt: now,
+    payload: run,
+  });
+  yield* projections.apply({
+    id: EventId.make("fork-source:attempt"),
+    type: "run-attempt.updated",
+    threadId,
+    runId: run.id,
+    occurredAt: now,
+    payload: { ...attempt, providerTurnId: turnId },
+  });
+  yield* projections.apply({
+    id: EventId.make("fork-source:provider-thread"),
+    type: "provider-thread.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      ...providerThreads[0]!,
+      nativeThreadRef: { driver: adapter.driver, nativeId: "native:fork", strength: "strong" },
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make("fork-source:turn"),
+    type: "provider-turn.updated",
+    threadId,
+    runId: run.id,
+    occurredAt: now,
+    payload: {
+      id: turnId,
+      providerThreadId: attempt.providerThreadId,
+      nodeId: attempt.rootNodeId,
+      runAttemptId: attempt.id,
+      nativeTurnRef: { driver: adapter.driver, nativeId: "native:fork-turn", strength: "strong" },
+      ordinal: 3,
+      status: "completed",
+      startedAt: now,
+      completedAt: now,
+      tokenUsage: { usedTokens: 1234, updatedAt: DateTime.formatIso(now) },
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make("fork-source:checkpoint"),
+    type: "checkpoint.captured",
+    threadId,
+    runId: run.id,
+    occurredAt: now,
+    payload: {
+      id: run.checkpointId,
+      threadId,
+      scopeId: CheckpointScopeId.make("checkpoint-scope:fork-source"),
+      runId: run.id,
+      nodeId: attempt.rootNodeId,
+      parentCheckpointId: null,
+      ordinalWithinScope: 1,
+      appRunOrdinal: run.ordinal,
+      ref: CheckpointRef.make("refs/t3/fork-source"),
+      status: "ready",
+      files: [],
+      capturedAt: now,
+    },
+  });
+  yield* sql`WITH RECURSIVE copies(i) AS (
+      SELECT 1 UNION ALL SELECT i + 1 FROM copies WHERE i < 25
+    )
+    INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+    SELECT 'failed-' || i, thread_id, ordinal + i, provider, 'failed', requested_at, completed_at,
+      json_set(payload_json, '$.id', 'failed-' || i, '$.ordinal', ordinal + i, '$.status', 'failed')
+    FROM copies, orchestration_v2_projection_runs WHERE run_id = ${run.id}`;
+  return { threadId, run };
+});
+
+it.effect.each<{
+  readonly from: "run" | "checkpoint" | "latest_stable";
+  readonly sideChat?: boolean;
+}>([{ from: "run" }, { from: "checkpoint" }, { from: "latest_stable", sideChat: true }])(
+  "forks a long thread from its source run: %j",
+  (scenario) => {
+    const providerCalls: Array<unknown> = [];
+    const layer = makeTestLayer(undefined, {
+      ...liveSessionAdapter,
+      openSession: (input) =>
+        liveSessionAdapter.openSession(input).pipe(
+          Effect.map((session) => ({
+            ...session,
+            forkThread: (fork) =>
+              Effect.sync(() => {
+                providerCalls.push({
+                  forkedFromTurnId: fork.providerTurnId,
+                  sourceTurnIds: fork.sourceProviderTurns?.map((turn) => turn.id),
+                });
+                return {
+                  ...fork.sourceProviderThread,
+                  id: ProviderThreadId.make("provider-thread:forked"),
+                  appThreadId: fork.targetThreadId,
+                  providerSessionId: input.providerSessionId,
+                  nativeThreadRef: {
+                    driver: adapter.driver,
+                    nativeId: "native:forked",
+                    strength: "strong" as const,
+                  },
+                };
+              }),
+            startTurn: (turn) =>
+              Effect.sync(() => {
+                providerCalls.push({
+                  startedText: turn.message.text.split("\n").at(-1),
+                  nativeThreadId: turn.providerThread.nativeThreadRef?.nativeId,
+                });
+              }),
+          })),
+        ),
+    });
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const { threadId, run } = yield* forkSourceThread();
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+      (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json)
+      SELECT 'before-source', thread_id, provider_thread_id, node_id, 1, status,
+        json_set(payload_json, '$.id', 'before-source', '$.ordinal', 1, '$.runAttemptId', NULL)
+      FROM orchestration_v2_projection_provider_turns WHERE thread_id = ${threadId}`;
+      // Older than every run a fork needs, or rolled back; reading any of these fails.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+      VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '1969-01-01T00:00:00.000Z',
+        '1969-01-01T00:00:00.000Z', '{"obsolete":true}'),
+        ('rolled-back-run', ${threadId}, -1, 'codex', 'rolled_back', '1969-01-01T00:00:00.000Z',
+        '1969-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+      (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+        provider_thread_id, status, payload_json)
+      VALUES ('obsolete-attempt', ${threadId}, 'obsolete-run', 1, 'old-node', 'codex',
+        'old-provider-thread', 'completed', '{"obsolete":true}'),
+        ('rolled-back-attempt', ${threadId}, 'rolled-back-run', 1, 'old-node', 'codex',
+        'old-provider-thread', 'rolled_back', '{"obsolete":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+      (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status,
+        payload_json)
+      VALUES ('obsolete-turn', ${threadId}, ${run.providerThreadId}, 'old-node',
+        'obsolete-attempt', 0, 'completed', '{"obsolete":true}'),
+        ('rolled-back-turn', ${threadId}, ${run.providerThreadId}, 'old-node',
+        'rolled-back-attempt', 2, 'completed', '{"obsolete":true}')`;
+      const targetThreadId = ThreadId.make("thread:fork-target");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("fork-long-thread"),
+        sourceThreadId: threadId,
+        targetThreadId,
+        sourcePoint:
+          scenario.from === "run"
+            ? { type: "run", runId: run.id }
+            : scenario.from === "checkpoint"
+              ? { type: "checkpoint", checkpointId: run.checkpointId }
+              : { type: "latest_stable" },
+        ...(scenario.sideChat ? { sideChat: true } : {}),
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { contextTransfers } = yield* projections.getThreadRecords(targetThreadId, [
+        "contextTransfers",
+      ]);
+      assert.lengthOf(contextTransfers, 1);
+      assert.deepInclude(contextTransfers[0]?.sourcePoint, {
+        threadId,
+        runId: run.id,
+        checkpointId: run.checkpointId,
+        providerTurnRef: {
+          driver: adapter.driver,
+          nativeId: "native:fork-turn",
+          strength: "strong",
+        },
+      });
+      assert.equal(contextTransfers[0]?.sourceTokenUsage?.usedTokens, 1234);
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send-long-fork"),
+        threadId: targetThreadId,
+        messageId: MessageId.make("message:long-fork"),
+        text: "What changed?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      // The source's own start is still queued; only the fork's first turn is under test.
+      yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}`;
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.deepEqual(providerCalls, [
+        {
+          forkedFromTurnId: "provider-turn:fork-source",
+          sourceTurnIds: ["before-source", "provider-turn:fork-source"],
+        },
+        { startedText: "What changed?", nativeThreadId: "native:forked" },
+      ]);
+    }).pipe(Effect.provide(layer));
+  },
 );
 
 it.effect("starts an agent pull request watch without reading runs Stop cannot have reached", () =>
