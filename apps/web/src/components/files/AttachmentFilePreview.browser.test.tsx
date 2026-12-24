@@ -798,6 +798,20 @@ it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async (
   expect(counter("1")).toBe("decimal");
 });
 
+it("hides the part of a saved scikit-learn output that its styles would reveal", async () => {
+  await using screen = await render(
+    <DocumentPages
+      html={`<style>.sk-text-repr-fallback { display: none; }</style><div class="sk-top-container"><div class="sk-text-repr-fallback"><pre>LogisticRegression()</pre></div><div class="sk-container" hidden><details><summary>LogisticRegression</summary><table><tr><td>alpha</td></tr></table></details></div></div>`}
+      name="Output"
+      output
+    />,
+  );
+  const frame = screen.container.querySelector("iframe")!;
+  await vi.waitFor(() =>
+    expect(frame.contentDocument?.body?.innerText.trim()).toBe("LogisticRegression()"),
+  );
+});
+
 it("grows a wide output by the horizontal scrollbar its frame paints", async () => {
   const cells = "<td>wide column</td>".repeat(60);
   await using screen = await render(
