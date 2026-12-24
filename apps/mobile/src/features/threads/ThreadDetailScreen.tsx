@@ -795,11 +795,11 @@ function ThreadDetailBody(
     props.selectedThread.pendingBackgroundTasks,
     useDeadlinePassed(statusRequest?.retryAt ?? null),
   );
-  // The thread list's clock, so the countdown here matches the row's.
-  const lifecycleNow = useThreadListNow([props.selectedThread]);
+  const snoozedUntil = props.selectedThread.snoozedUntil;
+  // The thread list's clock, so the countdown here matches the row's. Only a snooze reads it.
+  const lifecycleNow = useThreadListNow([props.selectedThread], snoozedUntil != null);
   const configLoaded = props.serverConfig !== null;
   const snoozed = configLoaded && effectiveSnoozed(props.selectedThread, { now: lifecycleNow });
-  const snoozedUntil = props.selectedThread.snoozedUntil;
   // The usage-limit recovery card shows this snooze and its Wake now.
   const lifecycleSnoozed =
     snoozed && !threadLimitRecoveryOwnsSnooze(props.selectedThread, Date.parse(lifecycleNow));
