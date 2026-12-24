@@ -22,6 +22,7 @@ import {
   shellSnapshotSequence,
 } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { fileBasename } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -40,7 +41,13 @@ import {
   environmentThreadShells,
   readUnloadedThreadCount,
 } from "../../state/threads.ts";
-import { projectGroupingAtom, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  projectGroupingAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
+import { selectedSettingsProjectKeyAtom, selectSettingsProject } from "./EnvironmentPicker.tsx";
 import { copyText } from "../../platform/native.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -266,6 +273,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const operableEnvironmentIds = useAtomValue(removableEnvironmentIdsAtom);
   const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const members = props.group.members.map((member) => member.project);
   const displayName = deriveProjectGroupLabel({
@@ -384,9 +392,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       <GroupedSection
         title={m(msg("Checkouts"))}
         footer={m(
-          msg(
-            "The grouping rule decides which project a checkout belongs to on this device. Changing it can move the checkout to another project.",
-          ),
+          msg("The grouping rule decides which project a checkout is part of on this device."),
         )}
       >
         {members.map((member) => (
@@ -399,7 +405,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
             {...(members.length > 1
               ? {
                   onRemove: () => void removeCheckout(member),
-                  removable: !pending && connected(member),
+                  removable: !pending && operableEnvironmentIds.has(member.environmentId),
                 }
               : {})}
           />
@@ -457,14 +463,29 @@ function CheckoutRow(props: {
       appAtomRegistry.get(environmentProjects.projectsAtom),
       { ...settings, sidebarProjectGroupingOverrides: overrides },
     );
-    if (movedTo !== props.groupKey) props.onMoved(movedTo);
-    void savePreferences({ projectGroupingOverrides: overrides });
+    const follow = (from: string, to: string) => {
+      if (from === to) return;
+      props.onMoved(to);
+      // The Settings filter would otherwise keep pointing at a project that is gone.
+      if (appAtomRegistry.get(selectedSettingsProjectKeyAtom) === from) selectSettingsProject(to);
+    };
+    follow(props.groupKey, movedTo);
+    savePreferences({ projectGroupingOverrides: overrides }).catch(() => {
+      // The write failed, so the rule would be gone after a restart; go back to what is saved.
+      if (readPreferences().projectGroupingOverrides !== overrides) return;
+      appAtomRegistry.set(preferencesAtom, {
+        ...readPreferences(),
+        projectGroupingOverrides: settings.sidebarProjectGroupingOverrides,
+      });
+      follow(movedTo, props.groupKey);
+      void showAlert(mNow(msg("Could not save grouping rule")), mNow(msg("An error occurred.")));
+    });
   };
   return (
     <View>
       <GroupedRow
         title={props.environmentLabel}
-        subtitle={member.workspaceRoot}
+        subtitle={fileBasename(member.workspaceRoot) || member.workspaceRoot}
         subtitleLines={1}
         {...(ownLabel === null ? {} : { detail: ownLabel })}
         accessory={<Icon name="chevron.down" size={14} color={theme.chevron} />}
@@ -483,6 +504,7 @@ function CheckoutRow(props: {
           {
             id: "copy-path",
             title: m(msg("Copy path")),
+            subtitle: member.workspaceRoot,
             systemImage: "doc.on.doc",
             group: "manage",
             on: false,

@@ -7536,11 +7536,11 @@
   "33a463528e3f883a": "Unused pairing links stop working too.",
   "bac62ec12d456c64": "Start with every session",
   "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
-  "88a0f31d58ce8711": "The grouping rule decides which project a checkout belongs to on this device. Changing it can move the checkout to another project.",
   "e3da1d6d6694b748": "Group by repository",
   "36831bc0db6942ef": "Group by repository path",
   "8d8e2265dc1a2795": "Keep separate",
   "078a838cc1bfe7d2": ["Default (", ["mode"], ")"],
   "0aed6e958d5fffcd": "Could not save grouping rule",
-  "343ad973a83f137b": "Grouping rule"
+  "343ad973a83f137b": "Grouping rule",
+  "3a511d1100879924": "The grouping rule decides which project a checkout is part of on this device."
 }

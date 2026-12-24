@@ -8188,11 +8188,11 @@
   "33a463528e3f883a": "Auch unbenutzte Kopplungslinks funktionieren dann nicht mehr.",
   "bac62ec12d456c64": "Mit jeder Sitzung starten",
   "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen.",
-  "88a0f31d58ce8711": "Die Gruppierungsregel bestimmt auf diesem Gerät, zu welchem Projekt ein Checkout gehört. Eine Änderung kann den Checkout in ein anderes Projekt verschieben.",
   "e3da1d6d6694b748": "Nach Repository gruppieren",
   "36831bc0db6942ef": "Nach Repository-Pfad gruppieren",
   "8d8e2265dc1a2795": "Getrennt halten",
   "078a838cc1bfe7d2": ["Standard (", ["mode"], ")"],
   "0aed6e958d5fffcd": "Gruppierungsregel konnte nicht gespeichert werden",
-  "343ad973a83f137b": "Gruppierungsregel"
+  "343ad973a83f137b": "Gruppierungsregel",
+  "3a511d1100879924": "Die Regel bestimmt, zu welchem Projekt ein Checkout auf diesem Gerät gehört."
 }

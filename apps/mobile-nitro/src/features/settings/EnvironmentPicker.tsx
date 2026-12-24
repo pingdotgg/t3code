@@ -56,7 +56,7 @@ const selectedEnvironmentIdsAtom = Atom.make<ReadonlySet<EnvironmentId> | null>(
 );
 
 /** `null` means environment-wide settings; a project group key scopes server settings to that project. */
-const selectedSettingsProjectKeyAtom = Atom.make<string | null>(null).pipe(
+export const selectedSettingsProjectKeyAtom = Atom.make<string | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:settings-project-key"),
 );

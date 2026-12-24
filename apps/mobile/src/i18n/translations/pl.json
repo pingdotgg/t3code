@@ -8640,11 +8640,11 @@
   "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać.",
   "bac62ec12d456c64": "Uruchamiaj z każdą sesją",
   "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port.",
-  "88a0f31d58ce8711": "Reguła grupowania decyduje, do którego projektu należy checkout na tym urządzeniu. Jej zmiana może przenieść checkout do innego projektu.",
   "e3da1d6d6694b748": "Grupuj według repozytorium",
   "36831bc0db6942ef": "Grupuj według ścieżki repozytorium",
   "8d8e2265dc1a2795": "Zostaw osobno",
   "078a838cc1bfe7d2": ["Domyślnie (", ["mode"], ")"],
   "0aed6e958d5fffcd": "Nie udało się zapisać reguły grupowania",
-  "343ad973a83f137b": "Reguła grupowania"
+  "343ad973a83f137b": "Reguła grupowania",
+  "3a511d1100879924": "Reguła decyduje, do którego projektu należy kopia na tym urządzeniu."
 }

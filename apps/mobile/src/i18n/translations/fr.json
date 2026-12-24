@@ -8048,11 +8048,11 @@
   "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner.",
   "bac62ec12d456c64": "Démarrer à chaque session",
   "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port.",
-  "88a0f31d58ce8711": "La règle de regroupement décide à quel projet appartient un checkout sur cet appareil. La modifier peut déplacer le checkout vers un autre projet.",
   "e3da1d6d6694b748": "Regrouper par dépôt",
   "36831bc0db6942ef": "Regrouper par chemin du dépôt",
   "8d8e2265dc1a2795": "Garder séparés",
   "078a838cc1bfe7d2": ["Par défaut (", ["mode"], ")"],
   "0aed6e958d5fffcd": "Impossible d’enregistrer la règle de regroupement",
-  "343ad973a83f137b": "Règle de regroupement"
+  "343ad973a83f137b": "Règle de regroupement",
+  "3a511d1100879924": "La règle détermine à quel projet appartient une copie sur cet appareil."
 }

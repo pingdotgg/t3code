@@ -7992,11 +7992,11 @@
   "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar.",
   "bac62ec12d456c64": "Iniciar a cada sessão",
   "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta.",
-  "88a0f31d58ce8711": "A regra de agrupamento define a qual projeto um checkout pertence neste dispositivo. Alterá-la pode mover o checkout para outro projeto.",
   "e3da1d6d6694b748": "Agrupar por repositório",
   "36831bc0db6942ef": "Agrupar por caminho do repositório",
   "8d8e2265dc1a2795": "Manter separados",
   "078a838cc1bfe7d2": ["Padrão (", ["mode"], ")"],
   "0aed6e958d5fffcd": "Não foi possível salvar a regra de agrupamento",
-  "343ad973a83f137b": "Regra de agrupamento"
+  "343ad973a83f137b": "Regra de agrupamento",
+  "3a511d1100879924": "A regra define a qual projeto um checkout pertence neste dispositivo."
 }
