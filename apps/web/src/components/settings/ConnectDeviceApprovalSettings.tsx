@@ -1,7 +1,4 @@
-import {
-  type AccessPairingLink,
-  connectDeviceName,
-} from "@t3tools/client-runtime/environment-access";
+import { type AccessPairingLink } from "@t3tools/client-runtime/environment-access";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { AuthConnectDevice } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -46,21 +43,20 @@ export function ConnectDeviceApprovalSettings({
   requests,
   devices,
   canWrite,
-  requestRevoke,
+  onRevoke,
 }: {
   readonly environmentId: EnvironmentId;
   readonly requests: ReadonlyArray<AccessPairingLink>;
   readonly devices: ReadonlyArray<AuthConnectDevice>;
   readonly canWrite: boolean;
-  /** Revokes now, or first asks to turn approval on when it is off. */
-  readonly requestRevoke: (title: string, revoke: () => Promise<void>) => void;
+  /** Asks before it revokes. */
+  readonly onRevoke: (device: AuthConnectDevice) => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const approve = useAtomCommand(authEnvironment.approveConnectDevice, { reportFailure: false });
   const deny = useAtomCommand(authEnvironment.revokePairingLink, { reportFailure: false });
-  const revoke = useAtomCommand(authEnvironment.revokeConnectDevice, { reportFailure: false });
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const run = async (id: string, action: () => Promise<void>) => {
@@ -132,7 +128,6 @@ export function ConnectDeviceApprovalSettings({
         );
       })}
       {devices.map((device) => {
-        const busy = busyId === device.proofKeyThumbprint;
         return (
           <div key={device.proofKeyThumbprint} className={ITEM_ROW_CLASSNAME}>
             <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -158,23 +153,10 @@ export function ConnectDeviceApprovalSettings({
                 <Button
                   size="xs"
                   variant="destructive-outline"
-                  disabled={!canWrite || busy}
-                  onClick={() =>
-                    requestRevoke(gt`Revoke ${{ name: connectDeviceName(device, resolve) }}?`, () =>
-                      run(device.proofKeyThumbprint, async () => {
-                        return reportFailure(
-                          gt`Could not revoke the device`,
-                          await revoke({
-                            environmentId,
-                            input: { proofKeyThumbprint: device.proofKeyThumbprint },
-                          }),
-                          resolve,
-                        );
-                      }),
-                    )
-                  }
+                  disabled={!canWrite}
+                  onClick={() => onRevoke(device)}
                 >
-                  {busy ? gt`Revoking…` : gt`Revoke`}
+                  {gt`Revoke`}
                 </Button>
               </div>
             </div>

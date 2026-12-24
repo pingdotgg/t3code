@@ -14,6 +14,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderGoal,
   OrchestrationV2StoredEvent,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
@@ -593,6 +594,27 @@ const layerBase: Layer.Layer<
           ...(olderSnapshot && storedUpdatedAt !== null ? { updatedAt: storedUpdatedAt } : {}),
         },
       };
+    });
+
+    const decodeStoredGoal = Schema.decodeUnknownEffect(
+      Schema.fromJsonString(OrchestrationV2ProviderGoal),
+    );
+    // Stop settles from a snapshot it read before the agent's goal change was stored. Only the
+    // agent knows whether its goal survives Stop, so the stored goal wins.
+    const keepStoredGoal = Effect.fnUntraced(function* (
+      event: OrchestrationV2DomainEvent,
+    ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
+      if (event.type !== "provider-thread.updated" || event.payload.goal == null) return event;
+      const rows = yield* sql<{ readonly goal: string | null }>`
+        SELECT json_extract(payload_json, '$.goal') AS goal
+        FROM orchestration_v2_projection_provider_threads
+        WHERE provider_thread_id = ${event.payload.id}
+        LIMIT 1
+      `;
+      const stored = rows[0];
+      if (stored === undefined) return event;
+      const goal = stored.goal === null ? null : yield* decodeStoredGoal(stored.goal);
+      return { ...event, payload: { ...event.payload, goal } };
     });
 
     const normalizeEvents = (
@@ -1242,10 +1264,14 @@ const layerBase: Layer.Layer<
           }
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
+          const events =
+            input.commandType === "thread.background-work.settle"
+              ? yield* Effect.forEach(input.events, keepStoredGoal)
+              : input.events;
           const normalized = yield* normalizeEvents(
             runId === undefined
-              ? input.events
-              : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
+              ? events
+              : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,

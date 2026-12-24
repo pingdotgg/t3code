@@ -4,7 +4,6 @@ import {
   sessionGrantsScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import {
   defaultInstanceIdForDriver,
   type ProviderInstanceId,
@@ -16,7 +15,7 @@ import {
 } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { type M, msg, type Msg } from "gt-i18n";
+import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 import type {
   EnvironmentPresentation,
@@ -25,7 +24,6 @@ import type {
 import {
   type MatrixEnvironment,
   type MatrixRow,
-  matrixSignInNote,
   matrixState,
   type MatrixState,
   matrixStateLabel,
@@ -33,7 +31,6 @@ import {
 } from "./environmentMatrix.ts";
 import { providerClients } from "./providerClients.ts";
 import {
-  CLAUDE_DRIVER,
   deriveProviderInstanceRows,
   describeProviderInstance,
   type ProviderInstanceEnablement,
@@ -164,7 +161,8 @@ interface Match {
   readonly account: Account | null;
 }
 
-const cellKey = (environmentId: EnvironmentId, instanceId: ProviderInstanceId) =>
+/** Names one instance on one environment, for `openProviderPage`. */
+export const providerCellKey = (environmentId: EnvironmentId, instanceId: ProviderInstanceId) =>
   JSON.stringify([environmentId, instanceId]);
 
 const hasEnvironment = (match: Match, cell: ProviderCell) =>
@@ -263,7 +261,7 @@ const MIXED: MatrixState = {
   text: msg({ context: "on in some checkouts, off in others" })`Mixed`,
 };
 
-function providerCellState(
+export function providerCellState(
   provider: ServerProvider | undefined,
   { enabled, mixed, projectScoped }: ProviderInstanceEnablement,
 ): MatrixState {
@@ -396,7 +394,7 @@ function accountRows(
   return matches.map((match, index) => {
     const first = match.cells[0]!;
     const keys = match.cells.map(({ environment, instance }) =>
-      cellKey(environment.environmentId, instance.instanceId),
+      providerCellKey(environment.environmentId, instance.instanceId),
     );
     const { name, account, provider } = names[index]!;
     // Two accounts with one name, such as each machine's own Claude, are told apart by place.
@@ -526,23 +524,18 @@ export function providerEnvironmentState(
     : matrixStateLabel(state);
 }
 
-/** What an account needs on one environment, or how it is doing there. */
+/** What an account needs on one environment, or how it is doing there. One line; its page says more. */
 export function providerCellNote(cell: ProviderCell, resolve: M): ProviderNote | null {
   const { environment, instance, projectIds, state } = cell;
   const { enablementNote, summary } = describeProviderInstance(
     { config: environment.config, providers: environment.providers, row: instance, projectIds },
     resolve,
   );
-  const lines = (...parts: ReadonlyArray<string | null | undefined>) =>
-    parts.filter(Boolean).join("\n");
   switch (state.kind) {
     case "failed":
-      return {
-        tone: "danger",
-        text: lines(resolve(matrixStateLabel(state)), summary.detail, enablementNote),
-      };
+      return { tone: "danger", text: resolve(matrixStateLabel(state)) };
     case "sign-in":
-      return { tone: "warning", text: lines(resolve(matrixStateLabel(state)), enablementNote) };
+      return { tone: "warning", text: resolve(matrixStateLabel(state)) };
     case "on":
       return {
         tone: "muted",
@@ -555,7 +548,10 @@ export function providerCellNote(cell: ProviderCell, resolve: M): ProviderNote |
   }
 }
 
-/** The second line of a plain row: what needs you and where, or with one environment its status. */
+/**
+ * The second line of a plain row: what needs you, or with one environment its status. The row's
+ * trailing text already names the only environment that has it, or counts them.
+ */
 export function providerRowNote(
   row: ProviderAccountRow,
   environments: ReadonlyArray<ProvidersEnvironment>,
@@ -565,18 +561,41 @@ export function providerRowNote(
   if (online.length === 1) {
     return row.cells[0] === undefined ? null : providerCellNote(row.cells[0], resolve);
   }
-  const failed = online.filter((environment) => matrixState(row, environment).kind === "failed");
+  const single = online.filter(({ environmentId }) => row.added.has(environmentId)).length === 1;
+  const states = online.map((environment) => matrixState(row, environment));
+  const failed = states.filter(({ kind }) => kind === "failed");
   if (failed.length > 0) {
     return {
       tone: "danger",
-      text:
-        failed.length === 1
-          ? `${failed[0]!.label}: ${resolve(matrixStateLabel(matrixState(row, failed[0]!)))}`
-          : resolve(msg`Needs attention on ${{ count: failed.length }} environments`),
+      text: resolve(
+        single
+          ? matrixStateLabel(failed[0]!)
+          : msg`${plural(
+              { count: failed.length },
+              {
+                one: part`${{ count: failed.length }} needs attention`,
+                other: part`${{ count: failed.length }} need attention`,
+              },
+            )}`,
+      ),
     };
   }
-  const signIn = matrixSignInNote(row, online);
-  return signIn === null ? null : { tone: "warning", text: resolve(signIn) };
+  const signIn = states.filter(({ kind }) => kind === "sign-in");
+  if (signIn.length === 0) return null;
+  return {
+    tone: "warning",
+    text: resolve(
+      single
+        ? matrixStateLabel(signIn[0]!)
+        : msg`${plural(
+            { count: signIn.length },
+            {
+              one: part`${{ count: signIn.length }} needs sign-in`,
+              other: part`${{ count: signIn.length }} need sign-in`,
+            },
+          )}`,
+    ),
+  };
 }
 
 /** Says which environments this session can only look at. */
@@ -589,25 +608,3 @@ export function providersReadOnlyNote(
     ? msg`This session can view ${{ environment: locked[0]!.label }}'s providers but can't change their settings.`
     : msg`This session can view providers but can't change their settings on: ${{ environments: locked.map(({ label }) => label).join(", ") }}`;
 }
-
-/** Where "Add Claude account" can add one. It is an environment setting, so never for a project. */
-export const claudeAccountEnvironments = (
-  environments: ReadonlyArray<ProvidersEnvironment>,
-  projectSelected: boolean,
-): ReadonlyArray<ProvidersEnvironment> =>
-  projectSelected
-    ? []
-    : environments.filter(
-        ({ config, canManage }) =>
-          config !== null &&
-          canManage &&
-          isManagedDriverAllowed(config.managedPolicy, CLAUDE_DRIVER),
-      );
-
-/** Why a new Claude account has nowhere to go, once the environment chosen for it is gone. */
-export const claudeEnvironmentProblem = (
-  environments: ReadonlyArray<ProvidersEnvironment>,
-): Msg | string =>
-  environments.length === 0
-    ? msg("The environment is not connected. Reconnect it and try again.")
-    : msg("The environment you chose is no longer available. Choose another one.");
