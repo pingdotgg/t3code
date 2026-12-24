@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/argument-rows";
 import { T, useGT } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
-import { type ClipboardEvent, type ReactNode, useState } from "react";
+import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useState } from "react";
 
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -50,27 +50,35 @@ export function ArgumentRows({
     const start = selectionStart ?? value.length;
     edit(id, value.slice(0, start) + pasted + value.slice(selectionEnd ?? start));
   };
+  const add = () => {
+    const added = newArgumentRow();
+    setAddedId(added.id);
+    onChange([...rows, added]);
+  };
+  // Left to the browser, Enter submits the form around the list with the arguments typed so far.
+  const goToNextRow = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement)) return;
+    event.preventDefault();
+    const inputs = [...event.currentTarget.querySelectorAll("input")];
+    const next = inputs[inputs.indexOf(input) + 1];
+    if (next !== undefined) next.focus();
+    // A form that saves at once would save the blank row as an empty argument.
+    else if (!commitOnBlur && input.value.trim() !== "") add();
+  };
   return children({
     title: gt`Arguments`,
     description: gt`One literal argument per row, in launch order.`,
     addButton: (
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() => {
-          const added = newArgumentRow();
-          setAddedId(added.id);
-          onChange([...rows, added]);
-        }}
-      >
+      <Button type="button" size="sm" variant="outline" onClick={add}>
         <PlusIcon />
         <T>Add argument</T>
       </Button>
     ),
     list:
       rows.length === 0 ? null : (
-        <div className="min-w-0 space-y-2">
+        <div className="min-w-0 space-y-2" onKeyDown={goToNextRow}>
           {rows.map((row, index) => {
             if (readOnly) {
               return (
