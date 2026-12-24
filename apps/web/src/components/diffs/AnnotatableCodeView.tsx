@@ -15,12 +15,7 @@ import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import {
-  buildFileDiffRenderKey,
-  fnv1a32,
-  resolveFileDiffPath,
-  resolveFileDiffPreviousPath,
-} from "~/lib/diffRendering";
+import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
 import {
   buildDiffReviewComment,
   diffSelectionBottom,
@@ -30,7 +25,6 @@ import {
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
 
-import { useDiffWorkerPool } from "../DiffWorkerPoolProvider";
 import { nextFileCommentId } from "../files/fileCommentAnnotations";
 import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
 import { StyledDiffCodeView, type StyledDiffCodeViewOptions } from "./StyledDiffCodeView";
@@ -379,32 +373,6 @@ export function AnnotatableCodeView({
       };
     },
   );
-
-  const workerPool = useDiffWorkerPool();
-  const [shownDiffs] = useState(
-    () => new Map<string, { version: number | undefined; cacheKey: string }>(),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shared highlight cache lives outside React and keeps a replaced version of a file until told to drop it
-  useEffect(() => {
-    const evict = (cacheKey: string) => {
-      workerPool?.evictDiffFromCache(cacheKey);
-      workerPool?.evictDiffFromCache(`${cacheKey}:hydrated`);
-    };
-    for (const { id, version, fileDiff } of items) {
-      const shown = shownDiffs.get(id);
-      if (shown && shown.version === version) continue;
-      const cacheKey = buildFileDiffRenderKey(fileDiff);
-      if (shown && shown.cacheKey !== cacheKey) evict(shown.cacheKey);
-      shownDiffs.set(id, { version, cacheKey });
-    }
-    if (shownDiffs.size === items.length) return;
-    const shownIds = new Set(items.map((item) => item.id));
-    for (const [id, shown] of shownDiffs) {
-      if (shownIds.has(id)) continue;
-      evict(shown.cacheKey);
-      shownDiffs.delete(id);
-    }
-  }, [items, shownDiffs, workerPool]);
 
   const removeEntry = (entryId: string) => {
     setSelectedLines(null);

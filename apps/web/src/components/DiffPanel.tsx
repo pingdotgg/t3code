@@ -2,6 +2,7 @@ import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
+import type { WorkerPoolManager } from "@pierre/diffs/worker";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -69,6 +70,7 @@ import { useRenderedAppearance } from "../hooks/useTheme";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   buildFileDiffEntries,
+  buildFileDiffRenderKey,
   getDiffLineStat,
   getRenderablePatch,
   getRenderablePatchSections,
@@ -244,6 +246,38 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
     </>
   );
 });
+
+/**
+ * The highlighted version last drawn of each file in one scope. It outlives the viewer, which
+ * unmounts while the diff has no changes, so the next edit still drops the version before it.
+ */
+function createDrawnHighlights() {
+  let currentScopeKey = "";
+  const cacheKeys = new Map<string, string>();
+  return {
+    replace(
+      scopeKey: string,
+      fileKey: string,
+      fileDiff: FileDiffMetadata,
+      pool: WorkerPoolManager | undefined,
+    ) {
+      // Another scope's highlights stay cached for switching back.
+      if (currentScopeKey !== scopeKey) {
+        currentScopeKey = scopeKey;
+        cacheKeys.clear();
+      }
+      // A placeholder has no highlight; the version before it may be the one that loads again.
+      if (fileDiff.cacheKey?.endsWith(":pending")) return;
+      const cacheKey = buildFileDiffRenderKey(fileDiff);
+      const previous = cacheKeys.get(fileKey);
+      if (previous === cacheKey) return;
+      cacheKeys.set(fileKey, cacheKey);
+      if (previous === undefined) return;
+      pool?.evictDiffFromCache(previous);
+      pool?.evictDiffFromCache(`${previous}:hydrated`);
+    },
+  };
+}
 
 function useRetainedScopedValue<T>(
   scopeKey: string | null,
@@ -676,7 +710,15 @@ export default function DiffPanel({
       branchDiffPreview.data !== null ? branchDiffPreview.dataUpdatedAt : null,
       branchDiffPreview.error === null,
     ) ?? 0;
-  const workerPoolReady = useDiffWorkerPoolReady(useDiffWorkerPool());
+  const workerPool = useDiffWorkerPool();
+  const workerPoolReady = useDiffWorkerPoolReady(workerPool);
+  const highlightScopeKey = JSON.stringify([
+    codeViewMountKey,
+    gitCwd,
+    selectedBaseRef,
+    diffIgnoreWhitespace,
+  ]);
+  const [drawnHighlights] = useState(createDrawnHighlights);
   const branchDiffPreviewIsPending = useEnvironmentQueryRefresh(branchDiffPreviewAtom).isPending;
   const branchCommitsQuery = useEnvironmentQuery(
     visible && scopeMenuOpen && isGitRepo && canReadFiles && activeThread && gitCwd
@@ -2157,7 +2199,17 @@ export default function DiffPanel({
                       preferredHighlighter: PREFERRED_HIGHLIGHTER,
                       themeType: resolvedTheme as DiffThemeType,
                       stickyHeaders: true,
-                      onPostRender: flushCodeView,
+                      onPostRender: (_node, _instance, _phase, { item }) => {
+                        flushCodeView();
+                        if (item.type === "diff") {
+                          drawnHighlights.replace(
+                            highlightScopeKey,
+                            item.id,
+                            item.fileDiff,
+                            workerPool,
+                          );
+                        }
+                      },
                       ...(currentLoadDiffFiles ? { loadDiffFiles } : {}),
                     }}
                   />

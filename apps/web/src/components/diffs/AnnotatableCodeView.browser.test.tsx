@@ -50,7 +50,6 @@ vi.mock("./StyledDiffCodeView", () => ({
       )),
 }));
 
-import { useDiffWorkerPool } from "../DiffWorkerPoolProvider";
 import { AnnotatableCodeView } from "./AnnotatableCodeView";
 import type { StyledDiffCodeView } from "./StyledDiffCodeView";
 
@@ -177,42 +176,4 @@ describe("diff comment drafts", () => {
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
   });
-});
-
-it("drops a file's old highlight when it changes or leaves the diff", async () => {
-  using _drafts = setup();
-  let pool: ReturnType<typeof useDiffWorkerPool>;
-  function Pool() {
-    pool = useDiffWorkerPool();
-    return null;
-  }
-  const show = (cacheKey?: string, fileVersion?: number) => {
-    const shown = file("shared.ts", fileVersion);
-    return (
-      <>
-        <Pool />
-        {view(cacheKey ? [{ ...shown, fileDiff: { ...shown.fileDiff, cacheKey } }] : [])}
-      </>
-    );
-  };
-  await using screen = await render(show("first", 1), { container });
-  const { diffCache } = pool!.inspectCaches();
-  const highlight = (cacheKey: string) =>
-    diffCache.set(cacheKey, {
-      result: {
-        code: { additionLines: [], deletionLines: [] },
-        themeStyles: "",
-        baseThemeType: undefined,
-      },
-      options: pool!.getDiffRenderOptions(),
-    });
-
-  highlight("first");
-  highlight("first:hydrated");
-  await screen.rerender(show("second", 2));
-  expect(diffCache.size).toBe(0);
-
-  highlight("second");
-  await screen.rerender(show());
-  expect(diffCache.size).toBe(0);
 });

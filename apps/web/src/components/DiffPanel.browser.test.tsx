@@ -174,6 +174,7 @@ vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
 import DiffPanel from "./DiffPanel";
+import { useDiffWorkerPool } from "./DiffWorkerPoolProvider";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
@@ -933,4 +934,68 @@ it("hides Latest turn in the diff scope menu until a turn completes", async () =
   await expect
     .element(screen.getByRole("button", { name: "Diff scope: Latest turn" }))
     .toBeVisible();
+});
+
+it("drops a file's old highlight when it changes, also after the diff was empty", async () => {
+  using context = setup(null);
+  const metadata = preview();
+  const edited = (line: string) =>
+    AsyncResult.success({
+      ...metadata,
+      sources: [
+        {
+          ...metadata.sources[0]!,
+          kind: "working-tree" as const,
+          patchesDeferred: false,
+          diffHash: line,
+          files: line ? [{ path: "a.ts", previousPath: null, additions: 1, deletions: 1 }] : [],
+          diff: line
+            ? `diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-before\n+${line}\n`
+            : "",
+        },
+      ],
+    });
+  const live = Atom.make(edited("first"));
+  state.previews.set(null, live);
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+  let pool: ReturnType<typeof useDiffWorkerPool>;
+  function Pool() {
+    pool = useDiffWorkerPool();
+    return null;
+  }
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <Pool />
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  const { diffCache } = pool!.inspectCaches();
+  const highlighted = async (line: string) => {
+    await expect.element(screen.getByText(line, { exact: true })).toBeVisible();
+    return vi.waitFor(() => {
+      const entry = diffCache.newest;
+      expect(JSON.stringify(entry?.value.result.code.additionLines)).toContain(line);
+      return entry!;
+    });
+  };
+
+  const { key: firstKey, value: highlight } = await highlighted("first");
+  diffCache.set(`${firstKey}:hydrated`, highlight);
+  await act(() => context.registry.set(live, edited("")));
+  await expect.element(screen.getByText("No net changes in this selection.")).toBeVisible();
+  await act(() => context.registry.set(live, edited("second")));
+  const { key: secondKey } = await highlighted("second");
+  expect(diffCache.has(firstKey)).toBe(false);
+  expect(diffCache.has(`${firstKey}:hydrated`)).toBe(false);
+
+  await act(() => context.registry.set(live, edited("third")));
+  await highlighted("third");
+  expect(diffCache.has(secondKey)).toBe(false);
 });
