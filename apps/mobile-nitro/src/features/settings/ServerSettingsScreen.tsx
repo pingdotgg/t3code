@@ -49,7 +49,7 @@ import { BranchPickerScreen } from "../newChat/NewChatBranchScreen.tsx";
 import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
-  useSettingsEnvironmentMenu,
+  SettingsFilterBar,
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
 import {
@@ -460,7 +460,6 @@ function ServerSettingsDetail({
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const theme = useTheme();
   const m = useMessages();
-  const environmentMenu = useSettingsEnvironmentMenu();
   const {
     selectedTargets,
     scopeConfigPending,
@@ -572,13 +571,7 @@ function ServerSettingsDetail({
     });
   };
 
-  const navBar = (
-    <NavigationBar
-      itemStyle="standard"
-      title={{ text: m(SERVER_SETTINGS_TITLES[page]) }}
-      {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
-    />
-  );
+  const navBar = <SettingsFilterBar title={m(SERVER_SETTINGS_TITLES[page])} />;
 
   if (pickBranch && !projectSelected) {
     return (
