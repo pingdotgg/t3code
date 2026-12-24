@@ -155,6 +155,14 @@ function downloadElectronRuntime(electronDir, version) {
       "-o",
       zipPath,
     ]);
+    if (isIntelMac) {
+      const file = NodePath.basename(zipPath);
+      const checksum = require("electron/checksums.json")[file];
+      NodeChildProcess.execFileSync("/usr/bin/shasum", ["-a", "256", "-c", "-"], {
+        cwd: tempDir,
+        input: `${checksum}  ${file}\n`,
+      });
+    }
     if (hostPlatform === "darwin") {
       runChecked("ditto", ["-x", "-k", zipPath, NodePath.join(electronDir, "dist")]);
     } else {
@@ -192,19 +200,15 @@ export async function ensureElectronRuntime() {
     isIntelMac &&
     (!NodeFS.existsSync(marker) ||
       angleFiles.some(({ to }) => !NodeFS.existsSync(NodePath.join(contents, to))));
-  if (isIntelMac && (needsAngle || needsInstall())) {
-    const files = await downloadIntelAngle(electronPackageJson.version);
-    // The previous custom framework reported the same version as stock Electron.
-    resetRuntime(electronDir);
-    if (!installFromElectronCache(electronDir)) throw new Error("Electron install failed");
-    for (const { from, to } of files) NodeFS.copyFileSync(from, NodePath.join(contents, to));
-    NodeFS.writeFileSync(marker, "");
-  } else if (!isIntelMac && needsInstall()) {
+  if (needsAngle || needsInstall()) {
+    const files = isIntelMac ? await downloadIntelAngle(electronPackageJson.version) : [];
     resetRuntime(electronDir);
     if (!installFromElectronCache(electronDir) || needsInstall()) {
       resetRuntime(electronDir);
       downloadElectronRuntime(electronDir, electronPackageJson.version);
     }
+    for (const { from, to } of files) NodeFS.copyFileSync(from, NodePath.join(contents, to));
+    if (isIntelMac) NodeFS.writeFileSync(marker, "");
   }
 
   const missingAfterInstall = missingRuntimePaths(electronDir, platformPath);
