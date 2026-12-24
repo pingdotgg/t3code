@@ -1,21 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  type AgentSessionSource,
-  type ServerSettingsError,
-  EventId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  MessageId,
-  RunId,
-  ThreadId,
-  type ApplicationStoredEvent,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts";
+import type { AgentSessionSource } from "@t3tools/contracts/agentSessions";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
+import { EventId, ProjectId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -580,7 +575,7 @@ it.effect("counts only new threads when re-importing cached and recovered transc
       recovered,
       { _tag: "Duplicate", source: duplicate },
       fresh,
-      { _tag: "Skipped" },
+      { _tag: "Skipped", reason: "limit" },
     ]);
 
     expect(yield* repeated.run).toEqual({ importedCount: 1, skippedCount: 1 });
@@ -675,6 +670,52 @@ it.effect("re-import brings back a deleted import thread with its continued tran
     }).toEqual({
       deletedAt: null,
       messages: ["Fix it", "Fixed", "Continue in the terminal", "Continued in the terminal"],
+    });
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("re-import brings back an import thread deleted with its previous project", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const source = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "9c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f",
+      "claudeAgent",
+    );
+    const threadId = importId(source);
+    yield* (yield* makeImporter([source])).run;
+    const { thread } = yield* projections.getThreadRecords(threadId, []);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`${threadId}:deleted`),
+          type: "thread.deleted",
+          threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            projectId: ProjectId.make("deleted-project"),
+            deletedAt: now,
+            updatedAt: now,
+          },
+        },
+      ],
+    });
+
+    const result = yield* (yield* makeImporter([source])).run;
+    const reimported = yield* projections.getThreadRecords(threadId, ["messages"]);
+    expect({
+      result,
+      projectId: reimported.thread.projectId,
+      deletedAt: reimported.thread.deletedAt,
+      messages: reimported.messages.map((message) => message.text),
+    }).toEqual({
+      result: { importedCount: 1, skippedCount: 0 },
+      projectId,
+      deletedAt: null,
+      messages: ["Fix it", "Fixed"],
     });
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );

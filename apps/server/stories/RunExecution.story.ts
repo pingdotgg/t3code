@@ -1,10 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ChatAttachmentId,
-  ChatFileAttachment,
-  type OrchestrationV2ThreadProjection,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Effect from "effect/Effect";
@@ -321,11 +318,12 @@ describe("Spec: Run Execution", () => {
     });
 
     it.effect.each([
-      { name: "completed", fails: false },
-      { name: "failed with its children continuing", fails: true },
-    ])("flushes a continuing child's text without reopening a root that $name", ({ fails }) => {
-      const parent = Thread.ref(`idle-child-parent-${fails ? "failed" : "completed"}`);
-      const child = Thread.ref(`idle-child-${fails ? "failed" : "completed"}`);
+      { name: "completed", status: "completed" },
+      { name: "failed with its children continuing", status: "failed" },
+      { name: "was interrupted with its children continuing", status: "interrupted" },
+    ])("flushes a continuing child's text without reopening a root that $name", ({ status }) => {
+      const parent = Thread.ref(`idle-child-parent-${status}`);
+      const child = Thread.ref(`idle-child-${status}`);
       return paragraphs(
         Story.runningTurn(parent, "delegate natively"),
         Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
@@ -346,11 +344,12 @@ describe("Spec: Run Execution", () => {
           }),
         ),
         Story.emit(
-          fails
+          status === "failed"
             ? Provider.turnFailed(parent, { message: "root failed", childTurnsContinue: true })
-            : Provider.turnCompleted(parent),
+            : status === "interrupted"
+              ? Provider.turnInterrupted(parent, { childTurnsContinue: true })
+              : Provider.turnCompleted(parent),
         ),
-        // The child outlives its root either way.
         Story.projection(parent, (p) => assert.equal(p.subagents[0]?.status, "running")),
         Story.advance("2 seconds"),
         Story.projection(child, (p) =>

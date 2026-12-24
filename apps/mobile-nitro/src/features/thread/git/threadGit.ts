@@ -14,15 +14,18 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type GitRunStackedActionResult,
-  type ScopedThreadRef,
-  type VcsListRefsInput,
-  type VcsRef,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
-import { resolveAutoFeatureBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { Atom, AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  GitRunStackedActionResult,
+  VcsListRefsInput,
+  VcsRef,
+  VcsStatusResult,
+} from "@t3tools/contracts/git";
+import { resolveAutoFeatureBranchName, sanitizeNewRefName } from "@t3tools/shared/git";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
@@ -309,7 +312,7 @@ export function createThreadWorktree(
           input: {
             cwd: target.workspaceRoot,
             refName: input.baseBranch,
-            newRefName: sanitizeFeatureBranchName(input.newBranch),
+            newRefName: sanitizeNewRefName(input.newBranch),
             path: null,
           },
         },
