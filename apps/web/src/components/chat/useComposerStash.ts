@@ -1,5 +1,6 @@
 import { useMessages, msg, plural, part } from "gt-react";
 
+import { rankAttachments } from "@t3tools/client-runtime/state/attachments";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -528,6 +529,7 @@ export function useComposerStash(input: {
           countPreparingComposerImages(attachmentTargetKey),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
+      rankAttachments(entry.attachments, -1);
       const pending = hydrateImagesFromPersisted(entry.attachments).filter((image) => {
         const key = composerImageDedupKey(image);
         if (existingIds.has(image.id) || existingDedupKeys.has(key)) return false;

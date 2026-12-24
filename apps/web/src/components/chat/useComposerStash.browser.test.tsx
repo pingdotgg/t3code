@@ -208,6 +208,8 @@ it("keeps a stashed prompt in the stash until its images finish saving", async (
     expect(document.body.textContent).toContain("Restore this prompt once its images are saved.");
   });
 
+  const newer = { ...screenshot!, id: "newer-screenshot", name: "newer.png" };
+  useComposerDraftStore.getState().addImages(target, [newer]);
   finishReading();
   await vi.waitFor(() => {
     expect(usePromptStashStore.getState().entries[0]?.attachments.map((image) => image.id)).toEqual(
@@ -227,7 +229,7 @@ it("keeps a stashed prompt in the stash until its images finish saving", async (
       .getState()
       .getComposerDraft(target)
       ?.images.map((image) => image.id),
-  ).toEqual(["stashed-screenshot"]);
+  ).toEqual(["stashed-screenshot", "newer-screenshot"]);
 });
 
 it("keeps a stashed thread mention from an unlinked environment in the stash", async () => {

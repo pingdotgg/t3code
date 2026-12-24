@@ -73,6 +73,7 @@ export function appendUnsentQuestionAttachments(
   attachments: Parameters<typeof appendComposerDraftAttachments>[1],
   allOrNothing = false,
 ): number {
+  rankAttachments(attachments, 0);
   const { text } = getComposerDraftSnapshot(threadKey);
   // Chips go after the draft's text, never over a selection the user left in it.
   return appendComposerDraftAttachments(threadKey, attachments, {
@@ -89,7 +90,6 @@ export function appendUnsentQuestionAttachments(
 export function moveQuestionAttachmentsToThread(key: string, threadKey: string): boolean {
   const { attachments } = getComposerDraftSnapshot(key);
   if (attachments.length === 0) return true;
-  rankAttachments(attachments, 0);
   if (appendUnsentQuestionAttachments(threadKey, attachments, true) > 0) return false;
   clearComposerDraft(key);
   return true;

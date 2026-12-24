@@ -54,7 +54,7 @@ const additionById = new Map<string, number>();
 /** Call when the user adds attachments, before preparing them. */
 export const nextAttachmentAddition = () => ++lastAddition;
 
-/** Remembers when attachments were added; the first call for an id counts. 0: before a reload. */
+/** Remembers when attachments were added; the first call for an id counts. 0: before a reload, -1: put back. */
 export function rankAttachments(
   attachments: ReadonlyArray<{ readonly id: string }>,
   addition = nextAttachmentAddition(),

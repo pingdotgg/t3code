@@ -2094,17 +2094,17 @@ export function mergeComposerDraftContentState(
   }
   const attachmentIds = new Set(existing.attachments.map((attachment) => attachment.id));
   const incomingAttachments = content.attachments.filter((attachment) => {
-    if (attachmentIds.has(attachment.id)) {
+    if (
+      attachmentIds.has(attachment.id) ||
+      attachmentIds.size >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+    ) {
       return false;
     }
     attachmentIds.add(attachment.id);
     return true;
   });
-  if (content.sourceShareId) rankAttachments(incomingAttachments);
-  const attachments = [...existing.attachments, ...incomingAttachments].slice(
-    0,
-    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  );
+  rankAttachments(incomingAttachments, content.sourceShareId ? undefined : -1);
+  const attachments = insertInAddedOrder(existing.attachments, incomingAttachments);
   const text = mergeComposerDraftText(existing.text, content.text);
   const context = mergeReferencedComposerContext(text, existing.context, content.context);
   const importedShareIds = content.sourceShareId
@@ -2132,7 +2132,7 @@ export function mergeComposerDraftContentState(
         context,
         ...(importedShareIds ? { importedShareIds } : {}),
       },
-      content.sourceShareId ? attachments.slice(existing.attachments.length) : [],
+      content.sourceShareId ? incomingAttachments : [],
     ),
   };
 }

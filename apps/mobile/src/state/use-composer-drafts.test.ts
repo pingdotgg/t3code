@@ -183,7 +183,10 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
-import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
+import {
+  appendUnsentQuestionAttachments,
+  moveQuestionAttachmentsToThread,
+} from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
@@ -681,11 +684,18 @@ describe("mobile composer drafts", () => {
 
     it("keeps images in the order they were added, whichever finishes preparing first", () => {
       const key = "environment-1:overlapping-images-draft";
-      const [held, slow, fast, sent] = ["held", "slow", "fast", "sent"].map((id, index) => ({
+      const pictures = ["held", "slow", "fast", "sent", "answer"].map((id, index) => ({
         ...image,
         id,
         sizeBytes: 10 + index,
-      })) as [typeof image, typeof image, typeof image, typeof image];
+      }));
+      const [held, slow, fast, sent, answer] = pictures as [
+        typeof image,
+        typeof image,
+        typeof image,
+        typeof image,
+        typeof image,
+      ];
       appendComposerDraftAttachments(key, [held]);
       const slowPaste = captureComposerDraftInsertion(key);
       const fastPaste = captureComposerDraftInsertion(key);
@@ -693,9 +703,10 @@ describe("mobile composer drafts", () => {
       expect(getComposerDraftSnapshot(key).attachments).toEqual([held, fast]);
       appendComposerDraftAttachments(key, [slow], { insertion: slowPaste });
       expect(getComposerDraftSnapshot(key).attachments).toEqual([held, slow, fast]);
-      // A failed send returns a picture from before a restart.
+      // A failed send and a closed question return pictures from before a restart.
       appendComposerDraftAttachments(key, [sent], { restore: true });
-      expect(getComposerDraftSnapshot(key).attachments).toEqual([sent, held, slow, fast]);
+      appendUnsentQuestionAttachments(key, [answer]);
+      expect(getComposerDraftSnapshot(key).attachments).toEqual([sent, answer, held, slow, fast]);
     });
 
     it("adds image chips only once the prompt has text, and always chips other files", () => {
@@ -1805,6 +1816,12 @@ describe("mobile composer drafts", () => {
       [draftKey]: { ...merged[draftKey]!, text: "User edited the imported context" },
     };
     expect(mergeComposerDraftContentState(edited, draftKey, content)).toBe(edited);
+
+    const refused = { ...sharedAttachment, id: "refused-image" };
+    const returned = { text: "", attachments: [refused] };
+    expect(
+      mergeComposerDraftContentState(merged, draftKey, returned)[draftKey]?.attachments,
+    ).toEqual([refused, sharedAttachment]);
   });
 
   it("lets a shared file through the send check", async () => {
