@@ -1,3 +1,4 @@
+import { formatShortDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -24,14 +25,6 @@ import { threadEnvironment } from "../../state/threads.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-
-const formatResetDate = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
 
 /**
  * apps/mobile's UsageLimitRecoveryCard above the composer: a failed run's usage limit, with
@@ -95,7 +88,7 @@ function UsageLimitRecoveryCardContent(props: {
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
   const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt ? formatResetDate(shownAt) : null;
+  const resetDate = shownAt ? formatShortDateAndTime(shownAt) : null;
   const resetText = retryPending
     ? m(msg("Waiting to retry."))
     : resetDate === null

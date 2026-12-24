@@ -1,3 +1,4 @@
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { useAtomValue } from "@effect/atom-react";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -141,7 +142,9 @@ function EnvironmentRow(props: {
           )}
           {state.retryAt ? (
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>
-              {m(msg`Next reconnect at ${{ time: new Date(state.retryAt).toLocaleTimeString() }}`)}
+              {m(
+                msg`Next reconnect at ${{ time: new Date(state.retryAt).toLocaleTimeString(undefined, clockOptions()) }}`,
+              )}
             </Text>
           ) : null}
           {connection?.phase === "connected" ? null : (

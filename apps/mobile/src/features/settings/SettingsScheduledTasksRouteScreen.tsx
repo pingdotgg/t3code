@@ -1,3 +1,4 @@
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
@@ -167,6 +168,7 @@ function formatTime(value: string): string {
     hour: "numeric",
     minute: "2-digit",
     timeZone: "UTC",
+    ...clockOptions(),
   });
 }
 
@@ -175,7 +177,11 @@ function formatRunAtDate(value: Date): string {
 }
 
 function formatRunAtTime(value: Date): string {
-  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return value.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    ...clockOptions(),
+  });
 }
 
 function timePickerValue(value: string): Date {

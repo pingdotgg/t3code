@@ -1,3 +1,4 @@
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -199,6 +200,7 @@ export function formatTime(value: string): string {
     hour: "numeric",
     minute: "2-digit",
     timeZone: "UTC",
+    ...clockOptions(),
   });
 }
 
@@ -207,7 +209,11 @@ export function formatRunAtDate(value: Date): string {
 }
 
 export function formatRunAtTime(value: Date): string {
-  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return value.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    ...clockOptions(),
+  });
 }
 
 export function describeSchedule(
@@ -331,7 +337,11 @@ export function formatNextScheduledTaskRun(
     );
   }
 
-  const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = next.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    ...clockOptions(),
+  });
   if (days === 1) return resolve(msg`Next run tomorrow at ${{ time }}`);
   if (days <= 7) {
     return resolve(

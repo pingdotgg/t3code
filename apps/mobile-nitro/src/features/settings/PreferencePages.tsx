@@ -1,6 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import { TIMESTAMP_FORMAT_LABELS } from "@t3tools/client-runtime/clock-format";
+import {
+  HOME_PROJECT_SORT_ORDER_LABELS,
+  HomeProjectSortOrder,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { type SidebarProjectGroupingMode, TimestampFormat } from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -15,7 +21,11 @@ import {
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
-import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
+
+const isTimestampFormat = Schema.is(TimestampFormat);
+const isHomeProjectSortOrder = Schema.is(HomeProjectSortOrder);
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -119,6 +129,27 @@ export function GeneralScreen() {
           onPress={() => navigation.navigate("Language")}
         />
       </GroupedSection>
+      <GroupedSection>
+        <ValueRow
+          label={m(msg("Time format"))}
+          value={m(TIMESTAMP_FORMAT_LABELS[preferences.timestampFormat])}
+          chevron="down"
+          menu={
+            <MenuOverlay
+              accessibilityTitle={m(msg("Time format"))}
+              items={TimestampFormat.literals.map((id) => ({
+                id,
+                title: m(TIMESTAMP_FORMAT_LABELS[id]),
+                group: "timestampFormat",
+                on: id === preferences.timestampFormat,
+              }))}
+              onSelect={(id) => {
+                if (isTimestampFormat(id)) void savePreferences({ timestampFormat: id });
+              }}
+            />
+          }
+        />
+      </GroupedSection>
       <GroupedSection
         title={m(msg("Project grouping"))}
         footer={m(msg("Used by Settings → Projects."))}
@@ -132,6 +163,49 @@ export function GeneralScreen() {
             onPress={() => void savePreferences({ projectGroupingMode: option.mode })}
           />
         ))}
+      </GroupedSection>
+      <GroupedSection>
+        <ValueRow
+          label={m(msg("Project order"))}
+          value={m(HOME_PROJECT_SORT_ORDER_LABELS[preferences.projectSortOrder])}
+          chevron="down"
+          menu={
+            <MenuOverlay
+              accessibilityTitle={m(msg("Project order"))}
+              items={HomeProjectSortOrder.literals.map((id) => ({
+                id,
+                title: m(HOME_PROJECT_SORT_ORDER_LABELS[id]),
+                group: "projectSortOrder",
+                on: id === preferences.projectSortOrder,
+              }))}
+              onSelect={(id) => {
+                if (isHomeProjectSortOrder(id)) void savePreferences({ projectSortOrder: id });
+              }}
+            />
+          }
+        />
+      </GroupedSection>
+      <GroupedSection title={m(msg("Confirmations"))}>
+        <ToggleRow
+          title={m(msg("Unpin thread"))}
+          value={preferences.confirmThreadUnpin}
+          onChange={(confirmThreadUnpin) => void savePreferences({ confirmThreadUnpin })}
+        />
+        <ToggleRow
+          title={m(msg("Archive thread"))}
+          value={preferences.confirmThreadArchive}
+          onChange={(confirmThreadArchive) => void savePreferences({ confirmThreadArchive })}
+        />
+        <ToggleRow
+          title={m(msg("Delete thread"))}
+          value={preferences.confirmThreadDelete}
+          onChange={(confirmThreadDelete) => void savePreferences({ confirmThreadDelete })}
+        />
+        <ToggleRow
+          title={m(msg("Close terminal"))}
+          value={preferences.confirmTerminalClose}
+          onChange={(confirmTerminalClose) => void savePreferences({ confirmTerminalClose })}
+        />
       </GroupedSection>
       <GroupedSection
         title={m(msg("Sidebar"))}

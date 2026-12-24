@@ -126,6 +126,12 @@ const mobilePreferencesState = createMobilePreferencesState(mobilePreferencesRun
 
 export const mobilePreferencesAtom = mobilePreferencesState.preferencesAtom;
 export const saveMobilePreferences = mobilePreferencesState.savePreferences;
+
+/** The preferences as of now, for code outside React; empty until they load. */
+export function readMobilePreferences(): MobilePreferences.Preferences {
+  const current = appAtomRegistry.get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(current) ? current.value : {};
+}
 export const usageLimitsShowUsedAtom = Atom.make((get): boolean | null => {
   const preferences = get(mobilePreferencesAtom);
   if (!AsyncResult.isSuccess(preferences) || preferences.waiting) return null;

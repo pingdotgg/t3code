@@ -1,3 +1,4 @@
+import { getClockFormat } from "@t3tools/client-runtime/clock-format";
 import { useAtomValue } from "@effect/atom-react";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
@@ -558,7 +559,7 @@ function ChartCard(props: {
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const axisLabel = (index: number, day: string) =>
     props.isPast24Hours
-      ? formatHourShort(props.days[index] ?? "", props.timeZone)
+      ? formatHourShort(props.days[index] ?? "", props.timeZone, getClockFormat() !== "24-hour")
       : formatDayShort(day, locale);
 
   const chartDays = buildChartDays(props.days, props.daily, props.metric);

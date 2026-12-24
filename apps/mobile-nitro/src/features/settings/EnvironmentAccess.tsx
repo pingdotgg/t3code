@@ -1,3 +1,4 @@
+import { formatDateAndTime } from "@t3tools/client-runtime/clock-format";
 import {
   accessFailureMessage,
   waitingConnectDevices,
@@ -59,9 +60,6 @@ import { CLIENT_ICONS } from "./accessClients.ts";
 import { Note, TextBlock } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { useEnvironmentAccess } from "./environmentAccess.ts";
-
-const formatTimestamp = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 const quiet = { reportFailure: false } as const;
 
@@ -263,7 +261,7 @@ export function EnvironmentAccess({
                     ...clientSessionDetails(clientSession, m),
                     accessScopeCountLabel(clientSession.scopes, m),
                   ].join(" · ")}
-                  status={clientSessionStatus(clientSession, formatTimestamp, m)}
+                  status={clientSessionStatus(clientSession, formatDateAndTime, m)}
                   scopes={clientSession.scopes}
                   revoking={revoking === clientSession.sessionId}
                   disabled={revoking !== null}
@@ -359,7 +357,7 @@ function PairingLinkRows(props: {
             ]
               .filter((part) => part !== null)
               .join(" · ")}
-            status={m(msg`Link created at ${{ time: formatTimestamp(link.createdAt) }}`)}
+            status={m(msg`Link created at ${{ time: formatDateAndTime(link.createdAt) }}`)}
             scopes={link.scopes}
             revoking={props.revoking === link.id}
             disabled={props.revoking !== null}

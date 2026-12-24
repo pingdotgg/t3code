@@ -250,6 +250,9 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const notificationsOnlyWhenNeeded =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.notificationsOnlyWhenNeeded === true;
+  const inAppNotificationsEnabled =
+    !AsyncResult.isSuccess(preferencesResult) ||
+    preferencesResult.value.inAppNotificationsEnabled !== false;
   const canClearLiveActivitiesPreference =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.liveActivitiesEnabled !== false;
@@ -603,6 +606,16 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             }
             value={notificationsOnlyWhenNeeded}
             onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
+          />
+          <SettingsSwitchRow
+            icon="iphone"
+            label={gt`In-app notifications`}
+            subtitle={gt`Banners while the app is open`}
+            disabled={
+              !agentAwarenessPlatform.supported || !agentAwarenessPushAvailable || !preferencesReady
+            }
+            value={inAppNotificationsEnabled}
+            onValueChange={(value) => void savePreferences({ inAppNotificationsEnabled: value })}
           />
           <SettingsSwitchRow
             disabled={

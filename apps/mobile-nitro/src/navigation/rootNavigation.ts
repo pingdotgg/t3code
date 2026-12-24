@@ -1,3 +1,4 @@
+import { readPreferences } from "../state/preferences.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
@@ -696,10 +697,20 @@ export function recordRootNavigationState(): void {
     route?.name === "Thread" && threadRef !== null
       ? `/threads/${encodeURIComponent(threadRef.environmentId)}/${encodeURIComponent(threadRef.threadId)}`
       : undefined;
-  t3Platform().setForegroundSuppressedDeepLink(onScreen);
+  threadPathOnScreen = onScreen;
+  applyForegroundSuppression();
 
   resolvePendingNewTaskPromptLink(promptLinkNav);
   resolvePendingThreadPromptLink(isThreadOnActiveStack);
+}
+
+let threadPathOnScreen: string | undefined;
+
+/** Keeps the thread on screen from alerting, or every thread while In-app notifications is off. */
+export function applyForegroundSuppression(): void {
+  t3Platform().setForegroundSuppressedDeepLink(
+    readPreferences().inAppNotificationsEnabled ? threadPathOnScreen : "*",
+  );
 }
 
 let installed = false;

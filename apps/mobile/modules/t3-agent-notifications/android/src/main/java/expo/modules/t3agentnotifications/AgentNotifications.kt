@@ -94,6 +94,7 @@ object AgentNotifications {
       .forEach { manager.cancel(it.tag, it.id) }
   }
 
+  // A thread's path, or "*" while the user wants no alerts in the open app.
   @Volatile private var threadOnScreen: String? = null
 
   fun setThreadOnScreen(path: String?) {
@@ -160,7 +161,8 @@ object AgentNotifications {
         Lifecycle.State.RESUMED
       )
       val visibleThread = threadOnScreen
-      val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
+      val onScreen = resumed && visibleThread != null &&
+        (visibleThread == "*" || data["alert_path"] == visibleThread)
       val current = advanceThreadAlert(prefs, data)
       if (!onScreen && current) {
         postAlert(context, scheme, data, alertId)

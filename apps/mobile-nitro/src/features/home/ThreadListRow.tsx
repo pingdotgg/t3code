@@ -1371,7 +1371,7 @@ function ThreadListRowView(props: ThreadRowData) {
         void Actions.pinThread(thread);
         return;
       case "unpin":
-        void Actions.unpinThread(thread);
+        void Actions.confirmUnpinThread(thread);
         return;
       case "auto-settle:enabled":
         void Actions.setThreadAutoSettle(thread, true);

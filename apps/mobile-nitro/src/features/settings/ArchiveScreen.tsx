@@ -1,3 +1,4 @@
+import { readPreferences } from "../../state/preferences.ts";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -181,6 +182,7 @@ async function runThreadAction(
 }
 
 async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
+  if (!readPreferences().confirmThreadDelete) return runThreadAction("delete", thread);
   const confirmed = await confirmAlert({
     title: mNow(msg("Delete thread?")),
     message: mNow(

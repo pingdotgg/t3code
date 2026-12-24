@@ -1,3 +1,4 @@
+import { readMobilePreferences } from "../../state/preferences";
 import * as Dialog from "../../components/ui/Dialog";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
@@ -760,21 +761,27 @@ function ThreadTerminal(props: {
     );
   };
 
+  const closeCurrentTerminal = async () => {
+    if (!readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope)) return;
+    const result = await closeTerminal({
+      environmentId: selectedThread.environmentId,
+      input: { threadId: selectedThread.id, terminalId, deleteHistory: true },
+    });
+    if (AsyncResult.isSuccess(result)) exitNavigation.exited();
+    else Dialog.alert(gt`Couldn't close terminal`, gt`Check the connection and try again.`);
+  };
+
   const handleCloseTerminal = () => {
+    if (readMobilePreferences().confirmTerminalClose === false) {
+      void closeCurrentTerminal();
+      return;
+    }
     Dialog.confirm({
       title: gt`Close terminal "${{ label: resolveTerminalSessionLabel(terminalId, terminal.summary, messages) }}"?`,
       message: gt`This stops the running process and clears its history.`,
       confirmText: gt`Confirm`,
       destructive: true,
-      onConfirm: async () => {
-        if (!readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope)) return;
-        const result = await closeTerminal({
-          environmentId: selectedThread.environmentId,
-          input: { threadId: selectedThread.id, terminalId, deleteHistory: true },
-        });
-        if (AsyncResult.isSuccess(result)) exitNavigation.exited();
-        else Dialog.alert(gt`Couldn't close terminal`, gt`Check the connection and try again.`);
-      },
+      onConfirm: () => void closeCurrentTerminal(),
     });
   };
 
