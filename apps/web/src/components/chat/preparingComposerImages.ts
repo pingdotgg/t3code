@@ -322,6 +322,8 @@ export function useSubmitAfterPreparingImages(
     readonly attachmentIds: ReadonlySet<string>;
     readonly submit: () => void;
   } | null>(null);
+  // Outlives pendingRef until the render that the released send causes.
+  const heldRef = useRef<object | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends only after the render where the compressed images joined the draft
   useEffect(() => {
     const pending = pendingRef.current;
@@ -335,6 +337,7 @@ export function useSubmitAfterPreparingImages(
       [...pending.readyAttachmentIds].some((id) => !current.has(id))
     ) {
       pendingRef.current = null;
+      heldRef.current = null;
       return;
     }
     // An image that joins the draft while the send waits counts as ready, so removing it drops it.
@@ -343,8 +346,11 @@ export function useSubmitAfterPreparingImages(
     pendingRef.current = null;
     // After the composer's later effects have synced its draft refs to this render.
     queueMicrotask(pending.submit);
+    window.setTimeout(() => {
+      if (heldRef.current === pending) heldRef.current = null;
+    });
   }, [preparing, targetKey, blocked, revision, attachmentIds]);
-  return useStableCallback((submit: () => void) => {
+  const hold = useStableCallback((submit: () => void) => {
     const preparingNow = getPreparingComposerImages(targetKey);
     if (preparingNow.length === 0) return false;
     pendingRef.current = {
@@ -355,6 +361,9 @@ export function useSubmitAfterPreparingImages(
       attachmentIds: new Set([...attachmentIds, ...preparingNow.map((image) => image.id)]),
       submit,
     };
+    heldRef.current = pendingRef.current;
     return true;
   });
+  const isHeld = useStableCallback(() => heldRef.current !== null);
+  return { hold, isHeld };
 }

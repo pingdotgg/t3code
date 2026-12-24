@@ -10,7 +10,7 @@ import {
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 
-type QueueSubmit = ReturnType<typeof useSubmitAfterPreparingImages>;
+type QueueSubmit = ReturnType<typeof useSubmitAfterPreparingImages>["hold"];
 
 type DraftImagesStore = StoreApi<{ readonly ids: ReadonlyArray<string>; readonly answer: string }>;
 
@@ -28,7 +28,7 @@ function Probe(props: {
 }) {
   const draftImages = useStore(props.draftImagesStore, (state) => state.ids);
   const answer = useStore(props.draftImagesStore, (state) => state.answer);
-  const queue = useSubmitAfterPreparingImages(
+  const { hold: queue } = useSubmitAfterPreparingImages(
     props.targetKey,
     props.blocked ?? false,
     answer,

@@ -2506,7 +2506,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachmentBlockReason,
     environmentUnavailable: environmentUnavailable !== null,
   });
-  const submitAfterPreparingImages = useSubmitAfterPreparingImages(
+  const { hold: submitAfterPreparingImages, isHeld: isSubmitHeld } = useSubmitAfterPreparingImages(
     attachmentTargetKey,
     submissionBlocked,
     JSON.stringify([
@@ -3919,10 +3919,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       insertLocalFileFallbackPaths: insertLocalFileFallbackPathsStable,
     });
 
-  // Intake can finish after the user went back to a question's options, where Enter answers.
+  // Enter on a question's option can hold its Submit for these images. Its focus then belongs to
+  // the next question's options.
   const focusComposerAfterIntake = () => {
     const doc = composerFormRef.current?.ownerDocument ?? document;
-    if (!pendingUserInputOptionsHaveFocus(doc)) focusComposer();
+    if (isSubmitHeld() && pendingUserInputOptionsHaveFocus(doc)) return;
+    focusComposer();
   };
 
   const addComposerAttachmentsAndFocus = (files: File[]) => {

@@ -9,13 +9,16 @@ public final class T3KeyboardCommandsModule: Module {
       Prop("enabledCommands") { (view: T3KeyboardCommandsView, commands: [String]) in
         view.setEnabledCommands(commands)
       }
-      Events("onCommand")
+      Events("onCommand", "onAnswerSubmit")
     }
   }
 }
 
 public final class T3KeyboardCommandsView: ExpoView {
   let onCommand = EventDispatcher()
+  let onAnswerSubmit = EventDispatcher()
+  // Mirrored in answerSubmitKey.ts.
+  private static let answerSubmitNativeIdPrefix = "submitAnswersOnEnter:"
   private var enabledCommands = Set<String>()
   private let shortcutInputView = UIView(frame: .zero)
   private var jumpModifierMonitor: T3JumpModifierMonitor?
@@ -71,7 +74,29 @@ public final class T3KeyboardCommandsView: ExpoView {
         )
       }
     }
+    if focusedAnswerSubmitId() != nil {
+      commands.append(command("\r", modifiers: [], action: #selector(submitAnswers), title: "Submit Answers"))
+    }
     return commands
+  }
+
+  /// The marker of the focused question option, on which Return submits. UIKit asks for
+  /// `keyCommands` on each key press, so nothing has to follow the focus.
+  private func focusedAnswerSubmitId() -> String? {
+    guard let window, !(window.t3FirstResponder is UITextInput) else { return nil }
+    // Full Keyboard Access can move only the accessibility focus.
+    let focused = [
+      UIFocusSystem.focusSystem(for: window)?.focusedItem as? UIView,
+      UIAccessibility.focusedElement(using: nil) as? UIView,
+    ]
+    let nativeId = Selector(("nativeId"))
+    for case let view? in focused where view.responds(to: nativeId) {
+      if let id = view.value(forKey: "nativeId") as? String,
+         id.hasPrefix(Self.answerSubmitNativeIdPrefix) {
+        return id
+      }
+    }
+    return nil
   }
 
   func setEnabledCommands(_ commands: [String]) {
@@ -165,6 +190,10 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func copyThreadReference() { emit("copyThreadReference") }
   @objc private func handleToggleSidebar() { emit("toggleSidebar") }
   @objc private func cycleHost() { emit("cycleHost") }
+  @objc private func submitAnswers() {
+    guard let nativeId = focusedAnswerSubmitId() else { return }
+    onAnswerSubmit(["nativeId": nativeId])
+  }
 
   private func jumpModifierChanged(_ held: Bool) {
     if held, !enabledCommands.contains("thread.jump.1") { return }

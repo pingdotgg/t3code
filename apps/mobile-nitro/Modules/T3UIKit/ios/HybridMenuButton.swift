@@ -26,17 +26,15 @@ final class HybridMenuButton: HybridMenuButtonSpec {
     view.onSelect = listener
   }
 
-  func setOnPress(listener: (any Callback<(), Void>)?) throws {
+  func setOnPress(listener: (any Callback<(Bool), Void>)?) throws {
     view.onPress = listener
   }
-
-  func setOnEnter(listener: (any Callback<(), Void>)?) throws {}
 }
 
 final class MenuButtonView: UIButton {
   var items: [NavigationFilter] = []
   var onSelect: (any Callback<(String), Void>)?
-  var onPress: (any Callback<(), Void>)?
+  var onPress: (any Callback<(Bool), Void>)?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -46,11 +44,17 @@ final class MenuButtonView: UIButton {
         completion(self?.makeMenuSections() ?? [])
       }
     ])
-    addAction(UIAction { [weak self] _ in self?.onPress?.callAndForget() }, for: .primaryActionTriggered)
+    addAction(UIAction { [weak self] _ in self?.onPress?.callAndForget(false) }, for: .primaryActionTriggered)
   }
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  /// Return on the focused button, which `T3HardwareKeyboardManager` routes here: UIKit gives Full
+  /// Keyboard Access only Space.
+  func pressFromReturn() {
+    onPress?.callAndForget(true)
   }
 
   private func makeMenuSections() -> [UIMenuElement] {

@@ -45,9 +45,9 @@ function Harness({ input, ready }: { input: IntakeInput; ready: (value: Intake) 
 
 function SendProbe(props: {
   target: string;
-  ready: (holdSend: ReturnType<typeof useSubmitAfterPreparingImages>) => void;
+  ready: (holdSend: ReturnType<typeof useSubmitAfterPreparingImages>["hold"]) => void;
 }) {
-  const holdSend = useSubmitAfterPreparingImages(props.target, false, "", []);
+  const { hold: holdSend } = useSubmitAfterPreparingImages(props.target, false, "", []);
   useEffect(() => props.ready(holdSend));
   return null;
 }
@@ -127,7 +127,7 @@ it.each(["available", "full", "duplicate"] as const)(
     });
     const setThreadError = vi.fn();
     let intake!: Intake;
-    let holdSend!: ReturnType<typeof useSubmitAfterPreparingImages>;
+    let holdSend!: ReturnType<typeof useSubmitAfterPreparingImages>["hold"];
     const send = vi.fn();
     await using _screen = await render(
       <>

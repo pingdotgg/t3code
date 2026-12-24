@@ -9,6 +9,9 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 
+// Mirrored in answerSubmitKey.ts.
+private const val ANSWER_SUBMIT_NATIVE_ID_PREFIX = "submitAnswersOnEnter:"
+
 class T3KeyboardCommandsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3KeyboardCommands")
@@ -17,7 +20,7 @@ class T3KeyboardCommandsModule : Module() {
       Prop("enabledCommands") { view: T3KeyboardCommandsView, commands: List<String> ->
         view.enabledCommands = commands.toSet()
       }
-      Events("onCommand")
+      Events("onCommand", "onAnswerSubmit")
     }
   }
 }
@@ -27,6 +30,7 @@ class T3KeyboardCommandsView(
   appContext: AppContext
 ) : ExpoView(context, appContext) {
   private val onCommand by EventDispatcher()
+  private val onAnswerSubmit by EventDispatcher()
   var enabledCommands = emptySet<String>()
   private val jumpModifier = JumpModifierTracker { held ->
     if (held && !enabledCommands.contains("thread.jump.1")) return@JumpModifierTracker false
@@ -60,7 +64,9 @@ class T3KeyboardCommandsView(
     val current = window?.callback
     if (window == null || current == null || current === keyCapture) return
     keyCapture?.detach()
-    keyCapture = KeyCaptureCallback(current, ::handleKeyEvent).also { window.callback = it }
+    val capture = KeyCaptureCallback(current) { submitAnswers(it) || handleKeyEvent(it) }
+    window.callback = capture
+    keyCapture = capture
   }
 
   private fun handleKeyEvent(event: KeyEvent): Boolean {
@@ -68,6 +74,22 @@ class T3KeyboardCommandsView(
     val command = commandFor(event)?.takeIf { enabledCommands.contains(it) } ?: return false
     onCommand(mapOf("command" to command))
     return true
+  }
+
+  // Android would click the focused option on Enter, which unticks it. The press and its repeats
+  // are taken too, so a release alone never clicks.
+  private fun submitAnswers(event: KeyEvent): Boolean {
+    val plainEnter =
+      (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
+        event.hasNoModifiers()
+    val focused = if (plainEnter) appContext.currentActivity?.currentFocus else null
+    val nativeId =
+      (focused?.getTag(com.facebook.react.R.id.view_tag_native_id) as? String)
+        ?.takeIf { it.startsWith(ANSWER_SUBMIT_NATIVE_ID_PREFIX) }
+    if (nativeId != null && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+      onAnswerSubmit(mapOf("nativeId" to nativeId))
+    }
+    return nativeId != null
   }
 
   override fun onWindowFocusChanged(hasWindowFocus: Boolean) {

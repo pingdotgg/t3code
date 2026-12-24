@@ -10,6 +10,8 @@ public final class T3HardwareKeyboardManager {
   public static let shared = T3HardwareKeyboardManager()
   public static let commandSelector = Selector(("handleT3HardwareKeyboardCommand:"))
 
+  private static let pressCommand = "pressFocusedButton"
+
   private var enabledCommands = Set<String>()
   private var listener: (any Callback<(String), Void>)?
   private var cachedCommands: [UIKeyCommand]?
@@ -34,6 +36,29 @@ public final class T3HardwareKeyboardManager {
 
   public func keyCommands() -> [UIKeyCommand]? {
     guard listener != nil, !enabledCommands.isEmpty else { return nil }
+    let commands = shortcutCommands()
+    // The palette has its own Return.
+    guard !enabledCommands.contains("paletteSubmit"), focusedPressButton() != nil else {
+      return commands
+    }
+    let press = UIKeyCommand(
+      title: "Select", action: Self.commandSelector, input: "\r", propertyList: Self.pressCommand)
+    press.wantsPriorityOverSystemBehavior = true
+    return commands + [press]
+  }
+
+  /// UIKit asks for the key commands on each key press, so nothing has to follow the focus.
+  private func focusedPressButton() -> MenuButtonView? {
+    guard let window = keyWindow, !(window.t3FirstResponder is UITextInput) else { return nil }
+    // Full Keyboard Access can move only the accessibility focus.
+    let button =
+      UIFocusSystem.focusSystem(for: window)?.focusedItem as? MenuButtonView
+      ?? UIAccessibility.focusedElement(using: nil) as? MenuButtonView
+    guard let button, !button.showsMenuAsPrimaryAction else { return nil }
+    return button
+  }
+
+  private func shortcutCommands() -> [UIKeyCommand] {
     if let cachedCommands { return cachedCommands }
     var commands: [UIKeyCommand] = []
     let add = { (id: String, input: String, modifiers: UIKeyModifierFlags, title: String) in
@@ -75,8 +100,10 @@ public final class T3HardwareKeyboardManager {
 
   public func canPerform(sender: Any?) -> Bool {
     guard listener != nil, let command = sender as? UIKeyCommand,
-      let id = command.propertyList as? String, enabledCommands.contains(id)
+      let id = command.propertyList as? String
     else { return false }
+    if id == Self.pressCommand { return focusedPressButton() != nil }
+    guard enabledCommands.contains(id) else { return false }
     if id == "commandPalette" || id == "paletteNext" || id == "palettePrevious"
       || id == "paletteSubmit" || id == "paletteDismiss",
       let input = activeFirstResponder() as? UITextInput,
@@ -88,7 +115,12 @@ public final class T3HardwareKeyboardManager {
   }
 
   public func handle(_ command: UIKeyCommand) {
-    guard let id = command.propertyList as? String, enabledCommands.contains(id) else { return }
+    guard let id = command.propertyList as? String else { return }
+    if id == Self.pressCommand {
+      focusedPressButton()?.pressFromReturn()
+      return
+    }
+    guard enabledCommands.contains(id) else { return }
     listener?.callAndForget(id)
   }
 
@@ -100,11 +132,14 @@ public final class T3HardwareKeyboardManager {
   }
 
   private func activeFirstResponder() -> UIResponder? {
-    let window = UIApplication.shared.connectedScenes
+    keyWindow?.t3FirstResponder
+  }
+
+  private var keyWindow: UIWindow? {
+    UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
       .flatMap(\.windows)
       .first(where: \.isKeyWindow)
-    return window?.t3FirstResponder
   }
 }
 

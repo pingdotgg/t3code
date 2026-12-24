@@ -1,4 +1,5 @@
 import { MenuButton, type NavigationFilter } from "app-t3uikit";
+import { Platform } from "nitro-ui-core";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -33,8 +34,8 @@ export type MenuItem = NavigationFilter;
 
 /**
  * A native menu over its parent's frame: lay it last inside a view drawn in JS. It opens on tap,
- * or with `onPress` set, on long press while a tap calls `onPress`. With `onEnter` set, a hardware
- * keyboard's Enter calls it instead of tapping (Android; iOS taps with Space only).
+ * or with `onPress` set, on long press while a tap calls `onPress`. A hardware keyboard's Enter on
+ * the focused button calls `onEnter` when set; without it, Android presses and iOS does nothing.
  */
 export function MenuOverlay(props: {
   readonly items: ReadonlyArray<MenuItem>;
@@ -48,21 +49,19 @@ export function MenuOverlay(props: {
   useLayoutEffect(() => {
     handlers.current = { onSelect, onPress, onEnter };
   });
-  const takesEnter = onEnter !== undefined;
-  const ref = useCallback(
-    (view: MenuButton | null) => {
-      if (view === null) return;
-      view.setOnSelect((id) => handlers.current.onSelect(id));
-      view.setOnPress(() => handlers.current.onPress?.());
-      if (takesEnter) view.setOnEnter(() => handlers.current.onEnter?.());
-      return () => {
-        view.setOnSelect(undefined);
-        view.setOnPress(undefined);
-        if (takesEnter) view.setOnEnter(undefined);
-      };
-    },
-    [takesEnter],
-  );
+  const ref = useCallback((view: MenuButton | null) => {
+    if (view === null) return;
+    view.setOnSelect((id) => handlers.current.onSelect(id));
+    view.setOnPress((fromEnter) => {
+      const { onPress, onEnter } = handlers.current;
+      if (fromEnter && onEnter) onEnter();
+      else if (!fromEnter || Platform.OS === "android") onPress?.();
+    });
+    return () => {
+      view.setOnSelect(undefined);
+      view.setOnPress(undefined);
+    };
+  }, []);
   return (
     <NativeMenuButton
       items={props.items}
