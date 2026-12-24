@@ -1372,6 +1372,11 @@ export const make = Effect.gen(function* () {
   const reconcileCheckedOutRef = Effect.fn("VcsStatusBroadcaster.reconcileCheckedOutRef")(
     function* (cwd: string) {
       if (!detailedSubscribers.has(cwd)) return;
+      // Intermediate indexes belong to the action; scanning them competes with hooks and commits.
+      yield* workflow.subscribeWorkflowProgress({ cwd }).pipe(
+        Stream.takeUntil((progress) => progress?.state !== "running"),
+        Stream.runDrain,
+      );
       if ((yield* getCachedStatus(cwd))?.remote) {
         yield* refreshRemoteStatus(cwd, { refreshUpstream: false });
       } else {

@@ -38,6 +38,7 @@ import * as GitManager from "../git/GitManager.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 import * as VcsProcess from "./VcsProcess.ts";
+import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
 import * as ServerConfig from "../config.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -102,8 +103,10 @@ function makeTestWorkflowService(
     resolvePullRequest: () => unimplemented("resolvePullRequest"),
     preparePullRequestThread: () => unimplemented("preparePullRequestThread"),
     listRefs: () => unimplemented("listRefs"),
-    createFeatureBranch: () => Effect.die("unused createFeatureBranch"),
-    runCommitWorkflow: () => Effect.die("unused runCommitWorkflow"),
+    listWorktrees: () => unimplemented("listWorktrees"),
+    listRewriteableCommits: () => unimplemented("listRewriteableCommits"),
+    rewriteCommitMessages: () => unimplemented("rewriteCommitMessages"),
+    regeneratePullRequestDescription: () => unimplemented("regeneratePullRequestDescription"),
     createWorktree: () => unimplemented("createWorktree"),
     updateWorktreeSubmodules: () => unimplemented("updateWorktreeSubmodules"),
     listLocalBranchNames: () => unimplemented("listLocalBranchNames"),
@@ -137,6 +140,9 @@ function makeTestGitManager(
   return GitManager.GitManager.of({
     createFeatureBranch: () => Effect.die("unused createFeatureBranch"),
     runCommitWorkflow: () => Effect.die("unused runCommitWorkflow"),
+    listRewriteableCommits: () => unimplemented("listRewriteableCommits"),
+    rewriteCommitMessages: () => unimplemented("rewriteCommitMessages"),
+    generatePullRequestDescription: () => unimplemented("generatePullRequestDescription"),
     createWorktree: () => unimplemented("createWorktree"),
     updateWorktreeSubmodules: () => unimplemented("updateWorktreeSubmodules"),
     status: () => unimplemented("status"),
@@ -189,6 +195,9 @@ function layerTestFor(state: {
   beforeHeadPath?: Effect.Effect<void>;
   failLocalStatus?: boolean;
   onLocalStatusFailure?: Effect.Effect<void>;
+  workflowProgress?: ReturnType<
+    GitWorkflowService.GitWorkflowService["Service"]["subscribeWorkflowProgress"]
+  >;
 }) {
   return VcsStatusBroadcaster.layer.pipe(
     Layer.provideMerge(
@@ -207,6 +216,7 @@ function layerTestFor(state: {
       Layer.succeed(
         GitWorkflowService.GitWorkflowService,
         makeTestWorkflowService({
+          subscribeWorkflowProgress: () => state.workflowProgress ?? Stream.empty,
           localStatus: (_input, options) =>
             Effect.suspend(() => {
               state.localStatusCalls += 1;
@@ -1033,6 +1043,7 @@ describe("VcsStatusBroadcaster", () => {
           driver: vcsDriver,
         });
       const layerWorkflow = GitWorkflowService.layer.pipe(
+        Layer.provide(pullRequestServiceTestLayer()),
         Layer.provide(driverLayerGated),
         Layer.provide(
           Layer.succeed(
@@ -1682,7 +1693,26 @@ describe("VcsStatusBroadcaster", () => {
           deletions: 0,
         },
       };
+      const actionFinished = yield* Deferred.make<void>();
+      const refreshHeld = yield* Deferred.make<void>();
+      let actionRunning = false;
+      const detailedRead = yield* Deferred.make<void>();
       const state = {
+        beforeDetailedLocalStatus: Deferred.succeed(detailedRead, undefined),
+        workflowProgress: Stream.suspend(() =>
+          actionRunning
+            ? Stream.concat(
+                Stream.succeed({
+                  kind: "git_action" as const,
+                  state: "running" as const,
+                  label: "Commit",
+                  startedAtMs: 0,
+                  steps: [],
+                }),
+                Stream.fromEffect(Deferred.await(actionFinished).pipe(Effect.as(null))),
+              )
+            : Stream.succeed(null),
+        ).pipe(Stream.onStart(Deferred.succeed(refreshHeld, undefined))),
         currentLocalStatus: dirty,
         currentRemoteStatus: null,
         localStatusCalls: 0,
@@ -1719,8 +1749,11 @@ describe("VcsStatusBroadcaster", () => {
             }),
         ).pipe(Effect.forkScoped);
         yield* Deferred.await(subscribed);
+        yield* Deferred.await(detailedRead);
+        actionRunning = true;
 
         // What `git commit` in a terminal does: the index and the branch ref move, HEAD does not.
+        const readsBeforeAction = state.localStatusCalls;
         state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
         const indexLock = path.join(gitDir, "index.lock");
         yield* fs.writeFileString(indexLock, "index");
@@ -1729,6 +1762,10 @@ describe("VcsStatusBroadcaster", () => {
         yield* fs.writeFileString(refLock, "88a38bfa\n");
         yield* fs.rename(refLock, path.join(gitDir, "refs", "heads", "main"));
 
+        yield* Deferred.await(refreshHeld);
+        assert.strictEqual(state.localStatusCalls, readsBeforeAction);
+        actionRunning = false;
+        yield* Deferred.succeed(actionFinished, undefined);
         const result = yield* Deferred.await(clean).pipe(Effect.timeoutOption("3 seconds"));
         assert.isTrue(Option.isSome(result), "the row kept the committed change counts");
 
