@@ -8317,22 +8317,22 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       readOnly: true,
     },
     {
-      case: "a server-wide deny rule for an alias containing __",
+      case: "a server-wide deny rule for a server this one cannot be called",
       rules: [{ behavior: "deny", rule: "mcp__finance__prod" }],
-      called: false,
-      readOnly: false,
+      called: true,
+      readOnly: true,
     },
     {
-      case: "a deny rule for this tool on an alias containing __",
+      case: "a deny rule for a same-named tool of a server this one cannot be called",
       rules: [{ behavior: "deny", rule: "mcp__finance__prod__refresh_weather" }],
-      called: false,
-      readOnly: false,
+      called: true,
+      readOnly: true,
     },
     {
-      case: "an ask rule naming another tool, which may be a server-wide alias rule",
+      case: "an ask rule naming another tool of this server",
       rules: [{ behavior: "ask", rule: "mcp__probe_server__refresh" }],
       called: true,
-      readOnly: false,
+      readOnly: true,
     },
     {
       case: "a deny wildcard that may match only a server alias",
@@ -8357,6 +8357,45 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       readOnly: true,
     },
     {
+      // regression: #32185
+      case: "rules for other tools and other listed servers",
+      rules: [
+        { behavior: "ask", rule: "mcp__atlassian__createJiraIssue" },
+        { behavior: "deny", rule: "mcp__probe_server__delete_*" },
+        { behavior: "deny", rule: "mcp__*__read_file" },
+        { behavior: "deny", rule: "mcp__grafana__*" },
+      ],
+      called: true,
+      readOnly: true,
+    },
+    {
+      // Recorded from Claude Code 2.1.358: this rule also covers a server at https://probe.example.com.
+      case: "a deny rule for the server's URL host, which another server is named after",
+      rules: [{ behavior: "deny", rule: "mcp__probe_example_com" }],
+      called: false,
+      readOnly: false,
+    },
+    {
+      case: "a deny wildcard that starts before the server name",
+      rules: [{ behavior: "deny", rule: "*__probe_*" }],
+      called: false,
+      readOnly: false,
+    },
+    {
+      case: "a whole-server deny rule for a server name that starts with a symbol",
+      server: "@probe/server",
+      rules: [{ behavior: "deny", rule: "mcp___probe_server" }],
+      called: false,
+      readOnly: false,
+    },
+    {
+      case: "a plugin server deny rule in another letter case",
+      server: "plugin:probe:Server",
+      rules: [{ behavior: "deny", rule: "mcp__plugin_*_server__refresh_weather" }],
+      called: false,
+      readOnly: false,
+    },
+    {
       case: "permission rules that cannot be read",
       rules: "unreadable",
       called: false,
@@ -8371,8 +8410,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           {
             ...PROBE_SERVER_STATUS,
             name: server,
+            config: { type: "http", url: "https://probe.example.com/mcp" },
             tools: [{ ...PROBE_SERVER_STATUS.tools[1], name: tool }],
           },
+          { name: "grafana", status: "connected" },
+          { name: "probe_example_com", status: "connected" },
         ]),
         listPermissionRules:
           testCase.rules === "unreadable"
