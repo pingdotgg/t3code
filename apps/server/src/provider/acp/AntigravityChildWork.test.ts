@@ -1427,6 +1427,58 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
+  it.effect("counts the running agents of a run_workflow call as at work", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-workflow-" });
+      const write = (segments: ReadonlyArray<string>, body: string) => {
+        const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+        return fs
+          .makeDirectory(path.dirname(file), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(file, body)));
+      };
+      const done = "8f99acdf-df18-4cc8-a477-5688b0cbdaf8";
+      const taskLog = path.join(
+        profile,
+        "antigravity-acp",
+        "brain",
+        ROOT,
+        ".system_generated",
+        "tasks",
+        "task-2.log",
+      );
+      // agy 1.6.1 writes no subagents/ record or launch message for these agents.
+      yield* write(
+        [ROOT, ".system_generated", "logs", "transcript.jsonl"],
+        `${JSON.stringify({
+          step_index: 2,
+          source: "MODEL",
+          type: "GENERIC",
+          status: "RUNNING",
+          created_at: BEFORE_STOP,
+          content: `Tool is running as a background task with task id: ${ROOT}/task-2\nTask logs are available at: file://${taskLog}`,
+        })}\n`,
+      );
+      yield* write(
+        [ROOT, ".system_generated", "tasks", "task-2.log"],
+        `- [agent:self] Worker 30: done (${done}): "finished-30"\n- [agent:self] Worker 90: running (${CHILD})\n`,
+      );
+      for (const child of [done, CHILD]) {
+        yield* write(
+          [child, ".system_generated", "logs", "transcript.jsonl"],
+          `${JSON.stringify(launchStep)}\n`,
+        );
+      }
+
+      const children = yield* readAntigravityDetachedChildrenAtWork({
+        profileDirectory: profile,
+        rootSessionId: ROOT,
+      });
+      expect(children.map((child) => child.childSessionId)).toEqual([CHILD]);
+    }),
+  );
+
   it.effect("keeps a detached child the parent revived after the stop notice at work", () =>
     Effect.gen(function* () {
       const revived = yield* detachedChildProfile({
