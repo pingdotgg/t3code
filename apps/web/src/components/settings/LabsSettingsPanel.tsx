@@ -1,5 +1,6 @@
 import {
   backgroundCompactionDescription,
+  deleteOldToolCallsConfirmation,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
@@ -11,6 +12,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 
+import { ensureLocalApi } from "~/localApi";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import {
   updateClientSettings,
@@ -439,6 +441,7 @@ function DeleteOldToolCallsRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+  const m = useMessages();
   if (
     scope.kind === "project" ||
     scope.kind === "checkout" ||
@@ -449,6 +452,19 @@ function DeleteOldToolCallsRow() {
     )
   )
     return null;
+  const change = async (checked: boolean) => {
+    if (checked) {
+      const { title, message } = deleteOldToolCallsConfirmation(
+        connectedEnvironments.map((environment) => environment.label),
+        m,
+      );
+      const confirmed = await ensureLocalApi().dialogs.confirm(`${title}\n${message}`, {
+        variant: "destructive",
+      });
+      if (!confirmed) return;
+    }
+    updateSettings({ deleteOldToolCalls: checked });
+  };
   return (
     <SettingsRow
       serverScoped
@@ -459,7 +475,7 @@ function DeleteOldToolCallsRow() {
         <ScopedSwitch
           settingKeys={["deleteOldToolCalls"]}
           checked={settings.deleteOldToolCalls}
-          onCheckedChange={(checked) => updateSettings({ deleteOldToolCalls: Boolean(checked) })}
+          onCheckedChange={(checked) => void change(Boolean(checked))}
           aria-label={gt`Delete old tool calls`}
         />
       }

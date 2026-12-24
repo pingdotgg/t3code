@@ -107,7 +107,6 @@ const StandardAboutScreen = standardSettings(AboutScreen);
 const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
 const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
-const StandardLabsScreen = standardSettings(LabsScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
 export function SettingsTab() {
@@ -419,7 +418,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="Labs"
-        component={StandardLabsScreen}
+        component={LabsScreen}
         getId={() => "Labs"}
         options={{ title: m(msg("Labs")) }}
       />
