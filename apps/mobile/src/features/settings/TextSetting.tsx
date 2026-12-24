@@ -5,9 +5,10 @@ import {
   textSettingValue,
 } from "@t3tools/client-runtime/settings-text";
 import { useGT, useMessages } from "gt-react-native";
-import { type ComponentProps, useState } from "react";
+import { useState } from "react";
 import { Keyboard } from "react-native";
 
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRow } from "../../components/ui/ListRow";
@@ -22,8 +23,8 @@ import { useSettingsSave } from "./useSettingsWriter";
 
 /** The text saved on every target, opening its form. */
 export function TextSettingRow(props: {
+  readonly icon: AppSymbolName;
   readonly setting: TextSettingKey;
-  readonly icon: ComponentProps<typeof ListRow>["icon"];
   readonly targets: readonly ScopedMobileSettingsTarget[];
   readonly disabled: boolean;
   readonly onPress: () => void;
@@ -64,7 +65,9 @@ export function TextSettingSheet(props: {
   const [problem, setProblem] = useState<string | null>(null);
   const [open, setOpen] = useState(true);
   const save = useSettingsSave();
-  const changed = edited && text.trim() !== opened.saved;
+  // A save that failed may have reached some environments, so even the first text needs saving then.
+  const [tried, setTried] = useState(false);
+  const changed = edited && (tried || text.trim() !== opened.saved);
 
   const submit = async () => {
     if (saving) return;
@@ -78,11 +81,14 @@ export function TextSettingSheet(props: {
       setProblem(gt`The environment is not connected. Reconnect it and try again.`);
       return;
     }
+    // One that connected since is left alone: its text was never shown here.
+    const shown = targets.filter((target) => opened.keys.includes(targetKeys([target])[0]!));
     setSaving(true);
+    setTried(true);
     setProblem(null);
     const failure = await save(
-      targets,
-      planServerSettingsWrites(targets, props.projectSelected, { [setting]: text.trim() }),
+      shown,
+      planServerSettingsWrites(shown, props.projectSelected, { [setting]: text.trim() }),
     );
     setSaving(false);
     if (failure === null) setOpen(false);

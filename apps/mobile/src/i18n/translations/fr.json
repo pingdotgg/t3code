@@ -4398,11 +4398,7 @@
   ],
   "3a062e698b951ddc": "Projet indisponible",
   "7f82a2bdd249e4f9": "Utiliser les valeurs par défaut",
-  "8a0d63098b57730b": "Espace de travail par défaut",
-  "87116d3aa4641da2": "Autorisations par défaut",
-  "6e01051c277edcf0": "Affichage progressif des réponses",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
-  "080216bcb7953282": "Navigateur d’aperçu",
   "cc274ca68179cb42": "Accès des agents au navigateur",
   "053874d81eaeaa89": "Limites d’utilisation",
   "c3f360650bc87130": "Clôture automatique",
@@ -4420,7 +4416,6 @@
   "0412f6f83f185579": "Clones",
   "0515115a707117e7": "Cloner dans des dossiers par hôte",
   "1a4c5a5a50fc2363": "Nouveaux worktrees",
-  "c6cf90f7bf8cd51f": "Sous-modules des worktrees",
   "ce7cbc4e256df670": "Mises à jour du serveur et des fournisseurs",
   "474db3fce8eb73f9": "Mises à jour",
   "09f80834666668e9": "Vérifier les mises à jour des fournisseurs",
@@ -21324,8 +21319,6 @@
       "environments"
     ]
   ],
-  "5debd2174f396089": "Les checkouts de projet sélectionnés utilisent des valeurs différentes",
-  "2e07ac73a545eb58": "Les environnements sélectionnés utilisent des valeurs différentes",
   "3c65f5fcf5915911": "Mixte",
   "373a91e6afc23b7b": [
     "Certains paramètres sont gérés par ",
@@ -29257,5 +29250,11 @@
   "005cef68ebbb52f7": "Pendant que les agents travaillent",
   "e7431ee50141e23a": "Choisissez Tous les projets",
   "9ec4c5788463d501": "Quand la pull request est fusionnée",
-  "8c7d0167b103bc16": "Après des jours sans activité"
+  "8c7d0167b103bc16": "Après des jours sans activité",
+  "08757251d5865381": "Chaque prompt suggéré consomme une requête de plus de votre forfait.",
+  "5c5d72daada2f8a6": "Réponses",
+  "524038341a5d085a": "Jusqu’à sa fusion ou sa fermeture",
+  "bc2c491bd598d957": "Sous-modules",
+  "2e35cccc2cbb9a4c": "Mixte · Désactiver",
+  "fc6bbc6194054549": "Mixte · Activer"
 }

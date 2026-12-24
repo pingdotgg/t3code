@@ -144,6 +144,7 @@ vi.mock("../../components/ui/ThemedSwitch", () => ({
     />
   ),
 }));
+vi.mock("./components/SettingsSelectRow", () => ({ SettingsSelectRow: () => null }));
 vi.mock("./ModelSetting", () => ({ ModelSettingRow: () => null }));
 vi.mock("./TextSetting", () => ({ TextSettingRow: () => null, TextSettingSheet: () => null }));
 vi.mock("./WorktreeSettings", () => ({

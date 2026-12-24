@@ -4409,11 +4409,7 @@
   ],
   "3a062e698b951ddc": "Projeto indisponível",
   "7f82a2bdd249e4f9": "Usar padrões",
-  "8a0d63098b57730b": "Workspace padrão",
-  "87116d3aa4641da2": "Permissões padrão",
-  "6e01051c277edcf0": "Streaming de respostas",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
-  "080216bcb7953282": "Navegador de pré-visualização",
   "cc274ca68179cb42": "Acesso dos agentes ao navegador",
   "053874d81eaeaa89": "Limites de uso",
   "c3f360650bc87130": "Concluir automaticamente",
@@ -4431,7 +4427,6 @@
   "0412f6f83f185579": "Clones",
   "0515115a707117e7": "Clonar em pastas por host",
   "1a4c5a5a50fc2363": "Novos worktrees",
-  "c6cf90f7bf8cd51f": "Submódulos do worktree",
   "ce7cbc4e256df670": "Atualizações do servidor e dos provedores",
   "474db3fce8eb73f9": "Atualizações",
   "09f80834666668e9": "Verificar atualizações dos provedores",
@@ -21441,8 +21436,6 @@
       "environments"
     ]
   ],
-  "5debd2174f396089": "Os checkouts de projeto selecionados usam valores diferentes",
-  "2e07ac73a545eb58": "Os ambientes selecionados usam valores diferentes",
   "3c65f5fcf5915911": "Misto",
   "373a91e6afc23b7b": [
     "Algumas configurações são gerenciadas por ",
@@ -29377,5 +29370,11 @@
   "005cef68ebbb52f7": "Enquanto os agentes trabalham",
   "e7431ee50141e23a": "Selecione Todos os projetos",
   "9ec4c5788463d501": "Quando o pull request é mesclado",
-  "8c7d0167b103bc16": "Após dias sem atividade"
+  "8c7d0167b103bc16": "Após dias sem atividade",
+  "08757251d5865381": "Cada prompt sugerido consome uma requisição extra do seu plano.",
+  "5c5d72daada2f8a6": "Respostas",
+  "524038341a5d085a": "Até ser mesclado ou fechado",
+  "bc2c491bd598d957": "Submódulos",
+  "2e35cccc2cbb9a4c": "Misto · Desativar",
+  "fc6bbc6194054549": "Misto · Ativar"
 }

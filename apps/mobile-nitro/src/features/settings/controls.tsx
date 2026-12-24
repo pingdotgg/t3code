@@ -720,6 +720,7 @@ export function TextBlock(props: {
 
 /** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
 export function ValueRow(props: {
+  readonly icon?: string;
   readonly label: string;
   readonly value: string;
   /** One line under the label, such as why the value has no effect. */
@@ -739,13 +740,16 @@ export function ValueRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 12,
+        gap: props.icon === undefined ? 12 : 14,
         minHeight: 52,
         paddingLeft: props.indented === true ? 54 : 18,
         paddingRight: 18,
       }}
       style={{ opacity: disabled ? 0.5 : 1 }}
     >
+      {props.icon === undefined ? null : (
+        <Icon name={props.icon} size={22} color={theme.iconMuted} />
+      )}
       {props.line === undefined ? (
         <Text fontSize={17} color={theme.foreground}>
           {props.label}

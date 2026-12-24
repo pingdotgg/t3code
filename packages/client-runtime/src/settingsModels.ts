@@ -92,37 +92,56 @@ export function describeModelSetting(
   if (saved === null || Equal.equals(saved, unsetModelSetting(key))) {
     return { selection: null, unset: true, value: resolve(UNSET_MODEL_LABELS[key]), note: null };
   }
-  const generator =
-    key === "textGenerationModelSelection"
-      ? textGeneratorForSelection(first.settings, saved.instanceId)
-      : undefined;
-  const provider = findProvider(first.providers, saved.instanceId);
-  const note =
-    first.providers === null
-      ? null
-      : generator
-        ? modelProviderNote(
-            {
-              displayName: generator.label || saved.instanceId,
-              enabled: generator.enabled,
-              isAvailable: true,
-            },
-            resolve,
-          )
-        : modelProviderNote(
-            provider && {
-              displayName: resolveProviderInstanceDisplayName(provider),
-              enabled: resolveReportedProviderEnabled(first.settings, first.projectId, provider),
-              isAvailable: provider.availability !== "unavailable",
-            },
-            resolve,
-          );
+  const notes = targets.flatMap((target) => {
+    const note = savedModelNote(target, key, saved.instanceId, resolve);
+    return note === null ? [] : [{ label: target.label, note }];
+  });
+  const noted = notes[0];
   return {
     selection: saved,
     unset: false,
-    value: findModel(provider, saved.model)?.name ?? saved.model,
-    note,
+    value:
+      findModel(findProvider(first.providers, saved.instanceId), saved.model)?.name ?? saved.model,
+    note:
+      noted === undefined
+        ? null
+        : notes.length === targets.length
+          ? noted.note
+          : `${noted.label}: ${noted.note}`,
   };
+}
+
+/** Why one target cannot run the model saved on it, or null when it can. */
+function savedModelNote(
+  { projectId, providers, settings }: ModelSettingTarget,
+  key: ModelSettingKey,
+  instanceId: ProviderInstanceId,
+  resolve: M,
+): string | null {
+  if (providers === null) return null;
+  const generator =
+    key === "textGenerationModelSelection"
+      ? textGeneratorForSelection(settings, instanceId)
+      : undefined;
+  if (generator) {
+    return modelProviderNote(
+      {
+        displayName: generator.label || instanceId,
+        enabled: generator.enabled,
+        isAvailable: true,
+      },
+      resolve,
+    );
+  }
+  const provider = findProvider(providers, instanceId);
+  return modelProviderNote(
+    provider && {
+      displayName: resolveProviderInstanceDisplayName(provider),
+      enabled: resolveReportedProviderEnabled(settings, projectId, provider),
+      isAvailable: provider.availability !== "unavailable",
+    },
+    resolve,
+  );
 }
 
 /** Whether `target` can run the model `selection` names on the environment shown in the picker. */
@@ -130,7 +149,7 @@ function offersModel(
   target: ModelSettingTarget,
   shown: ModelSettingTarget,
   selection: Pick<ModelSelection, "instanceId" | "model">,
-  options: ModelOfferOptions,
+  options: { readonly textGeneration?: boolean },
 ): boolean {
   const { instanceId, model } = selection;
   const { settings } = target;
@@ -151,17 +170,18 @@ function offersModel(
   if (
     provider === undefined ||
     provider.driver !== findProvider(shown.providers, instanceId)?.driver ||
-    options.accepts?.(provider) === false ||
     provider.availability === "unavailable" ||
     !resolveReportedProviderEnabled(settings, target.projectId, provider) ||
     (options.textGeneration === true && provider.supportsTextGeneration === false)
   ) {
     return false;
   }
-  const listed = provider.models.find((candidate) => candidate.slug === model);
+  const listed = findModel(provider, model);
   if (options.textGeneration === true && listed?.supportsTextGeneration === false) return false;
   if (listed !== undefined && !listed.isCustom) {
-    return settings.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(model) !== true;
+    return (
+      settings.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(listed.slug) !== true
+    );
   }
   // The provider's list can lag behind a removed custom model, so the settings decide.
   const config = settings.providerInstances[instanceId]?.config;
@@ -175,14 +195,10 @@ function offersModel(
   );
 }
 
-interface ModelOfferOptions {
-  readonly textGeneration?: boolean;
-  readonly accepts?: (provider: ServerProvider) => boolean;
-}
-
 /** Names an environment that cannot run a picked model, which would then be saved there too. */
 export function modelSettingRefusal(
-  input: ModelOfferOptions & {
+  input: {
+    readonly textGeneration?: boolean;
     readonly targets: ReadonlyArray<ModelSettingTarget>;
     /** The one whose models the picker lists. */
     readonly shown: ModelSettingTarget;

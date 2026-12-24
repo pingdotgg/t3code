@@ -4373,11 +4373,7 @@
   ],
   "3a062e698b951ddc": "Projekt nicht verfügbar",
   "7f82a2bdd249e4f9": "Standards verwenden",
-  "8a0d63098b57730b": "Standard-Arbeitsbereich",
-  "87116d3aa4641da2": "Standardberechtigungen",
-  "6e01051c277edcf0": "Antwort-Streaming",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
-  "080216bcb7953282": "Vorschau-Browser",
   "cc274ca68179cb42": "Browserzugriff für Agenten",
   "053874d81eaeaa89": "Nutzungslimits",
   "c3f360650bc87130": "Automatisch erledigen",
@@ -4396,7 +4392,6 @@
   "0412f6f83f185579": "Klone",
   "0515115a707117e7": "In Host-Ordner klonen",
   "1a4c5a5a50fc2363": "Neue Worktrees",
-  "c6cf90f7bf8cd51f": "Worktree-Submodule",
   "ce7cbc4e256df670": "Server- und Anbieter-Updates",
   "474db3fce8eb73f9": "Updates",
   "09f80834666668e9": "Anbieter-Updates prüfen",
@@ -21329,8 +21324,6 @@
       "environments"
     ]
   ],
-  "5debd2174f396089": "Ausgewählte Projekt-Checkouts verwenden unterschiedliche Werte",
-  "2e07ac73a545eb58": "Ausgewählte Umgebungen verwenden unterschiedliche Werte",
   "3c65f5fcf5915911": "Gemischt",
   "373a91e6afc23b7b": [
     "Einige Einstellungen werden von ",
@@ -29254,5 +29247,11 @@
   "005cef68ebbb52f7": "Während Agenten arbeiten",
   "e7431ee50141e23a": "Zum Ändern „Alle Projekte“ wählen",
   "9ec4c5788463d501": "Wenn der Pull Request gemergt wird",
-  "8c7d0167b103bc16": "Nach Tagen ohne Aktivität"
+  "8c7d0167b103bc16": "Nach Tagen ohne Aktivität",
+  "08757251d5865381": "Jeder vorgeschlagene Prompt kostet eine zusätzliche Anfrage.",
+  "5c5d72daada2f8a6": "Antworten",
+  "524038341a5d085a": "Bis er gemergt oder geschlossen wird",
+  "bc2c491bd598d957": "Submodule",
+  "2e35cccc2cbb9a4c": "Gemischt · Ausschalten",
+  "fc6bbc6194054549": "Gemischt · Einschalten"
 }

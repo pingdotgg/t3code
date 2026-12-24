@@ -126,6 +126,13 @@ export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWr
   if (targets.length === 0) return null;
 
   const { days, onEverywhere } = autoSettleDays(targets, page);
+  // An older environment would settle these threads anyway.
+  const offersKeepPullRequests =
+    targets.some(({ settings }) => settings.sidebarAutoSettleAfterDays !== null) &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.threadAutoSettlementScope === true,
+    );
 
   return (
     <View className="gap-6">
@@ -173,6 +180,16 @@ export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWr
           description={gt`After days without activity`}
         />
         {onEverywhere ? <InactiveDaysRow page={page} targets={targets} /> : null}
+        {offersKeepPullRequests ? (
+          <SettingSwitch
+            page={page}
+            targets={targets}
+            setting="sidebarAutoSettleKeepPullRequests"
+            icon={PullRequestGlyph.pullRequest}
+            label={gt`Keep threads with a PR`}
+            description={gt`Until it merges or closes`}
+          />
+        ) : null}
       </SettingsSection>
     </View>
   );

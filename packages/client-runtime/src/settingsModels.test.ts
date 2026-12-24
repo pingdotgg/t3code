@@ -74,5 +74,8 @@ describe("a model setting over several environments", () => {
     expect(
       describeDefault([chosen, target("Studio", { defaultModelSelection: { ...selection } })]),
     ).toMatchObject({ selection, value: "Claude Opus", note: null });
+    expect(
+      describeDefault([chosen, target("Studio", { defaultModelSelection: selection }, [])]).note,
+    ).toMatch(/^Studio: /);
   });
 });

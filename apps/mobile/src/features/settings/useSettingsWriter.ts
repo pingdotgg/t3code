@@ -53,6 +53,7 @@ export function useSettingsSave() {
 }
 
 /** Saves to each environment and resolves to whether all did; an alert says which did not. */
+/** Saves to each environment and resolves to whether all did; an alert says which did not. */
 export function useSettingsWriter() {
   const gt = useGT();
   const m = useMessages();

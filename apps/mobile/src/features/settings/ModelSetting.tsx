@@ -10,8 +10,9 @@ import {
 } from "@t3tools/client-runtime/settings-models";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { useMessages } from "gt-react-native";
-import { type ComponentProps, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { ListRow } from "../../components/ui/ListRow";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -35,8 +36,8 @@ function useModelSettingTargets(targets: readonly ScopedMobileSettingsTarget[]) 
 
 /** The model saved on every target, opening the picker. */
 export function ModelSettingRow(props: {
+  readonly icon: AppSymbolName;
   readonly setting: ModelSettingKey;
-  readonly icon: ComponentProps<typeof ListRow>["icon"];
   readonly label: string;
   readonly targets: readonly ScopedMobileSettingsTarget[];
   readonly disabled: boolean;
@@ -77,12 +78,16 @@ export function SettingsModelRouteScreen({
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   const writeSettings = useSettingsWriter();
   const save = (next: ModelSelection | null) => {
-    setPicked({ selection: next });
+    const pick = { selection: next };
+    setPicked(pick);
     const writes = planServerSettingsWrites(targets, projectSelected, {
       [setting]: next ?? unsetModelSetting(setting),
     });
     saving.current = saving.current.then(async () => {
-      if (!(await writeSettings(targets, writes))) setPicked(null);
+      if (!(await writeSettings(targets, writes))) {
+        // A later pick is still to be saved, and stays shown.
+        setPicked((current) => (current === pick ? null : current));
+      }
     });
   };
 

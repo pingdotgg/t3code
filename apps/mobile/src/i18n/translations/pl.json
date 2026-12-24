@@ -4942,12 +4942,8 @@
   ],
   "3a062e698b951ddc": "Niedostępny projekt",
   "7f82a2bdd249e4f9": "Użyj domyślnych",
-  "8a0d63098b57730b": "Domyślny obszar roboczy",
-  "87116d3aa4641da2": "Domyślne uprawnienia",
-  "6e01051c277edcf0": "Strumieniowanie odpowiedzi",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
-  "080216bcb7953282": "Przeglądarka podglądu",
-  "cc274ca68179cb42": "Dostęp agenta do przeglądarki",
+  "cc274ca68179cb42": "Dostęp agentów do przeglądarki",
   "053874d81eaeaa89": "Limity użycia",
   "c3f360650bc87130": "Automatyczne dokańczanie",
   "0aa9a814847ee5cd": "Inactive days",
@@ -4964,7 +4960,6 @@
   "0412f6f83f185579": "Klony",
   "0515115a707117e7": "Klonuj do folderów hosta",
   "1a4c5a5a50fc2363": "Nowe worktree",
-  "c6cf90f7bf8cd51f": "Podmoduły worktree",
   "ce7cbc4e256df670": "Aktualizacje serwera i dostawców",
   "474db3fce8eb73f9": "Aktualizacje",
   "09f80834666668e9": "Sprawdzaj aktualizacje dostawców",
@@ -26401,8 +26396,6 @@
       "environments"
     ]
   ],
-  "5debd2174f396089": "Wybrane checkouty projektu używają różnych wartości",
-  "2e07ac73a545eb58": "Wybrane środowiska używają różnych wartości",
   "3c65f5fcf5915911": "Mieszane",
   "373a91e6afc23b7b": [
     "Niektóre ustawienia są zarządzane przez ",
@@ -35441,5 +35434,11 @@
   "005cef68ebbb52f7": "Gdy agenci pracują",
   "e7431ee50141e23a": "Aby zmienić, wybierz Wszystkie projekty",
   "9ec4c5788463d501": "Po scaleniu pull requesta",
-  "8c7d0167b103bc16": "Po dniach bez aktywności"
+  "8c7d0167b103bc16": "Po dniach bez aktywności",
+  "08757251d5865381": "Każdy proponowany prompt zużywa dodatkowe zapytanie z planu.",
+  "5c5d72daada2f8a6": "Odpowiedzi",
+  "524038341a5d085a": "Do scalenia lub zamknięcia",
+  "bc2c491bd598d957": "Submoduły",
+  "2e35cccc2cbb9a4c": "Mieszane · Wyłącz",
+  "fc6bbc6194054549": "Mieszane · Włącz"
 }

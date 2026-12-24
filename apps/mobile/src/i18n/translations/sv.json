@@ -4400,11 +4400,7 @@
   ],
   "3a062e698b951ddc": "Projektet är inte tillgängligt",
   "7f82a2bdd249e4f9": "Använd standardvärden",
-  "8a0d63098b57730b": "Standardarbetsyta",
-  "87116d3aa4641da2": "Standardbehörigheter",
-  "6e01051c277edcf0": "Strömning av svar",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
-  "080216bcb7953282": "Förhandsvisningswebbläsare",
   "cc274ca68179cb42": "Agenters webbläsaråtkomst",
   "053874d81eaeaa89": "Användningsgränser",
   "c3f360650bc87130": "Markera som klar automatiskt",
@@ -4422,7 +4418,6 @@
   "0412f6f83f185579": "Kloner",
   "0515115a707117e7": "Klona till värdmappar",
   "1a4c5a5a50fc2363": "Nya worktrees",
-  "c6cf90f7bf8cd51f": "Worktree-submoduler",
   "ce7cbc4e256df670": "Server- och leverantörsuppdateringar",
   "474db3fce8eb73f9": "Uppdateringar",
   "09f80834666668e9": "Sök efter leverantörsuppdateringar",
@@ -21392,8 +21387,6 @@
       "environments"
     ]
   ],
-  "5debd2174f396089": "Valda projektutcheckningar använder olika värden",
-  "2e07ac73a545eb58": "Valda miljöer använder olika värden",
   "3c65f5fcf5915911": "Blandat",
   "373a91e6afc23b7b": [
     "Vissa inställningar hanteras av ",
@@ -29331,5 +29324,11 @@
   "005cef68ebbb52f7": "Medan agenter arbetar",
   "e7431ee50141e23a": "Välj Alla projekt för att ändra",
   "9ec4c5788463d501": "När pull requesten slås samman",
-  "8c7d0167b103bc16": "Efter dagar utan aktivitet"
+  "8c7d0167b103bc16": "Efter dagar utan aktivitet",
+  "08757251d5865381": "Varje föreslagen prompt kostar en extra förfrågan i din plan.",
+  "5c5d72daada2f8a6": "Svar",
+  "524038341a5d085a": "Tills den slås ihop eller stängs",
+  "bc2c491bd598d957": "Submoduler",
+  "2e35cccc2cbb9a4c": "Blandat · Slå av",
+  "fc6bbc6194054549": "Blandat · Slå på"
 }
