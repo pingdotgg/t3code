@@ -198,7 +198,12 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       attempt(route).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
-            if (result._tag === "Failure" && result.failure._tag === "ConnectionTransientError") {
+            // A late answer can bring in a route of another tier.
+            if (
+              routes.includes(route) &&
+              result._tag === "Failure" &&
+              result.failure._tag === "ConnectionTransientError"
+            ) {
               tierHasTransient = true;
             }
           }),
