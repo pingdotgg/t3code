@@ -490,7 +490,7 @@ export interface ChatComposerHandle {
   ) => boolean;
   citeAssistantText: (
     citation: AssistantCitation,
-    sourceAnchor: AssistantCitationSourceAnchor,
+    sourceAnchor?: AssistantCitationSourceAnchor,
   ) => boolean;
   replyToResponse: (response: ResponseContextRecord) => boolean;
   openModelPicker: () => void;
@@ -4780,7 +4780,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           "cursor",
           {
             ensureLeadingBoundary: true,
-            citationCommentAnchor: sourceAnchor,
+            ...(sourceAnchor ? { citationCommentAnchor: sourceAnchor } : {}),
           },
         ),
       replyToResponse: (response) => {

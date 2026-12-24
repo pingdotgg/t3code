@@ -14,6 +14,8 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  OrchestrationV2DispatchCommandError,
   orchestrationV2RunWorkStartedAt,
   WORKSPACE_MISSING_ERROR_CODE,
   type OrchestrationV2NotificationSource,
@@ -43,6 +45,7 @@ import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2M
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { isThreadCompletionSilent } from "@t3tools/shared/agentAwareness";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 
 import {
   threadRuntimeIsActive,
@@ -1083,6 +1086,25 @@ export function splitPendingBackgroundWork(
       resolve,
     ),
   };
+}
+
+const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+
+/** Whether the server rejected a command until the thread's background work is stopped. */
+export function isBackgroundWorkRefusal(error: unknown): boolean {
+  return (
+    isDispatchCommandError(error) && error.code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE
+  );
+}
+
+/** The latest run when background work refused it, which only Stop or the work's end clears. */
+export function backgroundWorkRefusedRunId(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime"> | null,
+): RunId | null {
+  return thread?.runtime?.status === "failed" &&
+    thread.runtime.lastErrorCode === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE
+    ? (thread.latestRun?.runId ?? null)
+    : null;
 }
 
 function backgroundWorkSingleTitle(kind: BackgroundWorkKind, waiting: boolean, resolve: M): string {

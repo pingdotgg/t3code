@@ -230,6 +230,15 @@
   ],
   "packageOverrides": [
     {
+      "name": "@microsoft/copilot-sdk",
+      "version": "2.0.16",
+      "sourceUrl": "https://github.com/github/copilot-sdk",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright GitHub, Inc."]
+      }
+    },
+    {
       "name": "http_ece",
       "version": "1.2.0",
       "sourceUrl": "https://github.com/web-push-libs/encrypted-content-encoding/blob/0562510a30819f52424724a6fd5504becacd98a1/LICENSE",
