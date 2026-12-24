@@ -6,18 +6,14 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { msg, type M, mSource } from "gt-react-native";
 
-import type {
-  ModelCapabilities,
-  ModelSelection,
-  ProjectId,
-  RuntimeMode,
-  ServerConfig as T3ServerConfig,
-} from "@t3tools/contracts";
-import {
-  isManagedDriverAllowed,
-  isProviderDriverKind,
-  resolveReportedProviderEnabled,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -39,6 +35,7 @@ export type ModelOption = {
   readonly providerKey: string;
   readonly providerLabel: string;
   readonly providerDriver: string;
+  readonly supportsAudioInput?: boolean;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly providerIconUrl?: string | undefined;
   readonly providerBadge?: {
@@ -261,6 +258,17 @@ export function resolveSelectableModelSelection(
   );
   const driver =
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
+  // The new-thread picker never lists a hidden model, so a remembered one is stale.
+  const model = findSelectedModel(provider, selection.model);
+  if (
+    model &&
+    !model.isCustom &&
+    config.settings?.providerModelPreferences?.[selection.instanceId]?.hiddenModels?.includes(
+      model.slug,
+    )
+  ) {
+    return null;
+  }
   if (driver === "antigravity") {
     return isProjectDisabledOverride(config, selection.instanceId, projectId) ? null : selection;
   }
@@ -268,11 +276,7 @@ export function resolveSelectableModelSelection(
     isProviderEnabledForProject(config, provider, projectId) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated"
-    ? normalizeSelectionOptions(
-        selection,
-        driver,
-        findSelectedModel(provider, selection.model)?.capabilities,
-      )
+    ? normalizeSelectionOptions(selection, driver, model?.capabilities)
     : null;
 }
 
@@ -486,6 +490,7 @@ function computeModelOptions(
         providerKey: provider.instanceId,
         providerLabel,
         providerDriver: provider.driver,
+        ...(model.supportsAudioInput ? { supportsAudioInput: true } : {}),
         providerBadge,
         ...(provider.supportedRuntimeModes === undefined
           ? {}

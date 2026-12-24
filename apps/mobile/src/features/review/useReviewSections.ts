@@ -1,15 +1,18 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
+  branchChangesStatusRevision,
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext, useMemo } from "react";
 import { msg, useMessages } from "gt-react-native";
 
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
-import type { EnvironmentId, ReviewDiffPreviewSource, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ReviewDiffPreviewSource } from "@t3tools/contracts/review";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useCheckpointDiff } from "../../state/queries";
@@ -89,17 +92,16 @@ export function useReviewSections(input: {
       ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
       : null,
   );
-  const workingTreeQuery = diffPreviewQuery("working-tree");
-  const statusRevision = workingTreeStatusRevision(gitStatus.data);
-  const workingTreePreview = useEnvironmentQuery(
-    workingTreeQuery &&
-      revisionedQuery(
-        workingTreeQuery,
-        null,
-        statusRevision === undefined ? {} : { detail: statusRevision },
-      ),
-  );
-  const branchPreview = useEnvironmentQuery(diffPreviewQuery("branch-range"));
+  const statusRevisionedPreview = (kind: ReviewGitSectionKind) => {
+    const query = diffPreviewQuery(kind);
+    const detail =
+      kind === "working-tree"
+        ? workingTreeStatusRevision(gitStatus.data)
+        : branchChangesStatusRevision(gitStatus.data);
+    return query && revisionedQuery(query, null, detail === undefined ? {} : { detail });
+  };
+  const workingTreePreview = useEnvironmentQuery(statusRevisionedPreview("working-tree"));
+  const branchPreview = useEnvironmentQuery(statusRevisionedPreview("branch-range"));
   const lastGitSections = useAtomValue(
     environmentId !== undefined && selectedThreadCwd !== null
       ? lastReviewGitSectionsAtom(environmentId, selectedThreadCwd)
