@@ -519,6 +519,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
     const canStart = typeof target === "string" ? undefined : target.canStart;
+    // An automatic update pins the release that waited, which need not be the recommended one.
+    const recommendedVersion = canStart ? undefined : targetVersion;
     const dropIfBusy = typeof target === "string" ? false : target.dropIfBusy === true;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
@@ -556,7 +558,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             instanceIds,
             action: "update",
             state,
-            targetVersion,
+            targetVersion: recommendedVersion,
           }),
         ),
       );
@@ -658,9 +660,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 : resolveLatestProviderUpdateAction(fresh, candidateVersion);
             const managedUpdate = targetVersion === undefined ? fresh.managedUpdate : undefined;
             const rejected =
-              targetVersion !== undefined
+              recommendedVersion !== undefined
                 ? !command ||
-                  advisory?.recommendedVersion !== targetVersion ||
+                  advisory?.recommendedVersion !== recommendedVersion ||
                   advisory.status !== "supported"
                 : unverifiedLatest ||
                   advisory?.status === "broken" ||

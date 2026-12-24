@@ -177,6 +177,13 @@ export function makeTargetedProviderUpdateAction(
   const update = capabilities.update;
   const packageName = capabilities.packageName;
   if (!update || !packageName) return null;
+  if (update.lockKey === "claudeAgent-native") {
+    return {
+      ...update,
+      args: ["install", version],
+      command: update.command.replace(/update$/, `install ${version}`),
+    };
+  }
   if (
     !/^(?:npm-global:|bun-global$|pnpm-global$|vite-plus-global$|yarn-global$|volta$)/.test(
       update.lockKey,
