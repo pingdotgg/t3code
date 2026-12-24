@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { looksLikeInterimNarration } from "./orchestrationV2Timeline.ts";
 
 type AssistantMessagePhase = Extract<
@@ -180,7 +180,7 @@ function replyBefore(
 }
 
 /** A reply long enough to be an answer rather than narration between tool calls. */
-function isSubstantiveReply(reply: AssistantReply): boolean {
+export function isSubstantiveReply(reply: { readonly text: string }): boolean {
   const text = reply.text.trim();
   return text.length >= 120 && !isShortInterimNarration(text);
 }
