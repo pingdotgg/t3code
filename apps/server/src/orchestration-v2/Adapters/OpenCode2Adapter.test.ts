@@ -1690,6 +1690,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect(
+    "settles a stopped subagent's next run when its old report comes with the message",
+    () =>
+      Effect.gen(function* () {
+        const offered = yield* Deferred.make<string | null>();
+        const { harness, thread } = yield* openResumed([
+          ...launchedAndRunning,
+          ...interruptSeq(CHILD),
+          execInt(CHILD),
+          // Interrupting the agent also drops the wake this report asked for.
+          subagentReport("msg_report_1", "Subagent cancelled", { state: "cancelled" }),
+          ...interruptSeq(),
+          execInt(),
+          ...promptSeq(),
+          execStart(),
+          delivered("msg_report_1"),
+          delivered(PROMPT_ID),
+          ...callAgain(),
+          execStart(CHILD),
+          execOk(),
+          ...bgWake("msg_report_2", "AGAIN_OK"),
+        ]).pipe(
+          offerLayer((request) => Deferred.succeed(offered, request.detail).pipe(Effect.asVoid)),
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.childThreadId !== null);
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        yield* thread.turn("go ahead");
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.title === "Again" && e.subagent.completedAt !== null,
+        );
+        assert.deepEqual(
+          harness.subagents().map((each) => [each.title, each.status]),
+          [
+            ["Sleep", "interrupted"],
+            ["Again", "completed"],
+          ],
+        );
+        assert.include(yield* Deferred.await(offered), "AGAIN_OK");
+      }),
+  );
+
   it.effect("reports unanswered Stop as timeout and ignores its late end on the next turn", () =>
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["late-end"]);
