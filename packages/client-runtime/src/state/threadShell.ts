@@ -183,19 +183,16 @@ export function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSuba
 }
 
 /** Why a thread is flagged: the strongest kind, and the id of every request behind it. */
-type Flag<Kind = PendingSubagentRequest> = Readonly<{ kind: Kind; ids: Record<string, true> }>;
+type Flag = Readonly<{ kind: PendingSubagentRequest; ids: Record<string, true> }>;
 
-/** A user-only card or wait keeps its mark through roll-ups; clients see it as user_input. */
-type RolledUpRequest = Flag<PendingSubagentRequest | "user_only_input">;
+/** The kind of each request behind a flag, by id. A user-only one keeps its mark through roll-ups. */
+type RolledUpRequest = Readonly<Record<string, PendingSubagentRequest | "user_only_input">>;
 
-const REQUEST_RANK = { user_input: 0, user_only_input: 1, approval: 2 } as const;
+const isEmpty = (request: RolledUpRequest) => Object.keys(request).length === 0;
 
-const stronger = <B extends RolledUpRequest | null>(a: RolledUpRequest | null | undefined, b: B) =>
-  a == null
-    ? b
-    : b === null
-      ? a
-      : { ...(REQUEST_RANK[b.kind] > REQUEST_RANK[a.kind] ? b : a), ids: { ...a.ids, ...b.ids } };
+/** Leaves out what a live coordinator can answer. */
+const withoutQuestions = (request: RolledUpRequest): RolledUpRequest =>
+  Object.fromEntries(Object.entries(request).filter(([, kind]) => kind !== "user_input"));
 
 const atOrAfter = (at: DateTime.Utc | null | undefined, since: DateTime.Utc) =>
   at != null && DateTime.toEpochMillis(at) >= DateTime.toEpochMillis(since);
@@ -211,26 +208,23 @@ const wakeIsPending = (parent: OrchestrationV2ThreadShell, askedAt: DateTime.Utc
       atOrAfter(parent.latestRunCompletedAt, askedAt))
   );
 
-const rolledUpRequest = (
-  thread: OrchestrationV2ThreadShell,
-  request: PendingSubagentRequest | null,
-): RolledUpRequest["kind"] | null =>
-  request === "user_input" &&
-  (thread.pendingRuntimeRequest?.userOnly === true || waitsOnUser(thread))
-    ? "user_only_input"
-    : request;
-
-/** A child's request by ids that hold while it waits: its card's, and each wait's with its mark. */
-const ask = (thread: OrchestrationV2ThreadShell, kind: RolledUpRequest["kind"] | null) => {
-  if (kind === null) return null;
-  const ids: Record<string, true> = {};
-  const card = requestOf(thread) && thread.pendingRuntimeRequest;
-  if (card) ids[card.id] = true;
+/** What a child asks, by ids that hold while it waits: its card's, and each wait's with its mark. */
+function ask(thread: OrchestrationV2ThreadShell): RolledUpRequest {
+  const request: Record<string, RolledUpRequest[string]> = {};
+  if (!asksParent(thread)) return request;
+  const sideChat = thread.lineage.sideChat === true;
+  const userOnly = sideChat ? "user_input" : "user_only_input";
+  const card = thread.pendingRuntimeRequest;
+  const kind = sideChat
+    ? requestOf(thread)
+    : subagentRequest({ ...thread, pendingBackgroundTasks: [] });
+  if (card && kind) request[card.id] = kind === "user_input" && card.userOnly ? userOnly : kind;
   for (const task of thread.pendingBackgroundTasks ?? []) {
-    if (task.needsUserAction) ids[`${thread.id}:${task.taskId}:${task.needsUserActionAt}`] = true;
+    if (task.needsUserAction !== true) continue;
+    request[`${thread.id}:${task.taskId}:${task.needsUserActionAt}`] = userOnly;
   }
-  return { kind, ids };
-};
+  return request;
+}
 
 /** A side chat asks its user directly, so questions roll up to the parent as well as approvals. */
 function sideChatRequest(thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null {
@@ -258,14 +252,16 @@ export function pendingSubagentRequestsByThread(
   let byId: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> | undefined;
   const threadOf = (threadId: ThreadId) =>
     (byId ??= new Map(threads.map((thread) => [thread.id, thread] as const))).get(threadId);
-  const flag = (firstParentId: ThreadId | null, request: RolledUpRequest, seen: Set<ThreadId>) => {
+  const flag = (firstParentId: ThreadId | null, asked: RolledUpRequest, seen: Set<ThreadId>) => {
     let parentId = firstParentId;
+    let request = asked;
     while (parentId !== null && !seen.has(parentId)) {
       seen.add(parentId);
       const parent = threadOf(parentId);
       // A live coordinator can answer child questions; an idle one needs the user.
-      if (request.kind === "user_input" && (parent === undefined || isChildRunLive(parent))) return;
-      requests.set(parentId, stronger(requests.get(parentId), request));
+      if (parent === undefined || isChildRunLive(parent)) request = withoutQuestions(request);
+      if (isEmpty(request)) return;
+      requests.set(parentId, { ...requests.get(parentId), ...request });
       parentId =
         parent?.lineage.relationshipToParent === "subagent" || parent?.lineage.sideChat === true
           ? parent.lineage.parentThreadId
@@ -274,35 +270,26 @@ export function pendingSubagentRequestsByThread(
   };
   for (const child of threads) {
     const parentId = child.lineage.parentThreadId;
+    const request = ask(child);
+    if (isEmpty(request)) continue;
     if (child.lineage.sideChat === true) {
-      const request = ask(child, sideChatRequest(child));
-      if (parentId !== null && request !== null) {
-        requests.set(parentId, stronger(requests.get(parentId), request));
-      }
+      if (parentId !== null) requests.set(parentId, { ...requests.get(parentId), ...request });
       continue;
     }
     if (child.lineage.relationshipToParent !== "subagent") continue;
-    const request = ask(child, rolledUpRequest(child, subagentRequest(child)));
-    if (request === null) continue;
     const parent = parentId === null ? undefined : threadOf(parentId);
     const askedAt = child.pendingRuntimeRequest?.createdAt;
-    if (
-      request.kind === "user_input" &&
-      parent !== undefined &&
-      askedAt !== undefined &&
-      wakeIsPending(parent, askedAt)
-    ) {
-      continue;
-    }
-    flag(parentId, request, new Set([child.id]));
+    const willAnswer =
+      parent !== undefined && askedAt !== undefined && wakeIsPending(parent, askedAt);
+    flag(parentId, willAnswer ? withoutQuestions(request) : request, new Set([child.id]));
   }
   for (const task of delegated) flag(task.parentThreadId, task.request, new Set());
   return requests.size === 0 ? EMPTY_SUBAGENT_REQUESTS : requests;
 }
 
 const sameRequests = (
-  left: ReadonlyMap<ThreadId, RolledUpRequest>,
-  right: ReadonlyMap<ThreadId, RolledUpRequest>,
+  left: ReadonlyMap<ThreadId, object>,
+  right: ReadonlyMap<ThreadId, object>,
 ): boolean => {
   if (left.size !== right.size) return false;
   for (const [threadId, request] of right) {
@@ -773,11 +760,8 @@ export function createEnvironmentThreadShellAtoms(input: {
       const next = new Map(flags);
       for (const [environmentId, tasks] of tasksByDelegator) {
         const delegated = tasks.flatMap(({ runsIn, thread, parentThreadId }) => {
-          const request = stronger(
-            requestsOf(runsIn).get(thread.id),
-            ask(thread, rolledUpRequest(thread, subagentRequest(thread))),
-          );
-          return request === null ? [] : [{ parentThreadId, request }];
+          const request = { ...requestsOf(runsIn).get(thread.id), ...ask(thread) };
+          return isEmpty(request) ? [] : [{ parentThreadId, request }];
         });
         if (delegated.length === 0) continue;
         const requests = pendingSubagentRequestsByThread(
@@ -820,8 +804,11 @@ export function createEnvironmentThreadShellAtoms(input: {
         return previous;
       }
       const next = new Map<ThreadId, Flag>();
-      for (const [threadId, { kind, ids }] of rolledUp) {
-        next.set(threadId, { kind: kind === "user_only_input" ? "user_input" : kind, ids });
+      for (const [threadId, request] of rolledUp) {
+        next.set(threadId, {
+          kind: Object.values(request).includes("approval") ? "approval" : "user_input",
+          ids: Object.fromEntries(Object.keys(request).map((id) => [id, true as const])),
+        });
       }
       if (sameRequests(previous, next)) return previous;
       previous = next;

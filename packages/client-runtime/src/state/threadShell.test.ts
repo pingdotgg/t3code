@@ -423,13 +423,18 @@ describe("v2 thread shell lists", () => {
     });
     const ref = { environmentId, threadId: root.id };
     const dispose = registry.mount(threads.threadShellAtom(ref));
-    const show = (...children: ReadonlyArray<OrchestrationV2ThreadShell>) => {
+    const showUnder = (
+      parent: OrchestrationV2ThreadShell,
+      ...children: ReadonlyArray<OrchestrationV2ThreadShell>
+    ) => {
       registry.set(snapshotAtom(environmentId), {
         ...v2ShellSnapshot,
-        threads: [root, ...children],
+        threads: [parent, ...children],
       });
       return registry.get(threads.pendingSubagentRequestsAtom(environmentId));
     };
+    const show = (...children: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+      showUnder(root, ...children);
     const flagged = (...ids: ReadonlyArray<string>) =>
       new Map([
         [root.id, { kind: "approval", ids: Object.fromEntries(ids.map((id) => [id, true])) }],
@@ -444,18 +449,27 @@ describe("v2 thread shell lists", () => {
     expect(show(child("a", "command"), child("b", "command"))).toEqual(flagged("a-asks", "b-asks"));
     expect(registry.get(threads.threadShellAtom(ref))).toBe(row);
 
-    // A linked machine's task brings its own request's id.
-    registry.set(snapshotAtom(remoteEnvironmentId), {
-      ...v2ShellSnapshot,
-      threads: [
-        {
-          ...child("remote", "command"),
-          lineage: root.lineage,
-          delegatedFrom: { environmentId, threadId: root.id, title: root.title },
-        },
-      ],
+    // A linked machine's task brings its own request's id, but no question for the live
+    // coordinator, not even with its own subagent's approval.
+    const remote = (kind: "command" | "user_input") => ({
+      ...child("remote", kind),
+      lineage: root.lineage,
+      delegatedFrom: { environmentId, threadId: root.id, title: root.title },
     });
+    const nested = child("nested", "command");
+    const showRemote = (...remoteThreads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        threads: remoteThreads,
+      });
+    showRemote(remote("command"));
     expect(show(child("b", "command"))).toEqual(flagged("b-asks", "remote-asks"));
+    showRemote(remote("user_input"), {
+      ...nested,
+      lineage: { ...nested.lineage, parentThreadId: ThreadId.make("remote") },
+    });
+    expect(show()).toEqual(flagged("nested-asks"));
+    showRemote();
 
     // Every open wait has its id from the start, so when one ends the other is not a new request.
     const wait = (taskId: string, needsUserActionAt: string) => ({
@@ -469,6 +483,21 @@ describe("v2 thread shell lists", () => {
       Object.keys(show({ ...child("a"), pendingBackgroundTasks }).get(root.id)?.ids ?? {});
     const both = idsOf(older, wait("newer", "2026-12-07T11:00:00.000Z"));
     expect(both).toEqual(expect.arrayContaining(idsOf(older)));
+
+    // Nor does a wait bring a question along, unless only the user can answer that too.
+    const asking = { ...child("a", "user_input"), pendingBackgroundTasks: [older] };
+    const question = asking.pendingRuntimeRequest!;
+    expect(Object.keys(show(asking).get(root.id)?.ids ?? {})).toEqual(idsOf(older));
+    const userOnly = { ...asking, pendingRuntimeRequest: { ...question, userOnly: true } };
+    const idle = {
+      ...root,
+      status: "completed" as const,
+      activityRunStatus: null,
+      latestRunRequestedAt: v2Now,
+    };
+    for (const flags of [show(userOnly), showUnder(idle, asking)]) {
+      expect(flags.get(root.id)?.ids).toHaveProperty(question.id);
+    }
     dispose();
     registry.dispose();
   });
