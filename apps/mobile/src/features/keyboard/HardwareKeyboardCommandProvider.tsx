@@ -236,7 +236,7 @@ export function HardwareKeyboardCommandProvider({
   const overrides = useAtomValue(hardwareShortcutsAtom);
   const shortcuts = useMemo(
     () =>
-      recording
+      recording || overrides === null
         ? []
         : nativeHardwareShortcuts(enabledCommands, overrides, SHORTCUT_PLATFORM, messages),
     [recording, enabledCommands, overrides, messages],

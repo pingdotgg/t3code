@@ -12,6 +12,7 @@ import {
   type HardwareShortcutCommand,
   type HardwareShortcutOverrides,
 } from "@t3tools/client-runtime/hardware-shortcuts";
+import { useIsFocused } from "@react-navigation/native";
 import { useGT, useMessages, type Msg } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Keyboard, Platform } from "react-native";
@@ -34,6 +35,11 @@ import {
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 
+const NO_OVERRIDES: HardwareShortcutOverrides = {};
+// Phones have no thread shortcuts on iOS; see HardwareKeyboardCommandProvider.
+const THREAD_SHORTCUTS =
+  Platform.OS === "android" ? "Ctrl+1–9" : Platform.OS === "ios" && Platform.isPad ? "⌘1–9" : null;
+
 interface Recording {
   readonly command: HardwareShortcutCommand;
   /** The shortcut the new one takes the place of. */
@@ -45,7 +51,8 @@ export function SettingsKeyboardShortcutsRouteScreen() {
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
-  const overrides = useAtomValue(hardwareShortcutsAtom);
+  const overrides = useAtomValue(hardwareShortcutsAtom) ?? NO_OVERRIDES;
+  const focused = useIsFocused();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const [query, setQuery] = useState("");
   const [recording, setRecording] = useState<Recording | null>(null);
@@ -62,16 +69,28 @@ export function SettingsKeyboardShortcutsRouteScreen() {
     { commands: SHORTCUT_COMMANDS, overrides, platform: SHORTCUT_PLATFORM, query },
     m,
   );
-  const save = (hardwareShortcuts: HardwareShortcutOverrides) =>
-    void savePreferences({ hardwareShortcuts });
+  // From what is stored by then: another row can change while a shortcut is recorded.
+  const save = (change: (current: HardwareShortcutOverrides) => HardwareShortcutOverrides) =>
+    void savePreferences({
+      transform: ({ hardwareShortcuts }) => ({
+        hardwareShortcuts: change(hardwareShortcuts ?? NO_OVERRIDES),
+      }),
+    });
 
   const stop = () => {
     stopRecording.current?.();
     stopRecording.current = null;
     setRecording(null);
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives the app its shortcuts back when the page closes while recording
-  useEffect(() => () => stopRecording.current?.(), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives the app its shortcuts back when the page closes or another screen covers it while recording
+  useEffect(() => {
+    if (!focused) return;
+    return () => {
+      stopRecording.current?.();
+      stopRecording.current = null;
+      setRecording(null);
+    };
+  }, [focused]);
 
   const record = (command: HardwareShortcutCommand, replaces: string | null) => {
     stop();
@@ -85,13 +104,16 @@ export function SettingsKeyboardShortcutsRouteScreen() {
         return;
       }
       stop();
-      if ("keys" in result) save(setHardwareShortcut(overrides, command, result.keys, replaces));
+      if ("keys" in result) {
+        save((current) => setHardwareShortcut(current, command, result.keys, replaces));
+      }
     });
   };
   const run = (row: HardwareShortcutRow, action: HardwareShortcutAction) => {
     if (action.kind === "record") record(row.command, action.replaces);
-    else if (action.kind === "reset") save(resetHardwareShortcut(overrides, row.command));
-    else save(removeHardwareShortcut(overrides, row.command, action.keys));
+    else if (action.kind === "reset") {
+      save((current) => resetHardwareShortcut(current, row.command));
+    } else save((current) => removeHardwareShortcut(current, row.command, action.keys));
   };
 
   const renderRow = (row: HardwareShortcutRow) => {
@@ -163,9 +185,11 @@ export function SettingsKeyboardShortcutsRouteScreen() {
             <SettingsSection
               key={section.id}
               title={m(section.title)}
-              {...(index === sections.length - 1
-                ? { footer: gt`Tap a command, then press the keys on a connected keyboard.` }
-                : {})}
+              {...(section.id === "threads" && THREAD_SHORTCUTS !== null
+                ? { footer: gt`${{ keys: THREAD_SHORTCUTS }} always go to threads.` }
+                : index === 0
+                  ? { footer: gt`Tap a command, then press the keys on a connected keyboard.` }
+                  : {})}
             >
               {section.rows.map(renderRow)}
             </SettingsSection>
@@ -184,7 +208,7 @@ export function SettingsKeyboardShortcutsRouteScreen() {
                   message: gt`Every command gets its original shortcut back.`,
                   confirmText: gt({ context: "verb, restores the defaults" })`Reset`,
                   destructive: true,
-                  onConfirm: () => save({}),
+                  onConfirm: () => save(() => NO_OVERRIDES),
                 });
               }}
             />
