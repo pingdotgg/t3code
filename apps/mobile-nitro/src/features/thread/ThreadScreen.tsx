@@ -32,12 +32,14 @@ import {
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  backgroundWorkRefusedRunId,
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
+  isBackgroundWorkRefusal,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -524,10 +526,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
     if (missingWorkspace !== null) return;
-    await resumeThreadRun(
+    const result = await resumeThreadRun(
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
     );
+    if (result?._tag === "Failure" && isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
+      showBackgroundWork();
+    }
   };
 
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
@@ -752,6 +757,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   ) {
     setAccessory(null);
   }
+  // A refused message says to press Stop, which only the background line has.
+  const refusedRunId = canShowBackground ? backgroundWorkRefusedRunId(shell) : null;
+  const [seenRefusedRunId, setSeenRefusedRunId] = useState<string | null>(null);
+  if (refusedRunId !== seenRefusedRunId) {
+    setSeenRefusedRunId(refusedRunId);
+    if (refusedRunId !== null) setAccessory("background");
+  }
+  const showBackgroundWork = useCallback(() => setAccessory("background"), []);
   const hideAccessory = useCallback(() => setAccessory(null), []);
   const activityMenuItems = [
     ...(canShowSideChats
@@ -1264,12 +1277,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
       onStop: stableStop,
       onResume: stableResume,
+      onBackgroundWorkRefusal: showBackgroundWork,
     }),
     [
       approval,
       composerApprovals,
       promptSuggestion,
       runControls,
+      showBackgroundWork,
       stableResume,
       stableStop,
       userInput,
