@@ -124,51 +124,61 @@ const holdsRedactedSecret = (saved: unknown): boolean =>
       ((saved as { readonly valueRedacted?: unknown }).valueRedacted === true ||
         Object.values(saved).some(holdsRedactedSecret));
 
-function writeWasDropped(value: unknown, before: unknown, saved: unknown): boolean {
+/** Servers trim text and leave out empty fields, so neither makes two values differ. */
+function comparable(value: unknown): unknown {
+  if (value === null || value === "") return undefined;
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value)) return value.map(comparable);
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, entry]) => {
+      const next = comparable(entry);
+      return next === undefined ? [] : [[key, next]];
+    }),
+  );
+}
+
+const same = (left: unknown, right: unknown) => Equal.equals(comparable(left), comparable(right));
+
+/** Whether any part of a value that was to change from `before` to `expected` was left as it was. */
+function writeWasDropped(expected: unknown, before: unknown, saved: unknown): boolean {
+  if (same(expected, before)) return false;
   // A replaced secret comes back as the same marker as the one before it.
   const redacted = isPlainObject(saved) ? saved.valueRedacted === true : holdsRedactedSecret(saved);
-  if (value !== null && redacted) return false;
-  if (value === null) return before != null && Equal.equals(saved, before);
-  if (isPlainObject(value) && !Array.isArray(before) && !Array.isArray(saved)) {
+  if (redacted && comparable(expected) !== undefined) return false;
+  if (isPlainObject(expected) && !Array.isArray(before) && !Array.isArray(saved)) {
     const field = (source: unknown, key: string) =>
       isPlainObject(source) ? source[key] : undefined;
-    return Object.entries(value).some(([key, next]) =>
-      writeWasDropped(next, field(before, key), field(saved, key)),
-    );
+    return [
+      ...new Set([...Object.keys(expected), ...Object.keys(isPlainObject(before) ? before : {})]),
+    ].some((key) => writeWasDropped(expected[key], field(before, key), field(saved, key)));
   }
-  const unchanged =
-    typeof value === "string" && typeof before === "string"
-      ? value.trim() === before
-      : Equal.equals(value, before);
-  return !unchanged && Equal.equals(saved, before);
+  return same(saved, before);
 }
 
 /** Older servers silently drop unknown keys; report them so rows cannot stay mixed forever. */
 function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | undefined) {
   if (saved === undefined) return [];
-  return Object.entries(write.patch).flatMap(([key, value]) => {
+  // A patch can be worded as a request, such as an edit, so compare what it should result in.
+  const expected = applyServerSettingsPatch(write.previous, write.patch);
+  return Object.entries(write.patch).flatMap(([key]) => {
     // Some patch keys are requests, such as a revoke, that no saved setting mirrors.
     if (!SERVER_KEYS.has(key)) return [];
     if (key === "backgroundActivity" && write.patch.backgroundActivity !== undefined) {
       // Servers normalize this object, so compare effective values rather than the raw patch.
       const before = resolveServerBackgroundActivitySettings(write.previous);
-      const expected = resolveServerBackgroundActivitySettings(
-        applyServerSettingsPatch(write.previous, {
-          backgroundActivity: write.patch.backgroundActivity,
-        }),
-      );
+      const wanted = resolveServerBackgroundActivitySettings(expected);
       const after = resolveServerBackgroundActivitySettings(saved);
       const fields = Object.keys(before) as Array<keyof typeof before>;
       return fields.some(
         (field) =>
-          !Equal.equals(expected[field], before[field]) &&
-          Equal.equals(after[field], before[field]),
+          !Equal.equals(wanted[field], before[field]) && Equal.equals(after[field], before[field]),
       )
         ? [key]
         : [];
     }
     return writeWasDropped(
-      value,
+      expected[key as keyof ServerSettings],
       write.previous[key as keyof ServerSettings],
       saved[key as keyof ServerSettings],
     )

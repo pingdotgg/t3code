@@ -145,6 +145,63 @@ describe("scoped settings writer", () => {
       expect(result.failedEnvironments).toEqual([]);
     });
 
+    it("accepts an edited text generator, and reports an ignored edit", async () => {
+      const id = ProviderInstanceId.make("generator");
+      const generator = {
+        kind: "openaiCompatible",
+        label: "Local",
+        baseUrl: "https://llm.example/v1",
+        apiKey: "••••••",
+        enabled: true,
+      } as const;
+      const settings = { ...DEFAULT_SERVER_SETTINGS, textGenerators: { [id]: generator } };
+      const edit = (ignored: boolean) => {
+        const { write } = writer({
+          update: async ({ input }) =>
+            ignored ? settings : applyServerSettingsPatch(settings, input.patch),
+          copy: () => settings,
+        });
+        return write([environment("Server", settings)], (current) =>
+          planEnvironmentPatches(current, () => ({
+            textGenerators: { [id]: { update: { ...generator, enabled: false } } },
+          })),
+        );
+      };
+      expect((await edit(false)).failedEnvironments).toEqual([]);
+      expect((await edit(true)).failedEnvironments).toHaveLength(1);
+    });
+
+    it("accepts a token saved under the host's lowercase name, and reports an ignored reset", async () => {
+      const failures = async (
+        settings: ServerSettings,
+        patch: ServerSettingsPatch,
+        saved: ServerSettings,
+      ) => {
+        const { write } = writer({ update: async () => saved, copy: () => settings });
+        const result = await write([environment("Server", settings)], (current) =>
+          planEnvironmentPatches(current, () => patch),
+        );
+        return result.failedEnvironments.length;
+      };
+      const hosts = (host: string, token: string) => ({
+        sourceControlHosts: { github: { tokens: { [host]: token } } },
+      });
+      expect(
+        await failures(DEFAULT_SERVER_SETTINGS, hosts("GitHub.Example.com", "token"), {
+          ...DEFAULT_SERVER_SETTINGS,
+          ...hosts("github.example.com", "••••••"),
+        }),
+      ).toBe(0);
+
+      const kept = { enableAgentBrowserAccess: false };
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: { [projectId]: { ...kept, defaultAutoPull: true } },
+      };
+      const reset = { projectSettingsOverrides: { [projectId]: kept } };
+      expect(await failures(settings, reset, settings)).toBe(1);
+    });
+
     it("accepts a revoke, which no saved setting mirrors", async () => {
       const { write } = writer({ update: async () => DEFAULT_SERVER_SETTINGS });
       const result = await write([server], (current) =>
