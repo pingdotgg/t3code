@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { totalTokens } from "@t3tools/provider-core/server/usage";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -711,5 +712,132 @@ describe("readAntigravityUsage", () => {
         before,
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "deduplicates keyless step, generation and mirrored retry copies while keeping distinct retries and repeated turns",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const genStamp1 = protoNumber(1, 1780000000);
+        const stepStamp1 = protoNumber(1, 1780000005);
+        const genStamp2 = protoNumber(1, 1780000010);
+        const stepStamp2 = protoNumber(1, 1780000015);
+        const stepOnlyStamp = protoNumber(1, 1780000020);
+        const primaryUsage = [
+          ...protoNumber(2, 2349),
+          ...protoNumber(3, 211),
+          ...protoNumber(5, 171965),
+          ...protoNumber(9, 40),
+        ];
+        const distinctRetry = [
+          ...protoNumber(1, 1026),
+          ...protoNumber(2, 120),
+          ...protoNumber(3, 15),
+        ];
+        const stepOnlyUsage = [
+          ...protoNumber(2, 2634),
+          ...protoNumber(3, 1866),
+          ...protoNumber(5, 259421),
+        ];
+        yield* seedDatabase(path.join(dir, "keyless-session.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            // Earlier step-only call sharing primaryUsage totals must not steal Turn 1's generation pairing.
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([
+                ...protoBytes(9, primaryUsage),
+                ...protoBytes(8, protoNumber(1, 1779999000)),
+                ...protoBytes(24, protoText(12, "Gemini 3.8 Flash High")),
+              ]),
+            ]);
+            // Turn 1: keyless generation (idx 0) with mirrored retry + distinct retry, paired with step (idx 1) at a later timestamp.
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, primaryUsage),
+                  ...protoBytes(17, protoBytes(2, primaryUsage)),
+                  ...protoBytes(17, protoBytes(2, distinctRetry)),
+                  ...protoText(19, "gemini-3.8-flash-n"),
+                  ...protoBytes(9, protoBytes(4, genStamp1)),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              1,
+              new Uint8Array([
+                ...protoBytes(9, primaryUsage),
+                ...protoBytes(8, stepStamp1),
+                ...protoBytes(24, protoText(12, "Gemini 3.8 Flash High")),
+              ]),
+            ]);
+            // Turn 2: a genuinely repeated turn with identical tokens must still count once.
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              1,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, primaryUsage),
+                  ...protoBytes(17, protoBytes(2, primaryUsage)),
+                  ...protoText(19, "gemini-3.8-flash-n"),
+                  ...protoBytes(9, protoBytes(4, genStamp2)),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              3,
+              new Uint8Array([
+                ...protoBytes(9, primaryUsage),
+                ...protoBytes(8, stepStamp2),
+                ...protoBytes(24, protoText(12, "Gemini 3.8 Flash High")),
+              ]),
+            ]);
+            // Step-only compaction call with mirrored step retry (field 28) and no gen_metadata row.
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              5,
+              new Uint8Array([
+                ...protoBytes(9, stepOnlyUsage),
+                ...protoBytes(28, protoBytes(2, stepOnlyUsage)),
+                ...protoBytes(8, stepOnlyStamp),
+                ...protoBytes(24, protoText(12, "Gemini 3.8 Flash High")),
+              ]),
+            ]);
+            // Late unmatched generation-only call (+1h) makes step.length === generation.length === 3
+            // without being a match for the early step-only call.
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              2,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, primaryUsage),
+                  ...protoText(19, "gemini-3.8-flash-n"),
+                  ...protoBytes(9, protoBytes(4, protoNumber(1, 1780003600))),
+                ]),
+              ),
+            ]);
+          }),
+        );
+
+        const result = yield* readAntigravityUsage(dir, 0);
+        assert.deepStrictEqual(result.errors, []);
+        const read = records(result);
+        // 1 early step-only call + 2 primary turns + 1 distinct failed retry + 1 step-only call + 1 late gen-only call = 6 records.
+        assert.strictEqual(read.length, 6);
+        assert.strictEqual(
+          read.reduce((sum, record) => sum + totalTokens(record.totals), 0),
+          4 * (2349 + 171965 + 211) + (120 + 15) + (2634 + 259421 + 1866),
+        );
+        assert.strictEqual(
+          read.find((record) => record.model === "claude-opus-4-6")?.totals.uncachedInputTokens,
+          120,
+        );
+        // Each paired generation adopts its closer following step; far-apart unmatched entries stay separate.
+        const primaryRecords = read.filter((record) => record.totals.uncachedInputTokens === 2349);
+        assert.deepStrictEqual(
+          primaryRecords.map((record) => record.timestampMs),
+          [1779999000000, 1780000000000, 1780000010000, 1780003600000],
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

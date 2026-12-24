@@ -5,7 +5,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import * as Function from "effect/Function";
 
-import type { UsageRecord } from "@t3tools/provider-core/server/usage";
+import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -230,7 +230,8 @@ interface Metadata {
   model: string;
   modelId: number;
   timestampMs: number | null;
-  usages: Fields[];
+  primaryUsage: Fields | undefined;
+  retryUsages: Fields[];
 }
 
 function metadata(bytes: Uint8Array, step: boolean): Metadata {
@@ -241,13 +242,13 @@ function metadata(bytes: Uint8Array, step: boolean): Metadata {
   const data = step ? root : nested(root, 1, GEN_FIELDS);
   const model = step ? nested(data, 24, STEP_MODEL_FIELDS) : data;
   const usage = bytesAt(data, step ? 9 : 4);
-  // Copy the usage bytes: subarrays kept in usages would hold each row's whole blob alive.
+  // Copy the usage bytes: subarrays kept in primaryUsage/retryUsages would hold each row's whole blob alive.
   const primaryUsage = usage === undefined ? undefined : fields(usage.slice(), USAGE_FIELDS);
-  const usages = primaryUsage === undefined ? [] : [primaryUsage];
+  const retryUsages: Fields[] = [];
   for (const retry of data.get(step ? 28 : 17) ?? []) {
     if (!(retry instanceof Uint8Array)) throw new Error("Invalid retry metadata");
     const retryUsage = bytesAt(fields(retry, RETRY_FIELDS), 2);
-    if (retryUsage !== undefined) usages.push(fields(retryUsage.slice(), USAGE_FIELDS));
+    if (retryUsage !== undefined) retryUsages.push(fields(retryUsage.slice(), USAGE_FIELDS));
   }
   const names = [textAt(model, step ? 12 : 19), textAt(model, step ? 8 : 21)].map(modelName);
   return {
@@ -259,7 +260,8 @@ function metadata(bytes: Uint8Array, step: boolean): Metadata {
       ? (timestamp(nested(data, 8, TIMESTAMP_FIELDS)) ??
         timestamp(nested(data, 1, TIMESTAMP_FIELDS)))
       : timestamp(nested(nested(data, 9, TIME_WRAPPER_FIELDS), 4, TIMESTAMP_FIELDS)),
-    usages,
+    primaryUsage,
+    retryUsages,
   };
 }
 
@@ -455,6 +457,34 @@ const readDatabase = Effect.fn("readDatabase")(function* (
   );
 });
 
+interface ParsedUsage {
+  readonly usage: Fields;
+  readonly totals: UsageRecord["totals"];
+  readonly keys: readonly string[];
+  readonly signature: string;
+}
+
+function parseUsage(usage: Fields): ParsedUsage {
+  const outputTokens = Math.max(numberAt(usage, 3), numberAt(usage, 9) + numberAt(usage, 10));
+  const totals = {
+    uncachedInputTokens: numberAt(usage, 2),
+    cachedInputTokens: numberAt(usage, 5),
+    cacheCreationTokens: numberAt(usage, 4),
+    outputTokens,
+    reasoningTokens: Math.min(outputTokens, numberAt(usage, 9)),
+  };
+  const keys = ([11, 12, 7] as const).flatMap((key) => {
+    const id = textAt(usage, key);
+    return id ? [`antigravity:${key}:${id}`] : [];
+  });
+  return {
+    usage,
+    totals,
+    keys,
+    signature: `${totals.uncachedInputTokens}:${totals.cachedInputTokens}:${totals.cacheCreationTokens}:${totals.outputTokens}:${totals.reasoningTokens}`,
+  };
+}
+
 function usageCandidates(
   sessionId: string,
   generations: ReadonlyArray<{ idx: number; entry: Metadata }>,
@@ -464,12 +494,41 @@ function usageCandidates(
 ): UsageCandidate[] {
   const records: UsageCandidate[] = [];
   const generationModels = new Map(generations.map(({ idx, entry }) => [idx, entry]));
+  const keylessBySignature = new Map<string, { step: number[]; generation: number[] }>();
   for (const [source, entries] of [
     ["step", steps],
     ["generation", generations],
   ] as const) {
-    for (const [index, { idx, entry }] of entries.entries()) {
-      for (const [usageIndex, usage] of entry.usages.entries()) {
+    for (const { idx, entry } of entries) {
+      const parsedPrimary =
+        entry.primaryUsage === undefined ? undefined : parseUsage(entry.primaryUsage);
+      const parsedRetries = entry.retryUsages.map(parseUsage);
+      const primarySignature = parsedPrimary?.signature;
+      const primaryMirroredByKeyedRetry =
+        parsedPrimary !== undefined &&
+        parsedPrimary.keys.length === 0 &&
+        parsedRetries.some(
+          (retry) => retry.keys.length > 0 && retry.signature === primarySignature,
+        );
+      let skippedKeylessRetryMirror = false;
+      const emitted = [
+        ...(parsedPrimary === undefined || primaryMirroredByKeyedRetry ? [] : [parsedPrimary]),
+        ...parsedRetries.filter((retry) => {
+          if (
+            !skippedKeylessRetryMirror &&
+            primarySignature !== undefined &&
+            retry.keys.length === 0 &&
+            retry.signature === primarySignature
+          ) {
+            skippedKeylessRetryMirror = true;
+            return false;
+          }
+          return true;
+        }),
+      ];
+
+      for (const { usage, totals, keys, signature } of emitted) {
+        if (totalTokens(totals) === 0) continue;
         const modelId = numberAt(usage, 1) || entry.modelId;
         const generation = source === "step" ? generationModels.get(idx) : undefined;
         // A retry can use a different model than its enclosing generation or step.
@@ -480,26 +539,7 @@ function usageCandidates(
             : generation && matches(generation)
               ? generation.model
               : "";
-        const outputTokens = Math.max(numberAt(usage, 3), numberAt(usage, 9) + numberAt(usage, 10));
-        const totals = {
-          uncachedInputTokens: numberAt(usage, 2),
-          cachedInputTokens: numberAt(usage, 5),
-          cacheCreationTokens: numberAt(usage, 4),
-          outputTokens,
-          reasoningTokens: Math.min(outputTokens, numberAt(usage, 9)),
-        };
-        if (
-          totals.uncachedInputTokens +
-            totals.cachedInputTokens +
-            totals.cacheCreationTokens +
-            outputTokens ===
-          0
-        )
-          continue;
-        const keys = ([11, 12, 7] as const).flatMap((key) => {
-          const id = textAt(usage, key);
-          return id ? [`antigravity:${key}:${id}`] : [];
-        });
+        const recordIndex = records.length;
         const record: UsageRecord = {
           provider: "antigravity",
           sessionId,
@@ -508,7 +548,7 @@ function usageCandidates(
           totals,
           reportedCostUsd: null,
           speed: "standard",
-          dedupeKey: keys[0] ?? `antigravity:${sessionId}:${source}:${index}:${usageIndex}`,
+          dedupeKey: keys[0] ?? null,
         };
         records.push({
           record,
@@ -517,7 +557,74 @@ function usageCandidates(
           keys,
           timestampQuality: entry.timestampMs !== null ? 2 : trajectoryTimestamp !== null ? 1 : 0,
         });
+        if (keys.length === 0) {
+          let bucket = keylessBySignature.get(signature);
+          if (bucket === undefined) {
+            bucket = { step: [], generation: [] };
+            keylessBySignature.set(signature, bucket);
+          }
+          bucket[source].push(recordIndex);
+        }
       }
+    }
+  }
+
+  // Pair keyless step and generation mirrors by closest timestamp within a bounded window so
+  // unrelated step-only and generation-only calls sharing totals never collapse together.
+  const KEYLESS_PAIR_MAX_GAP_MS = 10 * 60_000;
+  for (const [signature, { step, generation }] of keylessBySignature) {
+    let nextOccurrence = 0;
+    const assignKey = (recordIndex: number, occurrence: number) => {
+      const key = `antigravity:keyless:${sessionId}:${signature}:${occurrence}`;
+      const candidate = records[recordIndex]!;
+      records[recordIndex] = {
+        ...candidate,
+        record: { ...candidate.record, dedupeKey: key },
+        keys: [key],
+      };
+    };
+    const pairs: Array<{
+      readonly genIndex: number;
+      readonly stepIndex: number;
+      readonly followsGen: boolean;
+      readonly distance: number;
+    }> = [];
+    for (const genIndex of generation) {
+      const genTime = records[genIndex]!.record.timestampMs;
+      for (const stepIndex of step) {
+        const stepTime = records[stepIndex]!.record.timestampMs;
+        const distance = Math.abs(stepTime - genTime);
+        if (distance <= KEYLESS_PAIR_MAX_GAP_MS) {
+          pairs.push({ genIndex, stepIndex, followsGen: stepTime >= genTime, distance });
+        }
+      }
+    }
+    pairs.sort(
+      (a, b) =>
+        Number(b.followsGen) - Number(a.followsGen) ||
+        a.distance - b.distance ||
+        a.genIndex - b.genIndex ||
+        a.stepIndex - b.stepIndex,
+    );
+    const matchedGens = new Set<number>();
+    const matchedSteps = new Set<number>();
+    for (const pair of pairs) {
+      if (matchedGens.has(pair.genIndex) || matchedSteps.has(pair.stepIndex)) continue;
+      matchedGens.add(pair.genIndex);
+      matchedSteps.add(pair.stepIndex);
+      nextOccurrence += 1;
+      assignKey(pair.genIndex, nextOccurrence);
+      assignKey(pair.stepIndex, nextOccurrence);
+    }
+    for (const genIndex of generation) {
+      if (matchedGens.has(genIndex)) continue;
+      nextOccurrence += 1;
+      assignKey(genIndex, nextOccurrence);
+    }
+    for (const stepIndex of step) {
+      if (matchedSteps.has(stepIndex)) continue;
+      nextOccurrence += 1;
+      assignKey(stepIndex, nextOccurrence);
     }
   }
   return records;
@@ -568,7 +675,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 3 as const;
+const ANTIGRAVITY_CACHE_VERSION = 4 as const;
 
 type SerializedCandidate = readonly [
   timestampMs: number,
