@@ -1021,11 +1021,7 @@ export const layerWithOptions = (
               willRetry: effect.attemptCount < maxAttempts,
               ...(slot && { launchSlot: slot }),
               setRewindProgress: (progress) =>
-                // oxlint-disable-next-line t3code/no-unbounded-retry -- failing here would make the next attempt restore the files again, over newer edits
-                Effect.retry(
-                  outbox.setRewindProgress({ effectId: effect.id, workerId, progress }),
-                  lockRetrySchedule,
-                ),
+                outbox.setRewindProgress({ effectId: effect.id, workerId, progress }),
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(

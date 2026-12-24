@@ -20,12 +20,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   withCheckpointRestoreReservation,
@@ -106,7 +109,7 @@ function interruptedRewindMessage(progress: RewindProgress = "files"): string {
     case "requested":
       return "Rewind interrupted, no files changed. The server stopped, and the agent may have forgotten the rewound messages. Rewind again to finish.";
     case "files-restored":
-      return "Rewind interrupted, files restored but not messages. The server stopped, and the agent may have forgotten the rewound messages. To finish, rewind again and keep your changes.";
+      return "Rewind interrupted, files restored but not messages. The agent may have forgotten the rewound messages. To finish, rewind again and keep your changes.";
     case "files":
       return "Rewind interrupted, some files may be restored. The server stopped, and the agent may have forgotten the rewound messages. Check your files before you rewind again.";
   }
@@ -200,6 +203,8 @@ export const layer: Layer.Layer<
         const finished =
           run === undefined && (input.progress ?? "files-restored") === "files-restored";
         if (thread.deletedAt !== null || finished) return;
+        // A newer rewind tells its own outcome.
+        if (thread.rollbackRequestId !== input.requestId) return;
         const now = yield* DateTime.now;
         const message = interruptedRewindMessage(input.progress);
         yield* eventSink.write({
@@ -259,6 +264,10 @@ export const layer: Layer.Layer<
       },
     );
 
+    // What a rewind already restored, so its retries leave newer edits there alone. Memory is
+    // enough: a restart never runs a file rewind again.
+    const restoredFolders = new Map<ThreadId, Set<string>>();
+
     const execute = Effect.fn("orchestrationV2.checkpointRollback.execute")(function* (input: {
       readonly threadId: ThreadId;
       readonly providerThreadId: ProviderThreadId;
@@ -299,12 +308,15 @@ export const layer: Layer.Layer<
       }
       const { providerThread, checkpoint, scope, targetAttempt, runsToRollback } = context;
       const restoreFiles = input.restoreFiles !== false;
-      let progress = input.progress;
       const setProgress = (next: RewindProgress) =>
-        Effect.suspend(() => {
-          progress = next;
-          return (restoreFiles ? input.setProgress?.(next) : undefined) ?? Effect.void;
-        });
+        (restoreFiles ? input.setProgress?.(next) : undefined) ?? Effect.void;
+      const firstTry = (input.progress ?? "requested") === "requested";
+      const restored = (!firstTry && restoredFolders.get(input.threadId)) || new Set<string>();
+      restoredFolders.set(input.threadId, restored);
+      const remaking = (folder: string) => {
+        for (const cwd of restored) if (isWithinRoot(path, cwd, folder)) restored.delete(cwd);
+        return setProgress("files");
+      };
       const { worktreePath, branch } = context.thread;
       const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
       // A linked project folder is not a repository: it has no snapshot, by design.
@@ -417,11 +429,12 @@ export const layer: Layer.Layer<
       if (taskFolder !== null && branch != null) {
         yield* ensureProviderCanOpen;
         // The project's layout command and links can come before any checkout is recreated.
-        const present = yield* Effect.forEach(
-          [taskFolder.projectPath, ...taskFolder.repositories.map((entry) => entry.worktreePath)],
-          (folder) => fileSystem.exists(folder),
-        );
-        if (present.includes(false)) yield* setProgress("files");
+        for (const folder of [
+          taskFolder.projectPath,
+          ...taskFolder.repositories.map((entry) => entry.worktreePath),
+        ]) {
+          if (!(yield* fileSystem.exists(folder))) yield* remaking(folder);
+        }
         // Cleanup can remove any of the folder's checkouts; the linked project folder has none.
         yield* taskFolders.restore({
           taskFolder,
@@ -435,7 +448,7 @@ export const layer: Layer.Layer<
                 branch,
               })
               .pipe(
-                Effect.andThen(setProgress("files")),
+                Effect.andThen(remaking(checkout.worktreePath)),
                 Effect.andThen(
                   gitWorkflow.createWorktree(
                     { cwd: checkout.repositoryPath, refName: branch, path: checkout.worktreePath },
@@ -471,7 +484,7 @@ export const layer: Layer.Layer<
               );
             if (leftover) {
               if (!(yield* isolated)) return yield* sharedWorkspace();
-              yield* setProgress("files");
+              yield* remaking(worktreePath);
               yield* Effect.uninterruptible(
                 Effect.gen(function* () {
                   const aside = yield* fileSystem.makeTempDirectory({
@@ -484,7 +497,7 @@ export const layer: Layer.Layer<
               );
               yield* recreate;
             } else {
-              yield* setProgress("files");
+              yield* remaking(worktreePath);
               yield* recreate;
             }
           }
@@ -607,11 +620,25 @@ export const layer: Layer.Layer<
               target: rollbackTarget,
               providerThreadTurns,
             });
-      // A retry in the same process must not restore again what an earlier attempt finished.
-      if (restoreFiles && progress !== "files-restored") {
+      const targets = restoreTargets.filter((target) => !restored.has(target.scope.cwd));
+      if (restoreFiles && targets.length > 0) {
         yield* setProgress("files");
-        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
-        yield* setProgress("files-restored");
+        yield* checkpoints.restore({ targets, scopes: [scope, ...repositories] });
+        for (const target of targets) restored.add(target.scope.cwd);
+        const stored = yield* setProgress("files-restored").pipe(
+          Effect.retry({ schedule: Schedule.exponential("100 millis"), times: 8 }),
+          Effect.tapError((cause) =>
+            Effect.logWarning("A rewind's progress was not stored", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+          Effect.result,
+        );
+        if (Result.isFailure(stored)) {
+          const report = reportInterrupted({ ...input, progress: "files-restored" });
+          return yield* threadCommands.withLock(input.threadId, report);
+        }
       }
       // Lock against full-row thread writes that could restore the old native session after rollback.
       const committed = yield* threadCommands.withLock(
