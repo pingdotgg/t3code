@@ -16,11 +16,14 @@ import {
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  environmentWorktreeCleanupPatch,
+  projectWorktreeCleanupOverride,
+} from "@t3tools/client-runtime/worktree-cleanup-settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
-  resolveWorktreeCleanup,
   type ProjectSettingSource,
 } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -366,16 +369,11 @@ export function planScopedSettingsPatch(
               const next: Record<string, unknown> = { ...current };
               for (const [key, value] of Object.entries<unknown>(serverPatch)) {
                 if (key === "worktreeCleanup" && serverPatch.worktreeCleanup != null) {
-                  next[key] =
-                    serverPatch.worktreeCleanup.mode === "custom"
-                      ? {
-                          mode: "custom",
-                          rules: {
-                            ...resolveWorktreeCleanup(settings, projectId),
-                            ...serverPatch.worktreeCleanup.rules,
-                          },
-                        }
-                      : { mode: "off" };
+                  next[key] = projectWorktreeCleanupOverride(
+                    settings,
+                    projectId,
+                    serverPatch.worktreeCleanup,
+                  );
                   continue;
                 }
                 // Inherit sends null; remove overrides whose keys cannot store null.
@@ -417,26 +415,7 @@ export function planScopedSettingsPatch(
                   previous,
                   patch: forDestination(
                     previous,
-                    previous.worktreeCleanup != null &&
-                      serverPatch.storageCleanup &&
-                      Object.keys(serverPatch.storageCleanup).some((key) =>
-                        key.startsWith("worktree"),
-                      )
-                      ? {
-                          ...serverPatch,
-                          worktreeCleanup: {
-                            mode: "custom",
-                            rules: {
-                              ...resolveWorktreeCleanup(previous, null),
-                              ...Object.fromEntries(
-                                Object.entries(serverPatch.storageCleanup).filter(([key]) =>
-                                  key.startsWith("worktree"),
-                                ),
-                              ),
-                            },
-                          },
-                        }
-                      : serverPatch,
+                    environmentWorktreeCleanupPatch(previous, serverPatch),
                   ),
                 },
               ];

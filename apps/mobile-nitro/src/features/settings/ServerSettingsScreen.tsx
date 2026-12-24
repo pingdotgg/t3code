@@ -18,17 +18,16 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
   codexMcpToolApprovalKey,
-  BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
 } from "@t3tools/contracts/settings";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
@@ -41,11 +40,19 @@ import {
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { prompt } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
+import { dismissKeyboard, prompt } from "../../ui/uikit.ts";
+import {
+  ChoiceRow,
+  Note,
+  SETTINGS_SECTION_GAP,
+  SettingsPage,
+  ToggleRow,
+  ValueRow,
+} from "./controls.tsx";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
@@ -62,7 +69,14 @@ import {
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
+import { useWorktreeTexts } from "./useWorktreeTexts.ts";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
+import {
+  BRANCH_NAMING_CHOICES,
+  BranchNamesSection,
+  WorktreeCleanupSection,
+  WorktreeLocationRow,
+} from "./WorktreeSettings.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -82,6 +96,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
   ],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
+    "worktreeCleanup",
     "newWorktreesStartFromOrigin",
     "worktreeSubmodules",
     "branchNamingMode",
@@ -174,23 +189,6 @@ const SUBMODULE_CHOICES: ReadonlyArray<Choice<WorktreeSubmodules | null>> = [
   },
 ];
 
-const BRANCH_NAMING_MODES: Readonly<
-  Record<BranchNamingMode, { readonly title: string | Msg; readonly description: string | Msg }>
-> = {
-  static: {
-    title: msg("Static prefix"),
-    description: msg("Add your prefix to the generated branch name."),
-  },
-  semantic: {
-    title: msg("Semantic prefix"),
-    description: msg`Let the model choose ${{ examples: "feat/, fix/, refactor/" }}, or another prefix.`,
-  },
-  custom: {
-    title: msg("Custom instructions"),
-    description: msg("Generate the complete name with no added prefix or suffix."),
-  },
-};
-
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
 type BooleanSettingKey = {
@@ -265,177 +263,6 @@ function AutoSettleDaysField(props: {
         <Icon name="plus" size={14} color={theme.foreground} />
       </Pressable>
     </View>
-  );
-}
-
-function BranchNamingSettings(props: {
-  readonly mode: BranchNamingMode | null;
-  readonly prefix: string | null;
-  readonly instructions: string | null;
-  readonly disabled: Readonly<Record<"mode" | "prefix" | "instructions", boolean>>;
-  readonly footer?: string;
-  readonly onChange: (patch: ServerSettingsPatch) => void;
-}) {
-  const theme = useTheme();
-  const m = useMessages();
-  type Field = "branchNamePrefix" | "branchNameInstructions";
-  const drafts = useRef<Partial<Record<Field, { text: string; over: string | null }>>>({});
-  const onChangeRef = useRef(props.onChange);
-  const savedRef = useRef({ prefix: props.prefix, instructions: props.instructions });
-  useEffect(() => {
-    onChangeRef.current = props.onChange;
-    savedRef.current = { prefix: props.prefix, instructions: props.instructions };
-  });
-
-  const [prefixDirty, setPrefixDirty] = useState(false);
-  const [instructionsDirty, setInstructionsDirty] = useState(false);
-
-  const edit = (field: Field, text: string) => {
-    const saved =
-      field === "branchNamePrefix" ? savedRef.current.prefix : savedRef.current.instructions;
-    drafts.current[field] = { text, over: saved };
-    const dirty = saved === null || text.trim() !== saved;
-    if (field === "branchNamePrefix") setPrefixDirty(dirty);
-    else setInstructionsDirty(dirty);
-  };
-
-  const take = (field: Field): ServerSettingsPatch => {
-    const draft = drafts.current[field];
-    delete drafts.current[field];
-    if (field === "branchNamePrefix") setPrefixDirty(false);
-    else setInstructionsDirty(false);
-    const saved =
-      field === "branchNamePrefix" ? savedRef.current.prefix : savedRef.current.instructions;
-    if (draft === undefined || draft.over !== saved) return {};
-    const value = draft.text.trim();
-    return saved === null || value !== saved ? { [field]: value } : {};
-  };
-
-  const send = (patch: ServerSettingsPatch) => {
-    if (Object.keys(patch).length > 0) onChangeRef.current(patch);
-  };
-
-  // Flush unsent text drafts when leaving the screen so Back never discards typed values.
-  useEffect(
-    () => () => {
-      const patch = {
-        ...(() => {
-          const d = drafts.current.branchNamePrefix;
-          delete drafts.current.branchNamePrefix;
-          if (d === undefined || d.over !== savedRef.current.prefix) return {};
-          const v = d.text.trim();
-          return savedRef.current.prefix === null || v !== savedRef.current.prefix
-            ? { branchNamePrefix: v }
-            : {};
-        })(),
-        ...(() => {
-          const d = drafts.current.branchNameInstructions;
-          delete drafts.current.branchNameInstructions;
-          if (d === undefined || d.over !== savedRef.current.instructions) return {};
-          const v = d.text.trim();
-          return savedRef.current.instructions === null || v !== savedRef.current.instructions
-            ? { branchNameInstructions: v }
-            : {};
-        })(),
-      };
-      if (Object.keys(patch).length > 0) onChangeRef.current(patch);
-    },
-    [],
-  );
-
-  return (
-    <GroupedSection
-      title={
-        props.mode === null
-          ? `${m(msg("Worktree branch naming"))} · ${m(msg("Mixed"))}`
-          : m(msg("Worktree branch naming"))
-      }
-      {...(props.footer === undefined ? {} : { footer: props.footer })}
-    >
-      {BranchNamingMode.literals.map((mode) => (
-        <ChoiceRow
-          key={mode}
-          title={m(BRANCH_NAMING_MODES[mode].title)}
-          description={m(BRANCH_NAMING_MODES[mode].description)}
-          selected={props.mode === mode}
-          disabled={props.disabled.mode}
-          onPress={() => props.onChange({ branchNamingMode: mode })}
-        />
-      ))}
-      {props.mode === "static" ? (
-        <View
-          key={`prefix:${props.prefix ?? "mixed"}`}
-          layout={{ gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 14 }}
-        >
-          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-            {m(
-              msg`Use ${{ short: "t3" }} or ${{ slash: "t3/" }} for ${{ example: "t3/add-search" }}. Leave empty for no prefix.`,
-            )}
-          </Text>
-          <View
-            layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6 }}
-            style={{ background: theme.inputBackground, cornerRadius: 12 }}
-          >
-            <TextInput
-              defaultValue={props.prefix ?? ""}
-              placeholder={props.prefix === null ? m(msg("Mixed")) : m(msg("No prefix"))}
-              onTextChanged={(change) => edit("branchNamePrefix", change.text)}
-              onBeforeTextChange={(e) => (props.disabled.prefix ? e.text : e.proposedText)}
-              layout={{ minHeight: 36 }}
-            />
-          </View>
-          {prefixDirty ? (
-            <View layout={{ alignItems: "flex-end" }}>
-              <Button
-                label={m(msg("Save prefix"))}
-                tone="secondary"
-                disabled={props.disabled.prefix}
-                onPress={() => send(take("branchNamePrefix"))}
-              />
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-      {props.mode === "custom" ? (
-        <View
-          key={`instructions:${props.instructions ?? "mixed"}`}
-          layout={{ gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 14 }}
-        >
-          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-            {m(msg("Append instructions to the naming prompt."))}
-          </Text>
-          <View
-            layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 8, paddingBottom: 8 }}
-            style={{ background: theme.inputBackground, cornerRadius: 12 }}
-          >
-            <TextInput
-              defaultValue={props.instructions ?? ""}
-              placeholder={
-                props.instructions === null
-                  ? m(msg("Mixed. Enter instructions for all selected targets."))
-                  : m(
-                      msg`Use ${{ prefix: "julius/" }} followed by the issue ID and a short description.`,
-                    )
-              }
-              multiline
-              onTextChanged={(change) => edit("branchNameInstructions", change.text)}
-              onBeforeTextChange={(e) => (props.disabled.instructions ? e.text : e.proposedText)}
-              layout={{ minHeight: 92 }}
-            />
-          </View>
-          {instructionsDirty ? (
-            <View layout={{ alignItems: "flex-end" }}>
-              <Button
-                label={m(msg("Save instructions"))}
-                tone="secondary"
-                disabled={props.disabled.instructions}
-                onPress={() => send(take("branchNameInstructions"))}
-              />
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-    </GroupedSection>
   );
 }
 
@@ -540,17 +367,48 @@ export function ServerSettingsScreen() {
     });
   };
 
-  const clearProjectOverrides = () => {
+  const clearProjectOverrides = (keys = PAGE_PROJECT_KEYS[page]) => {
     if (writeInFlight.current || !canWrite) return;
-    const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[page]);
+    const writes = planMobileScopedSettingsClear(targets, keys);
     executeWrites(writes, () => {
       queuedPatch.current = null;
     });
   };
 
+  // Older environments always use the T3 home folder.
+  const offersLocation =
+    page === "worktrees" &&
+    !projectSelected &&
+    targets.length > 0 &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.worktreesDirectory === true,
+    );
+  const texts = useWorktreeTexts({
+    targetsKey,
+    saved: {
+      worktreesDirectory: uniformMobileSetting(displayTargets, "worktreesDirectory"),
+      branchNamePrefix: uniformMobileSetting(displayTargets, "branchNamePrefix"),
+      branchNameInstructions: uniformMobileSetting(displayTargets, "branchNameInstructions"),
+    },
+    write,
+  });
+
   const navBar = (
     <NavigationBar
       itemStyle="standard"
+      {...(texts.changed
+        ? {
+            confirm: {
+              label: m(msg("Save")),
+              busyLabel: pending ? m(msg("Saving…")) : undefined,
+              onPress: () => {
+                dismissKeyboard();
+                texts.save();
+              },
+            },
+          }
+        : {})}
       title={{ text: m(SERVER_SETTINGS_TITLES[page]) }}
       {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
     />
@@ -577,8 +435,7 @@ export function ServerSettingsScreen() {
     uniformMobileSetting(displayTargets, key);
   const isMixed = (key: keyof ServerSettings) =>
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
-  const managed = (...keys: ReadonlyArray<keyof ServerSettings>) =>
-    managedSettingReason(displayTargets, keys, m);
+  const managed = (...keys: ReadonlyArray<string>) => managedSettingReason(displayTargets, keys, m);
   const disabledFor = (key: keyof ServerSettings) =>
     !canWrite ||
     pending ||
@@ -653,7 +510,51 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description: string) => {
+  /** One setting with a few choices: its value, and a menu that explains each of them. */
+  const choiceRow = <K extends keyof ServerSettings>(
+    key: K,
+    label: string,
+    options: ReadonlyArray<Choice<ServerSettings[K]>>,
+    denial?: (value: ServerSettings[K]) => string | undefined,
+  ) => {
+    const selected = isMixed(key)
+      ? undefined
+      : options.find((option) => option.value === reference.settings[key]);
+    const offered = options.filter((option) => option.value !== null || !projectSelected);
+    const value = selected
+      ? m(selected.title)
+      : m(msg({ context: "values differ across targets" })`Mixed`);
+    return (
+      <ValueRow
+        label={label}
+        value={value}
+        chevron="down"
+        disabled={disabledFor(key)}
+        menu={
+          <MenuOverlay
+            accessibilityTitle={`${label}, ${value}`}
+            items={offered.map((option) => {
+              const denied = denial?.(option.value);
+              return {
+                id: String(option.value),
+                title: m(option.title),
+                subtitle: denied ?? m(option.description),
+                group: "",
+                on: option === selected,
+                disabled: denied !== undefined,
+              };
+            })}
+            onSelect={(id) => {
+              const option = offered.find((candidate) => String(candidate.value) === id);
+              if (option) write({ [key]: option.value } as ServerSettingsPatch);
+            }}
+          />
+        }
+      />
+    );
+  };
+
+  const toggle = (key: BooleanSettingKey, title: string, description: string, icon?: string) => {
     const lockedReason = managed(key);
     const envOnlyNote =
       projectSelected &&
@@ -662,9 +563,11 @@ export function ServerSettingsScreen() {
         : description;
     return (
       <ToggleRow
+        {...(icon === undefined ? {} : { icon })}
         title={title}
         description={lockedReason ?? envOnlyNote}
         value={uniform(key)}
+        mixed={uniform(key) === null}
         disabled={disabledFor(key)}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
       />
@@ -714,7 +617,7 @@ export function ServerSettingsScreen() {
                   label={m(msg("Use defaults"))}
                   tone="text"
                   disabled={!canWrite}
-                  onPress={clearProjectOverrides}
+                  onPress={() => clearProjectOverrides()}
                 />
               ) : null}
             </View>
@@ -923,32 +826,56 @@ export function ServerSettingsScreen() {
 
         {page === "worktrees" ? (
           <>
-            <GroupedSection title={m(msg("New worktrees"))}>
+            <GroupedSection
+              title={m(msg("New worktrees"))}
+              footer={m(msg("Uses your local branch if the remote one is missing."))}
+            >
               {toggle(
                 "newWorktreesStartFromOrigin",
                 m(msg("Start from remote")),
-                m(
-                  msg(
-                    "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
-                  ),
-                ),
+                m(msg("Use the latest remote commit")),
+                "arrow.triangle.branch",
               )}
             </GroupedSection>
-            {choices("worktreeSubmodules", m(msg("Worktree submodules")), SUBMODULE_CHOICES, true)}
-            <BranchNamingSettings
-              key={targetsKey}
+            <GroupedSection
+              separated
+              {...footerOf(
+                managed("worktreeSubmodules", ...(offersLocation ? ["worktreesDirectory"] : [])) ??
+                  (offersLocation
+                    ? m(msg("A new location does not move existing worktrees."))
+                    : undefined),
+              )}
+            >
+              {choiceRow("worktreeSubmodules", m(msg("Submodules")), SUBMODULE_CHOICES)}
+              {offersLocation ? (
+                <WorktreeLocationRow
+                  field={texts.field("worktreesDirectory")}
+                  disabled={disabledFor("worktreesDirectory")}
+                />
+              ) : null}
+            </GroupedSection>
+            <BranchNamesSection
               mode={uniform("branchNamingMode")}
-              prefix={uniform("branchNamePrefix")}
-              instructions={uniform("branchNameInstructions")}
+              texts={texts}
+              managed={managed("branchNamingMode", "branchNamePrefix", "branchNameInstructions")}
               disabled={{
-                mode: disabledFor("branchNamingMode"),
                 prefix: disabledFor("branchNamePrefix"),
                 instructions: disabledFor("branchNameInstructions"),
               }}
-              {...footerOf(
-                managed("branchNamingMode", "branchNamePrefix", "branchNameInstructions"),
+            >
+              {choiceRow(
+                "branchNamingMode",
+                m(msg({ context: "how branch names are made" })`Naming`),
+                BRANCH_NAMING_CHOICES,
               )}
-              onChange={write}
+            </BranchNamesSection>
+            <WorktreeCleanupSection
+              targets={displayTargets}
+              projectSelected={projectSelected}
+              disabled={!canWrite || pending}
+              managed={managed}
+              write={write}
+              onInherit={() => clearProjectOverrides(["worktreeCleanup"])}
             />
           </>
         ) : null}

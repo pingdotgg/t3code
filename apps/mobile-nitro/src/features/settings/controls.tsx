@@ -198,25 +198,55 @@ export function Switch(props: {
   );
 }
 
-/** A row with a drawn switch. `null` reads as mixed or unknown. */
+/** A row with a drawn switch. `null` is unknown, and cannot be changed unless it is `mixed`. */
 export function ToggleRow(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly value: boolean | null;
+  /**
+   * The environments differ. As on apps/mobile, a tap sets the value on everywhere, and the next
+   * one flips the value last picked, so a pick that some environments dropped can be undone.
+   */
+  readonly mixed?: boolean;
   readonly disabled?: boolean;
   readonly onChange: (value: boolean) => void;
 }) {
-  const on = props.value === true;
-  const disabled = props.disabled === true || props.value === null;
+  const theme = useTheme();
+  const m = useMessages();
+  const [picked, setPicked] = useState(false);
+  const mixed = props.mixed === true;
+  const on = mixed ? picked : props.value === true;
+  const disabled = props.disabled === true || (props.value === null && !mixed);
   const body = (
     <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={disabled}
-      trailing={<SwitchGlyph on={on} disabled={disabled} />}
+      trailing={
+        mixed ? (
+          <Text fontSize={14} color={disabled ? theme.tertiary : theme.primaryText}>
+            {picked ? m(msg("Mixed · Set off")) : m(msg("Mixed · Set on"))}
+          </Text>
+        ) : (
+          <SwitchGlyph on={on} disabled={disabled} />
+        )
+      }
     />
   );
-  return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
+  return disabled ? (
+    body
+  ) : (
+    <Pressable
+      onPress={() => {
+        setPicked(!on);
+        props.onChange(!on);
+      }}
+    >
+      {body}
+    </Pressable>
+  );
 }
 
 /**
