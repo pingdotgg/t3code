@@ -5681,6 +5681,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /** Queued runs no person wrote, which settling or archiving may cancel. */
+  const findAutomaticQueuedRuns = Effect.fnUntraced(function* (
+    command: Extract<DispatchCommand, { readonly threadId: ThreadId }>,
+    queuedRuns: ReadonlyArray<OrchestrationV2Run>,
+  ) {
+    if (queuedRuns.length === 0) return [];
+    const messages = yield* projectionStore
+      .getMessagesById(
+        command.threadId,
+        queuedRuns.map((run) => run.userMessageId),
+      )
+      .pipe(mapDispatchError(command));
+    return queuedRuns.filter((run) => {
+      const message = messages.get(run.userMessageId);
+      return (
+        message?.role === "user" &&
+        (message.createdBy !== "user" ||
+          message.scheduledTaskId !== undefined ||
+          message.notification !== undefined ||
+          message.delegatedCompletion !== undefined)
+      );
+    });
+  });
+
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
@@ -5891,6 +5915,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} has running delegated tasks. Wait for them or cancel them before archiving.`,
       });
     }
+    const archivedQueue = archive?.runs.filter((run) => run.status === "queued") ?? [];
+    if (
+      origin !== "side-chat" &&
+      (yield* findAutomaticQueuedRuns(command, archivedQueue)).length < archivedQueue.length
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} has a queued message. Send it or remove it from the queue before archiving.`,
+      });
+    }
     if (command.type === "thread.unarchive" && thread.archivedAt === null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -6005,33 +6040,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               latestRunLimit: queuedRuns.length + 1,
             })).runs.findLast((run) => run.status !== "queued")
           : projection.runs.at(-1);
-      const queuedMessages = yield* projectionStore
-        .getMessagesById(
-          command.threadId,
-          queuedRuns.map((run) => run.userMessageId),
-        )
-        .pipe(mapDispatchError(command));
-      const automaticMessageIds = new Set(
-        [...queuedMessages.values()]
-          .filter(
-            (message) =>
-              message.role === "user" &&
-              (message.createdBy !== "user" ||
-                message.scheduledTaskId !== undefined ||
-                message.notification !== undefined ||
-                message.delegatedCompletion !== undefined),
-          )
-          .map((message) => message.id),
-      );
-      const automaticQueuedRuns = projection.runs.filter(
-        (run) => run.status === "queued" && automaticMessageIds.has(run.userMessageId),
-      );
+      const automaticQueuedRuns = yield* findAutomaticQueuedRuns(command, queuedRuns);
       const runningRunExists = projection.runs.some((run) =>
         ["preparing", "starting", "running", "waiting"].includes(run.status),
       );
-      const queuedMessageExists = projection.runs.some(
-        (run) => run.status === "queued" && !automaticQueuedRuns.includes(run),
-      );
+      const queuedMessageExists = queuedRuns.length > automaticQueuedRuns.length;
       const pendingRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );

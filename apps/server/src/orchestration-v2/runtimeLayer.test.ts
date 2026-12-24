@@ -4391,8 +4391,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         dispatchMode: { type: "defer_start" },
       } as const;
       yield* orchestrator.dispatch(prepare);
+      // A person's queued message refuses the archive, so an agent's takes the queued place.
       yield* orchestrator.dispatch({
         ...prepare,
+        createdBy: "agent",
+        creationSource: "server",
         commandId: CommandId.make("archive-queued-message"),
         messageId: MessageId.make("archive-queued-message"),
         dispatchMode: { type: "queue_after_active" },
