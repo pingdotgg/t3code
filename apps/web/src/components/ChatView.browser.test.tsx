@@ -1085,6 +1085,16 @@ it("a run that starts does not move Enter in the command palette to Delete", asy
   await userEvent.keyboard("{Enter}");
 
   await expect.element(page.getByRole("option", { name: "Thread ID" })).toBeVisible();
+
+  // Each new search reads again what the thread allows. A disabled row is not an option.
+  const archive = page.getByRole("option", { name: "Archive thread" });
+  await userEvent.keyboard("{Escape}Archive");
+  await expect.element(page.getByText("Archive thread", { exact: true })).toBeVisible();
+  await expect.element(archive).not.toBeInTheDocument();
+  using _finished = installFakeEnvironment([thread]);
+  await vi.waitFor(() => expect(appAtomRegistry.get(shell)?.runtime?.status).not.toBe("running"));
+  await userEvent.keyboard(" thread");
+  await expect.element(archive).toBeVisible();
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {

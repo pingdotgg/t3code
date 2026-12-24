@@ -72,23 +72,32 @@ const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> =
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
 };
 
+type ThreadMenu = NonNullable<ReturnType<ReturnType<typeof useThreadActionMenu>["readMenu"]>>;
+
+function createThreadMenuHold() {
+  let held: { readonly key: string; readonly menu: ThreadMenu } | null = null;
+  return {
+    read(key: string | null, readMenu: () => ThreadMenu | null): ThreadMenu | null {
+      if (held !== null && held.key === key) return held.menu;
+      const menu = readMenu();
+      held = key !== null && menu?.isLoaded ? { key, menu } : null;
+      return menu;
+    },
+  };
+}
+
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
 export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
+  readonly query: string;
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
-  const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
-  const threadKey = input.threadRef && scopedThreadKey(input.threadRef);
-  const [opened, setOpened] = useState<{
-    readonly threadKey: string;
-    readonly menu: NonNullable<ReturnType<typeof readMenu>>;
-  } | null>(null);
-  // Like the thread's right-click menu, rows stay as they were when the palette opened. The list
-  // highlights by position, so a run that starts or ends would put another action under it.
-  const held = opened?.threadKey === threadKey ? opened.menu : null;
-  const menu = held ?? readMenu();
-  if (!held && threadKey && menu?.isLoaded) setOpened({ threadKey, menu });
-  else if (!held && opened) setOpened(null);
+  const { threadRef, projectCwd, query } = input;
+  const { readMenu } = useThreadActionMenu({ threadRef, projectCwd, canShareWithGuest: false });
+  const [menuHold] = useState(createThreadMenuHold);
+  // The list highlights by position, so a run that starts or ends while the user is choosing would
+  // put another action under the highlight. A new query clears the highlight, so it reads again.
+  const menu = menuHold.read(threadRef && `${scopedThreadKey(threadRef)}:${query}`, readMenu);
   if (!menu) return [];
 
   const toPaletteItem = (

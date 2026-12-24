@@ -996,6 +996,7 @@ function OpenCommandPaletteDialog(props: {
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
     projectCwd: currentProjectCwd,
+    query,
   });
   const currentProjectCwdForBrowse =
     workspaceFolder === null &&
