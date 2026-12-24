@@ -229,7 +229,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
-    /** Set by a linked environment whose Auto picked this machine, so Auto may move the thread on. */
+    /** Set by a linked environment, or a client after `t3_thread_place`: Auto may move the thread on. */
     autoPlaced: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({
@@ -257,6 +257,34 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
+
+const ThreadPlaceTool = Tool.make("t3_thread_place", {
+  ...shared,
+  description:
+    "Where Auto would start this thread now: the least busy machine that can run it. Launch it there with the returned `projectId` (none: `scratch: true`), model or profile, and `autoPlaced`.",
+  parameters: Schema.Struct({
+    projectId: Schema.optional(ProjectId.annotate({ description: "Omit for No project." })),
+    message: TrimmedNonEmptyString,
+    modelSelection: ThreadLaunchTool.parametersSchema.fields.modelSelection,
+    placementProfile: ThreadLaunchTool.parametersSchema.fields.placementProfile,
+  }),
+  success: Schema.Struct({
+    environmentId: EnvironmentId,
+    /** The linked machine's name. Absent when it is this one. */
+    label: Schema.optional(Schema.String),
+    /** The project's id there. Absent for No project. */
+    projectId: Schema.optional(ProjectId),
+    /** What the machine was picked for: the ones asked for, or this machine's defaults. */
+    modelSelection: Schema.optional(ModelSelection),
+    placementProfile: Schema.optional(Schema.String),
+    /** False when Auto has no say, as when it is off: the thread stays where it starts. */
+    autoPlaced: Schema.Boolean,
+  }),
+  dependencies: [...shared.dependencies, ProviderRegistry.ProviderRegistry],
+})
+  .annotate(Tool.Destructive, false)
+  // An agent's own launch goes through Auto by itself.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 
 const ThreadImportTool = Tool.make("t3_thread_import", {
   ...shared,
@@ -319,6 +347,7 @@ const DelegatedWorkTool = Tool.make("t3_delegated_work", {
 
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
+  ThreadPlaceTool,
   ThreadImportTool,
   DelegatedWorkTool,
   ProjectListTool,
