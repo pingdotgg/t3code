@@ -2240,15 +2240,16 @@ function splitMarkdownBlocks(
     : { chunks, definitions: definitions.join("\n") };
 }
 
-const BRACKETED_LABEL = /\[((?:\\.|[^[\]\\])+)\]/g;
+// These take an escape first: an escaped bracket that opened a match would each scan to the end.
+const BRACKETED_LABEL = /\\.|\[((?:\\.|[^[\]\\])+)\]/g;
 const DEFINITION_LABEL = /^ {0,3}\[((?:\\[^]|[^[\]\\])+)\]:/;
-const FOOTNOTE_REF = /\[\^(?:[^ \t\n\r\\[\]]|\\[^\r\n])+\]/g;
+const FOOTNOTE_REF = /(\\.)|\[\^(?:[^ \t\n\r\\[\]]|\\[^\r\n])+\]/g;
 // Enough of the widest cells that the estimate below need not rank them exactly.
 const RULER_CELLS = 8;
 // Links and autolinks measure as their text. No part can run past the next opener, so a cell of
 // unmatched brackets stays linear.
 const CELL_MARKUP =
-  /!?\[((?:\\.|[^[\]\\])*)\]\([^()]*\)|<(?:([a-z][a-z0-9+.-]{1,31}:[^<>\s]*)|[^<>]*)>|[*`~\\]/gi;
+  /\\(.)|!?\[((?:\\.|[^[\]\\])*)\]\([^()]*\)|<(?:([a-z][a-z0-9+.-]{1,31}:[^<>\s]*)|[^<>]*)>|[*`~]/gi;
 
 // Rough character widths in tenths of an em; cells of one length still differ by their letters.
 const CHAR_WIDTHS = Uint8Array.from({ length: 128 }, (_, code) => {
@@ -2288,8 +2289,8 @@ function tableRuler(rows: readonly string[], columns: number, math: boolean): st
   for (const row of rows) {
     const cells = splitTableCells(row, math);
     for (let column = 0; column < columns && column < cells.length; column++) {
-      const cell = cells[column]!.trim().replace(FOOTNOTE_REF, "");
-      const widths = textWidths(cell.replace(CELL_MARKUP, "$1$2"));
+      const cell = cells[column]!.trim().replace(FOOTNOTE_REF, "$1");
+      const widths = textWidths(cell.replace(CELL_MARKUP, "$1$2$3"));
       rank(longest[column]!, cell, widths.line);
       rank(longestWord[column]!, cell, widths.longestWord);
     }
@@ -2325,7 +2326,7 @@ function withTableRuler(chunk: Pick<MarkdownChunk, "text" | "table" | "tablePart
   const ruler = table.ruler.join("\n");
   if (tablePart === "first") return { text: `${text}\n${ruler}`, headChars: 0 };
   // The header is hidden, and its references would count again.
-  const head = `${table.head.replace(FOOTNOTE_REF, "")}${ruler}\n`;
+  const head = `${table.head.replace(FOOTNOTE_REF, "$1")}${ruler}\n`;
   return { text: head + text, headChars: head.length };
 }
 
@@ -2417,7 +2418,9 @@ export function markdownLongTableSource(
   definitions: readonly string[],
 ): string {
   const labels = new Set<string>();
-  for (const [, label] of source.matchAll(BRACKETED_LABEL)) labels.add(footnoteLabelKey(label!));
+  for (const [, label] of source.matchAll(BRACKETED_LABEL)) {
+    if (label !== undefined) labels.add(footnoteLabelKey(label));
+  }
   const used = definitions.filter((definition) => {
     const label = DEFINITION_LABEL.exec(definition)?.[1];
     return label !== undefined && labels.has(footnoteLabelKey(label));
