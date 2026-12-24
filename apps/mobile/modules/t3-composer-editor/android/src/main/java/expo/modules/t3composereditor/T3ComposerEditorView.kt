@@ -1032,10 +1032,31 @@ internal class SelectionAwareEditText(
     return when {
       imageUris.isNotEmpty() -> {
         pasteImagesListener?.invoke(imageUris)
+        clip?.let(::pasteTextBesideImages)
         true
       }
       else -> pasteInterceptedText(clip)
     }
+  }
+
+  // A web link is text; any other URI is an attachment, or a provider that coerceToText would read.
+  private fun ClipData.Item.isTextItem(): Boolean {
+    val scheme = (uri ?: return true).scheme
+    return scheme == "http" || scheme == "https"
+  }
+
+  // Native paste would also insert the images' URIs, so insert only the separate text and link items.
+  private fun pasteTextBesideImages(clip: ClipData) {
+    val pasted = (0 until clip.itemCount)
+      .map(clip::getItemAt)
+      .filter { it.isTextItem() }
+      .mapNotNull { it.coerceToText(context) }
+      .joinToString("\n")
+    if (pasted.isEmpty() || (textPasteThresholdBytes > 0 && interceptPaste(pasted))) return
+    val start = minOf(selectionStart, selectionEnd).coerceAtLeast(0)
+    val end = maxOf(selectionStart, selectionEnd).coerceAtLeast(start)
+    setSelection(end)
+    text.replace(start, end, pasted)
   }
 
   private fun pasteInterceptedText(clip: ClipData?, foldLargeText: Boolean = true): Boolean {
