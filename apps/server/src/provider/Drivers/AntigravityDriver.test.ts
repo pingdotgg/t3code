@@ -992,6 +992,61 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  for (const launcher of ["shim", "latest link"] as const) {
+    it.effect.skipIf(windowsHost)(
+      `updates a mise latest agy reached through its ${launcher} with mise upgrade`,
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-mise-" });
+          const bin = path.join(root, "bin");
+          const shims = path.join(root, "mise", "shims");
+          const toolDir = path.join(root, "mise", "installs", "antigravity-cli");
+          const installPath = path.join(toolDir, "1.5.11");
+          const latestAgy = path.join(toolDir, "latest", "agy");
+          const mise = path.join(bin, "mise");
+          const shim = path.join(shims, "agy");
+          for (const directory of [bin, shims, installPath]) {
+            yield* fs.makeDirectory(directory, { recursive: true });
+          }
+          yield* fs.writeFileString(path.join(installPath, "agy"), "\x7fELF-mise-agy", {
+            mode: 0o755,
+          });
+          yield* fs.symlink("./1.5.11", path.join(toolDir, "latest"));
+          const installs = [
+            { install_path: installPath, requested_version: "latest", active: true },
+          ];
+          yield* fs.writeFileString(
+            mise,
+            `#!/bin/sh
+case "$*" in
+  "which agy") echo ${shellQuote(latestAgy)} ;;
+  "ls --json --installed antigravity-cli") echo ${shellQuote(JSON.stringify(installs))} ;;
+  "ls --json --installed") echo ${shellQuote(JSON.stringify({ "antigravity-cli": installs }))} ;;
+  *) exit 1 ;;
+esac
+`,
+            { mode: 0o755 },
+          );
+          yield* fs.symlink(mise, shim);
+
+          const h = yield* makeHarness({ environment: [{ name: "PATH", value: bin }] });
+          h.controls.selected = {
+            executablePath: launcher === "shim" ? shim : latestAgy,
+            source: "path",
+            version: "1.5.11",
+            managedVersionDirectory: null,
+          };
+          const maintenance = yield* h.instance.snapshot.resolveMaintenance();
+          expect(maintenance.update).toMatchObject({
+            executable: mise,
+            args: ["upgrade", "antigravity-cli"],
+          });
+        }),
+    );
+  }
+
   it.effect.skipIf(windowsHost)(
     "keeps package-managed, wrapped, read-only, and non-standard PATH agy installs manual-only",
     () =>
