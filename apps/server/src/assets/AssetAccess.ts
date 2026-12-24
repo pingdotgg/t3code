@@ -1,5 +1,5 @@
-import type { AssetResource } from "@t3tools/contracts";
 import {
+  type AssetResource,
   AssetAttachmentNotFoundError,
   AssetSourceControlMediaUrlValidationError,
   AssetPreviewTypeValidationError,
@@ -14,11 +14,10 @@ import {
   AssetWorkspaceResolutionError,
   AssetWorkspaceRootNormalizationError,
   SOURCE_CONTROL_MEDIA_ASSET,
-  ThreadId,
   NativeAppIconReference,
-  TurnItemId,
-  EnvironmentThemeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assets";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentThemeId } from "@t3tools/contracts/server";
 import {
   hostPreviewMimeTypeFromExtension,
   isWorkspaceAudioPreviewPath,
@@ -1174,15 +1173,18 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       : null;
   }
   if (!isPreviewDependencyPath(decodedPath, path)) return null;
-  const joinedRelativePath =
-    claims.baseRelativePath === "." ? decodedPath : path.join(claims.baseRelativePath, decodedPath);
+  // Revisions are tracked under the `/` paths WorkspacePaths returns; path.join uses `\` on Windows.
+  const toTrackedPath = (relativePath: string) => relativePath.replaceAll(path.sep, "/");
+  const joinedRelativePath = toTrackedPath(
+    claims.baseRelativePath === "." ? decodedPath : path.join(claims.baseRelativePath, decodedPath),
+  );
   if (claims.entryFileName !== undefined) {
     // Before the file is resolved and read, so the recorded state is never newer than the response.
     const revisions = yield* WorkspacePreviewRevisions.WorkspacePreviewRevisions;
     yield* revisions.observe(
       {
         workspaceRoot: claims.workspaceRoot,
-        entryRelativePath: path.join(claims.baseRelativePath, claims.entryFileName),
+        entryRelativePath: toTrackedPath(path.join(claims.baseRelativePath, claims.entryFileName)),
       },
       joinedRelativePath,
     );

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { mSource, type M } from "gt-i18n";
 
@@ -68,6 +69,17 @@ describe("liveThoughtLine", () => {
     ["Search `**/foo/**` and `2**3` next.", "Search **/foo/** and 2**3 next."],
     ["Check **the `**/*.ts` glob** in dist/** now.", "Check the **/*.ts glob in dist/** now."],
   ])("strips bold markers and keeps literal double asterisks in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
+  it.each([
+    ["**First**\n\nBody.\n\n**Second**\n\nMore.\n\n**Third**\n", "Third"],
+    ["**First**\r\n\r\nBody.\r\n\r\n**Second**\r\n", "Second"],
+    ["**First**\n\n**Note:**", "First"],
+    ["**First**\n\n```md\n**Not a heading**\n```\n", "First"],
+    ["**First**\n\n````\n```\n**Still code**\n````\n\n**Second**\n", "Second"],
+    ["**First**\n\n```inline```\n\n**Second**\n", "Second"],
+  ])("follows the latest completed heading outside fenced code in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
 

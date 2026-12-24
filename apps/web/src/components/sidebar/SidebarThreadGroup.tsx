@@ -1,10 +1,15 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
+  threadGroupPinnable,
   threadGroupPullRequestCount,
   threadGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  hasQueuedTurnStart,
+  QUEUED_TURN_START_GRACE_MS,
+} from "@t3tools/client-runtime/state/thread-settled";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -16,15 +21,14 @@ import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
+import { observeResize } from "~/lib/observeResize";
 import { useUiStateStore } from "../../uiStateStore";
-import {
-  pickSnoozePreset,
-  resolveSnoozePresets,
-  snoozeWakeLabel,
-  type SnoozePreset,
-} from "../Sidebar.snooze";
+import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
-import type { ProjectIconColor, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
@@ -53,10 +57,12 @@ import {
   SIDEBAR_GROUP_DRAG_OFFSET,
   SIDEBAR_SORTABLE_DRAG_DISABLED,
   SIDEBAR_SORTABLE_DRAG_ENABLED,
+  SnoozeWakeLabel,
   TopStatusIcon,
   resolveThreadStatusPresentation,
 } from "./SidebarThreadRow";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
   Menu,
@@ -251,7 +257,6 @@ export function SidebarThreadGroup(props: {
   onToggle: () => void;
   onSettle: () => void;
   timestampFormat: TimestampFormat;
-  snoozeNow: string;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
   onEdit: (action: "rename" | "dissolve") => void;
@@ -264,8 +269,6 @@ export function SidebarThreadGroup(props: {
   const { group, active, collapsed, members, id, section } = props.outline;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
-  // Pinning promotes snoozed and settled threads, so those sections do not offer it.
-  const pinnable = !settled && !snoozed;
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
@@ -273,14 +276,42 @@ export function SidebarThreadGroup(props: {
   const [menuOpen, setMenuOpen] = useState(false);
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
+  // Read when the menu opens and advanced only at the edges of a member's
+  // queued-turn grace, the one clock input to whether the group may snooze. The
+  // grace spans both sides of the message time, so a message dated ahead by
+  // another device's clock enters it later.
+  const [snoozeGateNowMs, setSnoozeGateNowMs] = useState(0);
+  const snoozeGateNow = new Date(snoozeGateNowMs).toISOString();
+  let snoozeGateEdgeAt: number | null = null;
+  if (menuOpen && !snoozed) {
+    for (const member of members) {
+      const messageAt = Date.parse(member.latestUserMessageAt ?? "");
+      if (Number.isNaN(messageAt)) continue;
+      if (!hasQueuedTurnStart(member, { now: member.latestUserMessageAt ?? "" })) continue;
+      // The grace holds through its last millisecond, so it ends one after.
+      for (const edgeAt of [
+        messageAt - QUEUED_TURN_START_GRACE_MS,
+        messageAt + QUEUED_TURN_START_GRACE_MS + 1,
+      ]) {
+        if (edgeAt <= snoozeGateNowMs) continue;
+        if (snoozeGateEdgeAt === null || edgeAt < snoozeGateEdgeAt) snoozeGateEdgeAt = edgeAt;
+      }
+    }
+  }
+  const snoozeGateEdgePassed = useDeadlinePassed(snoozeGateEdgeAt);
+  if (snoozeGateEdgePassed && snoozeGateEdgeAt !== null) {
+    const edgeAt = snoozeGateEdgeAt;
+    // Reading the clock in the updater moves past every edge that passed meanwhile
+    // (e.g. across a laptop sleep) in one step.
+    setSnoozeGateNowMs(() => Math.max(Date.now(), edgeAt));
+  }
   const prepareMenu = () => {
+    const now = new Date();
+    setSnoozeGateNowMs(now.getTime());
     setDestinations(props.newThreadDestinations());
-    if (!snoozed)
-      setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
+    if (!snoozed) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
   };
-  const sharedWake = props.outline.sharedWakeAt
-    ? snoozeWakeLabel(props.outline.sharedWakeAt, { now: props.snoozeNow }, m)
-    : null;
+  const sharedWake = props.outline.sharedWakeAt;
   const localLastVisitedAtById = useUiStateStore((state) =>
     collapsed ? state.threadLastVisitedAtById : null,
   );
@@ -297,6 +328,7 @@ export function SidebarThreadGroup(props: {
     disabled: props.draggable ? SIDEBAR_SORTABLE_DRAG_ENABLED : SIDEBAR_SORTABLE_DRAG_DISABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
+  const [cutOffName, setCutOffName] = useState<string | null>(null);
   const dragging = isDragging && !props.contextDrag;
   const offset = dragging ? (transform?.y ?? 0) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the lifted heading's offset to its member rows, so they move in the same frame
@@ -370,13 +402,29 @@ export function SidebarThreadGroup(props: {
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
         {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
-        <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)}>
+        <SharedTooltipTrigger
+          render={
+            <span
+              ref={(name) => {
+                if (name === null) return;
+                return observeResize(name, () =>
+                  setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
+                );
+              }}
+              className="min-w-0 flex-1 truncate"
+              dir={textDirection(group.name)}
+            />
+          }
+          label={group.name}
+          align="start"
+          disabled={cutOffName !== group.name || isDragging || menuOpen}
+        >
           {group.name}
-        </span>
+        </SharedTooltipTrigger>
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
             <ClockIcon className="size-3" />
-            {sharedWake}
+            <SnoozeWakeLabel snoozedUntil={sharedWake} />
           </span>
         ) : null}
         {pullRequestCount > 0 ? (
@@ -396,10 +444,7 @@ export function SidebarThreadGroup(props: {
             <>
               <TopStatusIcon
                 icon={status.icon}
-                className={cn(
-                  "size-3",
-                  status.icon === "waiting" ? "text-info-foreground" : status.className,
-                )}
+                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
               />
               <span className="sr-only">{status.label}</span>
             </>
@@ -484,7 +529,7 @@ export function SidebarThreadGroup(props: {
             </MenuItem>
           )}
           <MenuSeparator />
-          {pinnable ? (
+          {threadGroupPinnable(section) ? (
             <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
               {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
               {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}
@@ -503,7 +548,7 @@ export function SidebarThreadGroup(props: {
             <MenuSub>
               <MenuSubTrigger
                 disabled={
-                  !props.canSettle || !members.every((t) => canSnooze(t, { now: props.snoozeNow }))
+                  !props.canSettle || !members.every((t) => canSnooze(t, { now: snoozeGateNow }))
                 }
               >
                 <ClockIcon />

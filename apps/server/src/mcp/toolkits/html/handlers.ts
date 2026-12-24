@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
@@ -9,6 +9,7 @@ import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools
 
 const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderFileError",
+  "HtmlRenderFileNotFoundError",
   "HtmlRenderFileTooLargeError",
   "HtmlRenderImagesNotFoundError",
   "HtmlRenderImageTooLargeError",

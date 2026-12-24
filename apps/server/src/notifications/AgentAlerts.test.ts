@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { type AgentAlert, ThreadId } from "@t3tools/contracts";
+import type { AgentAlert } from "@t3tools/contracts/agentAlert";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
