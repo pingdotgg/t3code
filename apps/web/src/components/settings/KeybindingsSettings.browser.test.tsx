@@ -50,6 +50,7 @@ const shownCommands = new Set([
   "composer.sendBackground",
   "chat.citeSelection",
   "terminal.toggle",
+  "thread.settle",
 ]);
 vi.mock(import("./KeybindingsSettings.logic"), async (original) => {
   const logic = await original();
@@ -159,4 +160,20 @@ it("re-enables Save when a When editor closes on an expression it could not pars
 
   await expect.element(expression).toHaveValue("terminalFocus");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+});
+
+it("adding a condition does not contradict the shortcut's existing condition", async () => {
+  await using screen = await render(
+    <RegistryProvider>
+      <KeybindingsSettingsPanel />
+    </RegistryProvider>,
+  );
+
+  await screen.getByRole("button", { name: "Edit when clause for Thread: Settle" }).click();
+  const expression = screen.getByRole("textbox", { name: "When expression" });
+  await expect.element(expression).toHaveValue("!terminalFocus");
+
+  await screen.getByRole("button", { name: "Condition", exact: true }).click();
+
+  await expect.element(expression).not.toHaveValue("!terminalFocus && terminalFocus");
 });
