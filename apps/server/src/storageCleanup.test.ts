@@ -1875,6 +1875,32 @@ it.live("removes clean submodules recursively, including deinitialized repositor
   ),
 );
 
+it.live("removes submodules whose off-branch tag the remote also has", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, repo, worktree, submodule, command } = yield* submoduleCleanupFixture();
+      const release = (yield* command(repo, [
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD",
+        "-m",
+        "release",
+      ])).stdout.trim();
+      yield* command(repo, ["tag", "v0.9.1", release]);
+      yield* command(submodule, ["fetch", "origin", "--tags"]);
+      expect(
+        (yield* command(submodule, ["for-each-ref", "--format=%(refname)", "--contains", release]))
+          .stdout,
+      ).toBe("refs/tags/v0.9.1\n");
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+    }),
+  ),
+);
+
 it.live("keeps nested submodule files protected by the current keep rule", () =>
   runCleanupTest(
     Effect.gen(function* () {
