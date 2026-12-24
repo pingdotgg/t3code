@@ -137,6 +137,7 @@ it.effect(
       const oversized = yield* Ref.make(true);
       const cleanHead = yield* Ref.make<string | null>(null);
       const captures = yield* Ref.make<ReadonlyArray<string>>([]);
+      const headRefs = new Set<string>();
       const layerTest = CheckpointService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -154,10 +155,14 @@ it.effect(
             }),
             checkpointStoreTestLayer({
               isGitRepository: () => Effect.succeed(true),
-              hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(checkpointRef.endsWith("/0")),
+              hasCheckpointRef: ({ checkpointRef }) =>
+                Effect.succeed(checkpointRef.endsWith("/0") || headRefs.has(checkpointRef)),
               resolveCleanHead: () => Ref.get(cleanHead),
               copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
-              captureHeadCheckpoint: () => Effect.void,
+              captureHeadCheckpoint: ({ checkpointRef }) =>
+                Effect.sync(() => {
+                  headRefs.add(checkpointRef);
+                }),
               saveIndex: () => Effect.succeed(Effect.void),
               restoreCheckpoint: () => Effect.succeed(true),
               deleteCheckpointRefs: () => Effect.void,
@@ -234,6 +239,8 @@ it.effect(
         // The thread's own folder is refused as well, which fails the call.
         yield* Effect.flip(checkpoints.captureBaseline({ scope, ordinalWithinScope: 3, thread }));
         yield* Ref.set(cleanHead, "committed");
+        assert.deepEqual(yield* endRepositoryTurn(4, fresh, false), Option.some("ready"));
+        // The capture runs again when its events did not commit, and must record the turn again.
         assert.deepEqual(yield* endRepositoryTurn(4, fresh, false), Option.some("ready"));
 
         // After a restart a large file can also run out the baseline's time before its size is

@@ -1223,7 +1223,7 @@ export const layer: Layer.Layer<
           // The turn before this one was recorded without its snapshot, or this one started without
           // one. Such a turn is always recorded: a rewind reads no record as no change, and would
           // restore a later turn's files. The record outlives a restart and a retry; the set doesn't.
-          const unknownStart =
+          let unknownStart =
             wasOversized || (input.baselineRecorded && !baselineExists && cleanAtStart === null);
           if (!baselineExists) {
             // The turn started on a clean folder; its snapshot was left until one was needed.
@@ -1237,8 +1237,18 @@ export const layer: Layer.Layer<
                 })
                 .pipe(Effect.ignore);
             } else if (cleanHead !== null && !unknownStart) {
-              // How the turn started is unknown and nothing is uncommitted: nothing to show.
-              return unchanged;
+              // How the turn started is unknown and nothing is uncommitted: nothing to show,
+              // unless an attempt that never got committed already saved this turn's snapshot.
+              unknownStart = yield* checkpointStore
+                .hasCheckpointRef({
+                  cwd,
+                  checkpointRef: yield* checkpointRefFor({
+                    scopeId: id,
+                    ordinalWithinScope: input.ordinalWithinScope,
+                  }),
+                })
+                .pipe(Effect.orElseSucceed(() => false));
+              if (!unknownStart) return unchanged;
             }
           }
           return { changed: true as const, cleanHead, unknownStart };
