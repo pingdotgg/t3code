@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { squashAtomCommandFailure } from "./runtime.ts";
 import {
   planEnvironmentPatches,
   planScopedSettingsClear,
@@ -21,6 +22,7 @@ import {
   applyPendingScopedWrites,
   createScopedSettingsWriter,
   pendingScopedWritesAtom,
+  saveEnvironmentSettingsWith,
 } from "./scopedSettingsWriter.ts";
 
 const projectId = ProjectId.make("project");
@@ -96,6 +98,14 @@ describe("scoped settings writer", () => {
             message: "This environment does not support this setting. Update T3 Code on it.",
           },
         ],
+      });
+
+      const { write } = writer({ update: async () => DEFAULT_SERVER_SETTINGS });
+      const single = await saveEnvironmentSettingsWith(write, server, {
+        reviewGuidesEnabled: true,
+      });
+      expect(single._tag === "Failure" && squashAtomCommandFailure(single)).toMatchObject({
+        message: "This environment does not support this setting. Update T3 Code on it.",
       });
     });
 
