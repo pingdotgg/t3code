@@ -323,7 +323,7 @@ const prepareInstall = (() => {
   );
 })();
 
-const authorizeInstall = Effect.gen(function* () {
+const authorizeInstall = Effect.fn("ElectronUpdater.authorizeInstall")(function* () {
   if (!(autoUpdater instanceof DebUpdater)) return;
   const updater = autoUpdater as unknown as DebUpdaterInternals;
   const failure = (cause: unknown) =>
@@ -348,7 +348,7 @@ const authorizeInstall = Effect.gen(function* () {
     // Dismisses the prompt. Once approved the command runs as root and cannot be signalled.
     Effect.onError(() => Effect.sync(() => pending.child.kill())),
   );
-}).pipe(Effect.withSpan("ElectronUpdater.authorizeInstall"));
+});
 
 /** @public */
 export const make = ElectronUpdater.of({
@@ -435,7 +435,7 @@ export const make = ElectronUpdater.of({
       return settled;
     });
   }),
-  authorizeInstall,
+  authorizeInstall: authorizeInstall(),
   prepareInstall: prepareInstall(),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,
