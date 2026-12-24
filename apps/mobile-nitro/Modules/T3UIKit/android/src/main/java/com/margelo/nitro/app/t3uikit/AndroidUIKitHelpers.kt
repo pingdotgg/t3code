@@ -36,6 +36,7 @@ import com.google.android.material.button.MaterialButton
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
@@ -179,6 +180,20 @@ internal object AttachmentImporter {
     )
   }
 
+  // Match Expo's composerImageFit check. Android can read a cropped JPEG's dimensions
+  // even when the picker drops the end of the scan. Allow some trailing metadata.
+  private fun hasJpegEndMarker(source: File): Boolean {
+    return RandomAccessFile(source, "r").use { file ->
+      val size = file.length()
+      val tail = ByteArray(minOf(size, 4096L).toInt())
+      file.seek(size - tail.size)
+      file.readFully(tail)
+      (0 until tail.lastIndex).any { i ->
+        tail[i] == 0xff.toByte() && tail[i + 1] == 0xd9.toByte()
+      }
+    }
+  }
+
   private fun saveFittedImage(
     source: File,
     outDir: File,
@@ -211,7 +226,8 @@ internal object AttachmentImporter {
     val canKeepOriginal = !needsRotation &&
       longest <= maxEdge &&
       sourceBytes <= maxBytes &&
-      (allowedImageMimes.isEmpty() || mime.lowercase(Locale.ROOT) in allowedImageMimes)
+      (allowedImageMimes.isEmpty() || mime.lowercase(Locale.ROOT) in allowedImageMimes) &&
+      (bounds.outMimeType != "image/jpeg" || hasJpegEndMarker(source))
 
     if (canKeepOriginal) {
       val ext = extensionFor(displayName, mime, "jpg")
