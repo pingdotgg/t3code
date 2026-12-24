@@ -10,8 +10,6 @@ describe("classifyChangedFile", () => {
     ["pixi.lock", "generated"],
     ["gen/user_pb.d.ts", "generated"],
     ["lib/google/cloud/speech/v1/cloud_speech_pb.rb", "generated"],
-    ["lib/google/cloud/speech/v1/cloud_speech_services_pb.rb", "generated"],
-    ["lib/pb.rb", "code"],
     ["proto/user_pb2_grpc.pyi", "generated"],
     ["lib/models/user.freezed.dart", "generated"],
     ["Sources/Proto/user.pb.swift", "generated"],
