@@ -231,7 +231,7 @@ export function ProjectActionScreen() {
     if (
       row !== null &&
       draft?.base != null &&
-      projectActionChangedSince(draft.base, row.script, complete.input)
+      projectActionChangedSince(draft.base, row, complete.input)
     ) {
       const choice = await showAlert(
         m(msg("Replace the newer version?")),
