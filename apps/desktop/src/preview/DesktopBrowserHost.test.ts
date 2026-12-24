@@ -1095,6 +1095,53 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  it.effect("keeps downloads with the agent after its script returned, until a person acts", () =>
+    Effect.gen(function* () {
+      let time = 10_000;
+      using _now = vi.spyOn(performance, "now").mockImplementation(() => time);
+      const host = yield* makeDrawnHost;
+      const { webContents } = makeDebuggee().tab;
+      const press = (type: string) => webContents.emit("before-mouse-event" as never, {}, { type });
+      const debuggee = makeDebuggee({
+        answer: (method) => {
+          // Electron reports the agent's own press before the send returns.
+          if (method === "Input.dispatchMouseEvent") press("mouseDown");
+          return {};
+        },
+      });
+      const tab = { ...debuggee.tab, webContents };
+      host.attach(key, tab);
+      const run = (method: string, params: Record<string, unknown>) =>
+        Effect.gen(function* () {
+          yield* host.handleCommandLine(
+            encodeJson({
+              type: "cdp",
+              ...key,
+              message: encodeJson({ id: 1, method, params, sessionId: "t3-preview-page" }),
+            }),
+          );
+          yield* settle;
+          time += 60_000;
+          return host.humanStartedDownload(webContents);
+        });
+      const script = { expression: "0", awaitPromise: true, returnByValue: true };
+      const read = { expression: "0", returnByValue: true };
+
+      expect(yield* run("Runtime.evaluate", read), "the server's own read").toBe(true);
+      expect(yield* run("Runtime.evaluate", { ...read, contextId: 7 })).toBe(true);
+      expect(yield* run("Runtime.evaluate", script)).toBe(false);
+      press("mouseMove");
+      expect(host.humanStartedDownload(webContents), "a pointer passing over").toBe(false);
+      press("mouseDown");
+      expect(host.humanStartedDownload(webContents), "a person's press").toBe(true);
+
+      const agentPress = { type: "mousePressed", x: 1, y: 1 };
+      expect(yield* run("Input.dispatchMouseEvent", agentPress)).toBe(false);
+      host.personTookPage(webContents);
+      expect(host.humanStartedDownload(webContents), "the window's own toolbar").toBe(true);
+    }),
+  );
+
   const startNavigation =
     (isSameDocument: boolean) => (debuggee: ReturnType<typeof makeDebuggee>) =>
       debuggee.tab.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument });
