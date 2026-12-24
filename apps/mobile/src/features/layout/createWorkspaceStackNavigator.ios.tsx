@@ -272,22 +272,14 @@ function WorkspaceColumns(
   const openNewTask = startNewTask;
   // The cover detail rail needs room for thread tools above the fixed tabs.
   const compose = useWorkspaceCompose();
-  // Animating a detail change during prewarm can leave the columns at their pre-rotation size.
-  // The page a tab opens with should also appear in place on first selection.
-  const tabActivity = use(NativeWorkspaceTabActivityContext);
-  const headerOnly = tabActivity?.headerOnly === true;
-  const [shownPages, setShownPages] = useState({ headerOnly, keys: new Set<string>() });
-  if (shownPages.headerOnly !== headerOnly)
-    setShownPages({
-      headerOnly,
-      keys: headerOnly ? new Set() : new Set(props.detail.map((route) => route.key)),
-    });
+  // The tab's opening pages appear in place. Only later pushes animate.
+  const [initialDetailKeys] = useState(() => new Set(props.detail.map((route) => route.key)));
   const inspector = use(NativeWorkspaceInspectorContext);
   const activeDetailKey = props.detail.at(-1)?.key;
   // Every retained tab has its own split, and a column opened in a hidden one can stay open. The
   // page that registers an inspector is on top, and its tab keeps it until another page registers:
   // that happens after a push or pop commits, and letting go in between would close the column.
-  const tabActive = tabActivity?.active === true;
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active === true;
   const [owned, setOwned] = useState<{ tabActive: boolean; routeKey: string | undefined }>({
     tabActive,
     routeKey: undefined,
@@ -461,7 +453,7 @@ function WorkspaceColumns(
                 screenKey={screenKey}
                 descriptor={descriptor}
                 attached={props.detail.some((current) => current.key === route.key)}
-                animatesPush={!headerOnly && !shownPages.keys.has(route.key)}
+                animatesPush={!initialDetailKeys.has(route.key)}
                 onDismiss={handleNativeDismiss}
                 onAppearance={followAppearance}
                 navigation={props.navigation}
@@ -563,6 +555,17 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
         }
       >
         {(slotWorkspace, headerOnly) => {
+          if (
+            props.nativeColumns &&
+            workspaceUsesColumns(slotWorkspace.state.selectedTab, slotWorkspace.settingsOpen)
+          ) {
+            // Split.Host creates its controller on window attachment. Removing a prewarmed
+            // tab before its first visit can tear down the columns without a controller.
+            if (headerOnly) return null;
+            return (
+              <WorkspaceColumns {...props} primary={primaryRoute} detail={projection.detail} />
+            );
+          }
           // A tab not shown yet renders the page opening it shows, under the key it opens with,
           // so that page is already on screen in the tab when it's selected.
           const tab = slotWorkspace.settingsOpen ? "settings" : slotWorkspace.state.selectedTab;
@@ -578,15 +581,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
             page && !descriptors[page.key]
               ? { ...descriptors, [page.key]: props.describe(page, true) }
               : descriptors;
-          return props.nativeColumns &&
-            workspaceUsesColumns(slotWorkspace.state.selectedTab, slotWorkspace.settingsOpen) ? (
-            <WorkspaceColumns
-              {...props}
-              descriptors={slotDescriptors}
-              primary={primaryRoute}
-              detail={detail}
-            />
-          ) : (
+          return (
             <V5CardStackView
               {...props}
               onRootVisibilityChange={setPrimaryVisible}
