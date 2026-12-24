@@ -5720,10 +5720,8 @@ function isClaudeActiveSteeringAbortResult(message: SDKResultMessage): boolean {
   );
 }
 
-function isClaudeProviderContinuationTurn(
-  input: ProviderAdapter.ProviderAdapterTurnInput,
-): boolean {
-  return input.message.createdBy === "agent" && input.message.creationSource === "provider";
+function isClaudeProviderContinuationTurn(input: Pick<ClaudeQueryOpenInput, "message">): boolean {
+  return input.message?.createdBy === "agent" && input.message.creationSource === "provider";
 }
 
 function isClaudePromptEchoGatedFrame(message: SDKMessage): boolean {
@@ -6324,6 +6322,21 @@ interface ActiveClaudeSubagent {
 // A fresh CLI writes its session only after init, so exiting before then leaves nothing to resume.
 const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
   !query.resumed && !query.receivedInit;
+
+/** What opening a process takes from a turn. An MCP app opens one without a turn, so no message. */
+type ClaudeQueryOpenInput = Parameters<
+  NonNullable<ProviderAdapter.ProviderAdapterMcpApps["open"]>
+>[0] &
+  Partial<
+    Pick<
+      ProviderAdapter.ProviderAdapterTurnInput,
+      | "message"
+      | "nativeThreadHasTurns"
+      | "providerTurnOrdinal"
+      | "restartContinuationOfRunId"
+      | "resume"
+    >
+  >;
 
 interface ClaudeLiveQueryContext {
   // What the process was opened with; a background compaction runs its copy the same way.
@@ -7291,7 +7304,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         let bypassCache: { cwd: string | null; availability: ClaudeBypassAvailability } | null =
           null;
         const queryPolicyForTurn = Effect.fnUntraced(function* (
-          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+          turnInput: Pick<ProviderAdapter.ProviderAdapterTurnInput, "runtimePolicy">,
         ) {
           if (
             permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) !== "bypassPermissions"
@@ -10815,12 +10828,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           },
         );
 
-        // App requests never start a CLI; they reuse the live process that ran the tool.
+        // Only `open` starts a CLI; the other app requests reuse the live process.
         const mcpAppQuery = Effect.fn("ClaudeAdapter.mcpAppQuery")(function* (
           providerThread: OrchestrationV2ProviderThread,
         ) {
           const liveQuery = yield* liveQueryForThread(providerThread);
-          if (!claudeSupportsMcpApps(liveQuery.capabilities)) {
+          // Claude reports these with its first turn. Until then, trust the turn that showed the app.
+          if (liveQuery.receivedInit && !claudeSupportsMcpApps(liveQuery.capabilities)) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: CLAUDE_PROVIDER,
               detail: "This Claude process does not support MCP Apps.",
@@ -16226,8 +16240,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
           );
 
-        const openQuery = Effect.fnUntraced(function* (
-          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+        const openQueryUnlocked = Effect.fnUntraced(function* (
+          turnInput: ClaudeQueryOpenInput,
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
@@ -16315,7 +16329,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
-          const promptSuggestions = canSuggestPrompt(turnInput) && promptSuggestionsSetting;
+          const promptSuggestions =
+            promptSuggestionsSetting &&
+            // Without a turn, launch for the user message that comes next.
+            (turnInput.message === undefined ||
+              canSuggestPrompt({ ...turnInput, message: turnInput.message }));
           let replaceIdleProcess = false;
           if (
             !turnInput.resume &&
@@ -16537,7 +16555,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const openedWithResume = (yield* Ref.get(openedNativeThreads)).has(nativeThreadId);
           // Idle release loses openedNativeThreads; persisted turns still require resume to avoid "already in use".
           const hasPersistedProviderTurn =
-            turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
+            turnInput.nativeThreadHasTurns ?? (turnInput.providerTurnOrdinal ?? 0) > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
           const sdkSettings = withThreadSkillSettings(
@@ -16680,7 +16698,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
           }
           yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
-            status: "active",
+            ...(turnInput.message === undefined ? {} : { status: "active" as const }),
             exitedUnexpectedly:
               closedExistingNativeThreadId === nativeThreadId && (yield* hasUnhandledExit),
           });
@@ -16934,6 +16952,44 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
           return context;
         });
+        // A turn and an MCP app can both need a process; the second one finds the first one's.
+        const openQueryLock = yield* Semaphore.make(1);
+        const openQuery = (...args: Parameters<typeof openQueryUnlocked>) =>
+          openQueryLock.withPermits(1)(openQueryUnlocked(...args));
+
+        let sessionClosed = false;
+        const openForMcpApp: NonNullable<ProviderAdapter.ProviderAdapterMcpApps["open"]> =
+          Effect.fn("ClaudeAdapter.openForMcpApp")(
+            function* (openInput) {
+              const live = yield* Ref.get(queryContext);
+              const nativeId = openInput.providerThread.nativeThreadRef?.nativeId;
+              if ((live !== null && !hasClaudeQueryEnded(live)) || nativeId == null) return;
+              const opened = yield* openQueryUnlocked(
+                // Only a turn shows an app, so the conversation already exists.
+                { ...openInput, nativeThreadHasTurns: true },
+                resolveAdoptedNativeThreadId(nativeId),
+                yield* queryPolicyForTurn(openInput),
+              );
+              // Claude's first message ends the startup label, and that needs a turn.
+              yield* reportStartupPhase(undefined);
+              // The session closed while Claude was starting, too early to close this process.
+              if (sessionClosed) {
+                opened.stopping = true;
+                yield* opened.query.close.pipe(Effect.ignore);
+              }
+            },
+            // A cancelled request leaves the process to the idle release instead of half installed.
+            Effect.uninterruptible,
+            openQueryLock.withPermits(1),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: "Claude could not start for an MCP app.",
+                  cause,
+                }),
+            ),
+          );
 
         const startTurn = Effect.fn("ClaudeAdapter.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
@@ -17828,6 +17884,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         );
 
         const closeSession = Effect.fnUntraced(function* () {
+          sessionClosed = true;
           const existing = yield* Ref.get(queryContext);
           if (existing !== null) {
             // Marked first so a concurrent Stop skips or tolerates writes to the closing CLI;
@@ -18632,6 +18689,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           reportsSteerAcceptance: true,
           steerTurn,
           mcpApps: {
+            open: openForMcpApp,
             listTools: Effect.fn("ClaudeAdapter.listMcpTools")(function* ({
               providerThread,
               server,
