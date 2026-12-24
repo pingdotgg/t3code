@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -1279,6 +1280,16 @@ export const make = Effect.gen(function* () {
       const reconcileGroup = Effect.gen(function* () {
         for (const threadId of threadIds.slice(offset, offset + groupSize)) {
           const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
+            // One undecodable row must not stop the other threads, or the server, from starting.
+            // A failing database still does.
+            Effect.catchIf(
+              (error) => !SqlError.isSqlError(error.cause),
+              (cause) =>
+                Effect.logWarning("Skipped an unreadable thread during runtime recovery", {
+                  threadId,
+                  cause,
+                }).pipe(Effect.as(undefined)),
+            ),
             Effect.mapError(
               (cause) =>
                 new ProviderRuntimeRecoveryError({
@@ -1288,6 +1299,7 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           );
+          if (projection === undefined) continue;
           const enabled =
             continueAfterRestart !== null &&
             resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings

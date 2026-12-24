@@ -227,6 +227,31 @@ it.effect.each(["startup", "shutdown"] as const)(
 );
 
 it.effect.each(["startup", "shutdown"] as const)(
+  "%s recovers the other threads when one holds a row this build cannot decode",
+  (trigger) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const sql = yield* SqlClient.SqlClient;
+      const unreadable = yield* createThread("a-unreadable");
+      const readable = yield* createThread("b-readable");
+      const unreadableRunId = yield* createRun(unreadable, "running");
+      yield* createRun(readable, "running");
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs
+        SET payload_json = json_set(payload_json, '$.status', 'from-a-newer-build')
+        WHERE run_id = ${unreadableRunId}
+      `;
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), [unreadable, readable]);
+
+      const summary = yield* recovery.reconcile(trigger);
+
+      assert.equal(summary.terminalizedRuns, 1);
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), [unreadable]);
+    }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect.each(["startup", "shutdown"] as const)(
   "stops a detached session and its orphaned active provider thread on %s",
   (trigger) =>
     Effect.gen(function* () {
