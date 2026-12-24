@@ -63,6 +63,7 @@ import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.t
 import { ProblemRow } from "./ProblemRow.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { UpdateAllProviders } from "./UpdateAllProviders.tsx";
+import { UsageSourcesSection } from "./UsageSourceScreens.tsx";
 
 /** apps/mobile's Settings → Providers: every account once, with its state on each environment. */
 export function ProvidersScreen() {
@@ -150,6 +151,9 @@ export function ProvidersScreen() {
               />
             ) : null}
           </EnvironmentMatrix>
+        )}
+        {online.length === 0 || projectSelected ? null : (
+          <UsageSourcesSection key="usage" environments={environments} online={online} />
         )}
       </SettingsPage>
     </>
