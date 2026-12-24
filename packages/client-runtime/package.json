@@ -289,7 +289,8 @@
     "./state/scoped-server-settings": "./src/state/scopedServerSettings.ts",
     "./mobile-settings-search": "./src/mobileSettingsSearch.ts",
     "./provider-update-all": "./src/providerUpdateAll.ts",
-    "./usage-sources": "./src/usageSources.ts"
+    "./usage-sources": "./src/usageSources.ts",
+    "./acp-sessions": "./src/acpSessions.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

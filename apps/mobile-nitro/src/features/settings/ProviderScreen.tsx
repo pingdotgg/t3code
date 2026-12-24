@@ -435,6 +435,22 @@ function ProviderDetail(props: {
       disabled={disabled}
       onApply={(next) => void saveNow(next)}
     />,
+    provider?.nativeSessions?.canList === true ? (
+      <GroupedSection key="sessions">
+        <GroupedRow
+          icon="bubble.left.and.bubble.right"
+          title={m(msg("Native sessions"))}
+          chevron
+          onPress={() =>
+            navigation.push("ProviderSessions", {
+              environmentId,
+              instanceId,
+              ...(projectIds?.[0] === undefined ? {} : { projectId: projectIds[0] }),
+            })
+          }
+        />
+      </GroupedSection>
+    ) : null,
     managedCodex ? null : (
       <ProviderProgramSection
         key="program"
