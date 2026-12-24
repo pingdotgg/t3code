@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 
 import {
@@ -71,7 +72,7 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
-  it("disables archive, moving and turning into a project while the thread is running", () => {
+  it("disables archive and turning into a project, but not a move, while the thread is running", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,
       isRunning: true,
@@ -80,7 +81,7 @@ describe("buildThreadActionMenuItems", () => {
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
-    expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+    expect(items.some((item) => item.id === "continue-elsewhere" && !item.disabled)).toBe(true);
   });
 });
 
@@ -96,6 +97,10 @@ describe("buildSidebarThreadMenuItems", () => {
       canContinueElsewhere: true,
       canMoveWorkspace: true,
       confirmsDelete: true,
+      handoffTargets: [
+        { environmentId: EnvironmentId.make("env-desk"), label: "Desk" },
+        { environmentId: EnvironmentId.make("env-laptop"), label: "Laptop" },
+      ],
     });
     const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
       list.flatMap((item) => [
@@ -109,7 +114,8 @@ describe("buildSidebarThreadMenuItems", () => {
       "organize",
       "group",
       "move-workspace",
-      "continue-elsewhere",
+      "continue-on:env-desk",
+      "continue-on:env-laptop",
       "archive",
       "delete",
     ]);

@@ -138,7 +138,7 @@ export function useHandoffProject(
             })
         : undefined,
     picker:
-      needsProject && candidates.length > 0 ? (
+      needsProject && matches.length !== 1 && candidates.length > 0 ? (
         <GroupedSection title={m(msg("Choose a project"))}>
           {candidates.map((candidate) => (
             <ProjectChoiceRow

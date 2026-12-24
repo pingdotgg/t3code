@@ -9,6 +9,7 @@ import {
   type LinkedThreadTarget,
 } from "@t3tools/client-runtime/linked-thread";
 import {
+  createHandoffTargetsAtom,
   createPeerLinkEnvironmentAtoms,
   createThreadHandoffEnvironmentAtoms,
 } from "@t3tools/client-runtime/state/peerLinks";
@@ -30,10 +31,32 @@ import {
   reachesEnvironment,
 } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentServerConfigsAtom } from "./threadList.ts";
+import { environmentIdentitiesAtom, environmentServerConfigsAtom } from "./threadList.ts";
+import { environmentThreadShells } from "./threads.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
-export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
+export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(
+  connectionAtomRuntime,
+  environmentThreadShells.quietThreadShellAtom,
+);
+
+const linkNames = (environmentId: EnvironmentId) =>
+  peerLinkEnvironment.names({ environmentId, input: {} });
+
+/** The machines thread menus name. A menu opens without waiting, so the thread list mounts this. */
+export const handoffTargetsAtom = createHandoffTargetsAtom({
+  serverConfigsAtom: environmentServerConfigsAtom,
+  identitiesAtom: environmentIdentitiesAtom,
+  namesAtom: linkNames,
+  permissionAtom: threadHandoffEnvironment.start.permissionAtom,
+});
+
+/** Links made elsewhere are not pushed, so each menu rereads them for the next one. */
+export function readHandoffTargets(environmentId: EnvironmentId) {
+  const targets = appAtomRegistry.get(handoffTargetsAtom).get(environmentId);
+  appAtomRegistry.refresh(linkNames(environmentId));
+  return targets;
+}
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);
 
@@ -59,11 +82,12 @@ export function useCanMoveThreads(environmentId: EnvironmentId | null): boolean 
 export function useLinkableMachines(
   environmentId: EnvironmentId,
   enabled = true,
+  readLinks = enabled,
 ): ReadonlyArray<LinkableMachine> {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const links = useAtomValue(
-    enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : NO_LINKS,
+    readLinks ? peerLinkEnvironment.list({ environmentId, input: {} }) : NO_LINKS,
   );
   if (!enabled) return [];
   return linkableMachines({

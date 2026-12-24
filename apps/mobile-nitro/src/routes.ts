@@ -253,7 +253,12 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-  ThreadHandoff: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadHandoff: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    /** The machine a menu already named. */
+    readonly target?: EnvironmentId;
+  };
   ThreadWorkspace: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;

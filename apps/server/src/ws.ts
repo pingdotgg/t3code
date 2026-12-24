@@ -4454,9 +4454,9 @@ const layerWsRpc = (
               cwd,
             });
           }),
-          [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
+          [WS_METHODS.threadHandoffOptions]: ({ threadId, environmentId }) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
-              Effect.andThen(threadHandoff.options(threadId)),
+              Effect.andThen(threadHandoff.options(threadId, environmentId)),
             ),
           [WS_METHODS.threadHandoffStart]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(

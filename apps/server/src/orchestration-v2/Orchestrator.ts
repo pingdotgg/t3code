@@ -116,6 +116,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
+import { bringsNewInstructions } from "./newInstructions.ts";
 import {
   contextBoundaryOrdinal,
   isScheduledFreshRun,
@@ -3056,8 +3057,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        // A thread waiting to move, moving or moved starts nothing more here.
-        (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
+        // A thread moving or moved starts nothing more here.
+        projection.thread.handoff?.state === "departing" ||
+        projection.thread.handoff?.state === "departed" ||
         projection.runs.some(isActiveRun)
       ) {
         return;
@@ -3118,6 +3120,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
+      // A thread waiting to move still finishes its own work, so the move brings it. A person's
+      // message cancels the move instead.
+      if (
+        projection.thread.handoff?.state === "pending" &&
+        (queuedMessage === undefined || bringsNewInstructions(queuedMessage))
+      ) {
+        return;
+      }
       const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
       const queuedRun = {
         ...storedQueuedRun,

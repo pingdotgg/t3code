@@ -42,6 +42,12 @@ import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  handoffMenuEntries,
+  handoffMenuTarget,
+  type HandoffTarget,
+  threadMovingLabel,
+} from "@t3tools/client-runtime/handoff-request";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -1500,6 +1506,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly triageOnly: boolean;
   readonly canShareWithGuest: boolean;
   readonly canMoveThreads: boolean;
+  /** The linked machines the menu names, if any. */
+  readonly handoffTargets?: ReadonlyArray<HandoffTarget> | undefined;
   /** The thread's machine has Thread groups on and this connection may change its threads. */
   readonly canGroupThreads?: boolean;
   /** The listed groups by name, for Add to group. */
@@ -1546,6 +1554,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     onStartMultiSelect,
     onToggleMultiSelect,
   } = props;
+  const movingLabel = threadMovingLabel(thread.handoff, m);
   const snoozedRow = props.snoozed === true;
   const pinnedRow = props.pinned === true;
   const selectionMode = props.selectionMode === true;
@@ -1658,10 +1667,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
     m,
   );
-  const rowAccessibilityLabel =
-    hostPressure === null
-      ? baseAccessibilityLabel
-      : `${baseAccessibilityLabel}, ${hostPressure.title}`;
+  const rowAccessibilityLabel = [baseAccessibilityLabel, movingLabel, hostPressure?.title]
+    .filter((part) => part != null)
+    .join(", ");
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1985,15 +1993,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ];
     const handOffActions: MenuAction[] = [
       ...(canContinueElsewhere
-        ? [
-            {
-              id: "continue-elsewhere",
-              title: gt`Continue on another machine`,
-              image: "arrow.up.right",
-              // The server refuses a move while a turn runs.
-              attributes: { disabled: !threadCanArchive(thread.runtime) },
-            } satisfies MenuAction,
-          ]
+        ? handoffMenuEntries(props.handoffTargets, canShareWithGuest, m).map(({ id, label }) => ({
+            id,
+            title: label,
+            image: "arrow.up.right",
+          }))
         : []),
       ...(canShareWithGuest
         ? [{ id: "share-guest", title: gt`Share with guest`, image: "person.badge.plus" }]
@@ -2078,6 +2082,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     autoSettleMenuItems,
     canShareWithGuest,
     canContinueElsewhere,
+    props.handoffTargets,
     canMoveWorkspace,
     canTurnIntoProject,
     groupMenuItems,
@@ -2163,10 +2168,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           mode: "project",
         });
       }
-      if (nativeEvent.event === "continue-elsewhere") {
+      const handoffTarget = handoffMenuTarget(nativeEvent.event);
+      if (handoffTarget !== undefined) {
         navigation.navigate("ThreadHandoff", {
           environmentId: thread.environmentId,
           threadId: thread.id,
+          target: handoffTarget ?? undefined,
         });
       }
       if (nativeEvent.event === "delete") handleDelete();
@@ -2361,8 +2368,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       !props.preview && !selectionMode && prBadgeLabel
         ? { label: prBadgeLabel, onPress: handleOpenPullRequests }
         : null,
-    environmentLabel: props.environmentLabel,
-    environmentMachine: props.environmentMachine,
+    environmentLabel: movingLabel ?? props.environmentLabel,
+    environmentMachine: movingLabel === null ? props.environmentMachine : undefined,
     agents: providerInstance
       ? {
           instance: providerInstance,
@@ -2747,6 +2754,19 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 numberOfLines={1}
               >
                 {providerNameLabel}
+              </Text>
+            ) : null}
+            {movingLabel ? (
+              <Text
+                className={cn(
+                  "text-xs",
+                  selected
+                    ? selectedThreadRowColors.mutedForegroundClassName
+                    : rowAppearance.tertiaryForegroundClassName,
+                )}
+                numberOfLines={1}
+              >
+                {movingLabel}
               </Text>
             ) : null}
             {props.searchMatch ? (
