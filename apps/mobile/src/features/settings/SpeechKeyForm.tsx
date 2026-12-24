@@ -267,7 +267,7 @@ export function useSpeechKeyForm(props: {
 
 /** The key form in a sheet of its own. */
 export function SpeechKeySheet(props: {
-  readonly prepared: PreparedConnection;
+  readonly prepared: PreparedConnection | null;
   readonly target: SpeechKeyTarget;
   /** The key was saved or removed. */
   readonly onChanged: () => void;

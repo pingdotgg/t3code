@@ -95,7 +95,6 @@ import {
   ActionRow,
   ChoiceRow,
   ConfirmRow,
-  Note,
   SETTINGS_SECTION_GAP,
   SettingsPage,
   TextBlock,
@@ -1190,7 +1189,6 @@ export function CloudVoiceScreen() {
   const label = CLOUD_SPEECH_LABELS[provider];
   const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
   const routed = provider === "openrouter";
-  const disclosure = cloudSpeechDisclosure(provider, envLabel, m);
   const key = saved[provider];
   const isActive = active?.provider === provider;
   const catalog = AsyncResult.isSuccess(modelsResult) ? (modelsResult.value?.models ?? null) : null;
@@ -1209,6 +1207,23 @@ export function CloudVoiceScreen() {
     modelChosen &&
     (draft.trim() ? credential !== undefined : Boolean(key)) &&
     (!isActive || modelChanged || keyChanged);
+
+  /** A provider that isn't in use yet starts receiving recordings, so this asks first. */
+  const agree = (action: () => void) => {
+    if (isActive) {
+      action();
+      return;
+    }
+    void confirmAlert({
+      title: m(msg`Use ${{ provider: label }} for dictation?`),
+      message: m(
+        msg`${{ disclosure: cloudSpeechDisclosure(provider, envLabel, m) }} Select This device to stop sharing.`,
+      ),
+      confirmTitle: m(msg`Use ${{ provider: label }}`),
+    }).then((confirmed) => {
+      if (confirmed) action();
+    });
+  };
 
   const submit = () => {
     if (routed) {
@@ -1249,7 +1264,6 @@ export function CloudVoiceScreen() {
 
   return (
     <SettingsPage lazy>
-      <Note>{disclosure}</Note>
       {routed ? (
         catalog ? (
           <CloudModelPickerSection
@@ -1277,7 +1291,13 @@ export function CloudVoiceScreen() {
 
       {canManage ? (
         <GroupedSection title={m(msg("API key"))} footer={keyFooter}>
-          {routed ? <OpenRouterSignInRows signIn={signIn} disabled={saving} /> : null}
+          {routed ? (
+            <OpenRouterSignInRows
+              signIn={signIn}
+              disabled={saving}
+              onStart={() => agree(() => void signIn.start())}
+            />
+          ) : null}
           {sources.length > 0 ? (
             <View
               layout={{
@@ -1390,7 +1410,7 @@ export function CloudVoiceScreen() {
               }
               busy={saving}
               disabled={busy || (routed ? !routedReady : !credential)}
-              onPress={submit}
+              onPress={() => agree(submit)}
             />
           )}
           {key && canManage ? (

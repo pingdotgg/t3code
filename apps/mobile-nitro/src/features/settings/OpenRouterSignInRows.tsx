@@ -41,9 +41,10 @@ export function useOpenRouterSignIn(prepared: PreparedConnection | null, onSigne
 export function OpenRouterSignInRows(props: {
   readonly signIn: ReturnType<typeof useOpenRouterSignIn>;
   readonly disabled: boolean;
+  readonly onStart: () => void;
 }) {
   const m = useMessages();
-  const { phase, problem, start, finish } = props.signIn;
+  const { phase, problem, finish } = props.signIn;
   const [code, setCode] = useState("");
   const enteringCode = phase === "code" || phase === "finishing";
   return (
@@ -61,7 +62,7 @@ export function OpenRouterSignInRows(props: {
         problem={problem ?? undefined}
         onPress={() => {
           setCode("");
-          void start();
+          props.onStart();
         }}
       />
       {enteringCode ? (

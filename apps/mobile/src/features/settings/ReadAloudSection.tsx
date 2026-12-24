@@ -37,7 +37,7 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
 import * as Dialog from "../../components/ui/Dialog";
 import { CatalogPicker } from "./CatalogPicker";
-import { SpeechKeySheet } from "./SpeechKeyForm";
+import { SpeechKeySheet, type SpeechKeyTarget } from "./SpeechKeyForm";
 import { runSpeech } from "../voice-input/voiceDestination";
 import { readAloudController } from "../read-aloud/playback";
 import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
@@ -86,7 +86,8 @@ export function ReadAloudSection() {
   const model = settings.model || catalog.defaultModel;
   const [voices, setVoices] = useState<Speech.Voice[]>([]);
   const [error, setError] = useState("");
-  const [editingKey, setEditingKey] = useState(false);
+  // Kept as it was opened, so a dropped connection doesn't take the form and its text with it.
+  const [editingKey, setEditingKey] = useState<SpeechKeyTarget | null>(null);
   const installSourceVersion = useRef(0);
   const state = useSyncExternalStore(
     readAloudController.subscribe,
@@ -267,7 +268,16 @@ export function ReadAloudSection() {
           <ListActionRow
             label={gt`Speech API key`}
             {...(keySaved === undefined ? {} : { detail: keySaved ? gt`Saved` : gt`Not added` })}
-            onPress={() => setEditingKey(true)}
+            onPress={() =>
+              setEditingKey({
+                provider: keyProvider,
+                environment: providerEnvironment?.label ?? gt`this environment`,
+                stored: keySaved === true,
+                saved: "",
+                sources: [],
+                consent: null,
+              })
+            }
           />
         ) : null}
         {settings.provider !== "off" && (
@@ -403,20 +413,13 @@ export function ReadAloudSection() {
           )}
         </ListSection>
       )}
-      {editingKey && prepared && keyProvider ? (
+      {editingKey ? (
         <SpeechKeySheet
           key={catalogKey}
           prepared={prepared}
-          target={{
-            provider: keyProvider,
-            environment: providerEnvironment?.label ?? gt`this environment`,
-            stored: keySaved === true,
-            saved: "",
-            sources: [],
-            consent: null,
-          }}
+          target={editingKey}
           onChanged={() => setCatalogVersion((value) => value + 1)}
-          onClose={() => setEditingKey(false)}
+          onClose={() => setEditingKey(null)}
         />
       ) : null}
       {sheet && (
