@@ -42,6 +42,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`agent activity`,
   ],
   SettingsAppearance: [
+    msg({
+      context: "settings row for the typeface of code, diffs, and the terminal",
+    })`Monospace font`,
     msg("Color scheme"),
     msg("Themes"),
     msg({ context: "settings search keyword" })`show usage consumed`,
@@ -173,6 +176,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`last project`,
   ],
   SettingsThreads: [
+    msg("Auto-settle"),
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`default workspace`,
     msg({ context: "settings search keyword" })`default permissions`,
