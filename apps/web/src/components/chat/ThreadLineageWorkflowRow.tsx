@@ -90,7 +90,7 @@ export function WorkflowRowDetail({ group }: { readonly group: SubagentWorkflowG
       ) : (
         <>
           {` · ${settledCount}/${agentCount} `}
-          <bdi>{phaseTitle}</bdi>
+          <bdi dir={textDirection(phaseTitle)}>{phaseTitle}</bdi>
         </>
       )}
     </span>
