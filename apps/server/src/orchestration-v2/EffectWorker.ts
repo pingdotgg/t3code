@@ -600,7 +600,7 @@ export const layerExecutor: Layer.Layer<
                   ? {}
                   : { restoreFiles: effect.request.restoreFiles }),
                 progress: effect.request.progress,
-                interrupted: effect.request.interrupted === true,
+                interrupted: effect.request.interrupted,
                 ...(options?.setRewindProgress && { setProgress: options.setRewindProgress }),
               })
               .pipe(

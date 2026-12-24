@@ -35,13 +35,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
 
-/** How far a rewind got, stored before each step so a restart can say what may have changed. */
-export const RewindProgress = Schema.Literals([
-  "requested",
-  "conversation",
-  "files",
-  "files-restored",
-]);
+/** How far a rewind got with the files, stored so a restart can say what may have changed. */
+export const RewindProgress = Schema.Literals(["requested", "files", "files-restored"]);
 export type RewindProgress = typeof RewindProgress.Type;
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
