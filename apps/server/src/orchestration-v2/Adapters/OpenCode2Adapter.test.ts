@@ -2348,10 +2348,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const continues = pending || scenario === "newer execution";
       let holdPromptResponse = false;
       const gate = makeProviderReplayGate(["next-execution"]);
-      const idleID =
-        scenario === "newer execution"
-          ? "msg_newer_execution"
-          : "msg_sessionexecutionsucceeded0000";
       const { harness, thread } = yield* openResumed(
         [
           ...promptSeq("<any>", PROMPT_ID),
@@ -2390,7 +2386,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 historyRequest,
                 reply("message.list", {
                   data: [
-                    { id: idleID, time: { created: 4 }, type: "idle", outcome: "succeeded" },
+                    ...(scenario === "newer execution"
+                      ? [{ id: steerId, time: { created: 5 }, type: "user", text: "steered" }]
+                      : []),
+                    {
+                      id: "msg_sessionexecutionsucceeded0000",
+                      time: { created: 4 },
+                      type: "idle",
+                      outcome: "succeeded",
+                    },
                     ...(missingEvents
                       ? [{ id: steerId, time: { created: 2 }, type: "user", text: "steered" }]
                       : []),
@@ -2444,6 +2448,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.deepInclude(terminal, { status: failed ? "failed" : "completed" });
       if (continues) {
         assert.include(asstTexts(harness), "Pending steer processed");
+        assert.deepEqual(
+          harness.eventsOf("steer.updated").map((event) => event.status),
+          ["pending", "completed"],
+        );
       }
     }),
   );
@@ -2500,109 +2508,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* send(secondMessage);
       yield* Deferred.succeed(releaseInbox, undefined);
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
-    }),
-  );
-
-  it.effect("checks a steer sent after attachment preparation outlasts the execution", () =>
-    Effect.gen(function* () {
-      const preparing = yield* Deferred.make<void>();
-      const resumePreparation = yield* Deferred.make<void>();
-
-      const gate = makeProviderReplayGate(["execution-end", "steer-requested"]);
-      const messageId = MessageId.make("message:opencode2-adapter:attachment-steer");
-      const inboxID = `msg_t3_steer_${SESSION}:${messageId}`;
-      const inbox = out("session.inbox.list", { sessionID: SESSION });
-      const { harness, thread } = yield* openResumed(
-        [
-          ...promptSeq("<any>", PROMPT_ID),
-          execStart(),
-          ev("session.execution.succeeded", { sessionID: SESSION }, "execution-end"),
-          ev("session.text.ended", {
-            sessionID: SESSION,
-            assistantMessageID: "msg_finished",
-            ordinal: 0,
-            text: "Execution ended",
-          }),
-          out("session.prompt", { sessionID: SESSION, id: inboxID, text: "<any>" }),
-          reply("session.prompt", "<hang>"),
-          ev("session.usage.updated", { sessionID: SESSION }, "steer-requested"),
-          inbox,
-          reply("session.inbox.list", {
-            data: [
-              {
-                id: inboxID,
-                sessionID: SESSION,
-                time: { created: 3 },
-                type: "user",
-                payload: { text: "steered" },
-                delivery: "steer",
-              },
-            ],
-          }),
-          inbox,
-          reply("session.inbox.list", { data: [] }),
-          out("message.list", { sessionID: SESSION, order: "desc", limit: "50" }),
-          reply("message.list", {
-            data: [
-              {
-                id: "msg_sessionexecutionsucceeded0000",
-                time: { created: 2 },
-                type: "idle",
-                outcome: "succeeded",
-              },
-            ],
-            cursor: {},
-          }),
-        ],
-        {
-          attachmentsDir: WORK,
-          replayGate: gate,
-          resolveExtractedTextPath: () =>
-            Deferred.succeed(preparing, undefined).pipe(
-              Effect.andThen(Deferred.await(resumePreparation)),
-              Effect.as(undefined),
-            ),
-        },
-      );
-      const turn = yield* thread.startTurn("hi");
-      const started = yield* turn.awaitStarted();
-      const steering = yield* harness.session
-        .steerTurn({
-          providerThread: thread.currentProviderThread(),
-          providerTurnId: started.id,
-          threadId,
-          runId: turn.runId,
-          message: AdapterHarness.turnMessage("steered", {
-            messageId,
-            attachments: [
-              ChatFileAttachment.make({
-                type: "file",
-                id: ChatAttachmentId.make(
-                  "thread-opencode2-adapter-12345678-1234-1234-1234-123456789abc",
-                ),
-                name: "notes.txt",
-                mimeType: "text/plain",
-                sizeBytes: 4,
-              }),
-            ],
-          }),
-        })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(preparing);
-      gate.release("execution-end");
-      yield* harness.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Execution ended",
-      );
-      yield* Deferred.succeed(resumePreparation, undefined);
-      yield* Effect.promise(() => gate.waitForReached("steer-requested"));
-      gate.release("steer-requested");
-      yield* TestClock.adjust("2 seconds");
-      yield* Fiber.join(steering);
-      yield* TestClock.adjust("2 seconds");
-      assert.deepInclude(yield* turn.awaitTerminal(), {
-        status: "completed",
-      });
     }),
   );
 

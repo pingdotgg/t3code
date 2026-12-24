@@ -3867,6 +3867,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               delivered.add(message.id);
               if (unknown.delete(message.id)) settled.push(message.id);
             }
+            // A message newer than the idle belongs to another execution, whose events settle the turn.
             return foundIdle && delivered.size < steers.size;
           }),
         ),
