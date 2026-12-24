@@ -14,6 +14,8 @@ describe("isLocalLoopbackHost", () => {
     ["[::ffff:c0a8:101]", false],
     ["::7f00:1", false],
     ["::2", false],
+    ["127.0.0.1e0", false],
+    ["::ffff:127.0.0.+1", false],
   ])("%s: %s", (host, loopback) => {
     expect(isLocalLoopbackHost(host)).toBe(loopback);
   });

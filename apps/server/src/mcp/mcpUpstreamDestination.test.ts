@@ -10,6 +10,7 @@ it.each([
   ["http://app.localhost:4000/mcp", true],
   ["http://[::ffff:192.168.1.1]:4000/mcp", false],
   ["http://plain.example/mcp", false],
+  ["http://127.0.0.1e0:4000/mcp", false],
   ["http://localhost.example/mcp", false],
   ["https://user:secret@mcp.example/mcp", false],
 ])("credential destination %s: %s", (url, allowed) => {

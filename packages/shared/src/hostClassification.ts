@@ -5,11 +5,11 @@ export const normalizeHostname = (host: string): string =>
     .replace(/\.+$/u, "");
 
 const parseIpv4Address = (host: string): readonly number[] | null => {
-  const parts = normalizeHostname(host).split(".").map(Number);
-  return parts.length === 4 &&
-    parts.every((part) => Number.isInteger(part) && part >= 0 && part <= 255)
-    ? parts
-    : null;
+  const parts = normalizeHostname(host).split(".");
+  // `Number()` alone reads `1e0`, `+1` or `0x7f`, which URL parsing keeps as a DNS name.
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/u.test(part))) return null;
+  const octets = parts.map(Number);
+  return octets.every((octet) => octet <= 255) ? octets : null;
 };
 
 const parseIpv6Address = (host: string): readonly number[] | null => {
