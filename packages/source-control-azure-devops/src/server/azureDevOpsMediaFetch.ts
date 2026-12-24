@@ -4,7 +4,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as RcMap from "effect/RcMap";
 import * as Stream from "effect/Stream";
-import { HttpClientRequest, HttpClientResponse, Mime } from "effect/http";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Mime from "effect/http/Mime";
 
 import { azureDevOpsAttachment } from "../shared/azureDevOpsMedia.ts";
 

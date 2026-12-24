@@ -1,4 +1,7 @@
-import { AssetSourceControlMediaUrlValidationError, type AssetResource } from "@t3tools/contracts/assets";
+import {
+  AssetSourceControlMediaUrlValidationError,
+  type AssetResource,
+} from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { pullRequestMediaResource } from "@t3tools/client-runtime/pull-request-markdown";
