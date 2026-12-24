@@ -1073,10 +1073,10 @@ export const layer: Layer.Layer<
       Effect.scoped,
     );
 
-    const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =
+    const readRepositoryScopes = (requireScan: boolean) =>
       Effect.fn("CheckpointService.repositoryScopes")(
-        function* (input) {
-          const workspace = yield* workspaceFolders.forThread(input);
+        function* (input: Parameters<CheckpointServiceV2Shape["repositoryScopes"]>[0]) {
+          const workspace = yield* workspaceFolders.forThread({ ...input, requireScan });
           const submodules = yield* workspaceFolders.submodules({
             ...input,
             folders: workspace.folders,
@@ -1121,8 +1121,11 @@ export const layer: Layer.Layer<
             ),
           ),
       );
+    const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =
+      readRepositoryScopes(true);
+    const readScopesOrStored = readRepositoryScopes(false);
     const repositoryScopes: CheckpointServiceV2Shape["repositoryScopes"] = (input) =>
-      repositoryScopesIfReadable(input).pipe(Effect.map((scopes) => scopes ?? []));
+      readScopesOrStored(input).pipe(Effect.map((scopes) => scopes ?? []));
 
     const captureRepositoryBaselines = Effect.fn("CheckpointService.captureRepositoryBaselines")(
       function* (input: {

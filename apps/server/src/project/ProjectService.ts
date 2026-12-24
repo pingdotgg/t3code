@@ -401,14 +401,17 @@ export const make = Effect.gen(function* () {
       { discard: true },
     ).pipe(
       Effect.andThen(
-        withDiscovered(workspaceRoot, [
-          // Kept only if the disk does not answer; a scan replaces them.
-          ...known.filter(
-            (folder) =>
-              folder.discovered === true && isWithinRoot(path, folder.path, workspaceRoot),
+        withDiscovered(
+          workspaceRoot,
+          // The discovered ones stay only if the disk does not answer; a scan replaces them.
+          mergeProjectFolders(
+            known.filter(
+              (folder) =>
+                folder.discovered === true && isWithinRoot(path, folder.path, workspaceRoot),
+            ),
+            normalized,
           ),
-          ...normalized,
-        ]),
+        ),
       ),
     );
   });

@@ -773,6 +773,73 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
+  it.effect("tells a rewind when a task folder's repositories cannot be read", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const app = path.join(tmp, "x", "app");
+      const drive = path.join(app, "drive");
+      const root = path.join(tmp, "worktrees", "feature");
+      const worktreePath = path.join(root, "app");
+      const gitmodules = path.join(worktreePath, ".gitmodules");
+      yield* fs.makeDirectory(drive, { recursive: true });
+      yield* fs.makeDirectory(worktreePath, { recursive: true });
+      yield* fs.writeFileString(gitmodules, "");
+      const scanning = yield* Deferred.make<void>();
+      const reading = yield* Deferred.make<void>();
+      const answered = yield* Deferred.make<void>();
+      const block = (started: Deferred.Deferred<void>) =>
+        Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(answered)));
+      const blocking = Layer.succeed(FileSystem.FileSystem, {
+        ...fs,
+        readDirectoryEntries: (directory) =>
+          directory === drive
+            ? block(scanning).pipe(Effect.as([]))
+            : fs.readDirectoryEntries(directory),
+        readFileString: (file, encoding) =>
+          file === gitmodules
+            ? block(reading).pipe(Effect.as(""))
+            : fs.readFileString(file, encoding),
+      });
+
+      yield* Effect.gen(function* () {
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+        yield* taskFolders.put({
+          root,
+          projectId,
+          projectRoot: app,
+          anchor: path.join(tmp, "x"),
+          projectPath: worktreePath,
+          projectIsWorktree: true,
+          repositories: [],
+        });
+        const thread = { projectId, worktreePath };
+
+        const rewind = yield* workspaceFolders
+          .forThread({ ...thread, requireScan: true })
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(scanning);
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual((yield* Fiber.join(rewind))._tag, "WorkspaceFoldersError");
+        assert.deepEqual((yield* workspaceFolders.forThread(thread)).folders, []);
+
+        const submodules = yield* workspaceFolders
+          .submodules({ ...thread, folders: [] })
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual((yield* Fiber.join(submodules))._tag, "WorkspaceFoldersError");
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(answered, undefined)),
+        Effect.provide(
+          layerFor({ workspaceRoot: app, trackedFolders: [] }).pipe(Layer.provide(blocking)),
+        ),
+      );
+    }),
+  );
+
   it.effect("gives a task folder thread its worktrees, never the checkouts they came from", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

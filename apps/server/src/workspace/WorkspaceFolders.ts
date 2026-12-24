@@ -66,6 +66,8 @@ export class WorkspaceFolders extends Context.Service<
     readonly forThread: (input: {
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
+      /** Fail when the project cannot be scanned, where a task folder would use its stored list. */
+      readonly requireScan?: boolean;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
@@ -710,15 +712,18 @@ const make = Effect.gen(function* () {
   // in every worktree. `budget` is shared by one listing: a `.gitmodules` file is untrusted, and
   // one that repeats a path or links back to its parent would otherwise be walked without end.
   const submodulesBelow = (
-    probes: Pick<Effect.Success<ReturnType<typeof folderProbes>>, "exists" | "realPath">,
+    probes: Pick<
+      Effect.Success<ReturnType<typeof folderProbes>>,
+      "declared" | "exists" | "realPath"
+    >,
     root: { readonly path: string; readonly identity: string },
     budget: { left: number; readonly visited: Set<string> },
   ): Effect.Effect<ReadonlyArray<ThreadFolder>> =>
-    fileSystem.readFileString(path.join(root.path, ".gitmodules")).pipe(
-      Effect.orElseSucceed(() => ""),
-      Effect.flatMap((text) =>
+    probes.declared(path.join(root.path, ".gitmodules")).pipe(
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      Effect.flatMap((declared) =>
         Effect.forEach(
-          [...new Set(parseGitmodulesPaths(text))],
+          [...new Set(declared)],
           Effect.fnUntraced(function* (relative) {
             const folder = path.resolve(root.path, relative);
             const identity = path.resolve(root.identity, relative);
@@ -772,9 +777,8 @@ const make = Effect.gen(function* () {
     { exists, realPath }: Parameters<typeof submodulesBelow>[0],
     cwd: string,
     taskFolder: TaskFolder,
+    tracked: ReadonlyArray<ProjectTrackedFolder>,
   ) {
-    const project = yield* readProject(taskFolder.projectId).pipe(Effect.option);
-    if (Option.isNone(project)) return [];
     const recorded = new Set(
       taskFolder.repositories.flatMap((repository) => [
         repository.repositoryPath,
@@ -782,7 +786,7 @@ const make = Effect.gen(function* () {
       ]),
     );
     const found = yield* Effect.forEach(
-      yield* projectFolders(project.value).pipe(Effect.provideContext(services)),
+      tracked,
       Effect.fnUntraced(function* (folder) {
         if (recorded.has(folder.path) || !isWithinRoot(path, folder.path, taskFolder.anchor))
           return [];
@@ -805,6 +809,7 @@ const make = Effect.gen(function* () {
     probes: Parameters<typeof submodulesBelow>[0],
     worktreePath: string,
     taskFolder: TaskFolder,
+    tracked: ReadonlyArray<ProjectTrackedFolder>,
   ) {
     const { realPath } = probes;
     const cwd = yield* realPath(worktreePath);
@@ -814,7 +819,7 @@ const make = Effect.gen(function* () {
       isGitRepository: true,
       repositoryPath: repository.repositoryPath,
     }));
-    const folders = [...recorded, ...(yield* checkedOutSince(probes, cwd, taskFolder))];
+    const folders = [...recorded, ...(yield* checkedOutSince(probes, cwd, taskFolder, tracked))];
     const outside = yield* Effect.forEach(
       folders,
       (folder) =>
@@ -864,11 +869,16 @@ const make = Effect.gen(function* () {
             (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
           ),
         );
-      return taskFolder === null
-        ? EMPTY_WORKSPACE
-        : yield* withProbes(path.resolve(worktreePath), (probes) =>
-            forTaskFolder(probes, worktreePath, taskFolder),
-          );
+      if (taskFolder === null) return EMPTY_WORKSPACE;
+      const project = yield* readProject(taskFolder.projectId).pipe(Effect.option);
+      const tracked = Option.isNone(project)
+        ? []
+        : input.requireScan === true
+          ? yield* foldersOf(project.value)
+          : yield* projectFolders(project.value).pipe(Effect.provideContext(services));
+      return yield* withProbes(path.resolve(worktreePath), (probes) =>
+        forTaskFolder(probes, worktreePath, taskFolder, tracked),
+      );
     }
     const project = yield* readProject(input.projectId);
     const tracked = yield* foldersOf(project);
