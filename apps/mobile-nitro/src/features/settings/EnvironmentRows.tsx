@@ -344,6 +344,8 @@ export function ConnectionEnvironmentRow(props: {
   const freeze = status.enabled
     ? hostFreezeNotice(label, presentation.serverConfig?.lastEventLoopStall, m)
     : null;
+  // The last freeze stays known after a machine drops; the drop is what matters then.
+  const listFreeze = connection.phase === "connected" ? freeze : null;
   const machine = resolveEnvironmentMachineKind(presentation.serverConfig);
 
   const save = async () => {
@@ -396,11 +398,15 @@ export function ConnectionEnvironmentRow(props: {
             <Text
               fontSize={12}
               color={
-                freeze !== null ? theme.warningForeground : failed ? theme.danger : theme.secondary
+                listFreeze !== null
+                  ? theme.warningForeground
+                  : failed
+                    ? theme.danger
+                    : theme.secondary
               }
               numberOfLines={1}
             >
-              {freeze?.title ?? connectionListStatus(connection, entry.enabled, m)}
+              {listFreeze?.title ?? connectionListStatus(connection, entry.enabled, m)}
             </Text>
           ) : (
             <>

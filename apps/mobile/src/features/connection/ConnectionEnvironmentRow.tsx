@@ -92,6 +92,8 @@ export function ConnectionEnvironmentRow(props: {
   const freeze = enabled
     ? hostFreezeNotice(props.environment.environmentLabel, serverConfig?.lastEventLoopStall, m)
     : null;
+  // The last freeze stays known after a machine drops; the drop is what matters then.
+  const listFreeze = props.environment.connectionState === "connected" ? freeze : null;
   const isRetrying =
     enabled &&
     (props.environment.connectionState === "connecting" ||
@@ -153,7 +155,7 @@ export function ConnectionEnvironmentRow(props: {
             <Text
               className={cn(
                 "text-xs",
-                freeze
+                listFreeze
                   ? "text-warning-foreground"
                   : hasConnectionFailure
                     ? "text-danger-foreground"
@@ -161,7 +163,7 @@ export function ConnectionEnvironmentRow(props: {
               )}
               numberOfLines={1}
             >
-              {freeze?.title ??
+              {listFreeze?.title ??
                 connectionListStatus(
                   {
                     phase: props.environment.connectionState,
