@@ -103,6 +103,33 @@ export function contextCompactionLabel(
     : resolve(msg("Context compacted"));
 }
 
+/** A finished compaction, led by why T3 Code compacted (`title`) when nobody asked for it. */
+export function idleCompactionLabel(
+  label: string,
+  title: string | undefined,
+  item: OrchestrationV2TurnItem,
+  resolve: M = mSource,
+  locale?: string,
+): string {
+  const compacted =
+    item.type === "compaction" &&
+    item.status !== "failed" &&
+    item.status !== "cancelled" &&
+    item.status !== "interrupted" &&
+    !isOrchestrationV2WorkActive(item.status);
+  const tokens = compacted ? contextCompactionTokenCounts(item, locale) : null;
+  const text =
+    title === undefined || !compacted
+      ? label
+      : tokens
+        ? resolve(
+            msg`${{ title }} ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`,
+          )
+        : title;
+  // Non-breaking spaces keep "549K → 16.8K tokens" on one line when the label wraps.
+  return text.replace(/ (→|tokens)/g, "\u00A0$1").replace(/→ /g, "→\u00A0");
+}
+
 export function providerErrorPresentation(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
   resolve: M = mSource,
