@@ -38,6 +38,8 @@ import type {
 } from "./model.ts";
 import { ConnectionBlockedError } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
+import * as PlatformConnectionSource from "../platform/source.ts";
+import { isHostCredentialRefusal } from "./errors.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
@@ -258,6 +260,7 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
@@ -1005,12 +1008,39 @@ export const make = Effect.gen(function* () {
 
   const reconcileLock = yield* Semaphore.make(1);
   let appliedPlatformRegistrations: ReadonlyArray<PlatformConnectionRegistration> | undefined;
+  const reportRefusedPlatformCredential = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+    options: { readonly requested: boolean },
+  ) {
+    const registration = appliedPlatformRegistrations?.find(
+      (registration) => registration.target.environmentId === environmentId,
+    );
+    const scope = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+    if (registration?._tag !== "BearerConnectionRegistration" || scope === undefined) return;
+    const { phase, lastFailure } = yield* SubscriptionRef.get(scope.supervisor.state);
+    if (
+      phase === "blocked" &&
+      lastFailure?.reason === "authentication" &&
+      isHostCredentialRefusal(lastFailure)
+    ) {
+      yield* platformSource.credentialRefused?.(registration, options) ?? Effect.void;
+    }
+  });
+
   // Untraced: platforms repeat unchanged registrations every few seconds, and a
   // span per poll would make idle clients export traces continuously.
   const reconcilePlatform = Effect.fnUntraced(function* (
     platformRegistrations: ReadonlyArray<PlatformConnectionRegistration>,
   ) {
-    if (Equal.equals(appliedPlatformRegistrations, platformRegistrations)) return;
+    if (Equal.equals(appliedPlatformRegistrations, platformRegistrations)) {
+      // Only on a repeat: right after a new bearer, the failure shown is still the old one's.
+      yield* Effect.forEach(
+        platformRegistrations,
+        ({ target }) => reportRefusedPlatformCredential(target.environmentId, { requested: false }),
+        { discard: true },
+      );
+      return;
+    }
     appliedPlatformRegistrations = undefined;
     if (yield* applyPlatformRegistrations(platformRegistrations)) {
       appliedPlatformRegistrations = platformRegistrations;
@@ -1276,7 +1306,8 @@ export const make = Effect.gen(function* () {
   );
 
   const retryNow = (environmentId: EnvironmentId) =>
-    acquireSupervisor(environmentId).pipe(
+    reportRefusedPlatformCredential(environmentId, { requested: true }).pipe(
+      Effect.andThen(acquireSupervisor(environmentId)),
       Effect.flatMap((supervisor) => supervisor.retryNow),
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
       Effect.withSpan("EnvironmentRegistry.retryNow"),

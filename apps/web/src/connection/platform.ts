@@ -626,6 +626,8 @@ interface CachedPlatformRegistration {
   readonly expiresAtEpochMs?: number;
   readonly refreshAtEpochMs?: number;
   readonly bootstrapToken?: string;
+  /** This bearer replaced one the backend refused, so only the user can ask for another. */
+  readonly replacedRefused?: boolean;
 }
 
 export type PrimaryEnvironmentTargetRead =
@@ -742,6 +744,12 @@ const layerPlatformConnectionSource = Layer.effect(
     }
     const cacheRef = yield* Ref.make(new Map<string, CachedPlatformRegistration>());
     const rejectedRef = yield* Ref.make(new Map<string, RejectedSecondaryBootstrap>());
+    const refusedRef = yield* Ref.make<
+      ReadonlyMap<
+        string,
+        { readonly registration: BearerConnectionRegistration; readonly requested: boolean }
+      >
+    >(new Map());
 
     const buildPlatformRegistrations = Effect.gen(function* () {
       const previous = yield* Ref.get(cacheRef);
@@ -804,15 +812,24 @@ const layerPlatformConnectionSource = Layer.effect(
         });
       } else {
         const rejected = yield* Ref.get(rejectedRef);
+        const refused = yield* Ref.get(refusedRef);
         const nextRejected = new Map<string, RejectedSecondaryBootstrap>();
         for (const bootstrap of topologyRead.secondaries) {
           // Token rotation only controls exchange retries; dropping endpoint bearers also clears drafts.
           const endpointSignature = `${bootstrap.httpBaseUrl}|${bootstrap.wsBaseUrl}`;
           const signature = `${endpointSignature}|${bootstrap.bootstrapToken ?? ""}`;
           const cached = previous.get(bootstrap.id);
+          const refusal = refused.get(desktopLocalConnectionId(bootstrap.id));
+          // Each exchange revokes the backend's other desktop session. Without the limit, two
+          // running copies of the app would keep signing each other out.
+          const replacesRefused =
+            cached !== undefined &&
+            refusal?.registration === cached.registration &&
+            (refusal.requested || cached.replacedRefused !== true);
           // Rotation may mean a restart; retain the old bearer if the new exchange fails.
           if (
             cached !== undefined &&
+            !replacesRefused &&
             cached.bootstrapToken === bootstrap.bootstrapToken &&
             canReuseCachedPlatformRegistration(cached, endpointSignature, nowEpochMs)
           ) {
@@ -868,6 +885,7 @@ const layerPlatformConnectionSource = Layer.effect(
               ...(bootstrap.bootstrapToken === undefined
                 ? {}
                 : { bootstrapToken: bootstrap.bootstrapToken }),
+              replacedRefused: replacesRefused,
               ...built.value,
             };
             next.set(bootstrap.id, cacheEntry);
@@ -895,6 +913,18 @@ const layerPlatformConnectionSource = Layer.effect(
       registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
         Stream.mapEffect(() => buildPlatformRegistrations),
       ),
+      // Untraced: a blocked backend is reported again on every poll.
+      credentialRefused: Effect.fnUntraced(function* (registration, { requested }) {
+        yield* Ref.update(refusedRef, (current) => {
+          const { connectionId } = registration.target;
+          const previous = current.get(connectionId);
+          return new Map(current).set(connectionId, {
+            registration,
+            // A later poll's report must not drop the user's request.
+            requested: requested || (previous?.registration === registration && previous.requested),
+          });
+        });
+      }),
     });
   }),
 );

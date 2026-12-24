@@ -1,4 +1,6 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -6,6 +8,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
+import { environmentCatalog } from "./catalog";
 import { connectionAtomRuntime } from "./runtime";
 
 function visit(path: string): Disposable {
@@ -92,6 +95,18 @@ describe("connectionAtomRuntime", () => {
     await vi.waitFor(() =>
       expect(new Set(backend.tickets).size, "distinct bearers presented").toBeGreaterThan(1),
     );
+
+    // This backend refuses every bearer, as when another copy of the app keeps signing in.
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(new Set(backend.tickets).size, "bearers without a user request").toBe(2);
+
+    void runAtomCommand(
+      registry,
+      environmentCatalog.retryNow,
+      EnvironmentId.make("environment-wsl"),
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(backend.tickets).toContain("Bearer bearer-3"));
   });
 
   it("connects to no environment on the guest page", async () => {
