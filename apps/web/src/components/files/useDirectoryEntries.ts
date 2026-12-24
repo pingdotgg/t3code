@@ -176,7 +176,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       }
       return followUp;
     }
-    if (!refresh && loaded.current.has(directoryPath)) return Promise.resolve();
+    if (!refresh && loaded.current.has(directoryPath) && !stale.current.has(directoryPath))
+      return Promise.resolve();
     setPending((count) => count + 1);
     if (!refresh) setLoadingDirectories((previous) => new Set(previous).add(directoryPath));
     return startRequest(directoryPath, refresh);
