@@ -1,4 +1,4 @@
-import { use, useEffect } from "react";
+import { use, useEffect, useEffectEvent } from "react";
 import {
   NavigationContainerRefContext,
   NavigationContext,
@@ -56,9 +56,12 @@ function SettingsSidebar(props: { readonly width: number; readonly selected: str
   const route = useNavigationState((state) =>
     state.routes.find((candidate) => candidate.name === "Settings"),
   );
-  const dispatch = useWorkspaceTabControls()?.dispatch;
+  const workspace = useWorkspaceTabControls();
+  const clearSearch = useEffectEvent(() =>
+    workspace?.dispatch({ type: "query", tab: "settings", query: "" }),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native search field goes with this column, so the query it showed must not filter the next one
-  useEffect(() => () => dispatch?.({ type: "query", tab: "settings", query: "" }), [dispatch]);
+  useEffect(() => () => clearSearch(), []);
   if (!route) return null;
   return (
     <WorkspaceSidebarColumn width={props.width}>
