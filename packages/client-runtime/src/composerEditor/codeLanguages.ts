@@ -1,7 +1,5 @@
 import { foldSearchText } from "@t3tools/shared/path";
-import { mSource, msg } from "gt-react";
-
-import type { MessageResolver } from "./i18n/messages";
+import { mSource, msg, type M } from "gt-i18n";
 
 export const CODE_BLOCK_LANGUAGES = [
   { id: "", label: msg("Plain text") },
@@ -111,7 +109,7 @@ export function filterCodeLanguages<T extends CodeBlockLanguage>(
   return aliased ? [aliased, ...matches] : matches;
 }
 
-export function codeLanguageLabel(language: string, resolve: MessageResolver = mSource): string {
+export function codeLanguageLabel(language: string, resolve: M = mSource): string {
   const label = codeLanguageEntry(language)?.label;
   return label === undefined ? language : resolve(label);
 }

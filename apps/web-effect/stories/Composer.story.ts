@@ -59,6 +59,7 @@ import {
   commentMic,
   composerApp,
   edited,
+  editorCodeLanguage,
   editorValue,
   modelOptions,
   pastedFrom,
@@ -1512,4 +1513,42 @@ it.effect("a side chat started again after a reload reuses the fork it lost [#47
       Effect.provide(composerApp({ url: "/threads/thread-1", storage: lost.tab })),
     );
   }),
+);
+
+it.effect(
+  "a code block's language button opens apps/web's language picker, which searches by alias and sets the picked language",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("```ts\nconst a = 1;\n```"));
+      const press = {
+        _tag: "PressedCodeLanguage",
+        anchorId: "composer-code-language-1",
+        language: "ts",
+      } as const;
+      yield* play.mounted(MountPromptEditor, press);
+      const search = HtmlLocator.label("Search languages");
+      yield* play.expect(search).toExist();
+      // The block's own language is the one checked; picking it again changes nothing.
+      yield* play.click(HtmlLocator.role("option", { name: "TypeScript" }));
+      yield* play.expect(search).toBeAbsent();
+      assert.isNull(yield* editorCodeLanguage);
+
+      yield* play.mounted(MountPromptEditor, press);
+      yield* play.type(search, "py");
+      yield* play.expect(HtmlLocator.role("option", { name: "TypeScript" })).toBeAbsent();
+      yield* play.click(HtmlLocator.role("option", { name: "Python" }));
+      yield* play.expect(search).toBeAbsent();
+      assert.deepStrictEqual(yield* editorCodeLanguage, {
+        seq: 1,
+        anchorId: "composer-code-language-1",
+        language: "python",
+      });
+
+      // An unknown language is listed first, and a query no language matches says so.
+      yield* play.mounted(MountPromptEditor, { ...press, language: "nim" });
+      yield* play.expect(HtmlLocator.role("option", { name: "nim" })).toExist();
+      yield* play.type(search, "zzz");
+      yield* play.expect(Locator.text("No matching languages.")).toExist();
+    }).pipe(Effect.provide(playComposer())),
 );

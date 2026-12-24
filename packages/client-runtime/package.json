@@ -272,6 +272,7 @@
     "./composer-editor/rich-text-doc": "./src/composerEditor/richTextDoc.ts",
     "./composer-editor/markdown-source": "./src/composerEditor/markdownSource.ts",
     "./composer-editor/code-block": "./src/composerEditor/codeBlock.ts",
+    "./composer-editor/code-languages": "./src/composerEditor/codeLanguages.ts",
     "./composer-editor/draft-history": "./src/composerEditor/draftHistory.ts",
     "./composer-editor/draft-history-cache": "./src/composerEditor/draftHistoryCache.ts",
     "./composer-editor/undo-grouping": "./src/composerEditor/undoGrouping.ts",

@@ -30,6 +30,7 @@ import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
+import { codeLanguageEntry } from "@t3tools/client-runtime/composer-editor/code-languages";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -435,6 +436,7 @@ import {
   ContextDetailsPopover,
   type ContextDetails,
 } from "./composer/ComposerContextDetails.ts";
+import { CodeLanguagePickerPopover } from "./composer/CodeLanguagePicker.ts";
 import { CodexFeedbackSubmissions, upsertSubmission } from "./composer/codexFeedback.ts";
 import {
   type CodexFeedbackSubmission,
@@ -2119,6 +2121,11 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       return ComposerMessage.LeftThreadChip();
     case "AnchoredCitation":
       return ComposerMessage.AnchoredCitation({ start: event.start });
+    case "PressedCodeLanguage":
+      return ComposerMessage.PressedCodeLanguage({
+        anchorId: event.anchorId,
+        language: event.language,
+      });
     case "SubmitRequested":
       return ComposerMessage.ReceivedPromptToSend({
         seq: event.seq,
@@ -2883,6 +2890,7 @@ const promptEditorArgs = (
   appFormattingChords: appFormattingChords(model, props),
   secretPaste: secretPasteOf(props),
   submitRequest: model.pendingSend?.seq ?? 0,
+  codeLanguage: model.codeLanguageChange ?? null,
 });
 
 /** apps/web's hasCommandForKeyDown, for the mark chords: those the keymap binds to a command here. */
@@ -10261,6 +10269,31 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedContextDetails: ($, { contextId, anchorId }) =>
       $.evolve({ contextDetails: { contextId, anchorId } }),
     ClosedContextDetails: ($) => $.evolve({ contextDetails: null }),
+    PressedCodeLanguage: ($, { anchorId, language }) =>
+      $.evolve({ codeLanguagePicker: { anchorId, language, query: "" } }),
+    UpdatedCodeLanguageQuery: ($, { query }) =>
+      $.model.codeLanguagePicker == null
+        ? $
+        : $.evolve({ codeLanguagePicker: { ...$.model.codeLanguagePicker, query } }),
+    PickedCodeLanguage: ($, { language }) => {
+      const picker = $.model.codeLanguagePicker;
+      if (picker == null) return $;
+      // apps/web's picker changes nothing when the block's language is picked again.
+      const current = codeLanguageEntry(picker.language)?.id ?? picker.language;
+      return $.evolve({
+        codeLanguagePicker: null,
+        ...(language === current
+          ? {}
+          : {
+              codeLanguageChange: {
+                seq: ($.model.codeLanguageChange?.seq ?? 0) + 1,
+                anchorId: picker.anchorId,
+                language,
+              },
+            }),
+      });
+    },
+    ClosedCodeLanguagePicker: ($) => $.evolve({ codeLanguagePicker: null }),
     PressedPullRequestChip: ($, { url }) =>
       $.evolve({ pullRequestCard: null }).emit(ComposerEvents.RequestedOpenChangeRequest({ url })),
     HoveredPullRequestChip: ($, { contextId, anchorId }) =>
@@ -12496,6 +12529,11 @@ export const ComposerNoDeps = ComposerDef.make({
                     ),
                     pendingKeys.length > 0 &&
                       PendingKeyChips(h, pendingKeys, model.draft, model.securingKeys),
+                    model.codeLanguagePicker != null &&
+                      h.span
+                        .key("code-language-picker")
+                        .class("contents")
+                        .children(CodeLanguagePickerPopover(h, m, model.codeLanguagePicker)),
                     contextDetails !== null &&
                       model.contextDetails !== null &&
                       h.span

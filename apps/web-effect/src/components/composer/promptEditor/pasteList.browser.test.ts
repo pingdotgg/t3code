@@ -21,6 +21,7 @@ const stateFor = (value: string): PromptEditorState => ({
   copyContext: { environmentId: EnvironmentId.make("env"), threadId: null, records: [] },
   appFormattingChords: [],
   secretPaste: { store: false, requestScope: null },
+  codeLanguage: null,
 });
 
 const pasteAt = (value: string, cursor: number, pasted: string) => {

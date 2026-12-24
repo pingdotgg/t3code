@@ -704,6 +704,18 @@ export const ComposerModel = Schema.Struct({
       overCard: Schema.Boolean,
     }),
   ),
+  /** apps/web's code block language picker: the block's button, its language, and the search. */
+  codeLanguagePicker: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({ anchorId: Schema.String, language: Schema.String, query: Schema.String }),
+    ),
+  ),
+  /** The last language picked for a code block, which the prompt editor applies once per `seq`. */
+  codeLanguageChange: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({ seq: Schema.Number, anchorId: Schema.String, language: Schema.String }),
+    ),
+  ),
   /** apps/web's ThreadContextChip card: the prompt's thread chip whose card shows. */
   threadCard: Schema.optional(
     Schema.NullOr(Schema.Struct({ contextId: Schema.String, anchorId: Schema.String })),
@@ -1166,6 +1178,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   FailedVoicePreview: { id: Schema.String },
   ClosedAttachmentPreview: {},
   PressedContextDetails: { contextId: Schema.String, anchorId: Schema.String },
+  PressedCodeLanguage: { anchorId: Schema.String, language: Schema.String },
+  UpdatedCodeLanguageQuery: { query: Schema.String },
+  PickedCodeLanguage: { language: Schema.String },
+  ClosedCodeLanguagePicker: {},
   PressedPullRequestChip: { url: Schema.String },
   HoveredPullRequestChip: { contextId: Schema.String, anchorId: Schema.String },
   LeftPullRequestChip: {},
