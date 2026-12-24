@@ -205,6 +205,7 @@ export interface ThreadRowItemContent {
     readonly faviconPath: string | null | undefined;
     readonly projectIcon: EnvironmentProject["projectIcon"];
   } | null;
+  readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks?: ReadonlyArray<ProjectFaviconSource> | undefined;
   readonly branch: string | null;
@@ -312,7 +313,7 @@ export function renderThreadRowToken(
         />
       );
     case "projectName":
-      if (!content.project?.title) return null;
+      if (!content.projectDisplayName) return null;
       return (
         <Text
           fontSize={13}
@@ -323,7 +324,7 @@ export function renderThreadRowToken(
           ellipsizeMode="tail"
           style={dimStyle}
         >
-          {content.project.title}
+          {content.projectDisplayName}
         </Text>
       );
     case "environment": {
