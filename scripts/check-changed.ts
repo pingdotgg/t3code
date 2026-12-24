@@ -650,9 +650,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
   // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
   // packages they depend on.
-  const i18nApps = ["apps/web", "apps/mobile", "apps/desktop"].filter((dir) =>
-    packages.some((pkg) => pkg.dir === dir && affected.includes(pkg.name)),
-  );
+  const i18nApps = [
+    { dir: "apps/web", sources: ["@t3tools/web"] },
+    // Nitro's strings live in mobile's catalogs: apps/mobile/gt.config.json scans its source.
+    { dir: "apps/mobile", sources: ["@t3tools/mobile", "@t3tools/mobile-nitro"] },
+    { dir: "apps/desktop", sources: ["@t3tools/desktop"] },
+  ].flatMap(({ dir, sources }) => (sources.some((name) => affected.includes(name)) ? [dir] : []));
   // The affected packages include dependents, so a change is checked against its callers too.
   // A change that affects every package checks the whole workspace, root files included.
   const affectedDirs = packages.filter((pkg) => affected.includes(pkg.name)).map((pkg) => pkg.dir);
