@@ -28,7 +28,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
-import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY, isGitHubHost } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -215,6 +215,9 @@ function environmentTokenVariable(environment: NodeJS.ProcessEnv): string | null
   return ["GH_TOKEN", "GITHUB_TOKEN"].find((name) => environment[name]?.trim()) ?? null;
 }
 
+/** An Enterprise host behind a VPN that is off must not hold up discovery of every provider. */
+const ENTERPRISE_CHECK_TIMEOUT = "3 seconds";
+
 const SAVED_TOKEN_REFUSED =
   "GitHub refused the token saved in Settings. Replace or remove it in Settings → Source control & issues.";
 
@@ -232,9 +235,15 @@ export const makeDiscovery = Effect.gen(function* () {
   const checkCredential = Effect.fn("GitHubSourceControlProvider.checkCredential")(function* (
     host: string,
     credential: { readonly name: string; readonly using: string; readonly refused: string },
+    timeout?: Duration.Input,
   ) {
     const viewer = yield* api
-      .rest({ host, operation: "discovery", path: "user" })
+      .rest({
+        host,
+        operation: "discovery",
+        path: "user",
+        ...(timeout === undefined ? {} : { timeout }),
+      })
       .pipe(Effect.result);
     const login = Result.isSuccess(viewer)
       ? Option.getOrUndefined(decodeViewer(viewer.success.body))?.login
@@ -343,11 +352,23 @@ export const makeDiscovery = Effect.gen(function* () {
                   providerAuth({ status: "unauthenticated", host, detail: error.message }),
                 ),
               onSuccess: () =>
-                checkCredential(host, {
-                  name: "the token saved in Settings",
-                  using: "Using the token saved in Settings.",
-                  refused: SAVED_TOKEN_REFUSED,
-                }),
+                isGitHubHost(host) && URL.canParse(`https://${host}`)
+                  ? checkCredential(
+                      host,
+                      {
+                        name: "the token saved in Settings",
+                        using: "Using the token saved in Settings.",
+                        refused: SAVED_TOKEN_REFUSED,
+                      },
+                      ENTERPRISE_CHECK_TIMEOUT,
+                    )
+                  : Effect.succeed(
+                      providerAuth({
+                        status: "unauthenticated",
+                        host,
+                        detail: `A token is saved for ${host}, which is not a valid host name. Save it again for the right host in Settings → Source control & issues.`,
+                      }),
+                    ),
             }),
           ),
         { concurrency: 4 },
