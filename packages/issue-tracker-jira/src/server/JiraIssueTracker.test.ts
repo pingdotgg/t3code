@@ -446,4 +446,19 @@ describe("JiraIssueTracker", () => {
         });
       }),
   );
+
+  it.effect("does not take a sign-in page for a saved comment", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/issue/ENG-7": () => issue("ENG-7"),
+        "POST /rest/api/3/issue/ENG-7/comment": () =>
+          new Response("<html>Log in</html>", { headers: { "content-type": "text/html" } }),
+      });
+      const api = yield* tracker;
+      const error = yield* api
+        .comment({ ...target, key: "ENG-7", body: "Looking" })
+        .pipe(Effect.flip);
+      expect(error.reason).toBe("failed");
+    }),
+  );
 });

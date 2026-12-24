@@ -304,13 +304,15 @@ function movedTo(requestUrl: string, location: string | undefined): string | nul
 /** Login failures Data Center reports in `X-Seraph-LoginReason`, lower case. */
 const SIGNED_OUT_REASONS = ["authentication_denied", "authenticated_failed", "out"];
 
+const isHtml = (response: HttpClientResponse.HttpClientResponse) =>
+  (response.headers["content-type"] ?? "").toLowerCase().includes("text/html");
+
 /**
  * A proxy or SSO front end answers a rejected token with its own page, or a 200 for anonymous.
  * A request sent without the token is anonymous by design.
  */
 const isSignInPage = (response: HttpClientResponse.HttpClientResponse, signed: boolean) =>
-  (signed && response.headers["x-ausername"] === "anonymous") ||
-  (response.headers["content-type"] ?? "").toLowerCase().includes("text/html");
+  (signed && response.headers["x-ausername"] === "anonymous") || isHtml(response);
 
 type Query = Readonly<Record<string, string | number | undefined>>;
 
@@ -588,8 +590,9 @@ export const make = Effect.gen(function* () {
       if (site.deployment === "datacenter" && isSignInPage(response, request.anonymous !== true)) {
         return yield* fail(operation, "unauthenticated", "Jira did not accept the access token.");
       }
-      // Jira has already saved the write, so a body cut off on the way back must not fail it.
-      if (Object.is(schema, Schema.Void)) return undefined as S["Type"];
+      // Jira has already saved the write, so a body cut off on the way back must not fail it. A
+      // page is not Jira's answer, and fails to decode below.
+      if (Object.is(schema, Schema.Void) && !isHtml(response)) return undefined as S["Type"];
       return yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
         Effect.mapError((cause) =>
           fail(operation, "failed", "Jira returned an unexpected body.", { cause }),

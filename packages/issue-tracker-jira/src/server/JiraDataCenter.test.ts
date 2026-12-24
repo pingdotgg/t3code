@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type {
@@ -46,6 +48,7 @@ interface Seen {
   readonly origin: string;
   readonly query: URLSearchParams;
   readonly authorization: string | undefined;
+  readonly redirect: RequestRedirect | undefined;
   readonly body: Record<string, unknown> | null;
 }
 
@@ -60,7 +63,7 @@ function fakeDataCenter(
   const signals: AbortSignal[] = [];
   const http = Layer.succeed(
     HttpClient.HttpClient,
-    HttpClient.make((request, _url, signal) =>
+    HttpClient.make((request, _url, signal, fiber) =>
       Effect.sync(() => {
         signals.push(signal);
         const url = new URL(request.url);
@@ -73,6 +76,7 @@ function fakeDataCenter(
           origin: `${url.origin}${url.pathname.split("/rest/api/")[0]}`,
           query: url.searchParams,
           authorization: request.headers.authorization,
+          redirect: Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit)?.redirect,
           body: body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(body.body)) : null,
         };
         requests.push(seen);
@@ -670,11 +674,13 @@ describe("JiraIssueTracker on Data Center", () => {
   describe("refusals", () => {
     const read = (answer: Answer) =>
       Effect.gen(function* () {
-        const { tracker, signals } = fakeDataCenter({ "GET /myself": () => answer });
+        const { tracker, requests, signals } = fakeDataCenter({ "GET /myself": () => answer });
         const api = yield* tracker;
         const error = yield* api.getViewer({ ...target }).pipe(Effect.flip);
         // A refusal that never reads the body still lets go of the connection.
         expect(signals.every((signal) => signal.aborted)).toBe(true);
+        // Fetch would otherwise follow a redirect and take the token along.
+        expect(requests.map((request) => request.redirect)).toEqual(["manual"]);
         return error;
       });
 
