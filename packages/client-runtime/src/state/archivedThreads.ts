@@ -1,4 +1,4 @@
-import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ArchivedShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import * as Arr from "effect/Array";
@@ -22,14 +22,18 @@ export interface ArchivedThreadSnapshotsState {
 }
 
 const ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR = "\u001f";
+const ARCHIVED_THREADS_FAMILY_SEPARATOR = "\u001e";
 const environmentIdOrder = Order.String as Order.Order<EnvironmentId>;
 
+/** `familyOf` narrows the archives to the threads sharing that thread's root. */
 export function makeArchivedThreadsEnvironmentKey(
   environmentIds: ReadonlyArray<EnvironmentId>,
+  familyOf?: ThreadId,
 ): string {
-  return Function.pipe(environmentIds, Arr.sort(environmentIdOrder), (sortedEnvironmentIds) =>
+  const key = Function.pipe(environmentIds, Arr.sort(environmentIdOrder), (sortedEnvironmentIds) =>
     sortedEnvironmentIds.join(ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR),
   );
+  return familyOf === undefined ? key : `${key}${ARCHIVED_THREADS_FAMILY_SEPARATOR}${familyOf}`;
 }
 
 function parseArchivedThreadsEnvironmentKey(key: string): ReadonlyArray<EnvironmentId> {
@@ -45,6 +49,7 @@ function parseArchivedThreadsEnvironmentKey(key: string): ReadonlyArray<Environm
 export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
   readonly getSnapshotAtom: (
     environmentId: EnvironmentId,
+    familyOf?: ThreadId,
   ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ArchivedShellSnapshot, E>>;
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
@@ -57,15 +62,20 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
   readonly anyEnvironmentHidingAtom: Atom.Atom<boolean>;
   readonly labelPrefix: string;
 }) {
-  return Atom.family((environmentKey: string) =>
+  return Atom.family((key: string) =>
     Atom.make((get): ArchivedThreadSnapshotsState => {
+      const [environmentKey = "", ...family] = key.split(ARCHIVED_THREADS_FAMILY_SEPARATOR);
+      const familyOf =
+        family.length === 0
+          ? undefined
+          : ThreadId.make(family.join(ARCHIVED_THREADS_FAMILY_SEPARATOR));
       const snapshots: ArchivedSnapshotEntry[] = [];
       const environments: TagFilteredEnvironment[] = [];
       let error: string | null = null;
       let isLoading = false;
 
       for (const environmentId of parseArchivedThreadsEnvironmentKey(environmentKey)) {
-        const result = get(options.getSnapshotAtom(environmentId));
+        const result = get(options.getSnapshotAtom(environmentId, familyOf));
         isLoading ||= result.waiting;
 
         const snapshot = AsyncResult.getOrElse(result, () => null);
@@ -118,6 +128,6 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
         error,
         isLoading,
       };
-    }).pipe(Atom.withLabel(`${options.labelPrefix}:${environmentKey}`)),
+    }).pipe(Atom.withLabel(`${options.labelPrefix}:${key}`)),
   );
 }

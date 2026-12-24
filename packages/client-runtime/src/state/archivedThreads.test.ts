@@ -112,3 +112,46 @@ it("drops a thread another client unarchived, keeping one with the same id on an
   expect(snapshots[0]?.snapshot.threads.map((thread) => thread.id)).toEqual([archivedId]);
   registry.dispose();
 });
+
+it("reads one thread's tree without the rest of the archive, and keeps its hidden threads out", () => {
+  const environmentId = EnvironmentId.make("env-a");
+  const parentThreadId = ThreadId.make("thread-parent");
+  const child = (id: string, tags: ReadonlyArray<string>) => ({
+    ...v2ThreadShell,
+    id: ThreadId.make(id),
+    lineage: {
+      rootThreadId: parentThreadId,
+      parentThreadId,
+      relationshipToParent: "fork" as const,
+    },
+    tags,
+  });
+  const reads: Array<ThreadId | undefined> = [];
+  const snapshotsAtom = createArchivedThreadSnapshotsAtomFamily<Error>({
+    getSnapshotAtom: (_environmentId, familyOf) => {
+      reads.push(familyOf);
+      return Atom.make(
+        AsyncResult.success<OrchestrationV2ArchivedShellSnapshot>({
+          schemaVersion: 1,
+          snapshotSequence: 1,
+          projects: [v2Project],
+          threads: [child("thread-shown", []), child("thread-hidden", ["private"])],
+        }),
+      );
+    },
+    hiddenThreadTagsAtom: () => Atom.make(["private"]),
+    hiddenThreadKeysAtom: Atom.make((): ReadonlySet<string> => new Set()),
+    liveThreadRefsAtom: Atom.make((): ReadonlyArray<ScopedThreadRef> => [
+      { environmentId, threadId: parentThreadId },
+    ]),
+    anyEnvironmentHidingAtom: Atom.make(true),
+    labelPrefix: "test:archived-thread-snapshots",
+  });
+  const registry = AtomRegistry.make();
+  const { snapshots } = registry.get(
+    snapshotsAtom(makeArchivedThreadsEnvironmentKey([environmentId], parentThreadId)),
+  );
+  expect(reads).toEqual([parentThreadId]);
+  expect(snapshots[0]?.snapshot.threads.map((thread) => thread.id)).toEqual(["thread-shown"]);
+  registry.dispose();
+});

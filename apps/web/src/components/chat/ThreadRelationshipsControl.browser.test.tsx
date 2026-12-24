@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   threadTitles: {} as Record<string, string>,
   threadTitlesLookup: "settled" as "settled" | "pending" | "failed",
   archivedThreads: [] as unknown[],
+  archivePending: false,
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({
@@ -97,8 +98,9 @@ vi.mock(import("../../state/peerLinks"), () => ({
   useLinkedEnvironments: (() => new Map()) as never,
 }));
 vi.mock(import("../../lib/archivedThreadsState"), () => ({
-  useArchivedThreadSnapshots: (() => ({
-    snapshots: [{ environmentId: "environment", snapshot: { threads: state.archivedThreads } }],
+  useArchivedThreadFamily: (() => ({
+    threads: state.archivedThreads,
+    isPending: state.archivePending,
   })) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), () => ({
@@ -131,6 +133,7 @@ function setup() {
   state.threadTitles = { source: "Source" };
   state.threadTitlesLookup = "settled";
   state.archivedThreads = [];
+  state.archivePending = false;
   state.projection = {
     thread: {
       id: threadId,
@@ -224,6 +227,29 @@ it("waits for the title lookup before showing a transfer whose thread has no she
   state.threadTitlesLookup = "failed";
   await using failed = await render(panel);
   await expect.element(failed.getByText(deletedSideChat, { exact: true })).toBeVisible();
+});
+
+it("holds an unloaded parent back only while the archived relatives load", async () => {
+  setup();
+  state.threadTitlesLookup = "pending";
+  state.archivePending = true;
+  const panel = (
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />
+  );
+
+  const pending = await render(panel);
+  await expect.element(pending.getByText("Lineage", { exact: true })).toBeVisible();
+  expect(pending.container.textContent).not.toContain("source");
+  await pending[Symbol.asyncDispose]();
+
+  state.archivePending = false;
+  await using settled = await render(panel);
+  await expect.element(settled.getByText("source", { exact: true })).toBeVisible();
 });
 
 it("opens an idle child beside the thread, and in its place with the modifier", async () => {

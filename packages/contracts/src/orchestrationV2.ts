@@ -4592,6 +4592,8 @@ export const OrchestrationV2PromptSuggestion = Schema.NullOr(
 export type OrchestrationV2PromptSuggestion = typeof OrchestrationV2PromptSuggestion.Type;
 
 export const OrchestrationV2GetArchivedShellSnapshotInput = Schema.Struct({
+  /** Only archived threads sharing this thread's root, from servers with `archivedThreadFamily`. */
+  familyOf: Schema.optionalKey(ThreadId),
   compactShell: Schema.optionalKey(Schema.Boolean),
   compactIds: Schema.optionalKey(Schema.Boolean),
 });

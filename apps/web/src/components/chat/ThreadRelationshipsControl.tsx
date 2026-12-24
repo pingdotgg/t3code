@@ -63,7 +63,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
-import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+import { useArchivedThreadFamily } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
@@ -550,10 +550,10 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
-  const archived = useArchivedThreadSnapshots([props.environmentId]);
-  const archivedShells = archived.snapshots.find(
-    (entry) => entry.environmentId === props.environmentId,
-  )?.snapshot.threads;
+  const { threads: archivedShells, isPending: archivePending } = useArchivedThreadFamily(
+    props.environmentId,
+    props.threadId,
+  );
   const currentThread =
     projection?.thread ??
     relationshipShells.find((thread) => thread.id === props.threadId) ??
@@ -702,16 +702,22 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         }),
   );
   const resolvedThreadTitles = threadTitles.data ?? {};
+  // An archived relative has only its id until its archive arrives.
+  const awaitsArchive = (threadId: ThreadId) =>
+    archivePending &&
+    unlistedThreadIds.includes(threadId) &&
+    graph.nodes.get(threadId)?.missing === true;
   // Transfers can outlive their endpoints, so wait for the lookup before rendering a transfer-only row.
   const visibleRelationships = relationshipRows.filter(
     ({ threadId, edge }) =>
-      edge.kind === "subagent" ||
-      !unlistedThreadIds.includes(threadId) ||
-      Object.hasOwn(resolvedThreadTitles, threadId) ||
-      ((!threadTitles.isSuccess || threadTitles.isPending) &&
-        (edge.kind !== "transfer" ||
-          graph.nodes.get(threadId)?.missing !== true ||
-          threadTitles.error !== null)),
+      !awaitsArchive(threadId) &&
+      (edge.kind === "subagent" ||
+        !unlistedThreadIds.includes(threadId) ||
+        Object.hasOwn(resolvedThreadTitles, threadId) ||
+        ((!threadTitles.isSuccess || threadTitles.isPending) &&
+          (edge.kind !== "transfer" ||
+            graph.nodes.get(threadId)?.missing !== true ||
+            threadTitles.error !== null))),
   );
   const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
 
@@ -801,6 +807,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const delegatedFrom = currentThread?.delegatedFrom;
   const hasProjectionSubagents = partitionProjectionSubagents(projection).eligible.length > 0;
 
+  // The heading stays while the parent's row waits, so a switch does not drop the section.
+  const awaitsParent = relationshipRows.some(
+    ({ threadId, edge }) =>
+      awaitsArchive(threadId) && isParentThreadRelationship(edge, props.threadId),
+  );
   const lineageVisible =
     props.showLineage &&
     (related.length > 0 ||
@@ -811,6 +822,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       remotePrevious.length > 0 ||
       hasProjectionSubagents ||
       delegatedFrom !== undefined ||
+      awaitsParent ||
       // Disconnect lives in this heading, so a thread with only side chats still shows it.
       (canDetach && sideChats.length > 0));
   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
@@ -1222,6 +1234,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
             related.length > 0 ||
             active.length > 0 ||
             remoteActive.length > 0 ||
+            awaitsParent ||
             delegatedFrom !== undefined
           }
           data-thread-relationships-panel
