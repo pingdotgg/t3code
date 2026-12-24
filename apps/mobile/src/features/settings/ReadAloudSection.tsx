@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
 import { plural, part, T, useGT } from "gt-react-native";
 import { ScrollView, TextInput, View } from "react-native";
+import { SettingsJumpTarget } from "./components/SettingsSection";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -268,82 +269,76 @@ export function ReadAloudSection() {
   };
   return (
     <>
-      <ListSection
-        title={gt`Read aloud`}
-        footer={gt`Cloud providers receive the text and bill your API key.`}
-      >
-        <ListActionRow
-          label={gt`Speech provider`}
-          detail={
-            settings.provider === "local"
-              ? (providerEnvironment?.label ?? gt`Unavailable environment`)
-              : settings.provider === "off"
-                ? gt({ context: "read aloud disabled" })`Off`
-                : settings.provider === "system"
-                  ? gt`System voices`
-                  : gt`${{ provider: READ_ALOUD_LABELS[settings.provider] }} via ${{ environment: providerEnvironment?.label ?? gt`unavailable environment` }}`
-          }
-          onPress={() => {
-            setSheet("source");
-          }}
-        />
-        {settings.provider !== "off" && (
-          <>
-            {settings.provider !== "system" &&
-              catalog.supportsModelSelection &&
-              catalog.models.length > 0 && (
-                <ListActionRow
-                  label={gt({ context: "text-to-speech model setting" })`Model`}
-                  detail={selectedModel?.name || model || gt`Choose a model`}
-                  onPress={() => setSheet("model")}
-                />
-              )}
-            {(settings.provider === "system" ||
-              (catalog.supportsVoiceSelection && catalog.models.length > 0)) && (
+      <SettingsJumpTarget title={gt`Read aloud`}>
+        <ListSection
+          title={gt`Read aloud`}
+          footer={gt`Cloud providers receive the text and bill your API key.`}
+        >
+          <ListActionRow
+            label={gt`Speech provider`}
+            detail={
+              settings.provider === "local"
+                ? (providerEnvironment?.label ?? gt`Unavailable environment`)
+                : settings.provider === "off"
+                  ? gt({ context: "read aloud disabled" })`Off`
+                  : settings.provider === "system"
+                    ? gt`System voices`
+                    : gt`${{ provider: READ_ALOUD_LABELS[settings.provider] }} via ${{ environment: providerEnvironment?.label ?? gt`unavailable environment` }}`
+            }
+            onPress={() => {
+              setSheet("source");
+            }}
+          />
+          {settings.provider !== "off" && (
+            <>
+              {settings.provider !== "system" &&
+                catalog.supportsModelSelection &&
+                catalog.models.length > 0 && (
+                  <ListActionRow
+                    label={gt({ context: "the speaker voice used to read text aloud" })`Voice`}
+                    detail={
+                      voiceChoices.find((voice) => voice.id === settings.voice)?.name ||
+                      settings.voice ||
+                      gt({ context: "default voice" })`Default`
+                    }
+                    onPress={() => setSheet("voice")}
+                  />
+                )}
               <ListActionRow
-                label={gt({ context: "the speaker voice used to read text aloud" })`Voice`}
-                detail={
-                  voiceChoices.find((voice) => voice.id === settings.voice)?.name ||
-                  settings.voice ||
-                  gt({ context: "default voice" })`Default`
-                }
-                onPress={() => setSheet("voice")}
+                label={gt`Speed`}
+                detail={gt`${{ speed: speedFormat.format(settings.speed) }}×`}
+                onPress={() => setSheet("speed")}
               />
-            )}
-            <ListActionRow
-              label={gt`Speed`}
-              detail={gt`${{ speed: speedFormat.format(settings.speed) }}×`}
-              onPress={() => setSheet("speed")}
-            />
-            <ListToggleRow
-              label={gt`Background playback`}
-              value={settings.backgroundPlayback}
-              onValueChange={(backgroundPlayback) => change({ backgroundPlayback })}
-            />
-            <ListToggleRow
-              label={gt`Skip code blocks`}
-              value={settings.skipCodeBlocks}
-              onValueChange={(skipCodeBlocks) => change({ skipCodeBlocks })}
-            />
-            <ListActionRow
-              label={
-                state.id === "preview" && state.status !== "error"
-                  ? gt`Stop preview`
-                  : gt`Play preview`
-              }
-              onPress={() =>
-                state.id === "preview" && state.status !== "error"
-                  ? readAloudController.stop()
-                  : void readAloudController.start(
-                      "preview",
-                      gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
-                      settings,
-                    )
-              }
-            />
-          </>
-        )}
-      </ListSection>
+              <ListToggleRow
+                label={gt`Background playback`}
+                value={settings.backgroundPlayback}
+                onValueChange={(backgroundPlayback) => change({ backgroundPlayback })}
+              />
+              <ListToggleRow
+                label={gt`Skip code blocks`}
+                value={settings.skipCodeBlocks}
+                onValueChange={(skipCodeBlocks) => change({ skipCodeBlocks })}
+              />
+              <ListActionRow
+                label={
+                  state.id === "preview" && state.status !== "error"
+                    ? gt`Stop preview`
+                    : gt`Play preview`
+                }
+                onPress={() =>
+                  state.id === "preview" && state.status !== "error"
+                    ? readAloudController.stop()
+                    : void readAloudController.start(
+                        "preview",
+                        gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
+                        settings,
+                      )
+                }
+              />
+            </>
+          )}
+        </ListSection>
+      </SettingsJumpTarget>
       {install && prepared && selectedModel && (
         <ListSection title={gt`Local model`} footer={gt`Runs on the selected environment.`}>
           {downloading ? (

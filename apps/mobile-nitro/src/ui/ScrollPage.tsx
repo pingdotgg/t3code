@@ -78,7 +78,7 @@ export function ScrollPage(props: {
   readonly lazy?: boolean;
   /** Scrolls a `lazy` page to the child with this key, once for each new object. */
   readonly scrollTo?: { readonly key: string } | null;
-  /** Holds the first block it accepts at the top of the page until it is taken away again. */
+  /** Holds the first block it accepts, or the start, at the top until it is taken away again. */
   readonly holdAtTop?: ((block: ReactNode) => boolean) | null;
 }) {
   const safeInsets = useSafeArea("left", "right");
@@ -144,10 +144,9 @@ export function ScrollPage(props: {
     );
   }
 
-  const held =
-    holdAtTop === null
-      ? undefined
-      : flattenFragments(props.children).find((node) => holdAtTop(node));
+  const blocks = holdAtTop === null ? [] : flattenFragments(props.children);
+  // Without the block, the page is at its top, also when it was open and scrolled before.
+  const held = blocks.find((node) => holdAtTop?.(node)) ?? blocks[0];
   const anchorKey =
     isValidElement(held) && held.key !== null
       ? String(held.key)
