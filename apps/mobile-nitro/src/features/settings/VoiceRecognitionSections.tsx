@@ -52,8 +52,12 @@ import { useSpeechDictionary } from "./VoiceDictionaryScreens.tsx";
 
 type Destination = VoiceTranscriptionDestination | null;
 
+/** The device's language, which a recommended model must transcribe. */
+export const deviceSpeechLanguage = () =>
+  new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0]!.toLowerCase();
+
 /** A row whose value is picked from a native menu. */
-function MenuRow(props: {
+export function MenuRow(props: {
   readonly label: string;
   readonly value: string;
   readonly choices: ReadonlyArray<{ readonly id: string; readonly title: string }>;
@@ -259,7 +263,7 @@ export function SpeechEngineSection(props: { readonly environmentId: Environment
                 ? m(msg("The speech engine is busy."))
                 : loadState === "unloaded"
                   ? m(msg("No speech model is loaded."))
-                  : m(msg("The model reloads the next time you transcribe.")),
+                  : m(msg("Loads again when you transcribe.")),
           })}
     >
       <MenuRow
@@ -293,7 +297,6 @@ export function SpeechEngineSection(props: { readonly environmentId: Environment
       />
       {loadState === undefined ? null : (
         <ActionRow
-          icon="brain"
           title={m(msg("Unload now"))}
           busy={unloading}
           disabled={disabled || loadState !== "loaded"}

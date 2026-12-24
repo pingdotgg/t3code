@@ -1,0 +1,89 @@
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { createOpenRouterSignIn } from "@t3tools/client-runtime/openrouter-sign-in";
+import { msg } from "gt-i18n";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+
+import { useMessages } from "../../i18n/messages.ts";
+import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { t3Platform } from "../../platform/native.ts";
+import { openRouterSignIn } from "../../state/voice.ts";
+import { ActionRow, FieldRow } from "./controls.tsx";
+
+/** A sign-in with OpenRouter for one environment, which its page also watches while it finishes. */
+export function useOpenRouterSignIn(prepared: PreparedConnection | null, onSignedIn: () => void) {
+  const m = useMessages();
+  const [flow] = useState(createOpenRouterSignIn);
+  const snapshot = useSyncExternalStore(flow.subscribe, flow.getSnapshot);
+  useLayoutEffect(() => {
+    if (prepared === null) return;
+    flow.setHost({
+      start: () => openRouterSignIn.start(prepared),
+      status: (state) => openRouterSignIn.status(prepared, state),
+      finish: (state, code) => openRouterSignIn.finish(prepared, state, code),
+      openUrl: (url) => t3Platform().openURL(url),
+      onSignedIn,
+      resolve: m,
+    });
+  });
+  useEffect(() => {
+    // OpenRouter ends in the browser, so coming back is when the sign-in may be done.
+    const stop = onAppStateChange((state) => {
+      if (state === "active") void flow.check();
+    });
+    return () => {
+      stop();
+      flow.leave();
+    };
+  }, [flow]);
+  return { ...snapshot, start: flow.start, finish: flow.finish, leave: flow.leave };
+}
+
+export function OpenRouterSignInRows(props: {
+  readonly signIn: ReturnType<typeof useOpenRouterSignIn>;
+  readonly disabled: boolean;
+}) {
+  const m = useMessages();
+  const { phase, problem, start, finish } = props.signIn;
+  const [code, setCode] = useState("");
+  const enteringCode = phase === "code" || phase === "finishing";
+  return (
+    <>
+      <ActionRow
+        icon="person.crop.circle"
+        title={
+          phase === "waiting" || enteringCode
+            ? m(msg("Sign in again"))
+            : m(msg("Sign in with OpenRouter"))
+        }
+        busy={phase === "starting"}
+        spinner
+        disabled={props.disabled || phase === "finishing"}
+        problem={problem ?? undefined}
+        onPress={() => {
+          setCode("");
+          void start();
+        }}
+      />
+      {enteringCode ? (
+        <>
+          <FieldRow
+            placeholder={m(msg("Code from OpenRouter"))}
+            defaultValue=""
+            verbatim
+            autoFocus
+            disabled={props.disabled || phase === "finishing"}
+            onChange={setCode}
+          />
+          <ActionRow
+            icon="checkmark.circle"
+            title={m(msg("Finish"))}
+            busy={phase === "finishing"}
+            spinner
+            disabled={props.disabled || !code.trim()}
+            onPress={() => void finish(code)}
+          />
+        </>
+      ) : null}
+    </>
+  );
+}

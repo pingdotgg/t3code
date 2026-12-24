@@ -34,6 +34,7 @@ import {
   type VoiceDraftContext,
   voiceRouteAtom,
 } from "../../state/voice.ts";
+import { createAudioPlayer } from "../../ui/AudioPlayer.ts";
 import { alert } from "../../ui/uikit.ts";
 import {
   type MicrophoneEntry,
@@ -146,7 +147,10 @@ export type VoiceInputTarget = {
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
   readonly recordingHandler: VoiceRecordingHandler | null;
-  readonly context: VoiceDraftContext;
+  /** Null for a test, which has no draft. */
+  readonly context: VoiceDraftContext | null;
+  /** Checks the microphone itself, whatever dictation is set to. */
+  readonly microphoneTest?: boolean;
 };
 
 export type VoiceInputSnapshot = {
@@ -183,6 +187,40 @@ const rawAudioEnabledAtom = Atom.make((get) => {
 
 function canStartVoice(rawAudio: boolean): boolean {
   return appAtomRegistry.get(rawAudio ? rawAudioEnabledAtom : dictationEnabledAtom);
+}
+
+let microphoneReleased: Promise<void> = Promise.resolve();
+
+/** Plays a recording once. Ends early, without an error, when `signal` aborts. */
+export async function playRecording(path: string, signal: AbortSignal): Promise<void> {
+  // Releasing the microphone turns the audio session off, which would cut playback short.
+  await microphoneReleased.catch(() => {});
+  if (signal.aborted) return;
+  const player = createAudioPlayer();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      signal.addEventListener("abort", () => resolve(), { once: true });
+      let started = false;
+      let heard = false;
+      player.setOnStatus((status) => {
+        if (status.didJustFinish) resolve();
+        else if (status.error) reject(new Error(status.error));
+        else if (status.playing) heard = true;
+        // A call or another app can take the audio, after which nothing else reports an end.
+        else if (heard) resolve();
+        else if (status.isLoaded && !started) {
+          // Android ignores `play` until the file is loaded.
+          started = true;
+          player.play();
+        }
+      });
+      player.load(path.startsWith("file:") ? path : `file://${path}`);
+    });
+  } finally {
+    player.setOnStatus(undefined);
+    player.pause();
+    player.release();
+  }
 }
 
 /**
@@ -233,7 +271,7 @@ class GlobalVoiceSession {
 
   start(target: VoiceInputTarget): Promise<void> {
     const rawAudio = target.recordingHandler !== null;
-    if (!canStartVoice(rawAudio)) return Promise.resolve();
+    if (target.microphoneTest !== true && !canStartVoice(rawAudio)) return Promise.resolve();
     const controller = this.ensureController();
     if (voiceInputBlocksSubmission(controller.currentState)) return Promise.resolve();
     this.target = target;
@@ -326,7 +364,7 @@ class GlobalVoiceSession {
       retryFailedRecording: true,
       recorder: this.recorder,
       recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
-      canStart: () => canStartVoice(this.snapshot.rawAudio),
+      canStart: () => this.target?.microphoneTest === true || canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       postProcess: cleanUpRecording,
       onPostProcessingError: reportCleanupFailure,
@@ -356,7 +394,7 @@ class GlobalVoiceSession {
         const preferred = preferredMicrophoneInput(inputs, updatedOrder);
         await voice.setPreferredInput(preferred?.uid ?? "");
       },
-      releaseRecording: () => getNativeVoice().releaseRecording(),
+      releaseRecording: () => (microphoneReleased = getNativeVoice().releaseRecording()),
       deleteRecording: (path) => getNativeVoice().deleteRecording(path),
       readDraft: () => this.target?.readDraft() ?? null,
       commitDraft: (text, selection) => this.target?.commitDraft(text, selection),

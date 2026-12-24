@@ -274,14 +274,14 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                   disabled={key === undefined || (!key && !canManage) || saving}
                   description={
                     key === undefined
-                      ? gt`Update the environment to use this provider`
+                      ? gt`Update the environment first`
                       : isActive && key && canManage
-                        ? gt`Tap to manage key`
+                        ? gt`Tap to change the key`
                         : key
                           ? gt`API key saved`
                           : canManage
-                            ? gt`Add an API key to use this provider`
-                            : gt`Ask an environment administrator to add an API key`
+                            ? gt`Needs an API key`
+                            : gt`An administrator must add a key`
                   }
                   onPress={() => {
                     if (!key) return edit(provider, true);

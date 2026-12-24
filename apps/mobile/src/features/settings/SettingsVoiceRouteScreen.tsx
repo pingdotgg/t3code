@@ -40,6 +40,7 @@ import {
   VoiceRecognitionSection,
   VoiceTextSection,
 } from "./VoiceRecognitionSections";
+import { TestMicrophoneRow, TestModelRow } from "./VoiceTests";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
@@ -226,6 +227,7 @@ function EnvironmentMethodSections({
           // The user already agreed to send audio to this environment.
           onSelect={() => saveDestination(id, m)}
         />
+        {destination?.kind === "environment" ? <TestModelRow environmentId={id} /> : null}
       </SettingsSection>
       <SpeechEngineSection environmentId={id} label={environment.label} />
       {cloudCapable ? (
@@ -461,6 +463,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
               />
             );
           })}
+          <TestMicrophoneRow />
         </SettingsSection>
         <ReadAloudSection />
       </ScrollView>

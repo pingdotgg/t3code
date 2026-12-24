@@ -9,12 +9,16 @@ import {
   getCloudSpeechModels,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
+  finishOpenRouterSignIn,
+  getOpenRouterSignInStatus,
   installEnvironmentSpeechModel,
+  linkEnvironmentSpeechModels,
   prewarmEnvironmentSpeech,
   removeEnvironmentSpeechModel,
   requireCloudSpeechKey,
   selectEnvironmentSpeechModel,
   setCloudSpeechKey,
+  startOpenRouterSignIn,
   transcribeCloudPcm,
   transcribeEnvironmentPcm,
   unloadEnvironmentSpeechModel,
@@ -268,7 +272,7 @@ let recording: {
   readonly cleanup: TranscriptCleanup | null;
 } = { transcription: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, cleanup: null };
 
-export function beginSpeechRecording(draft: VoiceDraftContext | undefined): void {
+export function beginSpeechRecording(draft: VoiceDraftContext | null | undefined): void {
   const preferences = appAtomRegistry.get(preferencesAtom).speech;
   const prepared = draft ? appAtomRegistry.get(cleanupConnectionAtom(draft.environmentId)) : null;
   const settings =
@@ -289,7 +293,8 @@ export function beginSpeechRecording(draft: VoiceDraftContext | undefined): void
       ? resolveProjectSettings(settings, draft.projectId).settings.speechProjectCustomWords
       : [],
     projectName: project?.title ?? null,
-    cleanup: preferences.speechCleanup,
+    // Without a draft there is nothing to clean up for, such as in the model test.
+    cleanup: preferences.speechCleanup && draft != null,
     cleanupAvailable: prepared !== null,
   });
   recording = {
@@ -454,6 +459,24 @@ export const cancelVoiceModelDownload = createRuntimeCommand(connectionAtomRunti
   execute: ({ prepared, modelId }: ModelTarget) =>
     cancelEnvironmentSpeechModelDownload(prepared, modelId),
 });
+
+interface ModelPathTarget {
+  readonly prepared: PreparedConnection;
+  readonly path: string;
+}
+
+export const linkVoiceModels = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:voice:link-models",
+  execute: ({ prepared, path }: ModelPathTarget) => linkEnvironmentSpeechModels(prepared, path),
+});
+
+export const openRouterSignIn = {
+  start: (prepared: PreparedConnection) => runSpeech(startOpenRouterSignIn(prepared)),
+  finish: (prepared: PreparedConnection, state: string, code: string) =>
+    runSpeech(finishOpenRouterSignIn(prepared, state, code)),
+  status: (prepared: PreparedConnection, state: string) =>
+    runSpeech(getOpenRouterSignInStatus(prepared, state)),
+};
 
 export const unloadVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:voice:unload-model",

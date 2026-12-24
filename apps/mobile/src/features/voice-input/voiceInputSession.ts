@@ -29,6 +29,8 @@ export type VoiceInputTarget = {
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
   readonly recordingHandler?: VoiceRecordingHandler | null;
   readonly context?: VoiceDraftContext | undefined;
+  /** Checks the microphone itself, whatever dictation is set to. */
+  readonly microphoneTest?: boolean | undefined;
 };
 
 export type VoiceInputSnapshot = {
@@ -130,7 +132,8 @@ export class VoiceInputSession {
     this.controller = new VoiceInputController({
       ...dependencies,
       retryFailedRecording: true,
-      canStart: () => dependencies.canStart(this.snapshot.rawAudio),
+      canStart: () =>
+        this.target?.microphoneTest === true || dependencies.canStart(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       onStateChange: (state) => this.handleStateChange(state),
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
@@ -274,7 +277,7 @@ export class VoiceInputSession {
 
   start(target: VoiceInputTarget): Promise<void> {
     const rawAudio = Boolean(target.recordingHandler);
-    if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
+    if (!target.microphoneTest && !this.dependencies.canStart(rawAudio)) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
     this.pendingSend = null;
     this.transcript = null;
