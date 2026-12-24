@@ -19,6 +19,7 @@ export type ModelOption = {
   readonly shortName: string;
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly providerIconUrl: string | null;
   readonly driver: string;
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
@@ -31,6 +32,7 @@ export type ModelOption = {
 export type ProviderGroup = {
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly providerIconUrl: string | null;
   readonly driver: string;
   readonly models: ReadonlyArray<ModelOption>;
 };
@@ -83,7 +85,7 @@ export function buildModelOptions(
     byArguments = new Map();
     modelOptionsCache.set(config, byArguments);
   }
-  const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
+  const key = JSON.stringify([hiddenSelection(config, current), projectId]);
   let options = byArguments.get(key);
   if (!options) {
     options = computeModelOptions(config, current, projectId);
@@ -96,6 +98,21 @@ export function buildModelOptions(
 // the picker each rebuild options on every render for every model offered, hundreds with some
 // providers.
 const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+
+/** The selection changes the list only when it keeps a hidden model listed. */
+function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
+  const hidden = current
+    ? config.settings?.providerModelPreferences?.[current.instanceId]?.hiddenModels
+    : undefined;
+  if (!current || !hidden?.length) return null;
+  const provider = config.providers.find(
+    (candidate) => candidate.instanceId === current.instanceId,
+  );
+  const model = findSelectedModel(provider, current.model);
+  return model && !model.isCustom && hidden.includes(model.slug)
+    ? [current.instanceId, model.slug]
+    : null;
+}
 
 function computeModelOptions(
   config: ServerConfig | null,
@@ -145,6 +162,7 @@ function computeModelOptions(
           ) ?? model.name,
         providerKey: provider.instanceId,
         providerLabel,
+        providerIconUrl: provider.iconUrl ?? null,
         driver: provider.driver,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
@@ -167,6 +185,7 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
       groups.set(option.providerKey, {
         providerKey: option.providerKey,
         providerLabel: option.providerLabel,
+        providerIconUrl: option.providerIconUrl,
         driver: option.driver,
         models: [option],
       });

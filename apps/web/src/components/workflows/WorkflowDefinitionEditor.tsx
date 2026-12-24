@@ -17,7 +17,7 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { useTheme } from "../../hooks/useTheme";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
-import { isMacPlatform } from "../../lib/utils";
+import { cn, isMacPlatform } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -25,6 +25,7 @@ import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import newWorkflow from "./newWorkflow.js.template?raw";
 import {
   type DiskChange,
   diskChange,
@@ -352,29 +353,20 @@ function Surface({
   );
 }
 
-const NEW_FILE = `const { workflow, step, agent, ask, stop } = T3;
-
-workflow(
-  "my-workflow",
-  { version: 1, payload: Schema.Struct({}) },
-  Effect.fn(function* () {
-    // yield* agent("first", { project: "/path/to/project", brief: "What to do." });
-  }),
-);
-`;
-
 /**
  * The files that define this server's workflows: the list of them, or `file` in an editor. A
  * `file` the folder does not have yet is a new one, which exists once it is saved.
  */
 export default function WorkflowDefinitionEditor({
   environmentId,
+  grouped,
   file,
   away,
   onOpen,
   actions,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly grouped: boolean;
   readonly file: string | null;
   /** The environment's name while it is not connected. */
   readonly away: string | null;
@@ -498,7 +490,7 @@ export default function WorkflowDefinitionEditor({
             source={shown?.source ?? ""}
             revision={revision}
             onDisk={shown?.problems ?? []}
-            {...(shown === null ? { draft: NEW_FILE } : {})}
+            {...(shown === null ? { draft: newWorkflow } : {})}
             offline={away !== null}
             onDelete={single || shown === null ? undefined : () => removeFile(file)}
             onClose={() => onOpen(null)}
@@ -512,18 +504,29 @@ export default function WorkflowDefinitionEditor({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {between}
-      <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6">
+      <div
+        className={cn(
+          "scrollbar-gutter-both",
+          grouped ? "contents" : "min-h-0 flex-1 overflow-auto",
+        )}
+      >
+        <div className={grouped ? "space-y-3" : "mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6"}>
           <div className="flex items-start gap-3">
-            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-              <T>
-                Every file in{" "}
-                <code className="font-mono text-foreground">
-                  <Var>{directory}</Var>
-                </code>{" "}
-                defines workflows. A change to one is picked up without a restart.
-              </T>
-            </p>
+            {grouped ? (
+              <code className="min-w-0 flex-1 self-center break-all text-xs text-muted-foreground">
+                {directory}
+              </code>
+            ) : (
+              <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+                <T>
+                  Every file in{" "}
+                  <code className="font-mono text-foreground">
+                    <Var>{directory}</Var>
+                  </code>{" "}
+                  defines workflows. A change to one is picked up without a restart.
+                </T>
+              </p>
+            )}
             {single || !canChange ? null : naming === null ? (
               <Button size="sm" variant="outline" onClick={() => setNaming("")}>
                 <PlusIcon />
@@ -538,6 +541,7 @@ export default function WorkflowDefinitionEditor({
                 }}
               >
                 <Input
+                  dir="ltr"
                   autoFocus
                   size="sm"
                   aria-label={gt`File name`}

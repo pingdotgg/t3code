@@ -72,7 +72,7 @@ export function useShownImageAssetUrlState(
   state: AssetUrlState,
 ): AssetUrlState {
   const connectionPhase = useAtomValue(
-    environmentId === null
+    environmentId === null || state._tag !== "Failure"
       ? NO_CONNECTION_PHASE_ATOM
       : environmentPresentations.connectionPhaseAtom(environmentId),
   );

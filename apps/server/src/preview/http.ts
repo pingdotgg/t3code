@@ -18,7 +18,7 @@ export const layer = HttpApiBuilder.group(
     return handlers.handle(
       "open",
       Effect.fn("environment.preview.open")(function* (args) {
-        yield* annotateEnvironmentRequest(args.endpoint.name);
+        yield* annotateEnvironmentRequest(args.endpoint.identifier);
         yield* requireEnvironmentScope(AuthPreviewOperateScope);
         return yield* threadBrowser.open(args.payload).pipe(
           Effect.map((target) => ({ target })),

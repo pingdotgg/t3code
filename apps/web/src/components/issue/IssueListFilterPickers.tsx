@@ -106,7 +106,10 @@ export function IssueFiltersMenu(props: {
               <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
                 {props.hiddenProjects.size === 0
                   ? gt`All projects`
-                  : gt`${{ hidden: props.hiddenProjects.size }} hidden`}
+                  : gt`${plural(
+                      { hidden: props.hiddenProjects.size },
+                      { other: part`${{ hidden: props.hiddenProjects.size }} hidden` },
+                    )}`}
               </span>
             </MenuSubTrigger>
             <MenuSubPopup>
@@ -295,7 +298,9 @@ function LabelChoices(props: {
                   className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
                   {...(dot ? { style: { backgroundColor: dot } } : {})}
                 />
-                <span className="min-w-0 flex-1 truncate">{label.name}</span>
+                <span className="min-w-0 flex-1 truncate" dir={textDirection(label.name)}>
+                  {label.name}
+                </span>
               </span>
             </MenuCheckboxItem>
           );

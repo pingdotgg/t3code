@@ -204,16 +204,16 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         const latest = yield* instance.snapshot.getSnapshot;
         expect(latest.usageLimits?.unavailable).toBeUndefined();
         expect(latest.usageLimits?.windows.map((window) => window.usedPercent)).toEqual([70, 50]);
-        expect(latest.auth.label).toBe("tier-2");
+        expect(latest.auth.label).toBeUndefined();
         yield* publish(0, reading(1791447761610, 10, "tier-1"));
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toEqual(latest.usageLimits);
-        expect((yield* instance.snapshot.getSnapshot).auth.label).toBe("tier-2");
+        expect((yield* instance.snapshot.getSnapshot).auth.label).toBeUndefined();
         const callsBeforeUsageRefresh = spawn.mock.calls.length;
         yield* instance.snapshot.refreshUsage!();
         expect(spawn.mock.calls.length).toBe(callsBeforeUsageRefresh);
         const refreshed = yield* instance.snapshot.refresh;
         expect(refreshed.usageLimits).toEqual(latest.usageLimits);
-        expect(refreshed.auth.label).toBe("tier-2");
+        expect(refreshed.auth.label).toBeUndefined();
       }),
   );
 });

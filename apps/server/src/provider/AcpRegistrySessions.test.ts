@@ -8,7 +8,6 @@ import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperatio
 import { assert, it } from "@effect/vitest";
 import {
   AcpRegistryOperationError,
-  EventId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -30,6 +29,14 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
+import {
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as AcpRegistrySessions from "./AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 
@@ -98,10 +105,12 @@ const seedAcpThread = Effect.fn("test.seedAcpThread")(function* (
     readonly imported: boolean;
     readonly ran: boolean;
     readonly nativeId?: string;
+    readonly archived?: boolean;
+    readonly updatedAt?: string;
   },
 ) {
   const sink = yield* EventSink.EventSinkV2;
-  const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
+  const now = DateTime.makeUnsafe(options.updatedAt ?? "2026-10-23T00:00:00.000Z");
   const threadId =
     options.nativeId === undefined
       ? AcpRegistrySessions.importedThreadId({
@@ -111,89 +120,46 @@ const seedAcpThread = Effect.fn("test.seedAcpThread")(function* (
         })
       : ThreadId.make(sessionId);
   const events: Array<OrchestrationV2DomainEvent> = [
-    {
-      id: EventId.make(`${sessionId}:created`),
-      type: "thread.created",
-      threadId,
-      providerInstanceId: acpInstanceId,
-      occurredAt: now,
-      payload: {
-        id: threadId,
-        createdBy: "user",
-        creationSource: "web",
+    threadCreatedEvent(
+      `${sessionId}:created`,
+      makeThread(threadId, now, {
         projectId: acpProjectId,
         title: sessionId,
         providerInstanceId: acpInstanceId,
         modelSelection: { instanceId: acpInstanceId, model: "default" },
         runtimeMode: "approval-required",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: null,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-        archivedAt: null,
-        deletedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        ...(options.imported ? { historyOrigin: "v1_import" as const } : {}),
-      },
-    },
+        archivedAt: options.archived ? now : null,
+        ...(options.imported ? { historyOrigin: "v1_import" } : {}),
+      }),
+    ),
   ];
   if (options.nativeId !== undefined) {
-    events.push({
-      id: EventId.make(`${sessionId}:provider-thread`),
-      type: "provider-thread.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: ProviderThreadId.make(`${sessionId}:pt`),
-        appThreadId: threadId,
-        ownerNodeId: null,
-        driver: acpDriver,
-        providerInstanceId: acpInstanceId,
-        providerSessionId: null,
-        nativeThreadRef: { driver: acpDriver, nativeId: options.nativeId, strength: "strong" },
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: null,
-        lastRunOrdinal: null,
-        handoffIds: [],
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-        pendingBackgroundTasks: [],
-      },
-    });
+    events.push(
+      providerThreadUpdatedEvent(
+        `${sessionId}:provider-thread`,
+        makeProviderThread(threadId, ProviderThreadId.make(`${sessionId}:pt`), now, {
+          driver: acpDriver,
+          providerInstanceId: acpInstanceId,
+          nativeThreadRef: { driver: acpDriver, nativeId: options.nativeId, strength: "strong" },
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          pendingBackgroundTasks: [],
+        }),
+      ),
+    );
   }
   if (options.ran) {
-    const runId = RunId.make(`${sessionId}:run`);
-    events.push({
-      id: EventId.make(`${sessionId}:run`),
-      type: "run.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: runId,
-        threadId,
-        ordinal: 1,
-        providerInstanceId: acpInstanceId,
-        modelSelection: { instanceId: acpInstanceId, model: "default" },
-        providerThreadId: null,
-        userMessageId: MessageId.make(`${sessionId}:prompt`),
-        rootNodeId: null,
-        activeAttemptId: null,
-        status: "completed",
-        requestedAt: now,
-        startedAt: now,
-        completedAt: now,
-        checkpointId: null,
-        contextHandoffId: null,
-      },
-    });
+    events.push(
+      runEvent(
+        `${sessionId}:run`,
+        "run.updated",
+        makeRun(threadId, RunId.make(`${sessionId}:run`), now, {
+          providerInstanceId: acpInstanceId,
+          modelSelection: { instanceId: acpInstanceId, model: "default" },
+          userMessageId: MessageId.make(`${sessionId}:prompt`),
+        }),
+      ),
+    );
   }
   yield* sink.write({ events });
   return threadId;
@@ -227,9 +193,15 @@ it.effect(
           Effect.succeed({
             sessions:
               cwd === "/workspace/acp"
-                ? ["new", "pending", "complete", "ran", "owned-session", "cross-project"].map(
-                    session,
-                  )
+                ? [
+                    "new",
+                    "pending",
+                    "complete",
+                    "ran",
+                    "archived",
+                    "owned-session",
+                    "cross-project",
+                  ].map(session)
                 : [],
             nextCursor: null,
             canLoad: true,
@@ -302,10 +274,21 @@ it.effect(
         const pending = yield* seedAcpThread("pending", { imported: false, ran: false });
         const complete = yield* seedAcpThread("complete", { imported: true, ran: false });
         const ran = yield* seedAcpThread("ran", { imported: false, ran: true });
+        const archived = yield* seedAcpThread("archived", {
+          imported: false,
+          ran: false,
+          archived: true,
+        });
         const owned = yield* seedAcpThread("existing-t3-thread", {
           imported: false,
           ran: true,
           nativeId: "owned-session",
+        });
+        yield* seedAcpThread("a-stale-owner", {
+          imported: false,
+          ran: false,
+          nativeId: "owned-session",
+          updatedAt: "2026-10-22T00:00:00.000Z",
         });
         const crossProject = yield* seedAcpThread("existing-pending-thread", {
           imported: false,
@@ -328,6 +311,7 @@ it.effect(
             ["pending", pending, true],
             ["complete", complete, undefined],
             ["ran", ran, undefined],
+            ["archived", archived, true],
             ["owned-session", owned, undefined],
             ["cross-project", crossProject, true],
           ],

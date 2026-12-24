@@ -31,6 +31,7 @@ import {
   getHardwareKeyboardCommandRegistrationVersion,
   getRegisteredHardwareKeyboardCommands,
   subscribeToHardwareKeyboardCommandRegistrations,
+  threadJumpHints,
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands.ts";
 
@@ -82,7 +83,11 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
-    if (activeRoute.name !== "Chats" && activeRoute.name !== "Thread") {
+    if (
+      activeRoute.name !== "Chats" &&
+      activeRoute.name !== "OverflowChats" &&
+      activeRoute.name !== "Thread"
+    ) {
       for (const cmd of commands) {
         if (cmd.startsWith("thread.jump.")) commands.delete(cmd);
       }
@@ -103,6 +108,10 @@ export function HardwareKeyboardCommandProvider() {
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
+      if (command === "threadJumpHold" || command === "threadJumpRelease") {
+        threadJumpHints.setModifierHeld(command === "threadJumpHold");
+        return;
+      }
       if (handleCommandPaletteKey(command)) return;
       if (command === "commandPalette") {
         openCommandPalette();

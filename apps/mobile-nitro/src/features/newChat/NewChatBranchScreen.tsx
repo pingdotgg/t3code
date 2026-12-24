@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -231,7 +231,8 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
     const error = squashAtomCommandFailure(result);
     alert(
       mNow(msg("Could not switch branch")),
-      (error instanceof Error ? errorDisplayMessage(error, mNow) : null) ??
+      gitCommandErrorDetail(error) ??
+        (error instanceof Error ? errorDisplayMessage(error, mNow) : null) ??
         mNow(msg("The branch could not be checked out.")),
     );
   };

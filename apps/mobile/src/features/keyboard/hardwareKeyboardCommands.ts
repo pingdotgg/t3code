@@ -18,13 +18,26 @@ export type HardwareKeyboardCommand =
   | "review"
   | "copyThreadReference"
   | "toggleSidebar"
-  | "cycleHost";
+  | "cycleHost"
+  // Native key capture reports the jump modifier held alone, and let go.
+  | "threadJumpHold"
+  | "threadJumpRelease";
 
 type CommandHandler = (command: HardwareKeyboardCommand) => boolean | void;
 
 const handlers = new Map<HardwareKeyboardCommand, Set<CommandHandler>>();
 const registrationListeners = new Set<() => void>();
-let registrationVersion = 0;
+let registeredCommands: ReadonlySet<HardwareKeyboardCommand> = new Set();
+
+// Handlers re-register on every render of their screen; only a change in commands is news.
+function notifyRegistrationChange() {
+  const next = new Set(handlers.keys());
+  if (next.size === registeredCommands.size && [...next].every((c) => registeredCommands.has(c))) {
+    return;
+  }
+  registeredCommands = next;
+  registrationListeners.forEach((listener) => listener());
+}
 
 export function useHardwareKeyboardCommand(
   command: HardwareKeyboardCommand | ReadonlyArray<HardwareKeyboardCommand>,
@@ -42,26 +55,21 @@ export function useHardwareKeyboardCommand(
       commandHandlers.add(handler);
       handlers.set(command, commandHandlers);
     }
-    registrationVersion += 1;
-    registrationListeners.forEach((listener) => listener());
+    notifyRegistrationChange();
     return () => {
       for (const command of commands) {
         const commandHandlers = handlers.get(command);
         commandHandlers?.delete(handler);
         if (commandHandlers?.size === 0) handlers.delete(command);
       }
-      registrationVersion += 1;
-      registrationListeners.forEach((listener) => listener());
+      notifyRegistrationChange();
     };
   }, [command, handler, tabActive]);
 }
 
+/** A snapshot that changes identity on every registration change, for `useSyncExternalStore`. */
 export function getRegisteredHardwareKeyboardCommands(): ReadonlySet<HardwareKeyboardCommand> {
-  return new Set(handlers.keys());
-}
-
-export function getHardwareKeyboardCommandRegistrationVersion(): number {
-  return registrationVersion;
+  return registeredCommands;
 }
 
 export function subscribeToHardwareKeyboardCommandRegistrations(listener: () => void): () => void {

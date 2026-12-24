@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -33,15 +34,24 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
-import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import {
+  settingsConfigPendingAtom,
+  type SettingsTarget,
+  settingsTargetsAtom,
+} from "./EnvironmentPicker.tsx";
 
 export function ProvidersScreen() {
   const m = useMessages();
   const targets = useAtomValue(settingsTargetsAtom);
+  const configPending = useAtomValue(settingsConfigPendingAtom);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   return (
     <SettingsPage lazy>
-      {targets.length === 0 ? <Note>{m(msg("Select a connected environment."))}</Note> : null}
+      {targets.length === 0 ? (
+        <Note>
+          {configPending ? m(msg("Loading…")) : m(msg("Select a connected environment."))}
+        </Note>
+      ) : null}
       {targets.map((target) => (
         <EnvironmentProviders
           key={target.environmentId}
@@ -228,9 +238,11 @@ function ProviderAccount(props: {
             ? m(msg("Discovering sign-in methods…"))
             : needsExternalSetup
               ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
-              : !provider.installed
-                ? m(msg("Not installed"))
-                : m(msg("Not signed in"));
+              : isProviderCheckPending(provider)
+                ? m(msg("Checking…"))
+                : !provider.installed
+                  ? m(msg("Not installed"))
+                  : m(msg("Not signed in"));
   const methods = state?.methods ?? [];
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;

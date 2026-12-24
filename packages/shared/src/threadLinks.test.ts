@@ -190,6 +190,24 @@ describe("thread links", () => {
     ).toBe("Note [x `a](b)` see [New](t3-thread://v2/local/t1) in `src/app.ts`");
   });
 
+  it("reads fences next to lists as Markdown does", () => {
+    const link = (id: string) => `<t3-thread://v2/local/${id}>`;
+    const refs = (lines: string[]) =>
+      threadLinkRefs(lines.join("\n"), local).map(({ threadId }) => threadId);
+    expect(refs(["- See " + link("item"), "```", link("code"), "```", link("after")])).toEqual([
+      "item",
+      "after",
+    ]);
+    // A list item's own fence ends with the item, so the next column-one fence opens new code.
+    expect(refs(["- ```", "  " + link("code"), link("prose"), "```", link("late")])).toEqual([
+      "prose",
+    ]);
+    // An HTML block runs to the next blank line and takes the first fence marker with it.
+    expect(refs(["<div>", "```", "</div>", "", "- " + link("item"), "```", link("code")])).toEqual([
+      "item",
+    ]);
+  });
+
   it("lists the threads a message's links can name, outside code", () => {
     expect(
       threadLinkRefs(

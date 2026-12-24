@@ -15,15 +15,18 @@ import {
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigationState } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
+import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
@@ -31,9 +34,9 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { filterSettingsSections } from "./settings-search";
+import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
-import { useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
 
 export function SettingsRouteScreen() {
@@ -104,7 +107,7 @@ export function SettingsListScreen(props: {
   );
 }
 
-type SettingsListRow = ComponentProps<typeof SettingsRow> & { readonly id: string };
+type SettingsListRow = ComponentProps<typeof SettingsRow> & SettingsSearchRow;
 
 interface SettingsListSection {
   readonly title?: string;
@@ -226,6 +229,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const mcpFailures = useAtomValue(mcpFailuresByEnvironmentAtom);
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const scopedProjectMembers =
@@ -269,6 +273,14 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+        // As on web, only once an environment has MCP servers, one that failed, or the gateway on.
+        ...(selectedTargets.some(
+          (target) =>
+            hasToolsSettings(target.serverConfig.settings) ||
+            mcpFailures.some((entry) => entry.environmentId === target.environmentId),
+        )
+          ? [serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`)]
+          : []),
       ],
     },
     {
@@ -290,7 +302,16 @@ function useSettingsIndexSections(): SettingsListSection[] {
     },
     {
       rows: [
-        serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt`Maintenance`),
+        {
+          ...serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt`Maintenance`),
+          terms:
+            selectedProjectKey === null &&
+            selectedTargets.some(
+              (target) => target.serverConfig.environment.capabilities.agentFeedback,
+            )
+              ? [msg({ context: "settings search keyword" })`agent feedback`]
+              : [],
+        },
         page("SettingsLabs", "flask", gt`Labs`),
         page("SettingsAbout", "info.circle", gt`About`),
         page("SettingsArchive", "archivebox", gt`Archive`),

@@ -24,7 +24,7 @@ import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { useProjects } from "~/state/entities";
-import { useConnectedEnvironmentIds, useEnvironment } from "~/state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentLabel } from "~/state/environments";
 import { useThreadSearch } from "~/state/queries";
 import { environmentThreadShells } from "~/state/threads";
 import { textDirection } from "~/textDirection";
@@ -116,7 +116,7 @@ export function ThreadLinkPicker({
   const threads = useAtomValue(threadLinkPickerThreadsAtomFamily(environmentId));
   const projects = useProjects();
   const otherEnvironmentIds = useConnectedEnvironmentIds().filter((id) => id !== environmentId);
-  const environmentLabel = useEnvironment(environmentId)?.label ?? gt`this environment`;
+  const environmentLabel = useEnvironmentLabel(environmentId) ?? gt`this environment`;
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
   const localSearch = useThreadSearch([environmentId], query, { titlesOnly: true });

@@ -17,20 +17,17 @@ import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   applyPendingPullRequestReactions,
-  type PendingPullRequestReaction,
+  EMPTY_PENDING_REACTIONS,
   PULL_REQUEST_REACTION_ORDER,
   pullRequestReactionEmoji,
   pullRequestReactionName,
   pullRequestReactionTooltip,
-  pullRequestReactionsSignature,
   retainPendingPullRequestReactions,
+  togglePullRequestReaction,
 } from "@t3tools/client-runtime/pull-request-reactions";
 
 const PILL_CLASS =
   "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
-
-const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> =
-  new Map();
 
 /** Reaction pills with a picker. `onReact` resolves to whether the host saved the change. */
 export function ReactionBar({
@@ -48,30 +45,13 @@ export function ReactionBar({
   const messages = useMessages();
   const locale = useLocale();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pending, setPending] = useState<{
-    readonly signature: string;
-    readonly values: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>;
-  }>({ signature: "", values: EMPTY_PENDING });
-
-  const signature = pullRequestReactionsSignature(reactions);
-  let values = pending.values;
-  if (pending.signature !== signature && values.size > 0) {
-    values = retainPendingPullRequestReactions(reactions, values);
-    setPending({ signature, values });
-  }
+  const [pending, setPending] = useState(EMPTY_PENDING_REACTIONS);
+  const values = retainPendingPullRequestReactions(reactions, pending);
+  if (values.size !== pending.size) setPending(values);
   const shown = applyPendingPullRequestReactions(reactions, values);
 
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
-    const entry: PendingPullRequestReaction = { reacted };
-    setPending({ signature, values: new Map([...values, [content, entry]]) });
-    const saved = await onReact(content, reacted);
-    setPending((current) => {
-      if (current.values.get(content) !== entry) return current;
-      const next = new Map(current.values);
-      if (saved) next.set(content, { ...entry, saved });
-      else next.delete(content);
-      return { signature: current.signature, values: next };
-    });
+    const saved = await togglePullRequestReaction(content, reacted, onReact, setPending);
     if (saved) return;
     toastManager.add({ type: "error", title: messages(msg("The reaction could not be saved")) });
   };

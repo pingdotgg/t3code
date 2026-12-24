@@ -55,7 +55,9 @@ export class PeerClientPairingIssuer extends Context.Service<
       request: PeerLinkClientPairingRequest,
     ) => Effect.Effect<
       PeerLinkClientPairingCredential,
-      PeerClientPairingRefused | EnvironmentAuth.ServerAuthInternalError
+      | PeerClientPairingRefused
+      | EnvironmentAuth.ServerAuthInvalidCredentialError
+      | EnvironmentAuth.ServerAuthInternalError
     >;
   }
 >()("t3/peer/PeerClientPairing/PeerClientPairingIssuer") {}
@@ -119,11 +121,11 @@ const makeIssuer = Effect.gen(function* () {
       // A link pairing code, as this machine's own Sharing & access would mint: the full-access
       // caller could mint it by running the CLI here, so no access level is more than it holds.
       const issued = yield* auth
-        .issuePairingCredential({
-          access: request.link.access,
-          purpose: "peer-link",
-          label: `Link · via ${via}`,
-        })
+        .issuePairingCredential(
+          { access: request.link.access, purpose: "peer-link", label: `Link · via ${via}` },
+          undefined,
+          caller.sessionId,
+        )
         .pipe(Effect.catchTags({ ManagedPolicyRefusedError: refusedByPolicy }));
       return { credential: issued.credential, expiresAt: issued.expiresAt };
     }
@@ -138,6 +140,7 @@ const makeIssuer = Effect.gen(function* () {
     const clientLabel = Array.from(request.clientLabel).slice(0, CLIENT_LABEL_MAX_LENGTH).join("");
     const issued = yield* auth
       .createPairingLink({
+        callerSessionId: caller.sessionId,
         scopes,
         ttl: CLIENT_PAIRING_TTL,
         label: `${clientLabel} · via ${via}`,

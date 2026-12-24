@@ -78,6 +78,7 @@ export class SourceControlHost extends Context.Service<
       /** For credentials the host obtains itself, such as a sign-in it refreshes. */
       readonly update: (
         patch: ServerSettingsPatch,
+        guard?: (current: ServerSettings) => boolean,
       ) => Effect.Effect<ServerSettings, ServerSettingsError>;
     };
     readonly process: {

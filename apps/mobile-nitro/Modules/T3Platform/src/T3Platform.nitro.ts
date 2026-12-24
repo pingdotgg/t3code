@@ -90,7 +90,10 @@ export declare class T3Platform extends HybridObject {
   /** ES256 over `signingInput`, as the raw 64-byte `r‖s` pair. */
   signDpop(privateKey: ArrayBuffer, signingInput: ArrayBuffer): ArrayBuffer;
 
-  /** The cache file at `path` (relative to the app's cache directory), or `undefined`. Off the main thread. */
+  /**
+   * The text of the cache file at `path` (relative to the app's cache directory), decompressed if
+   * needed, or `undefined`. Off the main thread.
+   */
   readCacheFile(path: string): Promise<string | undefined>;
 
   /**
@@ -101,6 +104,11 @@ export declare class T3Platform extends HybridObject {
 
   /** Writes the cache file at `path` atomically, creating its directories. Off the main thread. */
   writeCacheFile(path: string, contents: string): Promise<void>;
+  /**
+   * Same, but compressed on disk. Only for data that can be fetched again: an app version from
+   * before this cannot read it.
+   */
+  writeCompressedCacheFile(path: string, contents: string): Promise<void>;
   writeCacheFileBytes(path: string, contents: ArrayBuffer): Promise<void>;
 
   /** The bytes of the cache file at `path`. Off the main thread. */

@@ -30,12 +30,26 @@ export function comparePullRequestsByRecency(
   left: PullRequestListEntry,
   right: PullRequestListEntry,
 ) {
-  const leftUpdated = toSortableTimestamp(left.updatedAt);
-  const rightUpdated = toSortableTimestamp(right.updatedAt);
-  const measured = Number(leftUpdated === null) - Number(rightUpdated === null);
-  if (measured !== 0) return measured;
-  if (leftUpdated === null || rightUpdated === null) return 0;
-  return rightUpdated - leftUpdated;
+  return compareUpdateTimestamps(
+    toSortableTimestamp(left.updatedAt),
+    toSortableTimestamp(right.updatedAt),
+  );
+}
+
+/** `comparePullRequestsByRecency` on update times already parsed with `toSortableTimestamp`. */
+export function compareUpdateTimestamps(left: number | null, right: number | null) {
+  if (left === null || right === null) return Number(left === null) - Number(right === null);
+  return right - left;
+}
+
+/** Same order as sorting with `comparePullRequestsByRecency`, parsing each row's time once. */
+export function sortPullRequestsByRecency<Entry extends PullRequestListEntry>(
+  entries: ReadonlyArray<Entry>,
+): Array<Entry> {
+  return entries
+    .map((entry) => ({ entry, updated: toSortableTimestamp(entry.updatedAt) }))
+    .sort((left, right) => compareUpdateTimestamps(left.updated, right.updated))
+    .map(({ entry }) => entry);
 }
 
 export interface MergedPullRequestList {
@@ -104,11 +118,23 @@ export function mergePullRequestLists(
       nextCursors[environmentId] = { ...nextCursors[environmentId], ...answer.nextCursors };
     }
   }
+  const merged =
+    entries.size < 2
+      ? Array.from(entries.values())
+      : Array.from(entries.values(), (entry) => ({
+          entry,
+          updatedAtMs: toSortableTimestamp(entry.updatedAt) ?? Number.NEGATIVE_INFINITY,
+        }))
+          // Equal times compare as 0 explicitly: -Infinity minus -Infinity is NaN.
+          .sort((left, right) =>
+            right.updatedAtMs === left.updatedAtMs ? 0 : right.updatedAtMs - left.updatedAtMs,
+          )
+          .map(({ entry }) => entry);
   return {
     viewers,
     providers: [...providers.values()],
     refinedProjectKeys,
-    entries: [...entries.values()].sort(comparePullRequestsByRecency),
+    entries: merged,
     errors,
     truncated,
     nextCursors,

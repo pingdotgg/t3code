@@ -1,3 +1,4 @@
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { plural, part, T, useGT, useLocale, Var } from "gt-react";
 import * as Option from "effect/Option";
@@ -10,6 +11,7 @@ import {
   isSpeechModelBusyError,
   linkSpeechSynthesisModels,
   removeSpeechSynthesisModel,
+  speechModelDownloadErrorDetail,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
@@ -27,6 +29,7 @@ import {
   type SpeechSynthesisProvider,
   WORD_TIMING_MODEL_ID,
 } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   getClientSettings,
   useClientSettings,
@@ -71,14 +74,11 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useCloudRead } from "./CloudVoiceConfiguration";
 import { CatalogCombobox } from "./CatalogCombobox";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
-import { orderSpeechLanguages } from "./SpeechModelComparison";
-import { languageLabel } from "./SpeechLanguageSelect";
+import { orderSpeechLanguages, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
 import { ReadAloudKeyDialog } from "./ReadAloudKeyDialog";
 import { SpeechProviderIcon } from "./SpeechProviderIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-const formatSize = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 
 function LocalSpeechModel({
   prepared,
@@ -103,6 +103,7 @@ function LocalSpeechModel({
   onDownloaded: () => void;
   onChanged: () => void;
 }) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const locale = useLocale();
   const languages = model.languages ?? [];
@@ -140,7 +141,8 @@ function LocalSpeechModel({
         isSpeechModelBusyError(cause)
           ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
           : action === "download"
-            ? gt`Could not download the model. Check the environment’s connection and disk space.`
+            ? (speechModelDownloadErrorDetail(cause) ??
+              gt`Could not download the model. Check the environment’s connection and disk space.`)
             : gt`Could not change the model. Try again.`,
       );
     }
@@ -175,7 +177,7 @@ function LocalSpeechModel({
                 {gt`${plural({ count: languages.length }, { one: part`${{ count: languages.length }} language`, other: part`${{ count: languages.length }} languages` })}`}
               </span>
             ) : languages[0] ? (
-              <span>{languageLabel(languages[0], locale)}</span>
+              <span>{speechLanguageLabel(languages[0], locale)}</span>
             ) : null}
             <span>{formatSize(install.size)}</span>
           </div>
@@ -286,6 +288,7 @@ function WordTimingRow({
   refreshing: boolean;
   onChanged: () => void;
 }) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const canManage = useEnvironmentScope(prepared.environmentId, AuthSettingsWriteScope);
   const [requesting, setRequesting] = useState(false);
@@ -313,7 +316,8 @@ function WordTimingRow({
         isSpeechModelBusyError(cause)
           ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
           : action === "download"
-            ? gt`Could not download the model. Check the environment’s connection and disk space.`
+            ? (speechModelDownloadErrorDetail(cause) ??
+              gt`Could not download the model. Check the environment’s connection and disk space.`)
             : gt`Could not change the model. Try again.`,
       );
     }
@@ -413,7 +417,8 @@ function LocalSpeechModelLink({
               setError(
                 isSpeechModelBusyError(cause)
                   ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
-                  : gt`No speech model file was found at that path.`,
+                  : (speechModelDownloadErrorDetail(cause) ??
+                      gt`No speech model file was found at that path.`),
               ),
           )
           .finally(() => {
@@ -427,6 +432,7 @@ function LocalSpeechModelLink({
           size="compact"
           aria-label={gt`Path to a model file or folder already on this environment`}
           placeholder={gt`Already downloaded elsewhere? Paste the model file or folder path`}
+          dir="ltr"
           value={path}
           onChange={(event) => setPath(event.target.value)}
         />
@@ -473,7 +479,7 @@ function LocalSpeechModelBrowser({
   const spoken = [...new Set(models.flatMap((entry) => entry.languages ?? []))];
   const defaultLanguage = preferred.find((code) => spoken.includes(code));
   const selectedLanguages = selection ?? (defaultLanguage ? [defaultLanguage] : []);
-  const query = search.trim().toLocaleLowerCase();
+  const query = foldSearchText(search.trim());
   const order = (entry: LocalModelEntry) =>
     entry.id === selectedModel
       ? 0
@@ -487,7 +493,7 @@ function LocalSpeechModelBrowser({
       (entry) =>
         selectedLanguages.every((code) => entry.languages?.includes(code) ?? true) &&
         (!downloadedOnly || entry.install?.state === "installed") &&
-        (!query || `${entry.name} ${entry.description ?? ""}`.toLocaleLowerCase().includes(query)),
+        (!query || foldSearchText(`${entry.name} ${entry.description ?? ""}`).includes(query)),
     )
     .toSorted((left, right) =>
       sort === "size"

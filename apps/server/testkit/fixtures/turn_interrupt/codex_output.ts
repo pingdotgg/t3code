@@ -45,5 +45,5 @@ export function assertTurnInterruptOutput(
     ["interrupted"],
   );
   assert.equal(projection.providerThreads[0]?.status, "idle");
-  assert.include(["interrupted", "cancelled"], projection.providerTurns[0]?.status);
+  assert.equal(projection.providerTurns[0]?.status, "interrupted");
 }

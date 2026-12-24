@@ -1,3 +1,4 @@
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -301,6 +302,33 @@ export function resolveProactiveTurnDiffAction(input: {
   }
   const { totals } = turnChanges(input.checkpoint);
   return totals.count >= 3 || totals.additions + totals.deletions >= 50 ? "open" : "ignore";
+}
+
+interface ProactiveTurnDiffDeferral {
+  readonly turnId: RunId;
+  readonly revision: number;
+}
+
+/**
+ * A diff waiting for its checkpoint keeps the revision it was first deferred with, so a panel
+ * picked meanwhile still wins after the thread re-reads its revision. `deferral` is what to
+ * remember for the thread, set only while the diff waits.
+ */
+export function resolveProactiveTurnDiffRevision(input: {
+  readonly deferral: ProactiveTurnDiffDeferral | undefined;
+  readonly completedTurnId: RunId;
+  readonly diffAction: "defer" | "ignore" | "open";
+  readonly userActionRevision: number;
+}): { readonly revision: number; readonly deferral: ProactiveTurnDiffDeferral | undefined } {
+  const revision =
+    input.deferral?.turnId === input.completedTurnId
+      ? input.deferral.revision
+      : input.userActionRevision;
+  return {
+    revision,
+    deferral:
+      input.diffAction === "defer" ? { turnId: input.completedTurnId, revision } : undefined,
+  };
 }
 
 export function codexArtifactTemplatePromptToAppend(
@@ -610,6 +638,9 @@ export function getAntigravitySendBlockReason(
   resolve: MessageResolver = mSource,
 ): string | null {
   if (provider?.driver !== "antigravity") return null;
+  if (isProviderCheckPending(provider)) {
+    return resolve(msg`Checking ${{ name: "Antigravity" }}.`);
+  }
   if (!provider.installed) {
     return resolve(msg("Install Antigravity in provider settings before sending."));
   }
@@ -1494,7 +1525,9 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     messageText,
     /** What a failed send puts back in the composer: the reply returns above it, not in the text. */
     draftText: contents.replyTo
-      ? removeInlineContextReference(messageText, contents.replyTo.contextId).prompt.trimStart()
+      ? trimMessageText(
+          removeInlineContextReference(messageText, contents.replyTo.contextId).prompt,
+        )
       : messageText,
   };
 }

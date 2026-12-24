@@ -19,7 +19,7 @@ import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { isWebUrl } from "../../browser/webUrl";
+import { isWebUrl } from "@t3tools/shared/url";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
@@ -1052,11 +1052,12 @@ function StepBody({
             </p>
           ) : (
             <StepText>
-              {step.status === "verifying"
-                ? gt`Checking your sign-in…`
-                : step.status === "stopped" && !starting
-                  ? gt`Sign-in stopped.`
-                  : gt`Getting the sign-in page ready…`}
+              {step.message ??
+                (step.status === "verifying"
+                  ? gt`Checking your sign-in…`
+                  : step.status === "stopped" && !starting
+                    ? gt`Sign-in stopped.`
+                    : gt`Getting the sign-in page ready…`)}
             </StepText>
           )}
           <StepActions>

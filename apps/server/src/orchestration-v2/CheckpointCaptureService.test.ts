@@ -956,6 +956,19 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             "log",
           ].toSorted(),
         );
+        // An index that only Git can compare, as every large one: with nothing new staged, no
+        // ls-files lists the repository's ignored paths.
+        yield* thread.git(root, "update-index", "--index-version", "4");
+        const compare = ["rev-parse", "log", "config", "diff-tree", "diff"];
+        const compared = yield* capture(5, Effect.void);
+        assert.deepEqual(compared.commands.slice(0, 6), [...compare, "add"]);
+        // When Git fails to compare it, the listing decides and the checkpoint is still saved. Here
+        // a change is staged and the configured order file is not on this branch.
+        yield* thread.git(root, "config", "diff.orderFile", "only-on-another-branch");
+        yield* thread.git(root, "rm", "--cached", "README.md");
+        const failed = yield* capture(6, Effect.void);
+        assert.deepEqual(failed.commands.slice(0, 7), [...compare, "ls-files", "add"]);
+        assert.include(failed.commands, "update-ref");
       }),
     ),
   );

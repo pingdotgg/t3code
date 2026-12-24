@@ -487,9 +487,11 @@ function OptionMenuRow(props: {
             <MenuRadioItem key={choice.id} value={choice.id} closeOnClick>
               <span className="flex items-center gap-3">
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{choice.label}</span>
+                  <span dir="auto" className="truncate">
+                    {choice.label}
+                  </span>
                   {choice.description ? (
-                    <span className="line-clamp-2 text-muted-foreground text-xs">
+                    <span dir="auto" className="line-clamp-2 text-muted-foreground text-xs">
                       {choice.description}
                     </span>
                   ) : null}
@@ -561,14 +563,14 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
       {/* Matches the search row's box, so one rule runs across the top of the popup. */}
       <div className="shrink-0 px-3 pt-2.5">
         <div className="flex h-8.25 -translate-y-px items-center gap-2 border-b border-border/70 pb-1.5 text-sm">
-          <span className="text-muted-foreground">
+          <span dir="auto" className="max-w-2/3 shrink-0 truncate text-muted-foreground">
             {controls?.effort?.descriptor.label ??
               (controls?.others.length
                 ? gt({ context: "heading for model options" })`Options`
                 : gt({ context: "heading for reasoning effort levels" })`Effort`)}
           </span>
           {visibility?.modelIsUnavailable ? null : (
-            <span className="ms-auto min-w-0 truncate text-muted-foreground text-xs">
+            <span className="ms-auto min-w-0 truncate text-muted-foreground">
               {picker.modelLabel}
             </span>
           )}

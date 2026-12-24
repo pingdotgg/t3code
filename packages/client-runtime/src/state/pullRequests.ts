@@ -57,6 +57,7 @@ import {
   createEnvironmentQueryAtomFamily,
   queryPersistenceKey,
   type QueryAnswerHandler,
+  revalidateOnMount,
 } from "./runtime.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
 import { resendAfterSocketLoss } from "../operations/commands.ts";
@@ -65,6 +66,7 @@ import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { canPerformPullRequestAction } from "../pullRequestActions.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
@@ -1566,7 +1568,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     mode: "serial",
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   } as const;
-  const activity = writableQueryFamily(
+  const heldActivity = writableQueryFamily(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:activity",
       persistence: persistQuery(PullRequestActivity),
@@ -1576,6 +1578,16 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       refreshTrigger: refRefreshTrigger,
     }),
   );
+  // The held reader keeps the query built for its idle TTL, so the query's own check on mount
+  // does not run when a view returns. Nothing polls activity: without this layer a returning
+  // view shows the comments it left with until a refresh event arrives.
+  const activityReaders = Atom.family(
+    (held: ReturnType<typeof heldActivity>) =>
+      // `Atom.transform` forwards writes to a writable source; the layer's signature drops that.
+      held.pipe(revalidateOnMount(PULL_REQUEST_ACTIVITY_STALE_TIME_MS)) as typeof held,
+  );
+  const activity = (target: Parameters<typeof heldActivity>[0]) =>
+    activityReaders(heldActivity(target));
   const detailAnswerAtoms = Atom.family((_key: string) =>
     Atom.make<{ readonly value: PullRequestDetail; readonly version: number } | null>(null).pipe(
       Atom.setIdleTTL(5 * 60_000),
@@ -1820,12 +1832,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       const { projectId, host, repository, number } = actionInput;
       const reference = { projectId, host, repository, number, allowStale: false };
       const detail = yield* routedRequest(WS_METHODS.pullRequestsDetail, reference);
-      if (
-        detail.state !== "open" ||
-        detail.isDraft ||
-        !detail.capabilities.actions.includes("merge") ||
-        !detail.viewerPermissions.actions.includes("merge")
-      ) {
+      if (!canPerformPullRequestAction(detail, "merge")) {
         return yield* new PullRequestOperationError({
           operation: "runAction",
           detail: "This pull request cannot be merged.",

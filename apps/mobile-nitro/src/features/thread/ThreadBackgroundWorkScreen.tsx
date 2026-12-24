@@ -44,7 +44,12 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import {
+  m as mNow,
+  type MessageResolver,
+  useFormattingLocale,
+  useMessages,
+} from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -170,10 +175,11 @@ function commandOutputTail(text: string, lines: number) {
 function LiveElapsed(props: { readonly startedAtMs: number }) {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const nowMs = useElapsedClock(props.startedAtMs);
   return (
     <Text fontSize={12} color={theme.muted}>
-      {formatLiveDuration(Math.max(0, nowMs - props.startedAtMs), m)}
+      {formatLiveDuration(Math.max(0, nowMs - props.startedAtMs), m, locale)}
     </Text>
   );
 }

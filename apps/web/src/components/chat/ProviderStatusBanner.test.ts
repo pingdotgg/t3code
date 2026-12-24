@@ -100,4 +100,16 @@ describe("welcomeSetupFor", () => {
     expect(welcomeSetupFor({ ...provider, ...signedOut })).toBe(null);
     expect(welcomeSetupFor({ ...provider, setup: canSetUp })).toBe(null);
   });
+
+  it("does not offer setup before the provider's first check has finished", () => {
+    const notCheckedYet = {
+      installed: false,
+      version: null,
+      status: "warning",
+      auth: { status: "unknown" },
+      message: "Claude provider status has not been checked in this session yet.",
+      setup: { canInstall: true, canAuthenticate: true },
+    } as const;
+    expect(welcomeSetupFor({ ...provider, ...notCheckedYet })).toBe(null);
+  });
 });

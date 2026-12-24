@@ -124,11 +124,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
       { interruptible: true },
     );
     const run = yield* Effect.tryPromise({
-      try: (signal) =>
-        agent.send(input.prompt).then((started) => {
-          if (signal.aborted) void started.cancel().catch(() => undefined);
-          return started;
-        }),
+      try: (signal) => agent.send(input.prompt, { signal }),
       catch: (cause) => input.mapError("send", cause),
     });
     yield* Effect.addFinalizer(() =>

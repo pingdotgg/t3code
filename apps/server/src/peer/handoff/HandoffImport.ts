@@ -27,6 +27,8 @@ import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
+export const UPLOAD_OWNER_REFUSAL = "Only the caller that prepared a pending upload can import it.";
+
 /** A move spends its pending upload once, only when creating the destination thread. */
 export class HandoffImport extends Context.Service<
   HandoffImport,
@@ -77,7 +79,7 @@ const make = Effect.gen(function* () {
     if (!uploadOwners.owns(attachmentId, uploadOwner)) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: "Only the caller that prepared a pending upload can import it.",
+        message: UPLOAD_OWNER_REFUSAL,
       });
     }
     const bundlePath = resolveAttachmentPathById({
@@ -143,8 +145,13 @@ const make = Effect.gen(function* () {
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.onError(() => undo),
         );
-        return { worktreePath: folder.value, branch: null, undo };
-      }).pipe(Effect.ensuring(cleanupPendingUpload));
+        return {
+          worktreePath: folder.value,
+          branch: null,
+          undo,
+          commit: cleanupPendingUpload,
+        } satisfies ThreadImportService.ImportedWorkspace;
+      }).pipe(Effect.tapError(() => cleanupPendingUpload));
     });
     return { projectId, workspace };
   });
@@ -222,8 +229,9 @@ const make = Effect.gen(function* () {
         worktreePath,
         branch: applied.branch,
         undo: applied.undo,
+        commit: cleanupPendingUpload,
       } satisfies ThreadImportService.ImportedWorkspace;
-    }).pipe(Effect.ensuring(cleanupPendingUpload));
+    }).pipe(Effect.tapError(() => cleanupPendingUpload));
   });
 
   return HandoffImport.of({ applyBundle, destination });

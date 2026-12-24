@@ -25,6 +25,7 @@ import {
   checkOpenCodeProviderStatus,
   makeOpenCode2CatalogWatch,
   makeOpenCode2ModelLoader,
+  openCode2ProviderModels,
   type OpenCode2Model,
 } from "./status.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
@@ -644,6 +645,8 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         ["opencode", "flash-free", "flash", "2026-09-10", "active"],
         ["opencode", "big-pickle", undefined, "2025-10-17", "active"],
         ["openrouter", "opus-4-5", "claude-opus", "2025-11-24", "active"],
+        ["openrouter", "~vendor/flash-latest", "flash", "2026-09-10", "active", [1, 5]],
+        ["openrouter", "vendor/flash-2", "flash", "2026-11-17", "active", [1, 5]],
         ["opencode", "gemini-4-argon", "gemini", "2026-10-13", "active", [2, 10]],
         ["opencode", "gemini-4-carbon", "gemini", "2026-11-10", "active", [2, 10]],
         ["opencode", "gemini-4-hydrogen", "gemini", "2026-11-12", "active", [1.5, 7.5]],
@@ -872,3 +875,26 @@ it.effect("keeps the last listed catalog once its server has stopped", () =>
     NodeAssert.deepEqual(seen.at(-1), next);
   }),
 );
+
+it("marks a default OpenCode 2 model so clients do not take the alphabetically first one", () => {
+  // OpenCode Go's Beam Contributor sorts first by name, is free, and trains on request data.
+  const catalog: ReadonlyArray<OpenCode2Model> = [
+    { providerID: "openai", id: "gpt-5.5", name: "GPT 5.5", variants: [] },
+    { providerID: "anthropic", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", variants: [] },
+    {
+      providerID: "opencode-go",
+      id: "beam-contributor",
+      name: "Beam Contributor",
+      providerName: "OpenCode Go",
+      variants: [],
+      price: "0/0",
+    },
+  ];
+  const models = openCode2ProviderModels({ customModels: [] }, catalog);
+  const resolved =
+    models.find((model) => model.isDefault && !model.isCustom) ??
+    models.find((model) => !model.isCustom);
+
+  NodeAssert.notEqual(resolved?.slug, "opencode-go/beam-contributor");
+  NodeAssert.ok(models.some((model) => model.isDefault));
+});

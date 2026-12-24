@@ -128,6 +128,7 @@ export function SourceControlTokenSettings({
               <T>Host</T>
             </Label>
             <Input
+              dir="ltr"
               id={`${definition.kind}-token-host-${environmentId}`}
               autoComplete="off"
               size="sm"

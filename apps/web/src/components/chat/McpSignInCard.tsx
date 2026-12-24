@@ -101,7 +101,9 @@ export function McpSignInCard({
             {gt`Sign in to ${{ server }}`}
           </p>
           {listed?.summary ? (
-            <p className="truncate text-xs text-muted-foreground">{listed.summary}</p>
+            <p dir="auto" className="truncate text-xs text-muted-foreground">
+              {listed.summary}
+            </p>
           ) : null}
         </div>
         <Button type="button" size="xs" className="shrink-0" onClick={() => void begin()}>

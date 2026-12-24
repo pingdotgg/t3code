@@ -99,6 +99,7 @@ layer("GitLabCli.layer", (it) => {
         "authentication",
       );
       assert.strictEqual(classifyFailure?.("glab: 404 Project Not Found (HTTP 404)"), "not-found");
+      assert.strictEqual(classifyFailure?.("glab: HTTP 404"), "not-found");
       assert.strictEqual(
         classifyFailure?.(
           'Get "https://127.0.0.1:1/api/v4/projects/team404%2Frepo/merge_requests/404": dial tcp 127.0.0.1:1: connect: connection refused',

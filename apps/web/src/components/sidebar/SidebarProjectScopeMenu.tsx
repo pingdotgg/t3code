@@ -391,7 +391,9 @@ export function SidebarProjectScopeMenu({
                   value={key}
                 >
                   <FolderPlusIcon className="size-4 shrink-0" />
-                  <span className="min-w-0 truncate text-sm">{label}</span>
+                  <span dir="auto" className="min-w-0 truncate text-sm">
+                    {label}
+                  </span>
                   {/* Keeps "Add project" as tall as the project rows. */}
                   <span className="ml-auto size-7 shrink-0 sm:size-6" />
                 </ComboboxItem>

@@ -311,6 +311,7 @@ describe("pull request list answers across a reload", () => {
       );
       const conflicting = read(row);
       expect(conflicting.mergeability).toBe("conflicting");
+      expect(read(row)).toBe(conflicting);
       expect(read({ ...row, host: "other.example.com" }).mergeability).toBe("unknown");
       expect(read({ ...row, baseBranch: "release" }).mergeability).toBe("unknown");
       expect(read({ ...row, observedAt: 30 }).mergeability).toBe("unknown");

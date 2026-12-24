@@ -77,11 +77,12 @@ const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Opti
   return home ? path.join(home, ".t3") : yield* resolveBaseDir(undefined);
 });
 
-const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
+// One `apt-cache policy` call for every name: each call loads the whole package cache, which takes about a second.
+const aptOffered = Effect.fn("browserSetup.aptOffered")(function* (names: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const policy = yield* spawner
     .string(
-      ChildProcess.make("apt-cache", ["policy", name], {
+      ChildProcess.make("apt-cache", ["policy", ...names], {
         stdin: "ignore",
         stderr: "ignore",
         env: { LC_ALL: "C" },
@@ -89,8 +90,20 @@ const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
       }),
     )
     .pipe(Effect.orElseSucceed(() => ""));
-  const candidate = /Candidate:\s*(\S+)/.exec(policy)?.[1];
-  return candidate !== undefined && candidate !== "(none)";
+  const offered = new Set<string>();
+  let current: string | undefined;
+  for (const line of policy.split("\n")) {
+    const header = /^(\S+?)(?::\S+)?:$/.exec(line);
+    if (header) {
+      current = header[1];
+      continue;
+    }
+    const candidate = /^\s+Candidate:\s*(\S+)/.exec(line)?.[1];
+    if (current !== undefined && candidate !== undefined && candidate !== "(none)") {
+      offered.add(current);
+    }
+  }
+  return offered;
 });
 
 const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (baseDir: string) {
@@ -252,8 +265,11 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       }
 
       if (missing.length > 0) {
-        const packages = yield* Effect.forEach(PreviewBrowserHost.DEBIAN_PACKAGES, (names) =>
-          Effect.findFirst(names, aptOffers).pipe(Effect.map(Option.getOrElse(() => names[0]!))),
+        const offered = yield* aptOffered(
+          PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1).flat(),
+        );
+        const packages = PreviewBrowserHost.DEBIAN_PACKAGES.map(
+          (names) => names.find((name) => offered.has(name)) ?? names[0]!,
         );
         yield* runStep("install the browser's libraries", "apt-get", [
           "install",

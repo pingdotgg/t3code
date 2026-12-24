@@ -55,8 +55,10 @@ export const layer = (
   Layer.effectContext(
     Effect.gen(function* () {
       const settings = yield* Ref.make(options.settings ?? DEFAULT_SERVER_SETTINGS);
-      const update = (patch: ServerSettingsPatch) =>
-        Ref.updateAndGet(settings, (current) => applyServerSettingsPatch(current, patch));
+      const update = (patch: ServerSettingsPatch, guard?: (current: ServerSettings) => boolean) =>
+        Ref.updateAndGet(settings, (current) =>
+          guard && !guard(current) ? current : applyServerSettingsPatch(current, patch),
+        );
       const host = SourceControlHost.SourceControlHost.of({
         settings: { get: Ref.get(settings), getWithSecrets: () => Ref.get(settings), update },
         process: {

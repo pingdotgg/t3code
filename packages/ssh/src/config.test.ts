@@ -119,6 +119,36 @@ describe("ssh config", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("skips unreadable directories when expanding Include globs", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* makeTempHomeDir();
+      const sshDir = path.join(homeDir, ".ssh");
+      const restrictedDir = path.join(sshDir, "restricted.d");
+      const lockedDir = path.join(sshDir, "locked");
+      yield* fs.makeDirectory(restrictedDir, { recursive: true });
+      yield* fs.makeDirectory(path.join(lockedDir, "sub"), { recursive: true });
+      yield* fs.chmod(restrictedDir, 0o000);
+      yield* fs.chmod(lockedDir, 0o000);
+      yield* Effect.addFinalizer(() => fs.chmod(restrictedDir, 0o700).pipe(Effect.ignore));
+      yield* Effect.addFinalizer(() => fs.chmod(lockedDir, 0o700).pipe(Effect.ignore));
+      yield* fs.writeFileString(
+        path.join(sshDir, "config"),
+        "Include restricted.d/*.conf\nInclude locked/sub/*.conf\nHost ok\n  HostName ok.example.com\n",
+      );
+      assert.deepEqual(yield* discoverSshHosts({ homeDir }), [
+        {
+          alias: "ok",
+          hostname: "ok.example.com",
+          username: null,
+          port: null,
+          source: "ssh-config",
+        },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("parses known_hosts entries without hashed, revoked or unknown-marker hosts", () =>
     Effect.sync(() => {
       assert.deepEqual(

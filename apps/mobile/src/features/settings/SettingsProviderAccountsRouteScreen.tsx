@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -43,7 +44,7 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 export function SettingsProviderAccountsRouteScreen() {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const { selectedTargets, configPending } = useSettingsEnvironmentFilter();
   const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const insets = useSafeAreaInsets();
@@ -58,7 +59,7 @@ export function SettingsProviderAccountsRouteScreen() {
       >
         {selectedTargets.length === 0 ? (
           <Text className="text-foreground-muted">
-            <T>Select a connected environment.</T>
+            {configPending ? <T>Loading…</T> : <T>Select a connected environment.</T>}
           </Text>
         ) : (
           selectedTargets.map((environment) => (
@@ -282,11 +283,13 @@ function ProviderAccount({
             ? gt`Discovering sign-in methods…`
             : needsExternalSetup
               ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
-              : !provider.installed
-                ? gt`Not installed`
-                : usesCredentials
-                  ? gt`Connect to load models`
-                  : gt`Not signed in`;
+              : isProviderCheckPending(provider)
+                ? gt`Checking…`
+                : !provider.installed
+                  ? gt`Not installed`
+                  : usesCredentials
+                    ? gt`Connect to load models`
+                    : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,

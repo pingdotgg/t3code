@@ -43,6 +43,7 @@ import {
   withLiveTextDeltas,
 } from "./ThreadStream.ts";
 import { makeLiveBodyDeduper } from "./WireProjection.ts";
+import { makeMessage, makeThread, makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
 
 const NOW = DateTime.makeUnsafe("2026-09-08T00:00:00.000Z");
 const THREAD_ID = ThreadId.make("thread-stream-test");
@@ -52,26 +53,14 @@ function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection 
     { length: itemCount },
     (_, index) => {
       const id = TurnItemId.make(`item-${index}`);
-      const item = {
-        id,
+      const item = makeTurnItem(THREAD_ID, id, NOW, {
         type: "command_execution",
-        threadId: THREAD_ID,
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
         ordinal: index + 1,
-        status: "completed",
         title: `Command ${index}`,
         input: `command-${index}`,
         output: `output-${index}`,
         exitCode: 0,
-        startedAt: NOW,
-        completedAt: NOW,
-        updatedAt: NOW,
-      } satisfies OrchestrationV2TurnItem;
+      });
       return {
         position: index,
         visibility: "local",
@@ -82,32 +71,10 @@ function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection 
     },
   );
   return {
-    thread: {
-      id: THREAD_ID,
-      projectId: "project-stream-test",
+    thread: makeThread(THREAD_ID, NOW, {
+      projectId: ProjectId.make("project-stream-test"),
       title: "Thread stream test",
-      providerInstanceId: "codex",
-      modelSelection: null,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      activeProviderThreadId: null,
-      lineage: {
-        parentThreadId: null,
-        relationshipToParent: null,
-        rootThreadId: THREAD_ID,
-      },
-      forkedFrom: null,
-      createdBy: "user",
-      creationSource: "web",
-      createdAt: NOW,
-      updatedAt: NOW,
-      archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      deletedAt: null,
-    },
+    }),
     runs: [],
     attempts: [],
     nodes: [],
@@ -125,7 +92,7 @@ function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection 
     contextTransfers: [],
     visibleTurnItems,
     updatedAt: NOW,
-  } as unknown as OrchestrationV2ThreadProjection;
+  };
 }
 
 describe("decideThreadResume", () => {
@@ -440,20 +407,15 @@ describe("withLiveTextDeltas", () => {
       readonly updatedAt?: DateTime.Utc;
       readonly attachments?: OrchestrationV2ConversationMessage["attachments"];
     } = {},
-  ): OrchestrationV2ConversationMessage => ({
-    id: options.id ?? MESSAGE_ID,
-    threadId: THREAD_ID,
-    runId: RUN_ID,
-    nodeId: NODE_ID,
-    role: "assistant",
-    text,
-    attachments: options.attachments ?? [],
-    streaming: options.streaming ?? true,
-    createdBy: "agent",
-    creationSource: "provider",
-    createdAt: NOW,
-    updatedAt: options.updatedAt ?? NOW,
-  });
+  ): OrchestrationV2ConversationMessage =>
+    makeMessage(THREAD_ID, options.id ?? MESSAGE_ID, NOW, {
+      runId: RUN_ID,
+      nodeId: NODE_ID,
+      text,
+      attachments: options.attachments ?? [],
+      streaming: options.streaming ?? true,
+      updatedAt: options.updatedAt ?? NOW,
+    });
 
   const replyItemPayload = (
     text: string,
@@ -467,27 +429,20 @@ describe("withLiveTextDeltas", () => {
       readonly phase?: "commentary" | "partial_answer" | "final_answer";
       readonly ordinal?: number;
     } = {},
-  ): OrchestrationV2TurnItem => ({
-    id: options.id ?? REPLY_ITEM_ID,
-    type: "assistant_message",
-    threadId: THREAD_ID,
-    runId: RUN_ID,
-    nodeId: NODE_ID,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: options.ordinal ?? 3,
-    status: options.status ?? "running",
-    title: null,
-    startedAt: NOW,
-    completedAt: options.completedAt ?? null,
-    updatedAt: options.updatedAt ?? NOW,
-    messageId: options.messageId ?? MESSAGE_ID,
-    text,
-    streaming: options.streaming ?? true,
-    ...(options.phase === undefined ? {} : { phase: options.phase }),
-  });
+  ): OrchestrationV2TurnItem =>
+    makeTurnItem(THREAD_ID, options.id ?? REPLY_ITEM_ID, options.updatedAt ?? NOW, {
+      type: "assistant_message",
+      runId: RUN_ID,
+      nodeId: NODE_ID,
+      ordinal: options.ordinal ?? 3,
+      status: options.status ?? "running",
+      startedAt: NOW,
+      completedAt: options.completedAt ?? null,
+      messageId: options.messageId ?? MESSAGE_ID,
+      text,
+      streaming: options.streaming ?? true,
+      ...(options.phase === undefined ? {} : { phase: options.phase }),
+    });
 
   const reasoningItemPayload = (
     text: string,
@@ -499,25 +454,18 @@ describe("withLiveTextDeltas", () => {
       readonly completedAt?: DateTime.Utc | null;
       readonly ordinal?: number;
     } = {},
-  ): OrchestrationV2TurnItem => ({
-    id: options.id ?? REASONING_ITEM_ID,
-    type: "reasoning",
-    threadId: THREAD_ID,
-    runId: RUN_ID,
-    nodeId: NODE_ID,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: options.ordinal ?? 1,
-    status: options.status ?? "running",
-    title: null,
-    startedAt: NOW,
-    completedAt: options.completedAt ?? null,
-    updatedAt: options.updatedAt ?? NOW,
-    text,
-    streaming: options.streaming ?? true,
-  });
+  ): OrchestrationV2TurnItem =>
+    makeTurnItem(THREAD_ID, options.id ?? REASONING_ITEM_ID, options.updatedAt ?? NOW, {
+      type: "reasoning",
+      runId: RUN_ID,
+      nodeId: NODE_ID,
+      ordinal: options.ordinal ?? 1,
+      status: options.status ?? "running",
+      startedAt: NOW,
+      completedAt: options.completedAt ?? null,
+      text,
+      streaming: options.streaming ?? true,
+    });
 
   const planPayload = (
     markdown: string,
@@ -540,26 +488,19 @@ describe("withLiveTextDeltas", () => {
       readonly updatedAt?: DateTime.Utc;
       readonly completedAt?: DateTime.Utc | null;
     } = {},
-  ): OrchestrationV2TurnItem => ({
-    id: PLAN_ITEM_ID,
-    type: "proposed_plan",
-    threadId: THREAD_ID,
-    runId: RUN_ID,
-    nodeId: NODE_ID,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: 4,
-    status: options.status ?? "running",
-    title: null,
-    startedAt: NOW,
-    completedAt: options.completedAt ?? null,
-    updatedAt: options.updatedAt ?? NOW,
-    planId: PLAN_ID,
-    markdown,
-    streaming: options.streaming ?? true,
-  });
+  ): OrchestrationV2TurnItem =>
+    makeTurnItem(THREAD_ID, PLAN_ITEM_ID, options.updatedAt ?? NOW, {
+      type: "proposed_plan",
+      runId: RUN_ID,
+      nodeId: NODE_ID,
+      ordinal: 4,
+      status: options.status ?? "running",
+      startedAt: NOW,
+      completedAt: options.completedAt ?? null,
+      planId: PLAN_ID,
+      markdown,
+      streaming: options.streaming ?? true,
+    });
 
   const eventItem = (
     sequence: number,
@@ -623,55 +564,29 @@ describe("withLiveTextDeltas", () => {
     return projection;
   };
 
-  const emptyProjection = (): OrchestrationV2ThreadProjection => {
-    const providerInstanceId = ProviderInstanceId.make("codex");
-    return {
-      thread: {
-        id: THREAD_ID,
-        projectId: ProjectId.make("project-stream-test"),
-        title: "Thread stream test",
-        providerInstanceId,
-        modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: null,
-        lineage: {
-          parentThreadId: null,
-          relationshipToParent: null,
-          rootThreadId: THREAD_ID,
-        },
-        forkedFrom: null,
-        createdBy: "user",
-        creationSource: "web",
-        createdAt: NOW,
-        updatedAt: NOW,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-      },
-      runs: [],
-      attempts: [],
-      nodes: [],
-      subagents: [],
-      providerSessions: [],
-      providerThreads: [],
-      providerTurns: [],
-      runtimeRequests: [],
-      messages: [],
-      plans: [],
-      turnItems: [],
-      checkpointScopes: [],
-      checkpoints: [],
-      contextHandoffs: [],
-      contextTransfers: [],
-      visibleTurnItems: [],
-      updatedAt: NOW,
-    };
-  };
+  const emptyProjection = (): OrchestrationV2ThreadProjection => ({
+    thread: makeThread(THREAD_ID, NOW, {
+      projectId: ProjectId.make("project-stream-test"),
+      title: "Thread stream test",
+    }),
+    runs: [],
+    attempts: [],
+    nodes: [],
+    subagents: [],
+    providerSessions: [],
+    providerThreads: [],
+    providerTurns: [],
+    runtimeRequests: [],
+    messages: [],
+    plans: [],
+    turnItems: [],
+    checkpointScopes: [],
+    checkpoints: [],
+    contextHandoffs: [],
+    contextTransfers: [],
+    visibleTurnItems: [],
+    updatedAt: NOW,
+  });
 
   it.effect(
     "cuts streaming turn bytes by >=80% while matching full-event client state exactly",
@@ -708,25 +623,15 @@ describe("withLiveTextDeltas", () => {
           eventItem(sequence++, {
             type: "turn-item.updated",
             occurredAt: toolAt,
-            payload: {
-              id: TOOL_ITEM_ID,
+            payload: makeTurnItem(THREAD_ID, TOOL_ITEM_ID, toolAt, {
               type: "command_execution",
-              threadId: THREAD_ID,
               runId: RUN_ID,
               nodeId: NODE_ID,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
               ordinal: 2,
-              status: "completed",
               title: "Check tests",
               input: "vp test run",
               exitCode: 0,
-              startedAt: toolAt,
-              completedAt: toolAt,
-              updatedAt: toolAt,
-            },
+            }),
           }),
         ]);
 

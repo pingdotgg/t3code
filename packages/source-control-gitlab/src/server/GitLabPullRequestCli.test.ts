@@ -155,6 +155,30 @@ afterEach(() => {
 });
 
 layer("GitLabPullRequestCli.layer", (it) => {
+  it.effect("keeps reading approvers after the last page of notes", () =>
+    Effect.gen(function* () {
+      const first = Array.from({ length: 100 }, (_, i) => ({ username: `user${i}` }));
+      mockedExecute.mockImplementation(({ stdin }) => {
+        const { variables } = JSON.parse(stdin ?? "{}");
+        const more = variables.approverCursor === null;
+        const mergeRequest = {
+          diffHeadSha: "head",
+          approvedBy: {
+            nodes: more ? first : [{ username: "last" }],
+            pageInfo: { hasNextPage: more, endCursor: more ? "more" : null },
+          },
+          ...(more ? { notes: { nodes: [], pageInfo: { hasNextPage: false } } } : {}),
+        };
+        return Effect.succeed(output(JSON.stringify({ data: { project: { mergeRequest } } })));
+      });
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const result = yield* cli.listReactions({ cwd: "/w", repository: "acme/web", number: 7 });
+      expect(result.approvers.size).toBe(101);
+      expect(result.approvers.has("last")).toBe(true);
+      expect(result.approvalHeadSha).toBe("head");
+    }),
+  );
+
   it.effect("batches approval reads at GitLab's page limit and skips an empty list", () =>
     Effect.gen(function* () {
       mockedExecute.mockImplementation(({ stdin }) => {

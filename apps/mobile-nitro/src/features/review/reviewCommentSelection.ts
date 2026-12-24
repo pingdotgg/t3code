@@ -63,6 +63,5 @@ export function inlineReviewComment({ record }: PendingReviewComment): ReviewInl
     rangeLabel: record.rangeLabel,
     text: record.text,
     diff: record.diff,
-    ...(record.fenceLanguage === undefined ? {} : { fenceLanguage: record.fenceLanguage }),
   };
 }

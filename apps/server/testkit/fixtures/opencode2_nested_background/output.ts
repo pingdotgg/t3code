@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { OrchestrationV2ThreadProjection, ProviderReplayTranscript } from "@t3tools/contracts";
+import type { ProviderReplayTranscript } from "@t3tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -7,14 +7,10 @@ import {
   assertProviderNativeSubagentRootTurns,
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
+  assistantTexts,
   OPENCODE2_NESTED_BACKGROUND_PROMPT,
   projectionFor,
 } from "../shared.ts";
-
-const texts = (projection: OrchestrationV2ThreadProjection | undefined) =>
-  (projection?.turnItems ?? []).flatMap((item) =>
-    item.type === "assistant_message" ? [item.text.trim()] : [],
-  );
 
 export function assertOpenCode2NestedBackgroundOutput(
   result: OrchestratorV2ScenarioResult,
@@ -25,7 +21,7 @@ export function assertOpenCode2NestedBackgroundOutput(
   assertSemanticProjectionIntegrity(projection);
   assertProviderNativeSubagentRootTurns(result);
   assertUserMessagesInclude(projection, [OPENCODE2_NESTED_BACKGROUND_PROMPT]);
-  assert.deepEqual(texts(projection), ["ROOT_OK"]);
+  assert.deepEqual(assistantTexts(projection.turnItems), ["ROOT_OK"]);
 
   const [middle] = projection.subagents;
   assert.lengthOf(projection.subagents, 1);
@@ -35,8 +31,10 @@ export function assertOpenCode2NestedBackgroundOutput(
   assert.lengthOf(middleThread.subagents, 1);
   const grandchild = middleThread.subagents[0]!;
   assert.deepInclude(grandchild, { status: "completed", result: "GRANDCHILD_OK" });
-  assert.deepEqual(texts(result.projections.get(grandchild.childThreadId!)), ["GRANDCHILD_OK"]);
-  assert.deepEqual(texts(middleThread), ["MIDDLE_OK", "GRANDCHILD_OK"]);
+  const grandchildThread = result.projections.get(grandchild.childThreadId!);
+  assert.isDefined(grandchildThread);
+  assert.deepEqual(assistantTexts(grandchildThread.turnItems), ["GRANDCHILD_OK"]);
+  assert.deepEqual(assistantTexts(middleThread.turnItems), ["MIDDLE_OK", "GRANDCHILD_OK"]);
 
   const indexOf = (predicate: (event: (typeof result.domainEvents)[number]) => boolean) =>
     result.domainEvents.findIndex(predicate);

@@ -6,9 +6,11 @@ import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 import * as NodeURL from "node:url";
 import { assert, it } from "@effect/vitest";
+import { TRIAGE_PROMPT_FILE_NAME } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { expect } from "vite-plus/test";
+import { hostShellWord } from "./invocation.ts";
 import { matchAgentAnswer, pickAgent } from "./triage.ts";
 
 const cliPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
@@ -121,5 +123,37 @@ it.effect.each([{ label: "Ctrl+C", key: "\x03" }])(
       );
 
       assert.isUndefined(picked);
+    }),
+);
+
+it.live(
+  "requires an explicit choice when Codex and Antigravity are installed without a terminal",
+  () =>
+    Effect.promise(async () => {
+      await using setup = await fixture(["agy", "codex"]);
+      const result = await setup.run(["--model", "test model"]);
+      const output = result.stdout + result.stderr;
+      expect(result.code).toBe(1);
+      const rerun = (agent: string) =>
+        [
+          "triage",
+          "--base-dir",
+          NodePath.join(setup.root, "home with spaces"),
+          "--agent",
+          agent,
+          "--model",
+          "test model",
+        ]
+          .map((word, index) =>
+            index === 0 ? word : hostShellWord(HostProcess.Platform.defaultValue(), word),
+          )
+          .join(" ");
+      expect(output).toContain(rerun("antigravity"));
+      expect(output).toContain(rerun("codex"));
+      expect(output).not.toContain("--agent claude");
+      expect(output).toContain(TRIAGE_PROMPT_FILE_NAME);
+      expect(output).not.toContain("Starting");
+      expect(output).not.toContain("ERROR (");
+      await expect(NodeFSP.stat(setup.record)).rejects.toMatchObject({ code: "ENOENT" });
     }),
 );

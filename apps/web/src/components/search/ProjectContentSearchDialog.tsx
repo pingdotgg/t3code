@@ -271,7 +271,7 @@ function OpenContentSearchDialog(props: {
                   />
                   <span className="font-medium text-foreground">{group.name}</span>
                   {group.directory ? (
-                    <span className="min-w-0 truncate text-muted-foreground">
+                    <span dir="ltr" className="min-w-0 truncate text-muted-foreground">
                       {group.directory}
                     </span>
                   ) : null}
@@ -306,7 +306,7 @@ function OpenContentSearchDialog(props: {
                     >
                       {match.lineNumber}
                     </span>
-                    <span className="min-w-0 flex-1 truncate whitespace-pre">
+                    <span dir="ltr" className="min-w-0 flex-1 truncate whitespace-pre">
                       <HighlightedSearchLine
                         match={match}
                         path={group.path}

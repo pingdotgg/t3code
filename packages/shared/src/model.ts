@@ -625,7 +625,7 @@ export function resolvePromptInjectedEffort(
 }
 
 // Command names allow any token without a second slash.
-const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
+export const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
 
 /**
  * Before further lines, the first line's indentation belongs to the code or outline they form, so

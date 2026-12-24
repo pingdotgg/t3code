@@ -18,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import * as HttpClient from "effect/http/HttpClient";
@@ -82,9 +83,38 @@ it.layer(layerTest)("CursorDriver", (it) => {
           });
           return { apiKey: "instance-browser-key", apiKeyExpiresAtMs: 4_000_000_000_000 };
         });
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const cache = path.join(home, ".cursor", "plugins", "cache", "cursor-public");
+        for (const name of ["demo", "disabled"]) {
+          const root = path.join(cache, name, "revision");
+          yield* fs.makeDirectory(root, { recursive: true });
+          yield* fs.writeFileString(path.join(root, ".cache-complete"), "");
+          yield* fs.writeFileString(path.join(root, "SKILL.md"), "Demo");
+        }
         const requests: Array<{ url: string; authorization: string | undefined }> = [];
         const client = HttpClient.make((request) => {
           requests.push({ url: request.url, authorization: request.headers.authorization });
+          if (request.url.endsWith("/auth/exchange_user_api_key")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, Response.json({ accessToken: "test-token" })),
+            );
+          }
+          if (request.url.endsWith("/GetEffectiveUserPlugins")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  plugins: [
+                    { isEnabled: true, plugin: { name: "demo", marketplaceId: "7" } },
+                    { isEnabled: false, plugin: { name: "disabled", marketplaceId: "7" } },
+                  ],
+                  marketplaces: [{ id: "7", name: "cursor-public" }],
+                }),
+              ),
+            );
+          }
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -109,7 +139,10 @@ it.layer(layerTest)("CursorDriver", (it) => {
           instanceId: ProviderInstanceId.make("cursor-browser-persisted"),
           displayName: "Personal Cursor",
           enabled: true,
-          environment: [{ name: "CURSOR_API_KEY", value: "", sensitive: true }],
+          environment: [
+            { name: "CURSOR_API_KEY", value: "", sensitive: true },
+            { name: "HOME", value: home, sensitive: false },
+          ],
           config: CursorDriver.defaultConfig(),
         };
         const openedKeys: Array<string | undefined> = [];
@@ -133,6 +166,10 @@ it.layer(layerTest)("CursorDriver", (it) => {
           }),
         );
         expect((yield* instance.snapshot.refresh).auth.status).toBe("unauthenticated");
+        const skills = instance.snapshotForCwd!(home).pipe(
+          Effect.map((snapshot) => snapshot.skills?.map((skill) => skill.name)),
+        );
+        expect(yield* skills).toEqual([]);
         yield* instance.auth!.start("client");
         yield* instance.auth!.subscribe("client").pipe(
           Stream.filter((state) => state.phase === "succeeded"),
@@ -153,6 +190,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
           },
           setup: { canAuthenticate: true, canInstall: false },
         });
+        expect(yield* skills).toEqual(["demo"]);
         const threadId = ThreadId.make("cursor-browser-thread");
         const modelSelection = { instanceId: input.instanceId, model: "auto" };
         const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
@@ -175,6 +213,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
         expect((yield* recreated.snapshot.refresh).auth.status).toBe("authenticated");
         yield* instance.auth!.logout(Effect.void);
         expect(closed).toBe(1);
+        expect(yield* skills).toEqual([]);
         expect((yield* instance.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
         expect((yield* recreated.snapshot.refresh).auth.status).toBe("unauthenticated");
         expect(

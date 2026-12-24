@@ -38,6 +38,8 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
   readonly timeoutMs?: number;
   readonly intervalMs?: number;
   readonly probeTimeoutMs?: number;
+  /** Runs before each probe, outside its timeout, so pollers of one listener can share a pace. */
+  readonly beforeProbe?: Effect.Effect<void>;
   /** Decides from the body of a successful response whether the listener counts as ready. */
   readonly accept?: (body: string) => Effect.Effect<boolean>;
   readonly makeError: (info: {
@@ -82,6 +84,7 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
     HttpClient.filterStatusOk,
     HttpClient.transform((effect) =>
       Effect.gen(function* () {
+        if (input.beforeProbe !== undefined) yield* input.beforeProbe;
         attempt += 1;
         const responseOption = yield* effect.pipe(
           Effect.timeoutOption(Duration.millis(probeTimeoutMs)),

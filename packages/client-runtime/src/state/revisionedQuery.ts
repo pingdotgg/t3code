@@ -119,6 +119,7 @@ export const workingTreeStatusRevision = (status: VcsStatusResult | null | undef
   status
     ? JSON.stringify([
         status.refName,
+        status.headSha,
         status.workingTree.insertions,
         status.workingTree.deletions,
         status.workingTree.filesOmitted === true

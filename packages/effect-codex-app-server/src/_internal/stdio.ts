@@ -128,14 +128,34 @@ export const makeTerminationError = (
   stderrTail: Effect.Effect<string>,
 ): Effect.Effect<CodexError.CodexAppServerError> =>
   Effect.matchEffect(handle.exitCode, {
-    onFailure: (cause) =>
-      Effect.succeed(
-        new CodexError.CodexAppServerTransportError({
-          operation: "read-process-exit-status",
-          pid: handle.pid,
-          cause,
-        }),
-      ),
+    onFailure: (cause): Effect.Effect<CodexError.CodexAppServerError> => {
+      // The Node spawner reports signal exits as a platform error rather than an exit code.
+      const signal =
+        cause.reason.module === "ChildProcess" &&
+        cause.reason.method === "exitCode" &&
+        cause.reason.cause instanceof Error
+          ? /^Process interrupted due to receipt of signal: '(SIG[A-Z0-9]+)'$/.exec(
+              cause.reason.cause.message,
+            )?.[1]
+          : undefined;
+      return signal === undefined
+        ? Effect.succeed(
+            new CodexError.CodexAppServerTransportError({
+              operation: "read-process-exit-status",
+              pid: handle.pid,
+              cause,
+            }),
+          )
+        : Effect.map(stderrTail, (tail) => {
+            const stderr = stderrExcerpt(tail);
+            return new CodexError.CodexAppServerProcessExitedError({
+              signal,
+              pid: handle.pid,
+              ...(stderr ? { stderr } : {}),
+              cause,
+            });
+          });
+    },
     onSuccess: (code) =>
       Effect.map(stderrTail, (tail) => {
         const stderr = stderrExcerpt(tail);

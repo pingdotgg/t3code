@@ -1,8 +1,10 @@
+import { canWhenClauseMatch } from "@t3tools/client-runtime/keybinding-when";
 import {
   isModifierPairShortcut,
   snapShotModifierPairLabel,
   snapShotShortcutModifierPair,
   type KeybindingShortcut,
+  type KeybindingWhenNode,
   type SnapShotModifier,
   type SnapShotShortcut,
 } from "@t3tools/contracts";
@@ -120,13 +122,21 @@ export function sameSnapShotShortcut(
 
 export function snapShotKeybindingConflict<Command extends string>(
   shortcut: SnapShotShortcut,
-  keybindings: ReadonlyArray<{ readonly command: Command; readonly shortcut: KeybindingShortcut }>,
+  keybindings: ReadonlyArray<{
+    readonly command: Command;
+    readonly shortcut: KeybindingShortcut;
+    readonly whenAst?: KeybindingWhenNode | undefined;
+  }>,
   platform = navigator.platform,
 ): Command | null {
   if (isModifierPairShortcut(shortcut)) return null;
   const key = shortcutConflictKey(shortcut, platform);
+  const context = { isMac: isMacPlatform(platform), isDesktop: true, isWeb: false };
   return (
-    keybindings.find((binding) => shortcutConflictKey(binding.shortcut, platform) === key)
-      ?.command ?? null
+    keybindings.find(
+      (binding) =>
+        shortcutConflictKey(binding.shortcut, platform) === key &&
+        canWhenClauseMatch(binding.whenAst, context),
+    )?.command ?? null
   );
 }

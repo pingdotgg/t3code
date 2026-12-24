@@ -1,11 +1,18 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { recordedMigrations } from "../persistence/databaseMigrationHead.ts";
-import { checkMigrationHistory } from "../persistence/Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrationHistory,
+  LATEST_DEADLINE_BREAKING_MIGRATION_ID,
+} from "../persistence/Migrations.ts";
 import type * as ProcessRunner from "../processRunner.ts";
+import { bootServiceUnitPath } from "./bootService.ts";
 import {
   pinnedRuntimeCommand,
   PinnedRuntimeInstallError,
@@ -14,13 +21,21 @@ import {
 } from "./pinnedRuntime.ts";
 import {
   compareExactServiceVersions,
+  decodeServiceUnit,
+  isExactServiceVersion,
   isSupportedLauncherProtocol,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
+  serviceUnitProgramOf,
+  type ServiceUpdateRecord,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
 
 // A staged runtime's cold start can take over a minute on a loaded, swapping host.
 const PREFLIGHT_TIMEOUT = Duration.minutes(3);
+// Protocol-3 launchers from before this release roll back a trial that is not prepared
+// within 2 minutes; later ones allow 30.
+const FIRST_LAUNCHER_WITH_LONG_TRIAL_DEADLINE = "0.0.46-nightly.20261014.3105";
 const decodePreflightJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export type ServicePreflightResult =
@@ -36,9 +51,31 @@ export type ServicePreflightResult =
       readonly reason: string;
     };
 
+/** What a trial risks under a launcher that may have a fixed deadline. Absent for a local
+    `t3 update` and under a launcher that says it waits for migrations. */
+export interface ServicePreflightTrial {
+  /** Updates the same T3 home from a shell on the host. */
+  readonly updateCommand: string;
+  /** The runtime a protocol-3 launcher was installed from. */
+  readonly launcherVersion?: string | undefined;
+  /** The outcome of this launcher's last update, from its context. */
+  readonly lastUpdate?: ServiceUpdateRecord | undefined;
+  /** Pages in use times page size; undefined when the database cannot be measured. */
+  readonly liveBytes?: number | undefined;
+  /** How much of the database stays cached during the trial: the Linux prefetch's budget. The
+      macOS prefetch reads less up front, but the first scan caches the rest if it fits. */
+  readonly cacheBytes: number;
+}
+
+// The one measured trial outside memory ran over 36 s per GiB and was killed unfinished, so at
+// this size it nears the 30-minute deadline with steps left, and slower disks are common. A wrong
+// refusal costs one command on the host; a wrong acceptance, half an hour down and every session.
+const LARGE_DATABASE_BYTES = 32 * 1024 ** 3;
+
 export function runServicePreflight(input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
+  readonly trial?: ServicePreflightTrial | undefined;
   readonly version?: string;
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
@@ -67,11 +104,82 @@ export function runServicePreflight(input: {
     };
   }
   if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
-  const { reason } = checkMigrationHistory(recorded);
+  const { reason, latest = 0 } = checkMigrationHistory(recorded);
   if (reason) return { status: "blocked", version, reason };
+
+  const { trial } = input;
+  if (trial === undefined || latest >= BUILD_MIGRATION_HEAD) {
+    return { status: "ready", version, launcherProtocol };
+  }
+  const { launcherVersion, lastUpdate, liveBytes } = trial;
+  const runLocally = [
+    "Nothing was stopped or changed.",
+    `On the server machine, in a terminal outside T3 Code, stop the service, copy ${input.databasePath} and any -wal and -shm files beside it (this way makes no backup), then run \`${trial.updateCommand}\`.`,
+    "It has no time limit, and the server is down until the upgrade ends.",
+    "It also starts a current launcher, which waits while the database upgrades, so later updates can run from the app.",
+  ];
+  if (
+    launcherProtocol === 3 &&
+    launcherVersion !== undefined &&
+    isExactServiceVersion(launcherVersion) &&
+    compareExactServiceVersions(launcherVersion, FIRST_LAUNCHER_WITH_LONG_TRIAL_DEADLINE) < 0
+  ) {
+    return {
+      status: "blocked",
+      version,
+      reason: [
+        `The background service still runs the service launcher from t3@${launcherVersion}, which rolls an update back if it is not ready within 2 minutes.`,
+        `t3@${version} has database migrations to run, and they can take longer than that.`,
+        ...runLocally,
+      ].join(" "),
+    };
+  }
+  if (lastUpdate?.status === "rolled-back" && lastUpdate.reason === "prepared-timeout") {
+    return {
+      status: "blocked",
+      version,
+      reason: [
+        "The last update from the app was rolled back because the server was not ready in time.",
+        `The background service's launcher does not confirm that it waits for a long database upgrade, so t3@${version} could be rolled back the same way.`,
+        ...runLocally,
+      ].join(" "),
+    };
+  }
+  if (
+    latest < LATEST_DEADLINE_BREAKING_MIGRATION_ID &&
+    liveBytes !== undefined &&
+    liveBytes > LARGE_DATABASE_BYTES &&
+    liveBytes > trial.cacheBytes
+  ) {
+    return {
+      status: "blocked",
+      version,
+      reason: [
+        `Upgrading this ${Math.round(liveBytes / 1024 ** 3)} GiB database to t3@${version} is likely to take more than 30 minutes.`,
+        "The background service's launcher does not confirm that it waits that long, so the update could be rolled back.",
+        ...runLocally,
+      ].join(" "),
+    };
+  }
 
   return { status: "ready", version, launcherProtocol };
 }
+
+/** The version of the launcher runtime the installed service definition starts. A remote update
+    never replaces it. */
+export const installedLauncherVersion = Effect.fn(
+  "cloud.service_preflight.installed_launcher_version",
+)(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const unitPath = yield* bootServiceUnitPath();
+  if (unitPath === undefined) return undefined;
+  const program = yield* fs.readFile(unitPath).pipe(
+    Effect.map((bytes) => serviceUnitProgramOf(decodeServiceUnit(bytes))),
+    Effect.orElseSucceed(() => undefined),
+  );
+  return program === undefined ? undefined : path.basename(path.dirname(program));
+});
 
 function decodeServicePreflightResult(
   value: unknown,
@@ -119,6 +227,11 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
     const result = yield* input.runner
       .run({
         command: command.command,
+        // A shell inside the service inherits its launcher's context, but a local install is no
+        // trial under that launcher.
+        ...(input.launcherProtocol === undefined
+          ? { env: { [SERVICE_LAUNCHER_CONTEXT_ENV]: "" } }
+          : {}),
         args: [
           ...command.args,
           "__service-preflight",

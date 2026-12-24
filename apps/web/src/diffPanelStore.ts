@@ -215,11 +215,9 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         const threadKey = scopedThreadKey(ref);
         const previous = state.byThreadKey[threadKey];
         const latestTurnId = availableTurnIds[0];
-        if (
-          previous?.kind !== "turn" ||
-          latestTurnId === undefined ||
-          availableTurnIds.includes(previous.turnId)
-        ) {
+        if (previous?.kind !== "turn" || availableTurnIds.includes(previous.turnId)) return;
+        if (latestTurnId === undefined) {
+          set(withScope(state, ref, state.defaultScope));
           return;
         }
         set({

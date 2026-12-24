@@ -44,7 +44,8 @@ import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
@@ -67,6 +68,7 @@ import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequest
 import {
   pullRequestRowMenu,
   pullRequestRowsWritableAtom,
+  openPullRequestReference,
   selectPullRequestRowAction,
 } from "./pullRequestListActions.ts";
 import { PullRequestListRow } from "./PullRequestListRow.tsx";
@@ -180,7 +182,7 @@ const renderers: ListRenderers<Rows> = {
 export function PullRequestsScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const selectedSplitDetail = useSelectedSplitDetail("PullRequests");
@@ -196,6 +198,7 @@ export function PullRequestsScreen() {
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const listControls = usePullRequestListControls();
   const [query, setQuery] = useState("");
+  const searchField = useSearchField();
 
   const environmentId = environments.some(
     (environment) => environment.environmentId === listControls.environmentId,
@@ -445,7 +448,7 @@ export function PullRequestsScreen() {
     }),
     [loadMore],
   );
-  const listBottomPadding = Platform.OS === "android" ? insets.bottom + 88 : 24;
+  const listBottomPadding = useListBottomPadding(24);
   const pullRequestsList = useMemo(
     () => (
       <List
@@ -480,6 +483,11 @@ export function PullRequestsScreen() {
               placeholder: m(msg`Search, or ${{ example: "author:me label:bug" }}`),
               onChange: (text) => {
                 setQuery(text.trim());
+              },
+              field: searchField,
+              onSubmit: (text) => {
+                // Clearing the field reports the empty text, which resets the list.
+                if (openPullRequestReference(navigation, text, splitRole)) searchField.setText("");
               },
             }}
             {...(Platform.OS === "android"

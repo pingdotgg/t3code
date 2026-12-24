@@ -230,20 +230,16 @@ const make = Effect.gen(function* () {
     const { kind, subject, expected, actual, workaround, trace, userRequested, source } = report;
     // A report links to no install. One that left without the user seeing it carries only its
     // categories and the failed call's code; the agent's text stays in the local copy.
-    const sent = yield* analytics.record(
-      "agent.feedback",
-      {
-        kind,
-        subject,
-        ...(userRequested ? { expected, actual, workaround } : {}),
-        ...(errorCode === undefined ? {} : { errorCode }),
-        trace,
-        userRequested,
-        source,
-        ...dimensions,
-      },
-      { anonymous: true },
-    );
+    const sent = yield* analytics.record("agent.feedback", {
+      kind,
+      subject,
+      ...(userRequested ? { expected, actual, workaround } : {}),
+      ...(errorCode === undefined ? {} : { errorCode }),
+      trace,
+      userRequested,
+      source,
+      ...dimensions,
+    });
     if (!sent) {
       // A failed clear leaves the report reading as sent, on purpose: uncertain reads as sent.
       yield* sql`UPDATE agent_feedback SET sent = 0 WHERE id = ${report.id}`.pipe(

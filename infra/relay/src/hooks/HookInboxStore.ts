@@ -114,6 +114,30 @@ export const migrate = Effect.gen(function* () {
     )
   `;
   yield* sql`CREATE INDEX IF NOT EXISTS held_hooks_hook ON held_hooks (hook_key)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS held_hooks_received ON held_hooks (received_at)`;
+
+  // Running totals so the caps don't rescan every held row; triggers cover every delete path.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS held_hooks_totals (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      count INTEGER NOT NULL,
+      bytes INTEGER NOT NULL
+    )
+  `;
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS held_hooks_totals_insert AFTER INSERT ON held_hooks BEGIN
+      UPDATE held_hooks_totals SET count = count + 1, bytes = bytes + length(NEW.body);
+    END
+  `;
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS held_hooks_totals_delete AFTER DELETE ON held_hooks BEGIN
+      UPDATE held_hooks_totals SET count = count - 1, bytes = bytes - length(OLD.body);
+    END
+  `;
+  yield* sql`
+    INSERT OR IGNORE INTO held_hooks_totals (id, count, bytes)
+    SELECT 1, count(*), coalesce(sum(length(body)), 0) FROM held_hooks
+  `;
 
   yield* sql`
     CREATE TABLE IF NOT EXISTS held_hooks_target (
@@ -176,10 +200,10 @@ export const hold = Effect.fn("HookInboxStore.hold")(function* (hook: HeldHook, 
       (id, received_at, method, raw_hook_id, raw_token, hook_key, query, headers, body)
     SELECT ${hook.id}, ${hook.receivedAt}, ${hook.method}, ${hook.rawHookId}, ${hook.rawToken},
       ${hook.hookKey}, ${hook.query}, ${encodeHeaders(hook.headers)}, ${hook.body}
-    WHERE (SELECT count(*) FROM held_hooks) < ${HOOK_INBOX_MAX_REQUESTS}
+    WHERE (SELECT count FROM held_hooks_totals) < ${HOOK_INBOX_MAX_REQUESTS}
       AND (SELECT count(*) FROM held_hooks WHERE hook_key = ${hook.hookKey})
         < ${HOOK_INBOX_MAX_PER_HOOK}
-      AND (SELECT coalesce(sum(length(body)), 0) FROM held_hooks) + ${hook.body.byteLength}
+      AND (SELECT bytes FROM held_hooks_totals) + ${hook.body.byteLength}
         <= ${HOOK_INBOX_MAX_BYTES}
     ON CONFLICT (id) DO NOTHING
     RETURNING id
@@ -201,7 +225,7 @@ export const hold = Effect.fn("HookInboxStore.hold")(function* (hook: HeldHook, 
 const backlogSize = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly count: number; readonly bytes: number }>`
-    SELECT count(*) AS count, coalesce(sum(length(body)), 0) AS bytes FROM held_hooks
+    SELECT count, bytes FROM held_hooks_totals WHERE id = 1
   `;
   return rows[0] ?? { count: 0, bytes: 0 };
 });

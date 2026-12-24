@@ -219,6 +219,8 @@ const withHarness = <A, E>(
     readonly t3CantSignIn?: boolean;
     /** T3 refused where the server sends its sign-in. */
     readonly untrusted?: boolean;
+    /** Fails the second T3 start attempt as untrusted to exercise retry overlap. */
+    readonly untrustedAfterFirst?: boolean;
     /** Settings no longer have the server the route was recorded for. */
     readonly removed?: boolean;
     /** The thread's session already reaches the server through the gateway. */
@@ -241,6 +243,7 @@ const withHarness = <A, E>(
   }) => Effect.Effect<A, E>,
 ) => {
   let releasedCount = 0;
+  let startCount = 0;
   let holdsToken = options.routed === true;
   const calls = {
     t3Completed: [] as Array<string>,
@@ -294,18 +297,21 @@ const withHarness = <A, E>(
   const layerOAuth = Layer.succeed(
     McpClientOAuth.McpClientOAuth,
     McpClientOAuth.McpClientOAuth.of({
-      start: (server) =>
-        options.t3CantSignIn || options.untrusted
+      start: (server) => {
+        startCount += 1;
+        const untrusted = options.untrusted || (options.untrustedAfterFirst && startCount > 1);
+        return options.t3CantSignIn || untrusted
           ? Effect.fail(
               new McpClientOAuth.McpClientOAuthError({
                 server: server.name,
-                detail: options.untrusted
+                detail: untrusted
                   ? "logs sends its sign-in to a server it doesn't trust."
                   : "logs doesn't offer an OAuth sign-in.",
-                ...(options.untrusted ? { untrusted: true } : {}),
+                ...(untrusted ? { untrusted: true } : {}),
               }),
             )
-          : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
+          : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" });
+      },
       complete: (_server, callbackUrl) =>
         Effect.sync(() => {
           holdsToken = true;
@@ -430,12 +436,26 @@ it.effect("keeps the agent's own sign-in when Labs is off or T3 can't sign the s
 );
 
 it.effect("finishes a sign-in only with the owner that started it", () =>
-  // Without a T3 start, a pasted address goes to the agent, never to T3's OAuth.
+  // Without an active start, a pasted address goes to neither T3's OAuth nor the agent.
   withHarness({ enabled: true }, ({ service, calls }) =>
     Effect.gen(function* () {
-      yield* service.complete({ ...input, callbackUrl });
+      const error = yield* Effect.flip(service.complete({ ...input, callbackUrl }));
+      assert.strictEqual(error.detail, "Start the sign-in to logs again.");
       assert.deepStrictEqual(calls.t3Completed, []);
-      assert.deepStrictEqual(calls.native, ["complete"]);
+      assert.deepStrictEqual(calls.native, []);
+    }),
+  ),
+);
+
+it.effect("keeps the active T3 sign-in owner when a second start fails", () =>
+  withHarness({ enabled: true, untrustedAfterFirst: true }, ({ service, calls }) =>
+    Effect.gen(function* () {
+      yield* service.start(input);
+      const retryError = yield* Effect.flip(service.start(input));
+      assert.include(retryError.detail, "doesn't trust");
+      yield* service.complete({ ...input, callbackUrl });
+      assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+      assert.deepStrictEqual(calls.native, []);
     }),
   ),
 );

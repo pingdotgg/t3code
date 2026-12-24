@@ -7,7 +7,10 @@ import { getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
 
 type FileChange = Extract<OrchestrationV2TurnItem, { type: "file_change" }>;
 
-function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes">, m: M) {
+function toolCallPatch(
+  item: Pick<FileChange, "diffStr" | "fileName" | "changes" | "operation">,
+  m: M,
+) {
   let patch = item.diffStr;
   if (!patch) return patch;
   const change = item.changes?.[0];
@@ -17,6 +20,27 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
     (patch.startsWith("Index: ") || patch.startsWith("diff --git "));
   const rawFileOperation =
     !multiFilePatch && (change?.operation === "add" || change?.operation === "delete");
+  // OpenCode 1 omits lone add/delete changes; OpenCode 2 keeps one `added`/`deleted` entry.
+  const added = item.operation === "create";
+  const op = added ? "added" : item.operation === "delete" ? "deleted" : "";
+  const loneChange = !change || (item.changes?.length === 1 && change.operation === op);
+  const header =
+    op && loneChange && !patch.includes("\ndiff --git ")
+      ? /^Index: [^\r\n]+\r?\n=+\r?\n--- ([^\r\n]+)\r?\n\+\+\+ ([^\r\n]+)(\r?\n|$)/.exec(patch)
+      : null;
+  if (header) {
+    const body = patch.slice(header[0].length);
+    const side = header[added ? 2 : 1]!.split("\t")[0]!.trim();
+    const isNull = ["/dev/null", '"/dev/null"', "'/dev/null'"].includes(side);
+    if (isNull || /^(?:Binary files .+ differ|GIT binary patch)\r?$/m.test(body)) return patch;
+    const parsed = getRenderablePatch(patch, "tool-call-format", undefined, m);
+    const file = parsed?.kind === "files" && parsed.files.length === 1 ? parsed.files[0] : null;
+    const oppositeLines = added ? file?.deletionLines.length : file?.additionLines.length;
+    if (file?.type !== "change" || oppositeLines) return patch;
+    const eol = header[3] || "\n";
+    const [a, b] = [JSON.stringify(`a/${file.name}`), JSON.stringify(`b/${file.name}`)];
+    return `diff --git ${a} ${b}${eol}${added ? "new" : "deleted"} file mode 100644${eol}--- ${added ? "/dev/null" : a}${eol}+++ ${added ? b : "/dev/null"}${eol}${body}`;
+  }
   if (patch.startsWith("diff --git ") || patch.startsWith("--- ")) {
     if (!rawFileOperation) return patch;
     const parsed = getRenderablePatch(patch, "tool-call-format", undefined, m);
@@ -127,7 +151,7 @@ function recordedText(value: string | undefined) {
 
 export function toolCallDiff(
   item: Pick<FileChange, "diffStr" | "fileName" | "changes" | "oldStr" | "newStr"> &
-    Partial<Pick<FileChange, "status">>,
+    Partial<Pick<FileChange, "status" | "operation">>,
   workspaceRoot?: string,
   resolve: MessageResolver = mSource,
 ) {

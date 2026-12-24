@@ -98,44 +98,44 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
     readOptions,
   ) {
     const fresh = readOptions?.fresh === true;
-    const providers = yield* options.secretProviders;
-    const plans = references.map((reference) => planFor(providers, reference));
-    const isMissing = (reference: SecretReference, index: number) => {
-      const plan = plans[index];
-      return plan !== undefined && (fresh || !isCached(reference, plan));
-    };
-    if (!references.some(isMissing)) return answer(references, plans);
+    const isMissingFor =
+      (plans: ReadonlyArray<ReadablePlan | undefined>) =>
+      (reference: SecretReference, index: number) => {
+        const plan = plans[index];
+        return plan !== undefined && (fresh || !isCached(reference, plan));
+      };
+    const initialProviders = yield* options.secretProviders;
+    const initialPlans = references.map((reference) => planFor(initialProviders, reference));
+    if (!references.some(isMissingFor(initialPlans))) return answer(references, initialPlans);
 
     return yield* semaphore.withPermits(1)(
       Effect.gen(function* () {
+        const providers = yield* options.secretProviders;
+        const plans = references.map((reference) => planFor(providers, reference));
+        const isMissing = isMissingFor(plans);
         const wanted = new Map<
           string,
           {
             readonly plan: ReadablePlan;
-            readonly byReference: Map<string, Array<SecretReference>>;
+            readonly byReference: Map<string, SecretReference>;
           }
         >();
         references.forEach((reference, index) => {
           const plan = plans[index];
           if (plan === undefined || !isMissing(reference, index)) return;
           const group = wanted.get(reference.provider) ?? { plan, byReference: new Map() };
-          group.byReference.set(reference.reference, [
-            ...(group.byReference.get(reference.reference) ?? []),
-            reference,
-          ]);
+          group.byReference.set(reference.reference, reference);
           wanted.set(reference.provider, group);
         });
         const answered = new Map<string, string | undefined>();
         for (const { plan, byReference } of wanted.values()) {
           const values = yield* plan.driver.read(plan.config, [...byReference.keys()]);
-          [...byReference.values()].forEach((sameReference, index) => {
+          [...byReference.values()].forEach((reference, index) => {
             const value = values[index];
             const readable = value !== undefined && value.trim() !== "";
-            for (const reference of sameReference) {
-              answered.set(cacheKey(reference), value);
-              if (!fresh || readable || !isCached(reference, plan)) {
-                cache.set(cacheKey(reference), { config: plan.configKey, value });
-              }
+            answered.set(cacheKey(reference), value);
+            if (!fresh || readable || !isCached(reference, plan)) {
+              cache.set(cacheKey(reference), { config: plan.configKey, value });
             }
           });
         }

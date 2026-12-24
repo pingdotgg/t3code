@@ -25,17 +25,6 @@ import {
   MULTI_TURN_SECOND_PROMPT,
   SIMPLE_PROMPT,
   SUBAGENT_PROMPT,
-  THREAD_FORK_NATIVE_PRIOR_TURN_ALPHA_PROMPT,
-  THREAD_FORK_NATIVE_PRIOR_TURN_BETA_PROMPT,
-  THREAD_FORK_NATIVE_PRIOR_TURN_REPEAT_PROMPT,
-  THREAD_FORK_NATIVE_SOURCE_PROMPT,
-  THREAD_FORK_NATIVE_TARGET_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_RECALL_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SOURCE_PROMPT,
   THREAD_ROLLBACK_AFTER_PROMPT,
   THREAD_ROLLBACK_FIRST_PROMPT,
   THREAD_ROLLBACK_SECOND_PROMPT,
@@ -60,6 +49,7 @@ import { CLAUDE_BACKGROUND_MONITOR_WAKE_PROMPT } from "../testkit/fixtures/claud
 import { CLAUDE_NESTED_BACKGROUND_SUBAGENT_WAKE_PROMPT } from "../testkit/fixtures/claude_nested_background_subagent_wake/input.ts";
 import { CLAUDE_NESTED_SUBAGENT_MODEL_PROMPT } from "../testkit/fixtures/claude_nested_subagent_model/input.ts";
 import { CLAUDE_MCP_TOOL_PRESENTATION_PROMPT } from "../testkit/fixtures/claude_mcp_tool_presentation/input.ts";
+import { CLAUDE_SEND_USER_MESSAGE_PROMPT } from "../testkit/fixtures/claude_send_user_message/input.ts";
 import { CLAUDE_BACKGROUND_TASK_INTERRUPT_PROMPT } from "../testkit/fixtures/claude_background_task_interrupt/input.ts";
 import { CLAUDE_BACKGROUND_WAKE_BEFORE_QUEUED_PROMPT_LAUNCH_PROMPT } from "../testkit/fixtures/claude_background_wake_before_queued_prompt/input.ts";
 import {
@@ -262,6 +252,13 @@ const CLAUDE_RECORDINGS = {
     queryMode: "streaming",
     enableTools: true,
   },
+  // Record with CLAUDE_CODE_BRIEF=1; Claude Code offers SendUserMessage only then.
+  claude_send_user_message: {
+    prompts: [CLAUDE_SEND_USER_MESSAGE_PROMPT],
+    defaultTranscriptFile: "fixtures/claude_send_user_message/claude_transcript.ndjson",
+    queryMode: "streaming",
+    enableTools: true,
+  },
   // Needs an account and model whose init reports permissionMode "auto".
   claude_auto_mode: {
     prompts: [CLAUDE_AUTO_MODE_PROMPT],
@@ -294,35 +291,6 @@ const CLAUDE_RECORDINGS = {
     queryMode: "resume_at_cursor",
     enableTools: true,
   },
-  thread_fork_native: {
-    prompts: [THREAD_FORK_NATIVE_SOURCE_PROMPT, THREAD_FORK_NATIVE_TARGET_PROMPT],
-    defaultTranscriptFile: "fixtures/thread_fork_native/claude_transcript.ndjson",
-    queryMode: "fork_session",
-    enableTools: true,
-  },
-  thread_fork_native_prior_turn: {
-    prompts: [
-      THREAD_FORK_NATIVE_PRIOR_TURN_ALPHA_PROMPT,
-      THREAD_FORK_NATIVE_PRIOR_TURN_BETA_PROMPT,
-      THREAD_FORK_NATIVE_PRIOR_TURN_REPEAT_PROMPT,
-    ],
-    defaultTranscriptFile: "fixtures/thread_fork_native_prior_turn/claude_transcript.ndjson",
-    queryMode: "fork_session_prior_turn",
-    enableTools: true,
-  },
-  thread_merge_back_siblings: {
-    prompts: [
-      THREAD_MERGE_BACK_SIBLINGS_SOURCE_PROMPT,
-      THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
-      THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT,
-      THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT,
-      THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT,
-      THREAD_MERGE_BACK_SIBLINGS_RECALL_PROMPT,
-    ],
-    defaultTranscriptFile: "fixtures/thread_merge_back_siblings/claude_transcript.ndjson",
-    queryMode: "fork_session_merge_back_siblings",
-    enableTools: true,
-  },
 } as const;
 
 function readArgValue(name: string): string | undefined {
@@ -340,9 +308,6 @@ function selectedQueryMode(defaultMode: ClaudeRecordingQueryMode): ClaudeRecordi
     raw === "streaming" ||
     raw === "restart" ||
     raw === "resume_at_cursor" ||
-    raw === "fork_session" ||
-    raw === "fork_session_prior_turn" ||
-    raw === "fork_session_merge_back_siblings" ||
     raw === "active_steering" ||
     raw === "interrupt" ||
     raw === "interrupt_restart"
@@ -350,7 +315,7 @@ function selectedQueryMode(defaultMode: ClaudeRecordingQueryMode): ClaudeRecordi
     return raw;
   }
   throw new Error(
-    `Unsupported Claude replay query mode '${raw}'. Use 'streaming', 'restart', 'resume_at_cursor', 'fork_session', 'fork_session_prior_turn', 'fork_session_merge_back_siblings', 'active_steering', 'interrupt', or 'interrupt_restart'.`,
+    `Unsupported Claude replay query mode '${raw}'. Use 'streaming', 'restart', 'resume_at_cursor', 'active_steering', 'interrupt', or 'interrupt_restart'.`,
   );
 }
 

@@ -43,6 +43,11 @@ describe("resolveCurrentOriginPairingUrl", () => {
   it.each([
     ["t3code://app/settings/connections", null],
     ["http://127.0.0.1:3774/settings", null],
+    ["http://127.0.0.2:3773/settings", null],
+    ["http://[::ffff:127.0.0.1]:3773/settings", null],
+    ["http://0.0.0.0:3773/settings", null],
+    ["http://[::]:3773/settings", null],
+    ["http://[::ffff:0.0.0.0]:3773/settings", null],
     ["http://t3.localhost:3773/settings/connections", null],
     ["http://t3.localhost.:3773/settings", null],
     ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],

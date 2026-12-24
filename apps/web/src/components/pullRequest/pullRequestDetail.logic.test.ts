@@ -159,12 +159,19 @@ describe("review verdicts", () => {
     });
 
     expect(
-      latestPullRequestReviewOutcomes([
-        review("r3", "bilal", "APPROVED", "2026-07-03T00:00:00Z"),
-        review("r1", "bilal", "CHANGES_REQUESTED", "2026-07-01T00:00:00Z"),
-        review("r2", "octocat", "CHANGES_REQUESTED", "2026-07-02T00:00:00Z"),
-        review("r4", "octocat", "COMMENTED", "2026-07-04T00:00:00Z"),
-      ]).map((entry) => [entry.actor?.login, entry.outcome]),
+      latestPullRequestReviewOutcomes({
+        commits: [],
+        comments: [
+          {
+            ...review("reset", "sasha", "APPROVED", "2026-07-04T00:00:00Z"),
+            approvalConfirmed: false,
+          },
+          review("r3", "bilal", "APPROVED", "2026-07-03T00:00:00Z"),
+          review("r1", "bilal", "CHANGES_REQUESTED", "2026-07-01T00:00:00Z"),
+          review("r2", "octocat", "CHANGES_REQUESTED", "2026-07-02T00:00:00Z"),
+          review("r4", "octocat", "COMMENTED", "2026-07-04T00:00:00Z"),
+        ],
+      }).map((entry) => [entry.actor?.login, entry.outcome]),
     ).toEqual([
       ["bilal", "approved"],
       ["octocat", "changes-requested"],
@@ -173,7 +180,7 @@ describe("review verdicts", () => {
 });
 
 describe("pull request timeline", () => {
-  it("keeps source order at equal instants with different UTC offsets", () => {
+  it("puts the later-listed event first at equal instants with different UTC offsets", () => {
     const commit = TIMELINE_SOURCE.commits[0]!;
     const events = buildPullRequestTimeline({
       ...TIMELINE_SOURCE,
@@ -184,7 +191,7 @@ describe("pull request timeline", () => {
         { ...commit, oid: "c", committedDate: "2026-07-02T00:01:00Z" },
       ],
     });
-    expect(events.map((e) => e.id)).toEqual(["c", "a", "b", "created"]);
+    expect(events.map((e) => e.id)).toEqual(["c", "b", "a", "created"]);
   });
   it("groups conversation sections without crossing commits or PR updates", () => {
     const events = buildPullRequestTimeline({
@@ -1222,7 +1229,7 @@ describe("pullRequestLinkSubject", () => {
       id: "c5",
       kind: "issue-comment",
       author: null,
-      body: "Looks good :tada: but keep `:tada:` in code.",
+      body: "Looks good :tada: :warning: but keep `:tada:` in code.",
       createdAt: "2026-12-01T00:00:00Z",
       url,
       path: null,
@@ -1235,7 +1242,7 @@ describe("pullRequestLinkSubject", () => {
     });
     expect(subject).toMatchObject({
       kind: "comment",
-      excerpt: "Looks good 🎉 but keep :tada: in code.",
+      excerpt: "Looks good 🎉 ⚠\u{fe0f} but keep :tada: in code.",
     });
     expect(
       pullRequestLinkSubject(url, {
@@ -1313,5 +1320,47 @@ describe("pullRequestLinkSubject", () => {
       excerpt: "Logs Build failed",
     });
     expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
+  });
+
+  it("keeps task list markers in a linked comment's excerpt, as the comment shows them", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c5",
+          kind: "issue-comment",
+          author: null,
+          body: "- [x] Ran the tests\n- [ ] Update the docs",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ excerpt: "[x] Ran the tests [ ] Update the docs" });
+  });
+
+  it("does not let a task list tick decide an excerpt's direction", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-6";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c6",
+          kind: "issue-comment",
+          author: null,
+          body: "- [x] مراجعة",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ excerpt: "[x] مراجعة", direction: "rtl" });
   });
 });
