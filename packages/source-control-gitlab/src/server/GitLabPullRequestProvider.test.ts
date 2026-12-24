@@ -8,9 +8,83 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
+import { definition } from "../shared/definition.ts";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import { make } from "./GitLabPullRequestProvider.ts";
+
+it.effect("reads a merge request from a GitLab installed under a URL prefix", () =>
+  Effect.gen(function* () {
+    const host = "code.example.com";
+    const webUrl = `https://${host}/gitlab/team/subgroup/project`;
+    const projects: string[] = [];
+    const native = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) => {
+              const [command, path = ""] = input.args;
+              const ok = (stdout: string) =>
+                Effect.succeed(TestSourceControlHost.processOutput(stdout));
+              if (command === "config") return ok("gitlab\n");
+              if (command === "auth")
+                return ok(`${host}\n  ✓ REST API Endpoint: https://${host}/gitlab/api/v4/\n`);
+              if (command === "repo")
+                return ok(
+                  JSON.stringify({
+                    path_with_namespace: "team/subgroup/project",
+                    web_url: webUrl,
+                  }),
+                );
+              if (path === "graphql") return ok(JSON.stringify({ data: { project: null } }));
+              const project = /^projects\/([^/?]+)/.exec(path)?.[1];
+              if (project !== undefined) projects.push(decodeURIComponent(project));
+              if (project !== undefined && project !== "team%2Fsubgroup%2Fproject")
+                return Effect.fail(
+                  new VcsProcessExitError({
+                    operation: input.operation,
+                    command: input.command,
+                    cwd: input.cwd,
+                    exitCode: 1,
+                    detail: "404 Project Not Found",
+                    failureKind: "not-found",
+                  }),
+                );
+              return ok(
+                JSON.stringify(
+                  path.includes("merge_requests/")
+                    ? {
+                        iid: 9,
+                        title: "Merge request 9",
+                        web_url: `${webUrl}/-/merge_requests/9`,
+                        source_branch: "feature",
+                        target_branch: "main",
+                        created_at: "2026-07-01T00:00:00Z",
+                        updated_at: "2026-07-02T00:00:00Z",
+                      }
+                    : {},
+                ),
+              );
+            },
+          },
+        }).pipe(Layer.merge(FileSystem.layerNoop({}))),
+      ),
+    );
+    const cli = yield* GitLabPullRequestCli.make.pipe(
+      Effect.provideService(GitLabCli.GitLabCli, native),
+    );
+    const provider = yield* make.pipe(
+      Effect.provideService(GitLabPullRequestCli.GitLabPullRequestCli, cli),
+    );
+    const link = definition.parseChangeRequestUrl(new URL(`${webUrl}/-/merge_requests/9`));
+    assert.isNotNull(link);
+    assert.isDefined(provider.getChangeRequestSummary);
+    yield* provider
+      .getChangeRequestSummary({ cwd: "/repo", host, repository: link.repository, number: 9 })
+      .pipe(Effect.ignore);
+    expect(projects).toContain("team/subgroup/project");
+  }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+);
 
 it.effect.each(["merge"] as const)(
   "keeps reads and %s on the selected host when glab prefers another remote",
