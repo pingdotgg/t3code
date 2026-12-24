@@ -23,6 +23,7 @@ import {
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
+  selectActiveRightPanelSurface,
   selectSelectedRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
@@ -84,6 +85,26 @@ export function needsDeviceSetup(
 }
 
 /**
+ * An empty panel selects its first browser tab as soon as the server announces it, which unmounts
+ * the launcher before `openBrowser` can request focus. Requests it then, unless the user moved on.
+ */
+function focusFirstBrowserTab(threadRef: ScopedThreadRef, doc: Document): () => void {
+  const origin = doc.activeElement;
+  const stop = useRightPanelStore.subscribe(({ byThreadKey }) => {
+    if (selectActiveRightPanelSurface(byThreadKey, threadRef)?.kind !== "preview") return;
+    stop();
+    const focused = doc.activeElement;
+    if (
+      focused === origin ||
+      focused === doc.body ||
+      focused?.closest('[data-workspace-area="panel"]')
+    )
+      requestWorkspaceFocus({ area: "panel" }, doc);
+  });
+  return stop;
+}
+
+/**
  * Opening, closing, and arranging the right panel's surfaces: browser, diff, files, pull
  * requests, device, and terminal tabs.
  */
@@ -134,12 +155,17 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const onToggleDiffStable = useStableCallback(onToggleDiff);
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
     if (!activeThreadRef || !canOperatePreview) return;
+    const stopWaitingForTab =
+      rightPanelOpen && activeRightPanelSurface === null
+        ? focusFirstBrowserTab(activeThreadRef, view.document)
+        : undefined;
     void addBrowserSurface({
       threadRef: activeThreadRef,
       openPreview,
       ...(profileId === undefined ? {} : { profileId }),
       ...(duplicateFrom === undefined ? {} : { duplicateFrom }),
     }).then((result) => {
+      stopWaitingForTab?.();
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
       if (isBrowserSettingsReadError(error)) {
