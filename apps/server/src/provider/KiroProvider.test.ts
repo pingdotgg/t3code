@@ -224,6 +224,40 @@ describe("KiroProvider", () => {
     }),
   );
 
+  // Levels and defaults each model's `_meta.kiro` advertises in a live kiro-cli 3.7.1 session.
+  it.effect.each([
+    {
+      slug: "claude-haiku-5.5",
+      levels: ["low", "medium", "high", "xhigh", "max"],
+      level: "medium",
+    },
+    { slug: "claude-fable-5.2", levels: ["low", "medium", "high", "xhigh", "max"], level: "high" },
+    { slug: "grok-4.7", levels: ["low", "medium", "high", "xhigh"], level: "high" },
+  ])("offers $slug the reasoning levels Kiro takes for it", ({ slug, levels, level }) =>
+    Effect.gen(function* () {
+      const { snapshot } = yield* check({
+        "--version": { stdout: "kiro-cli 3.7.1\n", code: 0 },
+        "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
+        "chat --list-models --format json": {
+          stdout: JSON.stringify({
+            models: [{ model_id: "auto" }, { model_id: slug }],
+            default_model: "auto",
+          }),
+          code: 0,
+        },
+      });
+      const reasoning = snapshot.models
+        .find((model) => model.slug === slug)
+        ?.capabilities?.optionDescriptors?.find((option) => option.id === "reasoningEffort");
+      assert.deepEqual(
+        reasoning?.type === "select"
+          ? { levels: reasoning.options.map((choice) => choice.id), level: reasoning.currentValue }
+          : undefined,
+        { levels, level },
+      );
+    }),
+  );
+
   it.effect("never lists models while signed out, where listing would start a browser login", () =>
     Effect.gen(function* () {
       const { snapshot, invoked } = yield* check({
