@@ -1,5 +1,4 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { ServerSettings, UsageLimitSourceConfig } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { parseUrl } from "@t3tools/shared/url";
@@ -18,7 +17,7 @@ import {
   sortMatrixRows,
   writeToEnvironments,
 } from "./environmentMatrix.ts";
-import type { ProvidersEnvironment } from "./providersMatrix.ts";
+import { type ProvidersEnvironment, providerSettingLock } from "./providersMatrix.ts";
 import {
   isBlankSecretDraft,
   type SecretSettingDraft,
@@ -126,19 +125,11 @@ export function buildUsageSourceRows(
 }
 
 /** Why a session can't change an environment's sources, in one short line, or null when it can. */
-export function usageSourceLock(
-  { canManage, config }: ProvidersEnvironment,
+export const usageSourceLock = (
+  environment: ProvidersEnvironment,
   /** One of them, or all when left out. */
   id = "",
-) {
-  if (!canManage) {
-    return msg("View only");
-  }
-  const policy: ManagedPolicySummary | undefined = config?.managedPolicy;
-  return policy !== undefined && isManagedSettingPath(policy, `usageLimitSources.${id}`)
-    ? msg`Managed by ${{ organization: policy.organization }}.`
-    : null;
-}
+) => providerSettingLock(environment, `usageLimitSources.${id}`);
 
 interface SentUsageSource {
   readonly source: UsageLimitSourceConfig;
