@@ -155,8 +155,12 @@ export function SettingsDevicesRouteScreen() {
             >
               <SettingsSwitchRow
                 label={gt`Use devices`}
-                {...(starting ? { subtitle: gt`Starting…` } : {})}
-                value={hub}
+                {...(starting
+                  ? { subtitle: gt`Starting…` }
+                  : hub === null
+                    ? { subtitle: gt({ context: "values differ across targets" })`Mixed` }
+                    : {})}
+                value={hub === true}
                 disabled={hubLock !== undefined || busy}
                 onValueChange={(enabled) =>
                   configure(
@@ -169,7 +173,10 @@ export function SettingsDevicesRouteScreen() {
               />
               <SettingsSwitchRow
                 label={gt`Agent access`}
-                value={agent}
+                {...(agent === null
+                  ? { subtitle: gt({ context: "values differ across targets" })`Mixed` }
+                  : {})}
+                value={agent === true}
                 disabled={agentLock !== undefined || busy || (!projectSelected && hub === false)}
                 onValueChange={(enabled) => {
                   if (projectSelected)

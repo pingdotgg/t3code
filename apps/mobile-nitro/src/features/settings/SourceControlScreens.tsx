@@ -72,11 +72,6 @@ function useQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
   };
 }
 
-const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
-  const error = squashAtomCommandFailure(result);
-  return error instanceof Error ? error.message : mNow(msg("The settings could not be saved."));
-};
-
 const MARK_SIZE = 18;
 
 /** A host's or tracker's mark from scripts/source-control-icons.ts, else `fallback`. */

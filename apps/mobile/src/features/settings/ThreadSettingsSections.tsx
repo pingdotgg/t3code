@@ -1,9 +1,4 @@
-import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
-import { part, plural, T, useGT, useMessages } from "gt-react-native";
-import { Notice } from "../../components/ui/Notice";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { part, plural, useGT } from "gt-react-native";
 import { SettingSwitch, type SettingsPageWrites, usePicked } from "./components/SettingSwitch";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
@@ -19,98 +14,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { resolveMobileSettingsTargets } from "./settings-scoped-server";
-
-export function SettingsLabsRouteScreen() {
-  const m = useMessages();
-  const gt = useGT();
-  const insets = useSafeAreaInsets();
-  const savePreferences = useAtomCommand(saveMobilePreferences);
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  const boringSidebarEnabled =
-    AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
-
-  // Preference load errors resolve to empty preferences, so this only waits out the first read.
-  if (!AsyncResult.isSuccess(preferences))
-    return <SettingsScreen title={gt`Labs`}>{null}</SettingsScreen>;
-
-  return (
-    <SettingsScreen title={gt`Labs`}>
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        showsVerticalScrollIndicator={false}
-        className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
-        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
-      >
-        {preferences.value.labsWarningAccepted ? null : (
-          <Notice
-            tone="warning"
-            icon="exclamationmark.triangle"
-            title={gt`These are EXPERIMENTAL features.`}
-            message={gt`Things here can break, change and disappear at any point`}
-            dismissLabel={gt`Dismiss`}
-            onDismiss={() => void savePreferences({ labsWarningAccepted: true })}
-          />
-        )}
-        <View className="gap-3">
-          <SettingsSection title={gt`Sidebar`}>
-            <SettingsSwitchRow
-              icon="folder"
-              label={gt`Boring sidebar (group by project)`}
-              value={boringSidebarEnabled}
-              onValueChange={(value) => {
-                void savePreferences({ boringSidebarEnabled: value });
-              }}
-            />
-            <SettingsSwitchRow
-              icon="paintbrush"
-              label={gt`Group color background`}
-              value={preferences.value.sidebarThreadGroupTint === true}
-              onValueChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
-            />
-          </SettingsSection>
-          <Text className="px-2 text-sm text-foreground-muted">
-            {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
-          </Text>
-        </View>
-        <MachineBetaSection
-          title={gt`Thread groups`}
-          icon="square.grid.2x2"
-          capability="threadGroups"
-          setting="threadGroupsEnabled"
-          description={
-            Platform.OS === "ios"
-              ? gt`Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.`
-              : gt`Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.`
-          }
-        />
-        <MachineBetaSection
-          title={gt`Fast worktree checkout`}
-          icon="bolt.circle"
-          capability="fastWorktreeCheckout"
-          setting="fastWorktreeCheckout"
-          description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
-        />
-        <MachineBetaSection
-          title={gt`Delete old tool calls`}
-          icon="trash"
-          capability="deleteOldToolCalls"
-          setting="deleteOldToolCalls"
-          description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
-        />
-        <MachineBetaSection
-          title={gt`Background compaction`}
-          icon="arrow.down.right.and.arrow.up.left"
-          setting="backgroundCompactionEnabled"
-          description={m(backgroundCompactionDescription)}
-        />
-      </ScrollView>
-    </SettingsScreen>
-  );
-}
 
 /**
  * Usage-limit and auto-settle rows. The Threads page owns their writes, so they share its queue

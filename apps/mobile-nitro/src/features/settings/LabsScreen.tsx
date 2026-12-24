@@ -32,7 +32,8 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirm, prompt } from "../../ui/uikit.ts";
-import { Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
+import { Note, SettingsPage, ScopedToggleRow, ToggleRow, ValueRow } from "./controls.tsx";
+import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
@@ -332,23 +333,20 @@ function ServerBetaSection(
   if (targets.length === 0) return null;
   const value = uniformMobileSetting(targets, setting);
   const denied = value === true ? undefined : props.deniedOn;
-  // Mixed and denied: the row reads on, so the only change it offers is off everywhere.
-  const shown = value === null && denied !== undefined ? true : value;
-  const off = targets.filter((target) => target.settings[setting] !== true);
+  const state = scopedSwitch(
+    targets.map(({ environment, settings }) => ({
+      environment,
+      on: settings[setting] === true,
+      blocked: { on: props.deniedOn ?? null, off: null },
+    })),
+    m,
+  );
   return (
     <GroupedSection footer={managed ?? denied ?? props.description}>
-      <ToggleRow
+      <ScopedToggleRow
         title={props.label}
-        // Switching a mixed row turns the rest on.
-        value={shown ?? false}
-        {...(value === null
-          ? {
-              description: m(
-                msg`Mixed · off on ${{ environments: off.map((target) => target.environment.label).join(", ") }}`,
-              ),
-            }
-          : {})}
-        disabled={disabled || (denied !== undefined && value === false)}
+        state={{ ...state, disabled: disabled || state.disabled }}
+        pending={null}
         onChange={(next) => void write({ [setting]: next })}
       />
       {value === false ? null : props.children}

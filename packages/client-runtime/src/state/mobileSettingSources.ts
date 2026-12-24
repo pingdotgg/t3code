@@ -65,7 +65,7 @@ const PAGE_SETTINGS: Record<MobileSourcesPage, ReadonlyArray<PageSetting>> = {
   maintenance: [
     { key: "enableProviderUpdateChecks", title: msg("Check provider updates") },
     { key: "continueThreadsAfterServerUpdate", title: msg("Continue after restart") },
-    { key: "keepAwakeWhileAgentsWork", title: msg("Keep awake while agents work") },
+    { key: "keepAwakeWhileAgentsWork", title: msg("Keep computer awake") },
   ],
 };
 

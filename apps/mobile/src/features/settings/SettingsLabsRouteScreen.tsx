@@ -18,6 +18,8 @@ import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
+import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -252,21 +254,28 @@ function ServerBetaSection(props: {
   readonly deniedOn?: string | undefined;
   readonly children?: ReactNode;
 }) {
+  const m = useMessages();
   const { setting } = props;
   const { targets, managed, disabled, write } = useServerBeta([setting], props.capability);
   if (targets.length === 0) return null;
   const value = uniformMobileSetting(targets, setting);
   const denied = value === true ? undefined : props.deniedOn;
-  // Mixed and denied: the row reads on, so the only change it offers is off everywhere.
-  const shown = value === null && denied !== undefined ? true : value;
+  const state = scopedSwitch(
+    targets.map(({ environment, settings }) => ({
+      environment,
+      on: settings[setting] === true,
+      blocked: { on: props.deniedOn ?? null, off: null },
+    })),
+    m,
+  );
   return (
     <SettingsSection footer={managed ?? denied ?? props.description}>
-      <SettingsSwitchRow
+      <ScopedSwitchRow
         icon={props.icon}
         label={props.label}
-        value={shown}
-        disabled={disabled || (denied !== undefined && value === false)}
-        onValueChange={(next) => write({ [setting]: next })}
+        state={{ ...state, disabled: disabled || state.disabled }}
+        pending={null}
+        onChange={(next) => write({ [setting]: next })}
       />
       {value === false ? null : props.children}
     </SettingsSection>

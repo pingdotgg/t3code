@@ -43,7 +43,7 @@ describe("searchMobileSettings", () => {
     { query: "", pages: ["Environments", "Chat", "Voice", "Threads"], settings: [] },
     // The setting stands in for the page that only mentions it.
     { query: "vibration", pages: [], settings: ["Chat > Streaming haptics"] },
-    { query: "response stream", pages: [], settings: ["Threads > Response streaming"] },
+    { query: "response stream", pages: [], settings: ["Threads > Streaming"] },
     // What is no setting of its own still finds its page, and so do titles.
     { query: "tailscale", pages: ["Environments"], settings: [] },
     { query: "connections", pages: ["Environments"], settings: [] },

@@ -116,7 +116,7 @@ const MOBILE_SETTINGS: ReadonlyArray<MobileSetting> = [
   },
   {
     page: "chat",
-    title: msg("Resize image attachments"),
+    title: msg("Resize images to 2000px"),
     terms: [
       msg({ context: "settings search keyword" })`downscale`,
       msg({ context: "settings search keyword" })`full resolution`,
@@ -157,13 +157,17 @@ const MOBILE_SETTINGS: ReadonlyArray<MobileSetting> = [
     ],
     only: "react-native",
   },
-  { page: "threads", title: msg("Default workspace"), terms: [msg("New worktree")] },
+  { page: "threads", title: msg("Workspace"), terms: [msg("New worktree")] },
   {
     page: "threads",
-    title: msg("Default permissions"),
+    title: msg("Permissions"),
     terms: [msg({ context: "settings search keyword" })`access`],
   },
-  { page: "threads", title: msg("Response streaming") },
+  {
+    page: "threads",
+    title: msg({ context: "when an agent's answer appears" })`Streaming`,
+    terms: [msg("Response streaming")],
+  },
   {
     page: "threads",
     title: msg("Suggest next prompt"),
@@ -175,12 +179,12 @@ const MOBILE_SETTINGS: ReadonlyArray<MobileSetting> = [
   { page: "threads", title: msg("Agent browser access"), terms: [msg("Preview browser")] },
   {
     page: "threads",
-    title: msg("Resume after usage limits"),
-    terms: [msg({ context: "settings search keyword" })`auto-resume`],
+    title: msg("Resume threads"),
+    terms: [msg("Usage limits"), msg({ context: "settings search keyword" })`auto-resume`],
   },
-  { page: "threads", title: msg("Snooze until limits reset"), terms: [msg("Usage limits")] },
-  { page: "threads", title: msg("Auto-settle merged threads") },
-  { page: "threads", title: msg("Auto-settle inactive threads") },
+  { page: "threads", title: msg("Snooze threads"), terms: [msg("Usage limits")] },
+  { page: "threads", title: msg("Merged threads"), terms: [msg("Auto-settle")] },
+  { page: "threads", title: msg("Inactive threads"), terms: [msg("Auto-settle")] },
   {
     page: "source-control",
     title: msg("Remove agent credits"),
@@ -189,15 +193,15 @@ const MOBILE_SETTINGS: ReadonlyArray<MobileSetting> = [
   { page: "source-control", title: msg("Automatically pull"), terms: [msg("Default branch")] },
   { page: "source-control", title: msg("Clone into host folders"), terms: ["ghq"] },
   { page: "worktrees", title: msg("Start from remote"), terms: [msg("New worktrees")] },
-  { page: "worktrees", title: msg("Worktree submodules") },
+  { page: "worktrees", title: msg("Submodules") },
   {
     page: "worktrees",
-    title: msg("Worktree branch naming"),
+    title: msg("Branch names"),
     terms: [msg({ context: "settings search keyword" })`branch prefix`],
   },
   { page: "maintenance", title: msg("Check provider updates") },
   { page: "maintenance", title: msg("Continue after restart") },
-  { page: "maintenance", title: msg("Keep awake while agents work") },
+  { page: "maintenance", title: msg("Keep computer awake") },
   {
     page: "labs",
     title: msg("Boring sidebar (group by project)"),
