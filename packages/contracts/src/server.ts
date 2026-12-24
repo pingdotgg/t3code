@@ -1822,6 +1822,15 @@ export const ServerSelfUpdateProgressEvent = Schema.Union([
 ]);
 export type ServerSelfUpdateProgressEvent = typeof ServerSelfUpdateProgressEvent.Type;
 
+/** Sections of docs/user/updating.md (GitHub heading anchors). */
+const UPDATING_TROUBLESHOOTING_SECTIONS = ["update-refused-old-service-launcher"] as const;
+export type UpdatingTroubleshootingSection = (typeof UPDATING_TROUBLESHOOTING_SECTIONS)[number];
+
+/** Server update refusals link here as "More info". */
+export function updatingTroubleshootingUrl(section: UpdatingTroubleshootingSection): string {
+  return `https://github.com/pingdotgg/t3code/blob/main/docs/user/updating.md#${section}`;
+}
+
 export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateError>()(
   "ServerSelfUpdateError",
   {

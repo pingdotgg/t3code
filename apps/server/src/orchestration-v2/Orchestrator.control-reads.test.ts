@@ -6,6 +6,7 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   CommandId,
+  EnvironmentId,
   MessageId,
   EventId,
   NodeId,
@@ -1835,6 +1836,138 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
+it.effect("an interrupted task dismisses only its own question, without reading old records", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const parentThreadId = ThreadId.make("thread:interrupted-parent");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-interrupted-parent"),
+      threadId: parentThreadId,
+      projectId: ProjectId.make("project:interrupted"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-interrupted-parent"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("message:interrupted-parent"),
+      text: "Delegate the work",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate-interrupted-task"),
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Do the work",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const { subagents } = yield* projections.getThreadRecords(parentThreadId, ["subagents"]);
+    const threadId = subagents[0]!.childThreadId!;
+    const child = yield* projections.getThreadRecords(threadId, ["runs", "nodes"]);
+    const run = child.runs[0]!;
+    const rootNode = child.nodes.find((node) => node.id === run.rootNodeId)!;
+    const earlierRunId = RunId.make("run:earlier");
+    const earlierNodeId = NodeId.make("node:earlier");
+    const now = yield* DateTime.now;
+    const later = DateTime.add(now, { seconds: 1 });
+    const question = (id: string, nodeId: NodeId) => ({
+      id: RuntimeRequestId.make(id),
+      nodeId,
+      providerTurnId: null,
+      nativeRequestRef: null,
+      kind: "user_input" as const,
+      status: "pending" as const,
+      responseCapability: { type: "message" as const },
+      createdAt: now,
+      resolvedAt: null,
+    });
+    const event = { threadId, occurredAt: now };
+    // The run listener skips reconcile commands, so the recovery below finishes the task.
+    yield* eventSink.write({
+      commandId: CommandId.make("command:runtime-reconcile:interrupted"),
+      events: [
+        {
+          ...event,
+          id: EventId.make("event:earlier-node"),
+          type: "node.updated",
+          runId: earlierRunId,
+          nodeId: earlierNodeId,
+          payload: {
+            ...rootNode,
+            id: earlierNodeId,
+            rootNodeId: earlierNodeId,
+            runId: earlierRunId,
+            status: "completed",
+            completedAt: now,
+          },
+        },
+        {
+          ...event,
+          id: EventId.make("event:own-question"),
+          type: "runtime-request.updated",
+          runId: run.id,
+          payload: question("request:own", rootNode.id),
+        },
+        {
+          ...event,
+          id: EventId.make("event:earlier-question"),
+          type: "runtime-request.updated",
+          runId: earlierRunId,
+          payload: question("request:earlier", earlierNodeId),
+        },
+        {
+          ...event,
+          id: EventId.make("event:interrupted"),
+          type: "run.updated",
+          runId: run.id,
+          occurredAt: later,
+          payload: { ...run, status: "interrupted", startedAt: now, completedAt: later },
+        },
+      ],
+    });
+    // Reading either of these rows fails.
+    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+      (runtime_request_id, thread_id, node_id, kind, status, created_at, resolved_at, payload_json)
+      VALUES ('request:obsolete', ${threadId}, ${rootNode.id}, 'command', 'resolved',
+        '1969-01-01T00:00:00.000Z', '1969-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_nodes
+      (node_id, thread_id, run_id, root_node_id, kind, status, payload_json)
+      VALUES ('node:obsolete', ${threadId}, ${run.id}, ${rootNode.id}, 'tool_call', 'completed',
+        '{"obsolete":true}')`;
+
+    yield* orchestrator.recoverDelegatedTasks;
+    const task = yield* projections.getThreadRecords(parentThreadId, ["subagents"]);
+    assert.equal(task.subagents[0]?.status, "interrupted");
+    const status = (id: string) =>
+      projections
+        .getRuntimeRequest(threadId, RuntimeRequestId.make(id))
+        .pipe(Effect.map((request) => request?.status));
+    assert.equal(yield* status("request:own"), "resolved");
+    assert.equal(yield* status("request:earlier"), "pending");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("drops a stale question wake", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3352,11 +3485,17 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
     stopReads.length = 0;
     const commandId = CommandId.make(`${type}:long-history-reads`);
     const result = yield* observed(
-      orchestrator.dispatch(
-        type === "thread.stop"
-          ? { type, commandId, threadId }
-          : { type, commandId, threadId, runId: activeRun.id, holdQueue: true },
-      ),
+      type === "thread.stop"
+        ? orchestrator.dispatch({ type, commandId, threadId })
+        : orchestrator
+            .interruptRunFollowingRestart({
+              type,
+              commandId,
+              threadId,
+              runId: activeRun.id,
+              holdQueue: true,
+            })
+            .pipe(Effect.map(({ dispatch }) => dispatch!)),
     );
     assert.isTrue(
       result.storedEvents.some(
@@ -4198,8 +4337,22 @@ it.effect("control and workspace commands do not read finished runs or answered 
       projectId: sourceProjectId,
     });
 
+    yield* orchestrator.dispatch({
+      type: "thread.handoff.update",
+      commandId: CommandId.make("handoff-control-guards"),
+      threadId,
+      expected: null,
+      handoff: {
+        state: "departing",
+        handoffId: "handoff-control-guards",
+        environmentId: EnvironmentId.make("environment:control-guards"),
+        label: "Laptop",
+      },
+    });
+
     const updated = yield* projections.getThread(threadId);
     assert.equal(updated.runtimeMode, "approval-required");
+    assert.equal(updated.handoff?.state, "departing");
     assert.equal(updated.providerInstanceId, otherInstanceId);
     assert.equal(updated.projectId, sourceProjectId);
   }).pipe(
@@ -4903,5 +5056,162 @@ it.effect("keeps a used side chat without reading its history", () =>
       onlyIfUnused: true,
     });
     assert.isNull((yield* projections.getThread(threadId)).deletedAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a wake reads a delegated child's history only to join an open follow-up", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const parentThreadId = ThreadId.make("thread:wake-parent");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-wake-parent"),
+      threadId: parentThreadId,
+      projectId: ProjectId.make("project:wake"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-wake-parent"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("message:wake-parent"),
+      text: "Delegate the work",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate-wake"),
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Do the work",
+      completionWake: "always",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const tasks = projections
+      .getThreadRecords(parentThreadId, ["subagents"])
+      .pipe(Effect.map(({ subagents }) => subagents));
+    const original = (yield* tasks)[0]!;
+    const childThreadId = original.childThreadId!;
+    const closeTask = (task: typeof original) =>
+      eventSink.write({
+        events: [
+          {
+            id: EventId.make(`event:wake:close:${task.id}`),
+            type: "subagent.updated",
+            threadId: parentThreadId,
+            occurredAt: now,
+            payload: { ...task, status: "completed", result: "Done", completedAt: now },
+          },
+        ],
+      });
+    // The run listener skips reconcile commands, so the run's task stays open.
+    const complete = (run: OrchestrationV2Run) =>
+      eventSink.write({
+        commandId: CommandId.make(`command:runtime-reconcile:${run.id}`),
+        events: [
+          {
+            id: EventId.make(`event:wake:complete:${run.id}`),
+            type: "run.updated",
+            threadId: childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+    const send = Effect.fnUntraced(function* (name: string, sender: "user" | "wake") {
+      const { storedEvents } = yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send-${name}`),
+        threadId: childThreadId,
+        messageId: MessageId.make(`message:${name}`),
+        text: name,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        ...(sender === "user"
+          ? { createdBy: "user", creationSource: "web" }
+          : {
+              createdBy: "agent",
+              creationSource: "server",
+              notification: {
+                source: { kind: "command" },
+                outcome: "completed",
+                summary: "Command finished",
+              },
+            }),
+      });
+      return storedEvents
+        .flatMap(({ event }) =>
+          (event.type === "run.created" || event.type === "run.updated") &&
+          event.threadId === childThreadId
+            ? [event.payload]
+            : [],
+        )
+        .at(-1)!;
+    });
+    const child = yield* projections.getThreadRecords(childThreadId, ["runs", "providerThreads"]);
+    yield* complete(child.runs[0]!);
+    // An old finished run; reading it fails, so a wake with nothing to join never does.
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+      VALUES ('obsolete-run', ${childThreadId}, 0, 'codex', 'completed',
+        '1969-01-01T00:00:00.000Z', '1969-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+
+    const duringOriginal = yield* send("during-original", "wake");
+    assert.isUndefined(duringOriginal.delegatedTaskId);
+    assert.lengthOf(yield* tasks, 1);
+
+    yield* complete(duringOriginal);
+    yield* closeTask(original);
+    const first = yield* send("after-original", "wake");
+    assert.isDefined(first.delegatedTaskId);
+    assert.notEqual(first.delegatedTaskId, original.id);
+
+    yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'obsolete-run'`;
+    const second = yield* send("user-follow-up", "user");
+    yield* closeTask((yield* tasks).find((task) => task.id === second.delegatedTaskId)!);
+    // The latest follow-up is closed, so the older open one is not joined.
+    const third = yield* send("after-closed-follow-up", "wake");
+    assert.lengthOf(yield* tasks, 4);
+    assert.notInclude([first.delegatedTaskId, second.delegatedTaskId], third.delegatedTaskId);
+    assert.equal((yield* send("joins-latest", "wake")).delegatedTaskId, third.delegatedTaskId);
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:wake:held-work"),
+          type: "provider-thread.updated",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: {
+            ...child.providerThreads[0]!,
+            pendingBackgroundTasks: [
+              { taskId: "command", kind: "command", awaited: true, runId: first.id },
+            ],
+          },
+        },
+      ],
+    });
+    assert.equal((yield* send("joins-owner", "wake")).delegatedTaskId, first.delegatedTaskId);
+    assert.lengthOf(yield* tasks, 4);
   }).pipe(Effect.provide(layerTest)),
 );

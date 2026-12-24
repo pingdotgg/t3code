@@ -51,6 +51,31 @@ export const providerNeedsInstall = (
   provider: Pick<ServerProvider, "enabled" | "installed" | "setup">,
 ): boolean => provider.enabled && !provider.installed && provider.setup?.canInstall === true;
 
+const VENDORS: Readonly<Record<string, string>> = {
+  antigravity: "Google",
+  claudeAgent: "Anthropic",
+  codex: "OpenAI",
+};
+
+/**
+ * Said before an install that runs the vendor's own script, which works outside T3 Code's folder.
+ * Null where T3 Code downloads a copy of its own: Codex for a ChatGPT account, and an Antigravity
+ * runtime that is already there or goes next to an installed CLI.
+ */
+export function vendorInstallerNote(
+  provider: Pick<ServerProvider, "driver" | "installed" | "runtimePaths">,
+  installation: Pick<ProviderInstallState, "canRemove"> | null,
+): Msg | string | null {
+  const vendor = VENDORS[provider.driver];
+  return vendor === undefined ||
+    provider.installed ||
+    // Only a Codex that T3 Code manages names its folders.
+    provider.runtimePaths !== undefined ||
+    installation?.canRemove === true
+    ? null
+    : msg`Runs ${{ vendor }}'s installer, which may also change your shell profile.`;
+}
+
 export type ProviderInstallStep =
   | { readonly kind: "checking"; readonly status: string }
   | {
@@ -62,7 +87,7 @@ export type ProviderInstallStep =
   | {
       readonly kind: "offer";
       readonly retry: boolean;
-      /** Names the machine it downloads onto, before it starts. */
+      /** One line said before it starts: whose installer runs, or where the download goes. */
       readonly note: string;
       readonly problem: string | null;
     };
@@ -97,13 +122,15 @@ export function providerInstallStep(
   ) {
     return { kind: "checking", status: resolve(msg`Checking ${{ name }}.`) };
   }
+  const installerNote = vendorInstallerNote(provider, installation);
   return {
     kind: "offer",
     retry: installation.phase === "failed" || installation.phase === "cancelled",
     note: resolve(
-      installation.totalBytes === null
-        ? msg`Installs on ${{ environment }}.`
-        : msg`Downloads ${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB to ${{ environment }}.`,
+      installerNote ??
+        (installation.totalBytes === null
+          ? msg`Installs on ${{ environment }}.`
+          : msg`Downloads ${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB to ${{ environment }}.`),
     ),
     problem: installation.phase === "failed" ? installation.message : null,
   };
@@ -319,6 +346,8 @@ export function providerProgram(
     format,
     resolve,
   );
+  const installerNote =
+    runtime.install === null ? null : vendorInstallerNote(provider, installation);
   // A download that broke halfway can still be cleared away while signing in offers a new one.
   if (signInInstalls && !runtime.canRemove) return null;
   return {
@@ -328,9 +357,11 @@ export function providerProgram(
     problem: runtime.failed && !signInInstalls ? runtime.message : null,
     notes: customBinary
       ? [resolve(msg("Uses the custom binary path below."))]
-      : !runtime.installed && provider.setup?.canInstall !== true
-        ? [resolve(msg("T3 Code can't install it here."))]
-        : [],
+      : installerNote !== null && !signInInstalls
+        ? [resolve(installerNote)]
+        : !runtime.installed && provider.setup?.canInstall !== true
+          ? [resolve(msg("T3 Code can't install it here."))]
+          : [],
     action:
       runtime.install === null || signInInstalls || (runtime.install.isUpdate && updateOffered)
         ? null

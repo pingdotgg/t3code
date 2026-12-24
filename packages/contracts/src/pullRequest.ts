@@ -967,7 +967,7 @@ export type PullRequestReviewPosition = typeof PullRequestReviewPosition.Type;
 
 export const PullRequestReviewCommentDraft = Schema.Struct({
   path: TrimmedNonEmptyString,
-  /** GitLab needs both names for renamed-file comments; hosts using one path ignore this. */
+  /** GitLab and Bitbucket Data Center take both names for renamed-file comments; other hosts ignore this. */
   oldPath: Schema.optional(TrimmedNonEmptyString),
   position: PullRequestReviewPosition,
   /**

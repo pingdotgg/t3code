@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  environmentFormFixedNote,
-  environmentFormProblem,
-} from "@t3tools/client-runtime/environment-form";
+import { environmentFormProblem } from "@t3tools/client-runtime/environment-form";
 import {
   applyNewProviderInstance,
   chooseAcpAgent,
@@ -60,9 +57,9 @@ import {
   showAddProviderSignIn,
   updateAddProvider,
 } from "./addProviderEditor.ts";
-import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
+import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
+import { FormEnvironments } from "./FormEnvironments.tsx";
 import { footerOf, providerConfigSections } from "./ProviderFields.tsx";
 import { acpAgentSearchAtom, useProviderAccounts } from "./providers.ts";
 import { AccentSwatches } from "./ProviderScreen.tsx";
@@ -203,36 +200,16 @@ export function AddProviderEnvironmentsScreen() {
 }
 
 function EnvironmentChoices({ view, form, saving, change }: StepProps) {
-  const m = useMessages();
-  const { targets } = view;
-  const fixedNote = environmentFormFixedNote(targets);
   return (
-    <GroupedSection
-      title={m(msg("Environments"))}
-      separated
-      problem={environmentFormProblem(targets, form.attempted && !saving, m)}
-      {...(fixedNote === null ? {} : { footer: m(fixedNote) })}
-    >
-      {targets.listed.map((entry) => {
-        const { environment, picked, saved, blocked } = entry;
-        const note = newProviderEnvironmentNote(view, entry);
-        return (
-          <ChoiceRow
-            key={environment.environmentId}
-            title={environment.label}
-            icon={MACHINE_SYMBOLS[environment.machine]}
-            {...(note === null ? {} : { description: m(note) })}
-            dimmed={blocked !== null}
-            selected={saved || picked}
-            // One that can't take it can still be let go of.
-            disabled={saving || saved || (blocked !== null && !picked)}
-            onPress={() =>
-              change((current) => toggleNewProviderEnvironment(current, environment.environmentId))
-            }
-          />
-        );
-      })}
-    </GroupedSection>
+    <FormEnvironments
+      targets={view.targets}
+      attempted={form.attempted}
+      saving={saving}
+      note={(entry) => newProviderEnvironmentNote(view, entry)}
+      onToggle={(environmentId) =>
+        change((current) => toggleNewProviderEnvironment(current, environmentId))
+      }
+    />
   );
 }
 
