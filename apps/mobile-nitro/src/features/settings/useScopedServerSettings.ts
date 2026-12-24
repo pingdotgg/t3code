@@ -50,6 +50,16 @@ interface PendingWrite {
   readonly confirmedOver?: ServerSettings | undefined;
 }
 
+/** What a write still shows over the settings; nothing once a later update has arrived. */
+const visiblePatch = (
+  pending: PendingWrite | undefined,
+  target: ScopedMobileSettingsTarget<SettingsTarget>,
+) =>
+  pending?.confirmedOver === undefined ||
+  pending.confirmedOver === target.environment.serverConfig.settings
+    ? pending?.patch
+    : undefined;
+
 /**
  * Server settings of everything the Settings filter selects. A write goes to every target and
  * shows at once; `write` resolves false, after saying why, when an environment didn't save it.
@@ -70,10 +80,9 @@ export function useScopedServerSettings() {
     projectSelected ? (project?.members.map((member) => member.project) ?? []) : null,
   );
   const targets = saved.map((target) => {
-    const pending = unsaved.get(targetKey(target));
-    return (pending && pending.confirmedOver === undefined) ||
-      pending?.confirmedOver === target.environment.serverConfig.settings
-      ? { ...target, settings: { ...target.settings, ...pending?.patch } as ServerSettings }
+    const patch = visiblePatch(unsaved.get(targetKey(target)), target);
+    return patch
+      ? { ...target, settings: { ...target.settings, ...patch } as ServerSettings }
       : target;
   });
 
@@ -103,7 +112,7 @@ export function useScopedServerSettings() {
       const next = new Map(current);
       for (const { target, patch } of changes) {
         const key = targetKey(target);
-        next.set(key, { write: id, patch: { ...next.get(key)?.patch, ...patch } });
+        next.set(key, { write: id, patch: { ...visiblePatch(next.get(key), target), ...patch } });
       }
       return next;
     });
