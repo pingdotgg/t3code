@@ -1,5 +1,45 @@
+import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { measuredEndOffset, settleListScroll } from "./useTimelinePositionRestore";
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+import {
+  lastUserMessageRowIndex,
+  measuredEndOffset,
+  resolveTimelineOpeningTarget,
+  settleListScroll,
+} from "./useTimelinePositionRestore";
+
+function messageRow(
+  id: string,
+  role: "user" | "assistant",
+  extra: {
+    readonly createdBy?: "user" | "agent" | "system";
+    readonly creationSource?: "mcp" | "server";
+  } = {},
+): MessagesTimelineRow {
+  return {
+    kind: "message",
+    id,
+    createdAt: "2026-12-24T00:00:00.000Z",
+    message: { id, role, text: id, ...extra },
+  } as unknown as MessagesTimelineRow;
+}
+
+describe("lastUserMessageRowIndex", () => {
+  it("skips messages other agents sent in the user role", () => {
+    const rows = [
+      messageRow("first", "user", { createdBy: "user" }),
+      messageRow("reply", "assistant"),
+      messageRow("agent", "user", { createdBy: "agent", creationSource: "mcp" }),
+      messageRow("server", "user", { createdBy: "agent", creationSource: "server" }),
+    ];
+    expect(lastUserMessageRowIndex(rows)).toBe(0);
+    expect(resolveTimelineOpeningTarget(rows, undefined, true)).toEqual({
+      index: 0,
+      rowId: "first",
+      offsetWithinRow: -CHAT_LIST_ANCHOR_OFFSET,
+    });
+  });
+});
 
 describe("settleListScroll", () => {
   it("hands off when a streaming reply keeps moving the end", async () => {
