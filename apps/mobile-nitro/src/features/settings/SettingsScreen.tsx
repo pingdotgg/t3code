@@ -479,6 +479,7 @@ function settingsSections(input: {
           title: m(msg("Tools")),
           disabled: noServer,
           terms: [
+            msg("Found in your agents"),
             "mcp",
             msg({ context: "settings search keyword" })`MCP servers`,
             msg({ context: "settings search keyword" })`sign in`,
