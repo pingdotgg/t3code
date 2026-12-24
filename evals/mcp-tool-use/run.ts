@@ -1666,7 +1666,9 @@ export const t3Default = (
         unresolvedThreads: worldReviewThreads(world).filter((thread) => thread.isResolved !== true)
           .length,
         ...(include.includes("body") ? { body: valueText(world?.body ?? "") } : {}),
-        ...(include.includes("checks") ? { checkRuns } : {}),
+        ...(include.includes("checks")
+          ? { checkRuns: checkRuns.filter((check) => check.status !== "success") }
+          : {}),
         ...(include.includes("diff")
           ? { diff: { patch: valueText(world?.diff ?? ""), truncated: false, nextCursor: null } }
           : {}),
