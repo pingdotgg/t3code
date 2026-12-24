@@ -15,6 +15,7 @@ export type PullRequestAnchor =
   | { readonly kind: "code" }
   | { readonly kind: "commits" }
   | { readonly kind: "checks" }
+  | { readonly kind: "artifacts" }
   | {
       readonly kind: "diff";
       readonly digest: string;
@@ -59,6 +60,8 @@ function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
     case "checks":
     case "pipelines":
       return rest === "" ? { kind: "checks" } : null;
+    case "artifacts":
+      return { kind: "artifacts" };
     default:
       return null;
   }

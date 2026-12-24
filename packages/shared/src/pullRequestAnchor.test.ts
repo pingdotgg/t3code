@@ -113,6 +113,7 @@ it.each([
   [`${url}/files`, "code"],
   [`${url}/commits`, "commits"],
   [`${url}/checks?check_run_id=1`, "checks"],
+  [`${url}/artifacts`, "artifacts"],
   [`${bitbucket}/diff`, "code"],
   [`${azure}?_a=files`, "code"],
   [`${gitlab}/diffs`, "code"],

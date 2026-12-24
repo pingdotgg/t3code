@@ -399,6 +399,8 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
     case "checks":
     case "summary":
       return "summary";
+    case "artifacts":
+      return "artifacts";
     default:
       return null;
   }
@@ -609,9 +611,17 @@ export function PullRequestDetailPanel({
       selectCodeCommit(pullRequestLinkCommit(revealUrl));
       void loadCodeTab();
     }
+    // Without that tab the link only opens the pull request.
+    if (next === "artifacts" && detail !== null && !isTabAvailable(next))
+      return settleReveal(revealUrl);
     selectTab(next);
     // These name a tab, not a place in it.
-    if (revealAnchor?.kind === "code" || revealAnchor?.kind === "commits") settleReveal(revealUrl);
+    if (
+      revealAnchor?.kind === "code" ||
+      revealAnchor?.kind === "commits" ||
+      revealAnchor?.kind === "artifacts"
+    )
+      settleReveal(revealUrl);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a clicked link lives in the panel store and selects its tab even when the panel is already mounted
   useEffect(() => {

@@ -596,6 +596,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const [chosenSection, setSection] = useState<"overview" | "artifacts" | "activity" | "guide">(
     () => {
       const kind = parsePullRequestAnchor(params.navigationUrl)?.kind;
+      if (kind === "artifacts") return kind;
       return kind === "timeline" || kind === "commits" ? "activity" : "overview";
     },
   );
@@ -649,7 +650,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const [headerHeight, setHeaderHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const scrollViews = useRef<Partial<Record<typeof section, LegendListRef | null>>>({});
-  const artifactRestoreOffset = useRef(0);
+  const artifactRestoreOffset = useRef<number | null>(null);
   // AnimatedLegendList re-attaches its handle and sets state whenever its ref changes,
   // so an inline ref in the tab map loops the screen into "Maximum update depth exceeded".
   const [listRefs] = useState(() => {
@@ -695,6 +696,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     } else if (target?.kind === "commits") {
       selectSection("activity");
       activity.showCommits();
+    } else if (target?.kind === "artifacts") {
+      if (chosenSection !== "artifacts" && (artifacts || !pr)) selectSection("artifacts");
     } else if (target?.kind === "checks" || target?.kind === "summary") {
       selectSection("overview");
       // Checks and the description head Overview, which a reused screen may have scrolled past.
@@ -1135,7 +1138,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                     setListAnimationsReady(true);
                     if (tab === "artifacts")
                       scrollViews.current[tab]?.scrollToOffset({
-                        offset: artifactRestoreOffset.current,
+                        offset: artifactRestoreOffset.current ?? -contentTopInset,
                         animated: false,
                       });
                   }}
