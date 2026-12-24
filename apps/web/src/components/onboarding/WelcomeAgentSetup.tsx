@@ -990,10 +990,10 @@ function StepBody({
               ) : setup.preparing.has(instanceId) ? (
                 <StepText>{gt`Starting the official installer…`}</StepText>
               ) : null}
-              {installerNote === null ? null : (
-                <StepText dir={textDirection(m(installerNote))}>{m(installerNote)}</StepText>
-              )}
             </>
+          )}
+          {installerNote === null ? null : (
+            <StepText dir={textDirection(m(installerNote))}>{m(installerNote)}</StepText>
           )}
           <StepActions>
             {!running && !setup.preparing.has(instanceId) ? (
