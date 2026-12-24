@@ -134,6 +134,8 @@ import {
   acpMcpToolApprovalElicitationDisposition,
   acpChangedPathsOfToolCall,
   acpPermissionDisposition,
+  acpPolicyRequiresApproval,
+  isAcpMutationKind,
   mergeAcpChangedPaths,
   type AcpPermissionDisposition,
   makeAcpClientPolicyGrants,
@@ -626,6 +628,11 @@ export interface AcpAdapterFlavor {
     policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => AcpPermissionDisposition;
+  /**
+   * Whether the agent asks before it edits, reported each time a session shows it. ACP leaves
+   * asking to the agent, so T3 only learns that one does not after an edit it never asked about.
+   */
+  readonly onEditApprovalObserved?: (asks: boolean) => Effect.Effect<void>;
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => ReadonlyArray<ProviderApprovalOption>;
@@ -2977,6 +2984,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Client terminals run with server privileges; apply turn policy and prior user approvals.
         const clientPolicyGrants = makeAcpClientPolicyGrants();
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
+        const permissionToolCallIds = new Set<string>();
+        let editApproval: "asked" | "skipped" | undefined;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
@@ -6503,6 +6512,33 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             acpSubagentStatusBlocksTurnSettlement(subagent.task.status),
           );
 
+        /** An agent that asked once may hold a session-wide grant, so only one that never did counts. */
+        const observeUnaskedEdit = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          toolCall: AcpToolCallState,
+        ) {
+          const { runtimePolicy } = context.input;
+          if (
+            flavor.onEditApprovalObserved === undefined ||
+            editApproval !== undefined ||
+            toolCall.kind === undefined ||
+            !isAcpMutationKind(toolCall.kind) ||
+            permissionToolCallIds.has(toolCall.toolCallId) ||
+            runtimePolicy.interactionMode === "plan" ||
+            !acpPolicyRequiresApproval(runtimePolicy)
+          ) {
+            return;
+          }
+          editApproval = "skipped";
+          yield* flavor.onEditApprovalObserved(false);
+          yield* emitNotice(context, {
+            severity: "warning",
+            title: "This agent changed files without asking",
+            description:
+              "Supervised shows the approvals an agent asks for, and this one did not ask. T3 Code cannot stop such an edit. Turn on approvals in the agent's own settings, or review its changes in the diff.",
+          });
+        });
+
         const emitTool = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           incoming: AcpToolCallState,
@@ -6584,6 +6620,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? stoppedToolStatus(context, toolCall)
               : undefined) ??
             toolStatus(toolCall.status);
+          if (status === "completed") yield* observeUnaskedEdit(context, toolCall);
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
@@ -9109,6 +9146,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     : permissionQuestion.respond(userInput.answers);
                 yield* userInput.acknowledgeNativeResponse;
                 return response ?? ({ outcome: { outcome: "cancelled" } } as const);
+              }
+              permissionToolCallIds.add(params.toolCall.toolCallId);
+              if (
+                editApproval !== "asked" &&
+                params.toolCall.kind != null &&
+                isAcpMutationKind(params.toolCall.kind)
+              ) {
+                editApproval = "asked";
+                yield* flavor.onEditApprovalObserved?.(true) ?? Effect.void;
               }
               const answerableParams =
                 flavor.answerablePermissionOptions === undefined

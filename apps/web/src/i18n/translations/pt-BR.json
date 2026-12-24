@@ -35,6 +35,7 @@
   "d9d985895fec59a3": "Suas configurações do Claude desativam o modo automático.",
   "ee9ff58cbf4e181d": "As configurações do Claude deste projeto desativam o modo automático.",
   "4066a6fa46581d96": "As configurações do Claude desativam o modo automático.",
+  "24437940ff24f3c7": "Este agente alterou arquivos sem pedir aprovação.",
   "38a44e5419e8155a": ["A política de ", ["organization"], " não permite conexões de outros dispositivos."],
   "9f63780fba436eaf": ["A política de ", ["organization"], " não permite o T3 Connect."],
   "ce3cd163937e0408": ["A política de ", ["organization"], " não permite tarefas de webhook."],

@@ -35,6 +35,7 @@
   "d9d985895fec59a3": "Your Claude settings turn auto mode off.",
   "ee9ff58cbf4e181d": "This project's Claude settings turn auto mode off.",
   "4066a6fa46581d96": "Claude's settings turn auto mode off.",
+  "24437940ff24f3c7": "This agent changed files without asking for approval.",
   "38a44e5419e8155a": [["organization"], "'s policy does not allow connecting from other devices."],
   "9f63780fba436eaf": [["organization"], "'s policy does not allow T3 Connect."],
   "ce3cd163937e0408": [["organization"], "'s policy does not allow webhook tasks."],

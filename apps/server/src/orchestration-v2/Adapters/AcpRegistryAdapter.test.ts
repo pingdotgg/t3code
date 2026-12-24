@@ -310,10 +310,14 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   };
 
   let published: AcpRegistryLiveConfiguration | undefined;
+  let coordinator:
+    | AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator["Service"]
+    | undefined;
   const coordinatorLayer = Layer.effect(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     Effect.gen(function* () {
       const base = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      coordinator = base;
       if (options.liveConfiguration !== undefined) {
         yield* base.publishLiveConfiguration(instanceId, options.liveConfiguration);
       }
@@ -407,6 +411,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
     offers,
     offered,
     latestPublished: () => published,
+    editsWithoutAsking: () => coordinator!.editsWithoutAsking(instanceId),
     awaitMarker,
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
   };
@@ -472,6 +477,71 @@ describe("AcpRegistryAdapter", () => {
       assert.lengthOf(reg.harness.terminals(), 1);
       yield* TestClock.adjust("3 seconds");
       assert.equal((yield* cont.awaitTerminal()).status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("says when an agent edits without asking, until it asks", () =>
+    Effect.gen(function* () {
+      const edit = (id: string, asks: boolean) =>
+        Effect.fnUntraced(function* (ctrl: FakeAcpRuntimeController) {
+          const call = { toolCallId: id, title: "Edit a.ts", kind: "edit" as const };
+          if (asks) {
+            yield* ctrl.requestPermission({
+              sessionId: ROOT,
+              toolCall: { ...call, status: "pending" },
+              options: [{ optionId: "always", name: "Always", kind: "allow_always" }],
+            });
+          }
+          yield* emit(ctrl, u.tool(id, { ...call, status: "completed" }));
+        });
+      const turns = [
+        [edit("silent-1", false), edit("silent-2", false)],
+        [edit("asked", true), edit("allowed-by-session", false)],
+      ];
+      let prompt = 0;
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/some-agent", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult(),
+          onPrompt: (_p, _o, ctrl) =>
+            Effect.forEach(turns[prompt++]!, (step) => step(ctrl), { discard: true }).pipe(
+              Effect.as(END_TURN),
+            ),
+        },
+      });
+      const notices = () =>
+        reg.harness
+          .turnItems()
+          .flatMap((item) => (item.type === "system_notice" ? [[item.level, item.title]] : []));
+
+      assert.equal((yield* reg.thread.turn("edit")).terminal.status, "completed");
+      assert.deepEqual(notices(), [["warning", "This agent changed files without asking"]]);
+      assert.isTrue(yield* reg.editsWithoutAsking());
+
+      const asking = yield* reg.thread.startTurn("edit again");
+      const request = yield* asking.awaitRequest();
+      yield* asking.respond({ requestId: request.id, decision: "acceptForSession" });
+      assert.equal((yield* asking.awaitTerminal()).status, "completed");
+      assert.lengthOf(notices(), 1, "an approved session is not an unasked edit");
+      assert.isFalse(yield* reg.editsWithoutAsking());
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not mind unasked edits in Full access", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/some-agent", commandArgs: ["acp"] },
+        runtimeMode: "full-access",
+        runtime: {
+          initializeResult: defaultAcpInitializeResult(),
+          onPrompt: emitPrompt(
+            u.tool("edit", { title: "Edit a.ts", kind: "edit", status: "completed" }),
+          ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("edit")).terminal.status, "completed");
+      assert.isFalse(reg.harness.turnItems().some((item) => item.type === "system_notice"));
+      assert.isFalse(yield* reg.editsWithoutAsking());
     }).pipe(Effect.provide(layerTest)),
   );
 

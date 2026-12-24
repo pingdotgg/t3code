@@ -35,6 +35,7 @@
   "d9d985895fec59a3": "Dina Claude-inställningar stänger av autoläget.",
   "ee9ff58cbf4e181d": "Projektets Claude-inställningar stänger av autoläget.",
   "4066a6fa46581d96": "Claudes inställningar stänger av autoläget.",
+  "24437940ff24f3c7": "Den här agenten ändrade filer utan att be om godkännande.",
   "38a44e5419e8155a": ["Policyn för ", ["organization"], " tillåter inte anslutning från andra enheter."],
   "9f63780fba436eaf": ["Policyn för ", ["organization"], " tillåter inte T3 Connect."],
   "ce3cd163937e0408": ["Policyn för ", ["organization"], " tillåter inte webhook-uppgifter."],

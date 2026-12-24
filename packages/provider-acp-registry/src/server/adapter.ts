@@ -407,6 +407,8 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
               })
               .pipe(Effect.as(catalogKey.length > 0 ? catalogKey : null));
           },
+          onEditApprovalObserved: (asks) =>
+            runtimeCoordinator.setEditsWithoutAsking(options.instanceId, !asks),
           onUrlElicitation: ({ elicitationId, url, message }) => {
             const normalizedUrl = normalizeAcpRegistryWebUrl(url);
             if (normalizedUrl === undefined || elicitationId.trim().length === 0) {

@@ -91,6 +91,11 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
       ) => Effect.Effect<void>,
       options?: { readonly afterRevision?: number },
     ) => Effect.Effect<void>;
+    readonly setEditsWithoutAsking: (
+      instanceId: ProviderInstanceId,
+      value: boolean,
+    ) => Effect.Effect<void>;
+    readonly editsWithoutAsking: (instanceId: ProviderInstanceId) => Effect.Effect<boolean>;
     readonly requestUrlAuthentication: (
       instanceId: ProviderInstanceId,
       action: AcpRegistryUrlAuthAction,
@@ -139,6 +144,7 @@ const make = Effect.gen(function* () {
     ReadonlyMap<ProviderInstanceId, PendingUrlAuthAction>
   >(new Map());
   const sessionMutationPermit = yield* Semaphore.make(1);
+  const unaskedEditors = new Set<ProviderInstanceId>();
 
   const withForegroundStartup: AcpRegistryRuntimeCoordinator["Service"]["withForegroundStartup"] = (
     agentId,
@@ -258,6 +264,19 @@ const make = Effect.gen(function* () {
         Stream.runForEach((entry) => onUpdate(entry.configuration, entry.revision)),
       );
 
+  const setEditsWithoutAsking: AcpRegistryRuntimeCoordinator["Service"]["setEditsWithoutAsking"] = (
+    instanceId,
+    value,
+  ) =>
+    Effect.sync(() => {
+      if (value) unaskedEditors.add(instanceId);
+      else unaskedEditors.delete(instanceId);
+    });
+
+  const editsWithoutAsking: AcpRegistryRuntimeCoordinator["Service"]["editsWithoutAsking"] = (
+    instanceId,
+  ) => Effect.sync(() => unaskedEditors.has(instanceId));
+
   const requestUrlAuthentication: AcpRegistryRuntimeCoordinator["Service"]["requestUrlAuthentication"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.requestUrlAuthentication")(
       function* (instanceId, action) {
@@ -333,6 +352,8 @@ const make = Effect.gen(function* () {
     getLiveConfiguration,
     getLiveConfigurationWithRevision,
     watchLiveConfiguration,
+    setEditsWithoutAsking,
+    editsWithoutAsking,
     requestUrlAuthentication,
     acceptUrlAuthentication,
     getUrlAuthAction,
