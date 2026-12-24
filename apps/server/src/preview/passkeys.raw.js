@@ -18,12 +18,17 @@
           deadline.abort(new DOMException(message, "NotAllowedError"));
         }, 30_000);
         try {
-          const signals = options.signal ? [options.signal, deadline.signal] : [deadline.signal];
-          // A spread would drop inherited and non-enumerable options, which Chromium reads.
-          return await native.call(
-            this,
-            Object.create(options, { signal: { value: AbortSignal.any(signals) } }),
+          const signal = AbortSignal.any(
+            options.signal ? [options.signal, deadline.signal] : [deadline.signal],
           );
+          // A copy would drop inherited and non-enumerable options, which Chromium reads.
+          const bounded = new Proxy(
+            {},
+            {
+              get: (_, key) => (key === "signal" ? signal : options[key]),
+            },
+          );
+          return await native.call(this, bounded);
         } finally {
           clearTimeout(timer);
         }
