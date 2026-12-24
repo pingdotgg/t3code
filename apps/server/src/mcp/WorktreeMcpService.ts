@@ -1,19 +1,14 @@
+import { CommandId, MessageId, type ProjectId, type RunId } from "@t3tools/contracts/baseSchemas";
+import type { GitCommandError, VcsListRefsInput, VcsListRefsResult } from "@t3tools/contracts/git";
+import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
 import {
-  CommandId,
-  type GitCommandError,
-  type TaskFolderError,
-  MessageId,
-  type ProjectId,
-  type RunId,
   WorktreeMcpFailure,
   type WorktreeMcpContinuationStatus,
   type WorktreeMcpHandoffInput,
   type WorktreeMcpHandoffResult,
   type WorktreeMcpSetupScriptStatus,
   type WorktreeMcpStatusResult,
-  type VcsListRefsInput,
-  type VcsListRefsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeMcp";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -396,16 +391,9 @@ const make = Effect.gen(function* () {
               worktreePath,
               expectedWorktreePath: null,
               // Binding detaches the session and ends the caller; a later send could lose the race.
-              ...(input.continuationPrompt !== undefined
-                ? {
-                    continuation: {
-                      messageId: ids.continuationMessageId,
-                      text: input.continuationPrompt,
-                    },
-                  }
-                : resumeRunId === null
-                  ? {}
-                  : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
+              ...(resumeRunId === null
+                ? {}
+                : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
             })
             .pipe(
               Effect.catchCause((cause) => {
@@ -568,12 +556,18 @@ const make = Effect.gen(function* () {
   const listRefs: WorktreeMcpService["Service"]["listRefs"] = Effect.fn(
     "WorktreeMcpService.listRefs",
   )(function* ({ worktreePath, workspaceRoot, ...refs }) {
-    // Storage cleanup removes a worktree but keeps its path on the thread.
-    const cwd =
-      worktreePath !== null && (yield* fileSystem.exists(worktreePath))
-        ? worktreePath
-        : workspaceRoot;
-    return yield* gitWorkflow.listRefs({ ...refs, cwd });
+    // Storage cleanup removes a worktree but keeps its path on the thread; leftovers can keep the folder.
+    if (
+      worktreePath !== null &&
+      worktreePath !== workspaceRoot &&
+      (yield* fileSystem.exists(worktreePath))
+    ) {
+      const worktreeRefs = yield* gitWorkflow.listRefs({ ...refs, cwd: worktreePath });
+      if (worktreeRefs.isRepo) {
+        return worktreeRefs;
+      }
+    }
+    return yield* gitWorkflow.listRefs({ ...refs, cwd: workspaceRoot });
   });
 
   return WorktreeMcpService.of({ handoff, status, listRefs });
