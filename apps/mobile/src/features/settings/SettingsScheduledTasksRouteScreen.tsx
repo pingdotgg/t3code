@@ -485,11 +485,14 @@ export function SettingsScheduledTasksRouteScreen({
           taskId={linkedTaskId}
           onFound={(task) => {
             navigation.setParams({ environmentId: undefined, taskId: undefined });
+            // A form opened while the link waited for its environment keeps its draft.
+            if (!navigation.isFocused()) return;
             if (task) edit(linkedEnvironment, task);
             else Dialog.alert(gt`This task no longer exists.`);
           }}
           onFailed={(reason) => {
             navigation.setParams({ environmentId: undefined, taskId: undefined });
+            if (!navigation.isFocused()) return;
             Dialog.alert(gt`Could not load scheduled tasks.`, reason);
           }}
         />
