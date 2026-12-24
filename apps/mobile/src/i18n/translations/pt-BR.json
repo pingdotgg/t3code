@@ -7864,6 +7864,7 @@
   "1bcc50cc8d8214f3": "ID opcional do método de autenticação ACP. Por padrão, o primeiro método gerenciado pelo agente é selecionado.",
   "cea6169a06d7fac8": "Caminho do binário fx. Todas as instâncias do fx nesta máquina compartilham o login do fx.",
   "49c842ce00271970": "Caminho do binário da CLI do Kiro.",
+  "aede8301cb5cd4a2": "Caminho do binário do Empryo.",
   "8c50f508a32ef536": "Caminho do binário do Muse Code neste ambiente. Entre com muse login nesse host.",
   "55c5e772a15a272b": "Caminho do binário do OpenCode.",
   "a52641d13d0ce376": "Deixe em branco para o T3 Code iniciar o servidor quando necessário.",

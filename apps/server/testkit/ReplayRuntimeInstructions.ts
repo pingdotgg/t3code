@@ -16,7 +16,9 @@ export function materializeReplayTranscriptRuntimeInstructions(
           ? "acpRegistry"
           : runtime.driver === "fx"
             ? "fx"
-            : undefined;
+            : runtime.driver === "empryo"
+              ? "Empryo"
+              : undefined;
   if (harness === undefined) return transcript;
   // The notes name the model and effort, so each prompt expects the ones its session runs with.
   const sessionModels = new Map<unknown, string>();

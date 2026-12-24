@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-21T19:30:00Z",
+  "updatedAt": "2026-12-24T15:00:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -119,6 +119,15 @@
       "ranges": [
         { "range": ">=0.0.13", "status": "supported" },
         { "range": "<0.0.13", "status": "unsupported" }
+      ]
+    },
+    {
+      "driver": "empryo",
+      "t3CodeRange": ">=0.1.17",
+      "recommendedRange": ">=4.2.2",
+      "ranges": [
+        { "range": ">=4.2.2", "status": "supported" },
+        { "range": "<4.2.2", "status": "unknown" }
       ]
     }
   ],

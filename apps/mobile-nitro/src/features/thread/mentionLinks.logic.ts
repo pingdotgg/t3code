@@ -34,6 +34,7 @@ const PROVIDER_CHIPS: Readonly<Record<string, { readonly accent?: string }>> = {
   claudeAgent: { accent: "#D97757" },
   codex: {},
   cursor: {},
+  empryo: {},
   fx: {},
   kiro: { accent: "#9046FF" },
   muse: { accent: "#0081fb" },

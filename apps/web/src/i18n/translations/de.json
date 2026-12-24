@@ -9840,6 +9840,7 @@
   "1bcc50cc8d8214f3": "Optionale ID der ACP-Authentifizierungsmethode. Standardmäßig wird die erste vom Agenten verwaltete Methode gewählt.",
   "cea6169a06d7fac8": "Pfad zur fx-Binärdatei. Alle fx-Instanzen auf diesem Rechner teilen sich die fx-Anmeldung.",
   "49c842ce00271970": "Pfad zur Kiro-CLI-Binärdatei.",
+  "aede8301cb5cd4a2": "Pfad zur Empryo-Binärdatei.",
   "8c50f508a32ef536": "Pfad zur Muse-Code-Binärdatei in dieser Umgebung. Melde dich auf diesem Host mit muse login an.",
   "55c5e772a15a272b": "Pfad zur OpenCode-Binärdatei.",
   "a52641d13d0ce376": "Leer lassen, damit T3 Code den Server bei Bedarf startet.",

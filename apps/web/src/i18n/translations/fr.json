@@ -9649,6 +9649,7 @@
   "1bcc50cc8d8214f3": "ID facultatif de la méthode d’authentification ACP. Par défaut, la première méthode gérée par l’agent est sélectionnée.",
   "cea6169a06d7fac8": "Chemin du binaire fx. Toutes les instances fx de cette machine partagent sa connexion fx.",
   "49c842ce00271970": "Chemin du binaire de la CLI Kiro.",
+  "aede8301cb5cd4a2": "Chemin du binaire Empryo.",
   "8c50f508a32ef536": "Chemin du binaire Muse Code sur cet environnement. Connectez-vous avec muse login sur cet hôte.",
   "55c5e772a15a272b": "Chemin du binaire OpenCode.",
   "a52641d13d0ce376": "Laissez vide pour que T3 Code lance le serveur quand nécessaire.",

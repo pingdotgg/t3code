@@ -201,6 +201,7 @@ import {
   toolCallReadOnlyOnRequestInput,
   toolCallReadOnlyOnRequestKiroInput,
 } from "./tool_call_read_only_on_request/input.ts";
+import { assertToolCallReadOnlyOnRequestEmpryoOutput } from "./tool_call_read_only_on_request/empryo_output.ts";
 import { assertToolCallReadOnlyOnRequestFxOutput } from "./tool_call_read_only_on_request/fx_output.ts";
 import {
   stopBackgroundWorkAfterFailedTurnInput,
@@ -244,6 +245,7 @@ import {
   CLAUDE_MODEL_SELECTION,
   CODEX_MODEL_SELECTION,
   CURSOR_MODEL_SELECTION,
+  EMPRYO_MODEL_SELECTION,
   FX_MODEL_SELECTION,
   KIRO_MODEL_SELECTION,
   MUSE_MODEL_SELECTION,
@@ -789,6 +791,12 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         assertOutput: assertSimpleOutput,
       },
       {
+        driver: ProviderDriverKind.make("empryo"),
+        transcriptFile: new URL("./simple/empryo_transcript.ndjson", import.meta.url),
+        modelSelection: EMPRYO_MODEL_SELECTION,
+        assertOutput: assertSimpleOutput,
+      },
+      {
         driver: ProviderDriverKind.make("fx"),
         transcriptFile: new URL("./simple/fx_transcript.ndjson", import.meta.url),
         modelSelection: FX_MODEL_SELECTION,
@@ -849,6 +857,17 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
+        runtimePolicyOverride: DENIED_WRITE_POLICY,
+        expectedAbsentWorkspacePaths: [TOOL_CALL_DENIED_WRITE_TARGET],
+        assertOutput: assertToolCallDeniedWriteOutput,
+      },
+      {
+        driver: ProviderDriverKind.make("empryo"),
+        transcriptFile: new URL(
+          "./tool_call_denied_write/empryo_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: EMPRYO_MODEL_SELECTION,
         runtimePolicyOverride: DENIED_WRITE_POLICY,
         expectedAbsentWorkspacePaths: [TOOL_CALL_DENIED_WRITE_TARGET],
         assertOutput: assertToolCallDeniedWriteOutput,
@@ -917,6 +936,16 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         modelSelection: CLAUDE_MODEL_SELECTION,
         runtimePolicyOverride: READ_ONLY_ON_REQUEST_POLICY,
         assertOutput: assertToolCallReadOnlyOnRequestOutput,
+      },
+      {
+        driver: ProviderDriverKind.make("empryo"),
+        transcriptFile: new URL(
+          "./tool_call_read_only_on_request/empryo_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: EMPRYO_MODEL_SELECTION,
+        runtimePolicyOverride: READ_ONLY_ON_REQUEST_POLICY,
+        assertOutput: assertToolCallReadOnlyOnRequestEmpryoOutput,
       },
       {
         driver: ProviderDriverKind.make("fx"),
@@ -1427,6 +1456,12 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         assertOutput: assertMultiTurnOutput,
       },
       {
+        driver: ProviderDriverKind.make("empryo"),
+        transcriptFile: new URL("./multi_turn/empryo_transcript.ndjson", import.meta.url),
+        modelSelection: EMPRYO_MODEL_SELECTION,
+        assertOutput: assertMultiTurnOutput,
+      },
+      {
         driver: ProviderDriverKind.make("fx"),
         transcriptFile: new URL("./multi_turn/fx_transcript.ndjson", import.meta.url),
         modelSelection: FX_MODEL_SELECTION,
@@ -1889,6 +1924,19 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         modelSelection: CURSOR_MODEL_SELECTION,
         runtimePolicyOverride: WORKSPACE_NEVER_POLICY,
         assertOutput: assertTurnInterruptMidToolCursorOutput,
+      },
+      {
+        driver: ProviderDriverKind.make("empryo"),
+        transcriptFile: new URL(
+          "./turn_interrupt_mid_tool/empryo_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: EMPRYO_MODEL_SELECTION,
+        runtimePolicyOverride: {
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "dangerFullAccess" },
+        },
+        assertOutput: assertTurnInterruptMidToolFxOutput,
       },
       {
         driver: ProviderDriverKind.make("fx"),
