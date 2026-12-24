@@ -1,12 +1,12 @@
 import {
   STATIC_KEYBINDING_COMMANDS,
-  type ClientSettings,
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import type { ClientSettings } from "@t3tools/contracts/settings";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   createKeybindingShortcutMatcher,
@@ -472,6 +472,7 @@ export function filterKeybindingRows(
   const matchesUnassigned = matches(
     resolve(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`),
   );
+  const matchesAlways = matches(resolve(msg("Always")));
   const shortcutTokens = textQuery
     .replace(/[⌘⌃⌥⇧]/g, " $& ")
     .split(/[+\s]+/)
@@ -489,6 +490,7 @@ export function filterKeybindingRows(
         (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
           shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform))) ||
       matches(row.when) ||
+      (!row.isUnassigned && !row.when && matchesAlways) ||
       matches(row.source) ||
       (row.source !== "Default" && matches(resolve(KEYBINDING_SOURCE_LABELS[row.source])))
     );
