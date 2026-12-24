@@ -55,7 +55,7 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
       fail("This WebView cannot keep environments apart. Update Android System WebView.")
       return
     }
-    val profile = "t3-preview-tunnel-$environmentId"
+    val profile = profileName(environmentId)
     ProfileStore.getInstance().getOrCreateProfile(profile)
     val webView = WebView(context)
     // The profile must be set before anything else touches this WebView.
@@ -197,7 +197,19 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
 
   fun reload() = main.post { webView?.reload() }
 
-  private companion object {
-    const val SCROLL_STEP_DP = 24f
+  companion object {
+    private const val SCROLL_STEP_DP = 24f
+
+    private fun profileName(environmentId: String) = "t3-preview-tunnel-$environmentId"
+
+    /** Forgets a removed environment's sign-ins, which its profile keeps on disk. Main thread only. */
+    fun clearData(environmentId: String) {
+      if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+      // Emptied, not deleted: deleting a profile throws while a WebView still uses it.
+      val profile = ProfileStore.getInstance().getProfile(profileName(environmentId)) ?: return
+      profile.webStorage.deleteAllData()
+      profile.cookieManager.removeAllCookies(null)
+      profile.cookieManager.flush()
+    }
   }
 }

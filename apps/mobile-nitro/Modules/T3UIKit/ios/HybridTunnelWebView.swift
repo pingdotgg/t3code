@@ -356,6 +356,12 @@ private final class T3EnvironmentProxy {
     return proxy
   }
 
+  static func clearData(_ environmentId: String) {
+    proxies[environmentId]?.dataStore?.removeData(
+      ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast
+    ) {}
+  }
+
   private var views: [WeakTunnelView] = []
   private var listener: T3SocksListener?
   private var port: UInt16?
@@ -436,6 +442,12 @@ private final class T3EnvironmentProxy {
     self.waiting = []
     for onReady in waiting { onReady(port) }
   }
+}
+
+/// Forgets a removed environment's sign-ins, which would otherwise last until the app quits.
+/// Main thread only.
+func clearTunnelWebsiteData(environmentId: String) {
+  T3EnvironmentProxy.clearData(environmentId)
 }
 
 private struct WeakTunnelView {

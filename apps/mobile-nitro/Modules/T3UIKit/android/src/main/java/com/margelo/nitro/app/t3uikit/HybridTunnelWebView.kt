@@ -99,6 +99,18 @@ private constructor(
   }
 }
 
+private fun tunnelProfileName(environmentId: String) = "t3-preview-tunnel-$environmentId"
+
+/** Forgets a removed environment's sign-ins, which its profile keeps on disk. Main thread only. */
+internal fun clearTunnelProfile(environmentId: String) {
+  if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+  // Emptied, not deleted: deleting a profile throws while a WebView still uses it.
+  val profile = ProfileStore.getInstance().getProfile(tunnelProfileName(environmentId)) ?: return
+  profile.webStorage.deleteAllData()
+  profile.cookieManager.removeAllCookies(null)
+  profile.cookieManager.flush()
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
   var onAccessRequest: ((String) -> Unit)? = null
@@ -131,7 +143,7 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
     this.environmentId = envId
     val wv = WebView(context)
     if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-      val profile = "t3-preview-tunnel-$envId"
+      val profile = tunnelProfileName(envId)
       runCatching {
         ProfileStore.getInstance().getOrCreateProfile(profile)
         WebViewCompat.setProfile(wv, profile)

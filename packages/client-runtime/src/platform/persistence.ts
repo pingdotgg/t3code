@@ -180,7 +180,14 @@ export class EnvironmentCacheStore extends Context.Service<
 >()("@t3tools/client-runtime/platform/persistence/EnvironmentCacheStore") {}
 
 export class EnvironmentOwnedDataCleanup extends Context.Reference<{
-  readonly clear: (environmentId: EnvironmentId) => Effect.Effect<void>;
+  /**
+   * `withdrawn` means the platform stopped listing one of its own environments, as during a backend
+   * restart. It can come back unasked, so data the user cannot recreate must stay.
+   */
+  readonly clear: (
+    environmentId: EnvironmentId,
+    options?: { readonly withdrawn: boolean },
+  ) => Effect.Effect<void>;
 }>("@t3tools/client-runtime/platform/persistence/EnvironmentOwnedDataCleanup", {
   defaultValue: () => ({
     clear: () => Effect.void,

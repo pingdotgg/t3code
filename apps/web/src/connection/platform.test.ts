@@ -417,6 +417,50 @@ describe("desktop-local bearer cache across token changes", () => {
 });
 
 describe("environment removal", () => {
+  it.effect(
+    "clears every profile, but nothing when the platform only withdrew the environment",
+    () =>
+      Effect.gen(function* () {
+        const clearCookies = vi.fn(async (_environmentId?: string, _profileId?: string) => {});
+        const clearCache = vi.fn(async (_environmentId?: string, _profileId?: string) => {
+          throw new Error("cache is busy");
+        });
+        vi.stubGlobal("window", {
+          location: new URL("t3code-dev://app/"),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          desktopBridge: {
+            getAppBranding: () => null,
+            getClientPlatform: () => "linux",
+            getLocalEnvironmentEnabled: () => true,
+            getLocalEnvironmentBootstraps: () => [],
+            getClientSettings: async () => ({
+              browserProfiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+            }),
+            preview: { clearCookies, clearCache },
+          },
+        });
+        vi.resetModules();
+        const platform = yield* Effect.promise(() => import("./platform.ts"));
+        const environmentId = EnvironmentId.make("removed-environment");
+
+        yield* Effect.gen(function* () {
+          const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
+          yield* cleanup.clear(environmentId, { withdrawn: true });
+          expect(clearCookies).not.toHaveBeenCalled();
+          yield* cleanup.clear(environmentId);
+        }).pipe(Effect.provide(platform.layer));
+
+        for (const clear of [clearCookies, clearCache]) {
+          expect(clear.mock.calls).toEqual([
+            [environmentId, "default"],
+            [environmentId, "incognito"],
+            [environmentId, "profile-work"],
+          ]);
+        }
+      }),
+  );
+
   it.effect("clears the removed environment's built-in browser cookies", () =>
     Effect.gen(function* () {
       const clearCookies = vi.fn(async (_environmentId?: string, _profileId?: string) => {});

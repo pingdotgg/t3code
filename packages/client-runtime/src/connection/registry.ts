@@ -976,7 +976,7 @@ export const make = Effect.gen(function* () {
                   }),
                 ),
               ),
-              ownedDataCleanup.clear(environmentId),
+              ownedDataCleanup.clear(environmentId, { withdrawn: true }),
             ],
             { concurrency: "unbounded", discard: true },
           );

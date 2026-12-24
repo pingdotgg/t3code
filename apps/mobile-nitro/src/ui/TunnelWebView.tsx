@@ -7,7 +7,9 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { readPreviewTunnelUrl } from "../state/preview.ts";
+import { clearTunnelData } from "./uikit.ts";
 
 interface NativeProps extends SharedViewProps {
   environmentId?: string;
@@ -35,6 +37,8 @@ const NativeTunnelWebViewHost = registerView("TunnelWebView", () => new NativeTu
 });
 
 export type { TunnelNavigation };
+
+clearWhenEnvironmentRemoved(clearTunnelData);
 
 const TUNNEL_FAILURE_CAUSES = ["environment", "port", "outdated"] as const;
 type TunnelFailureCause = (typeof TUNNEL_FAILURE_CAUSES)[number];

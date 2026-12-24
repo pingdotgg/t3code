@@ -289,6 +289,12 @@ export const hitchRecorder = {
   clear: (): void => (native ??= new T3UIKit()).clearHitches(),
 };
 
+/** See T3UIKit.clearTunnelData. */
+export function clearTunnelData(environmentId: string): void {
+  native ??= new T3UIKit();
+  native.clearTunnelData(environmentId);
+}
+
 export function impactHaptic(): void {
   native ??= new T3UIKit();
   native.impactHaptic();

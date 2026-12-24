@@ -456,6 +456,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     MainActor.assumeIsolated { HitchMonitor.shared.clear() }
   }
 
+  func clearTunnelData(environmentId: String) throws {
+    DispatchQueue.main.async { clearTunnelWebsiteData(environmentId: environmentId) }
+  }
+
   func impactHaptic() throws {
     DispatchQueue.main.async {
       UIImpactFeedbackGenerator(style: .light).impactOccurred()
