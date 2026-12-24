@@ -6513,17 +6513,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
 
         /** An agent that asked once may hold a session-wide grant, so only one that never did counts. */
-        const observeUnaskedEdit = Effect.fnUntraced(function* (
+        const observeEditApproval = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           toolCall: AcpToolCallState,
+          status: ProjectedToolStatus,
         ) {
           const { runtimePolicy } = context.input;
           if (
             flavor.onEditApprovalObserved === undefined ||
-            editApproval !== undefined ||
+            editApproval === "asked" ||
             toolCall.kind === undefined ||
-            !isAcpMutationKind(toolCall.kind) ||
-            permissionToolCallIds.has(toolCall.toolCallId) ||
+            !isAcpMutationKind(toolCall.kind)
+          ) {
+            return;
+          }
+          // The request may have left the kind off, so the call is what shows it was for an edit.
+          if (permissionToolCallIds.has(toolCall.toolCallId)) {
+            editApproval = "asked";
+            yield* flavor.onEditApprovalObserved(true);
+            return;
+          }
+          if (
+            editApproval === "skipped" ||
+            status !== "completed" ||
             runtimePolicy.interactionMode === "plan" ||
             !acpPolicyRequiresApproval(runtimePolicy)
           ) {
@@ -6620,7 +6632,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? stoppedToolStatus(context, toolCall)
               : undefined) ??
             toolStatus(toolCall.status);
-          if (status === "completed") yield* observeUnaskedEdit(context, toolCall);
+          yield* observeEditApproval(context, toolCall, status);
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
@@ -9148,13 +9160,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return response ?? ({ outcome: { outcome: "cancelled" } } as const);
               }
               permissionToolCallIds.add(params.toolCall.toolCallId);
-              if (
-                editApproval !== "asked" &&
-                params.toolCall.kind != null &&
-                isAcpMutationKind(params.toolCall.kind)
-              ) {
+              if (params.toolCall.kind != null && isAcpMutationKind(params.toolCall.kind)) {
                 editApproval = "asked";
                 yield* flavor.onEditApprovalObserved?.(true) ?? Effect.void;
+              } else if (
+                params.toolCall.kind === "other" &&
+                params.toolCall.toolCallId === transportRequestId
+              ) {
+                // ACP v2 may ask without naming a tool call, so this could have been for an edit.
+                editApproval = "asked";
               }
               const answerableParams =
                 flavor.answerablePermissionOptions === undefined
@@ -9712,6 +9726,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
+            permissionToolCallIds.clear();
             yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
             yield* setActiveSessionSetup(candidate);
             yield* Ref.set(activeSelection, null);
