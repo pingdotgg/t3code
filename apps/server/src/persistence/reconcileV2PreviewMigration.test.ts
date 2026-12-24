@@ -132,6 +132,7 @@ describe("V2 preview upgrade", () => {
         [150, "ScheduledTaskSendMode"],
         [151, "ThreadMessageCjkSearch"],
         [152, "ProjectionProjectsCreatedAsNewProject"],
+        [153, "WorkflowStepMessage"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -307,6 +308,7 @@ describe("V2 preview upgrade", () => {
         [150, "ScheduledTaskSendMode"],
         [151, "ThreadMessageCjkSearch"],
         [152, "ProjectionProjectsCreatedAsNewProject"],
+        [153, "WorkflowStepMessage"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

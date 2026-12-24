@@ -653,6 +653,7 @@ export function layerWithRegistry<Error>(
           Layer.provide(ProviderRuntimeRecoveryService.layer),
           Layer.provide(
             Layer.mergeAll(
+              layerDatabase,
               layerStores,
               layerEventSinkProvided,
               IdAllocator.layer,

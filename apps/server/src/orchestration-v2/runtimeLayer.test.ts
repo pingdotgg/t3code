@@ -4,8 +4,10 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
-import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { agentMessageId, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { settleTurn } from "../workflows/workflowAgent.ts";
+import * as WorkflowStore from "../workflows/WorkflowStore.ts";
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
@@ -13585,7 +13587,134 @@ it.layer(
   );
 });
 
-it.layer(layerSharedApplicationDataPlaneTest)("workflow agent issue links", (it) => {
+const layerWorkflowAgentThreads = (forge: WorkflowForge["Service"]) =>
+  WorkflowAgentThreads.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+        Layer.mock(ThreadIssueService.ThreadIssueService)({}),
+        Layer.mock(PeerLinks.PeerLinks)({}),
+        Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-agents")),
+        }),
+        NodeCrypto.layer,
+        ServerSettings.layerTest(),
+        Layer.succeed(WorkflowForge, forge),
+      ),
+    ),
+  );
+
+it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
+  it.effect.each([
+    { name: "continued", outcome: "starting", cancelled: false, recorded: true },
+    { name: "unrecorded", outcome: "starting", cancelled: false, recorded: false },
+    { name: "cancelled", outcome: "cancelled", cancelled: true, recorded: true },
+    { name: "cancelled-unrecorded", outcome: "cancelled", cancelled: true, recorded: false },
+  ] as const)(
+    "leaves a workflow step's unstarted prompt $outcome after a restart: $name",
+    ({ name: kind, outcome, cancelled, recorded }) =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const agents = yield* WorkflowAgents;
+        const store = yield* WorkflowStore.WorkflowStore;
+        const runId = `workflow-resend-${kind}`;
+        const projectId = ProjectId.make(`workflow-resend-${kind}`);
+        const continuedThreadId = ThreadId.make(`workflow-resend-${kind}`);
+        yield* projects.create({
+          commandId: CommandId.make(`${projectId}:project`),
+          projectId,
+          title: "Workflow resend",
+          workspaceRoot: `/tmp/${projectId}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${continuedThreadId}:thread`),
+          threadId: continuedThreadId,
+          projectId,
+          title: "Workflow resend",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const step = {
+          key: `${runId}/step/0`,
+          origin: { runId, workflow: "resend", step: "step" },
+          title: "Step",
+          prompt: "Do the step.",
+          outputSchema: undefined,
+          model: modelSelection,
+          project: undefined,
+          environment: undefined,
+          thread: continuedThreadId,
+        };
+        yield* store.runStarted({
+          runId,
+          workflow: "resend",
+          version: 1,
+          engineTag: "resend@1",
+          idempotencyKey: kind,
+          input: {},
+        });
+        yield* store.stepStarted(runId, "step", "agent", agentMessageId(step.key));
+        const turn = yield* agents.start(step);
+        if (recorded) yield* store.stepThread(runId, "step", turn.threadId, null, turn.turnId);
+        if (cancelled) yield* store.runEnded(runId, "cancelled", null, null);
+        const threadId = ThreadId.make(turn.threadId);
+        yield* eventSink.stream({ threadId, afterSequence: 0 }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              (event.type === "run.created" || event.type === "run.updated") &&
+              event.payload.id === turn.turnId &&
+              event.payload.status === "starting",
+          ),
+          Stream.runHead,
+        );
+
+        yield* recovery.recover;
+
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => [
+            run.id,
+            run.status,
+          ]),
+          [[turn.turnId, outcome]],
+        );
+        const resends = yield* outbox.listByCommandId(
+          CommandId.make(`command:restart-resend:${turn.turnId}`),
+        );
+        assert.deepEqual(
+          resends.map((effect) => [effect.status, effect.request]),
+          cancelled
+            ? []
+            : [["pending", { type: "provider-turn.start", runId: RunId.make(turn.turnId) }]],
+        );
+        // A cancel after the restart can only stop the turn its step knows.
+        if (!cancelled) {
+          assert.deepEqual(yield* store.runningThreads(runId), [
+            { name: "step", turn: { threadId, turnId: turn.turnId } },
+          ]);
+        }
+        assert.deepEqual(yield* agents.start(step), turn);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            layerWorkflowAgentThreads(unavailableForge),
+            WorkflowStore.layer.pipe(Layer.provide(MilestoneHub.layer)),
+          ),
+        ),
+      ),
+  );
+
   it.effect("starts a step's turn without waiting on its issue tracker, and gives up on it", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
@@ -13614,7 +13743,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent issue links", (it)
       });
       const reading = yield* Deferred.make<void>();
       const gaveUp = yield* Deferred.make<void>();
-      const hungTracker = Layer.succeed(WorkflowForge, {
+      const hungTracker = {
         ...unavailableForge,
         issues: {
           ...unavailableForge.issues,
@@ -13624,7 +13753,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent issue links", (it)
               Effect.onInterrupt(() => Deferred.succeed(gaveUp, undefined)),
             ),
         },
-      });
+      } satisfies WorkflowForge["Service"];
       yield* Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
         const turn = yield* agents.start({
@@ -13643,27 +13772,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent issue links", (it)
         yield* Deferred.await(reading);
         yield* TestClock.adjust("30 seconds");
         yield* Deferred.await(gaveUp);
-      }).pipe(
-        Effect.provide(
-          WorkflowAgentThreads.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-                Layer.mock(ThreadIssueService.ThreadIssueService)({}),
-                Layer.mock(PeerLinks.PeerLinks)({}),
-                Layer.mock(PeerMcpClient.PeerMcpClient)({}),
-                Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-                Layer.mock(ServerEnvironment.ServerEnvironment)({
-                  getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-agents")),
-                }),
-                NodeCrypto.layer,
-                ServerSettings.layerTest(),
-                hungTracker,
-              ),
-            ),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerWorkflowAgentThreads(hungTracker)));
     }),
   );
 });

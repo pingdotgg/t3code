@@ -1834,7 +1834,12 @@ const makeStartupWakeLayer = (
       ),
     ),
     Layer.provide(
-      Layer.mergeAll(layerRecoveryProjections, IdAllocator.layer, ServerSettings.layerTest()),
+      Layer.mergeAll(
+        layerDatabase,
+        layerRecoveryProjections,
+        IdAllocator.layer,
+        ServerSettings.layerTest(),
+      ),
     ),
     Layer.provide(Layer.succeed(ServerActivation, Deferred.await(signals.activated))),
   );
@@ -2134,6 +2139,7 @@ it.effect("a parent resumes its cut turn before it gets a delegated result after
         ),
         Layer.provide(
           Layer.mergeAll(
+            SqlitePersistence.layerMemory,
             ProjectionStore.layer.pipe(
               Layer.provide(Layer.merge(SqlitePersistence.layerMemory, NodeCrypto.layerDigest)),
             ),

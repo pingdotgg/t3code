@@ -461,6 +461,7 @@ const migrationEntries = [
     "ProjectionProjectsCreatedAsNewProject",
     () => import("./Migrations/152_ProjectionProjectsCreatedAsNewProject.ts"),
   ],
+  [153, "WorkflowStepMessage", () => import("./Migrations/153_WorkflowStepMessage.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Digest is effectful; a sync hash keeps agentMessageId a plain function.
+import * as NodeCrypto from "node:crypto";
+
 import type {
   ModelSelection,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -70,6 +73,13 @@ export const launchOnContinue = new WorkflowAgentError({
 /** A project named by its folder instead of its id. */
 export const isProjectPath = (project: string) =>
   project.startsWith("/") || isWindowsDrivePath(project);
+
+/**
+ * Thread, message and command ids all derive from the step's key, so a start that is asked for
+ * again after a crash finds the turn it already started.
+ */
+export const agentMessageId = (key: string) =>
+  `workflow:${NodeCrypto.createHash("sha256").update(key).digest("hex")}`;
 
 /** Where agent steps run. The server implements it with threads; tests stand in for it. */
 export class WorkflowAgents extends Context.Service<
