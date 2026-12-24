@@ -24,18 +24,20 @@ const signedInClerk = (accountId: string) =>
     addListener: () => () => {},
   }) as unknown as Clerk;
 
+const config = {
+  clerkPublishableKey: "pk_test_ZmFrZS5jbGVyay50ZXN0JA",
+  clerkJwtTemplate: "t3-relay",
+  relayUrl: TEST_RELAY_URL,
+};
+
 /** A build with T3 Connect over the fake relay, signed in as `accountId`; none when omitted. */
 export const layerClerk = (accountId: string | undefined) =>
   Layer.succeed(
     ClerkSdk,
     accountId === undefined
       ? { config: null, load: () => Effect.die(new Error("This Play has no T3 Connect")) }
-      : {
-          config: {
-            clerkPublishableKey: "pk_test_ZmFrZS5jbGVyay50ZXN0JA",
-            clerkJwtTemplate: "t3-relay",
-            relayUrl: TEST_RELAY_URL,
-          },
-          load: () => Effect.succeed(signedInClerk(accountId)),
-        },
+      : { config, load: () => Effect.succeed(signedInClerk(accountId)) },
   );
+
+/** A build with T3 Connect whose Clerk script never loads, as when it is blocked. */
+export const layerClerkNeverLoads = Layer.succeed(ClerkSdk, { config, load: () => Effect.never });

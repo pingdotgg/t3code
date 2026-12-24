@@ -156,6 +156,7 @@ import {
 } from "./app/appShells.ts";
 import { LiveShells } from "../queries/LiveShells.ts";
 import { expectsPrimaryEnvironment } from "../cloud/hostedApp.ts";
+import { bootStageOf, dismissBootShell, labelBootShell } from "../lib/bootShell.ts";
 import {
   heldPromptLink,
   heldPromptLinkOf,
@@ -2148,8 +2149,14 @@ export const AppNoDeps = Html.component({
                 thread.environmentId === shownThread.environmentId &&
                 thread.id === shownThread.threadId,
             )?.projectId;
+      const bootStage = bootStageOf(model);
       return [
         Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+        Subscription.make("boot-shell", bootStage, dismissBootShell),
+        bootStage !== "done" &&
+          Subscription.make("boot-shell-label", model.locale, (locale) =>
+            labelBootShell(messagesFor(locale)(msg("Connecting to environment"))),
+          ),
         // Each hidden kept view counts down from when it was hidden; showing it again restarts.
         ...model.keptThreadViews
           .filter(

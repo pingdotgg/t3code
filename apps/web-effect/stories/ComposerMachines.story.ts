@@ -248,6 +248,32 @@ it.effect(
     ),
 );
 
+it.effect(
+  "a T3 Connect machine whose sign-in never loads offers Reload instead of waiting forever, as apps/web (#56953)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        environmentId: LAPTOP,
+      });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      // client-runtime calls the sign-in missing on the first retry past its 30 s grace.
+      yield* TestClock.adjust("1 minute");
+      yield* play.expect(HtmlLocator.role("alert")).toHaveText(/T3 Connect sign-in did not load/);
+      yield* play.expect(Locator.text("Reload to reconnect Laptop.")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Reload" })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Reconnect" })).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          connectSignInNeverLoads: true,
+          saved: [{ environmentId: LAPTOP, label: "Laptop", via: "connect" }],
+        }),
+      ),
+    ),
+);
+
 it.effect("a thread from a linked machine dropped on the composer becomes a mention", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
