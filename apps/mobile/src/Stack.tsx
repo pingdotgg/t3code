@@ -140,6 +140,7 @@ import {
   SettingsScheduledTaskNewRouteScreen,
   SettingsScheduledTaskEditRouteScreen,
 } from "./features/settings/SettingsScheduledTasksRouteScreen";
+import { SettingsTextGeneratorRouteScreen } from "./features/settings/SettingsTextGeneratorRouteScreen";
 import { SettingsUsageSourceRouteScreen } from "./features/settings/SettingsUsageSourceRouteScreen";
 import { SettingsToolsServerRouteScreen } from "./features/settings/SettingsToolsServerRouteScreen";
 import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
@@ -209,6 +210,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsProviderAccounts: msg("Providers"),
   SettingsProviderEnvironments: msg("Account"),
   SettingsUsageSource: msg("Usage source"),
+  SettingsTextGenerator: msg("Text generator"),
   SettingsProvider: msg({ context: "settings page of one coding agent provider" })`Provider`,
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
@@ -348,6 +350,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsProviderEnvironments: createNativeStackScreen({
     screen: SettingsProviderEnvironmentsRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsTextGenerator: createNativeStackScreen({
+    screen: SettingsTextGeneratorRouteScreen,
     options: settingsPage(),
   }),
   SettingsUsageSource: createNativeStackScreen({

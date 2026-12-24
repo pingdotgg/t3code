@@ -365,6 +365,8 @@ export type SettingsRoutes = {
   /** One place quotas are read from, by its row's key. */
   UsageSource: { readonly sourceKey: string };
   AddUsageSource: undefined;
+  TextGenerator: { readonly generatorKey: string };
+  TextGeneratorForm: undefined;
   /** The Add provider sheet and its pages, on the form `startAddProvider` made. */
   AddProvider: undefined;
   AddProviderEnvironments: undefined;

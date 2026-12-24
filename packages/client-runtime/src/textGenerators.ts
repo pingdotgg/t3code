@@ -9,6 +9,7 @@ import {
   type TextGeneratorKind,
   type TextGeneratorUpdate,
 } from "@t3tools/contracts/settings";
+import { parseUrl } from "@t3tools/shared/url";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { type M, mSource, msg } from "gt-i18n";
@@ -128,6 +129,10 @@ export function nextTextGeneratorId(
   }
   return ProviderInstanceId.make(id);
 }
+
+/** What a list row says under a generator's name. */
+export const textGeneratorHost = ({ baseUrl }: Pick<TextGeneratorConfig, "baseUrl">): string =>
+  parseUrl(baseUrl)?.host ?? baseUrl;
 
 /** The provider whose logo stands for a generator's service, or null for a server of one's own. */
 export function textGeneratorLogo(config: Pick<TextGeneratorConfig, "kind" | "baseUrl">) {
@@ -354,6 +359,7 @@ export function textGeneratorView(
     secretSources,
     problems,
     asksBaseUrl,
+    needsKey,
     /** Whether a key is saved, which stays unless another is typed. */
     storedKey:
       editing?.cells.some(
@@ -450,30 +456,26 @@ const readGenerator = (generators: TextGenerators, id: ProviderInstanceId) =>
   Object.hasOwn(generators, id) ? generators[id] : undefined;
 
 export const setTextGeneratorEnabled = (
-  cells: ReadonlyArray<TextGeneratorCell>,
+  { environment, id, config }: TextGeneratorCell,
   enabled: boolean,
   update: TextGeneratorCommands["update"],
 ) =>
-  writeToCells(cells, update, ({ environment, config }) =>
-    updateEntry(environment, { ...config, enabled }),
-  );
+  update(environment.environmentId, {
+    textGenerators: { [id]: updateEntry(environment, { ...config, enabled }) },
+  });
 
 export const removeTextGenerator = (
   cells: ReadonlyArray<TextGeneratorCell>,
   update: TextGeneratorCommands["update"],
-) => writeToCells(cells, update, () => null);
-
-const writeToCells = (
-  cells: ReadonlyArray<TextGeneratorCell>,
-  update: TextGeneratorCommands["update"],
-  entry: (cell: TextGeneratorCell) => TextGeneratorConfig | TextGeneratorUpdate | null,
 ): Promise<EnvironmentWriteOutcome<ProvidersEnvironment>> =>
   writeToEnvironments(
     cells.map(({ environment }) => environment),
-    (environment) => {
-      const cell = cells.find((candidate) => candidate.environment === environment)!;
-      return update(environment.environmentId, { textGenerators: { [cell.id]: entry(cell) } });
-    },
+    (environment) =>
+      update(environment.environmentId, {
+        textGenerators: {
+          [cells.find((cell) => cell.environment === environment)!.id]: null,
+        },
+      }),
   );
 
 /** Has a model answer a tiny prompt on each environment, which proves the key and the address. */
