@@ -1915,6 +1915,54 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps a Devin background shell running until Devin reports its exit", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: "devin",
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentCapabilities: {},
+          }),
+          onPrompt: Effect.fn("devinBackgroundShell.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.toolCall("exec-1", {
+                title: "exec",
+                kind: "execute",
+                status: "pending",
+                rawInput: { command: "sleep 30" },
+              }),
+              u.tool("exec-1", {
+                status: "in_progress",
+                _meta: {
+                  "cognition.ai/inferenceToolName": "exec",
+                  "cognition.ai/background": true,
+                  "cognition.ai/backgroundShellId": "shell-1",
+                },
+              }),
+              u.chunk("started"),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      const shellItems = () =>
+        reg.harness.turnItems().filter((item) => item.nativeItemRef?.nativeId === "exec-1");
+      const turn = yield* reg.thread.startTurn("run sleep 30 in the background");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const afterTurn = shellItems().at(-1);
+      assert.equal(afterTurn?.type, "command_execution");
+      assert.equal(afterTurn?.status, "running");
+
+      yield* emit(reg.controller(), u.tool("exec-1", { status: "completed" }));
+      yield* reg.awaitMarker("after shell exit");
+      const afterExit = shellItems().at(-1);
+      assert.equal(afterExit?.status, "completed");
+      assert.equal(afterExit?.id, afterTurn?.id);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["error", "end_turn"] as const)(
     "hands live Claude child tools to the next run after %s and keeps nested output in the child",
     (stopReason) =>
