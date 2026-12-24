@@ -23,6 +23,22 @@ export function useSettingsEnvironmentMenu({
     selectedProjectKey,
     selectProject,
   } = useSettingsEnvironmentFilter();
+  const environments = [
+    {
+      id: "all",
+      title: gt`All connected environments`,
+      selected: selectedIds === null,
+      onPress: selectAll,
+    },
+    ...availableTargets.map((entry) => ({
+      id: `environment:${entry.environmentId}`,
+      title: entry.label,
+      icon: ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(entry.serverConfig)],
+      subtitle: entry.displayUrl ?? undefined,
+      selected: selectedIds === null || selectedIds.has(entry.environmentId),
+      onPress: () => toggleEnvironment(entry.environmentId),
+    })),
+  ];
   return {
     title: projects
       ? gt`Filter settings environments and projects`
@@ -31,60 +47,43 @@ export function useSettingsEnvironmentMenu({
       selectedIds === null && (!projects || selectedProjectKey === null)
         ? "line.3.horizontal.decrease"
         : "line.3.horizontal.decrease.circle.fill",
-    items: [
-      {
-        id: "environments",
-        title:
-          selectedIds === null
-            ? gt`All environments`
-            : gt`${plural(
-                { count: selectedTargets.length },
-                {
-                  one: part`${{ count: selectedTargets.length }} environment`,
-                  other: part`${{ count: selectedTargets.length }} environments`,
-                },
-              )}`,
-        items: [
+    items: !projects
+      ? environments
+      : [
           {
-            id: "all",
-            title: gt`All connected environments`,
-            selected: selectedIds === null,
-            onPress: selectAll,
+            id: "environments",
+            title:
+              selectedIds === null
+                ? gt`All environments`
+                : gt`${plural(
+                    { count: selectedTargets.length },
+                    {
+                      one: part`${{ count: selectedTargets.length }} environment`,
+                      other: part`${{ count: selectedTargets.length }} environments`,
+                    },
+                  )}`,
+            items: environments,
           },
-          ...availableTargets.map((entry) => ({
-            id: `environment:${entry.environmentId}`,
-            title: entry.label,
-            icon: ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(entry.serverConfig)],
-            subtitle: entry.displayUrl ?? undefined,
-            selected: selectedIds === null || selectedIds.has(entry.environmentId),
-            onPress: () => toggleEnvironment(entry.environmentId),
-          })),
+          {
+            id: "projects",
+            title:
+              selectableProjectGroups.find((group) => group.key === selectedProjectKey)?.label ??
+              (selectedProjectKey === null ? gt`All projects` : gt`Unavailable project`),
+            items: [
+              {
+                id: "project:all",
+                title: gt`All projects`,
+                selected: selectedProjectKey === null,
+                onPress: () => selectProject(null),
+              },
+              ...selectableProjectGroups.map((group) => ({
+                id: `project:${group.key}`,
+                title: group.archived ? gt`${{ project: group.label }} · Archived` : group.label,
+                selected: selectedProjectKey === group.key,
+                onPress: () => selectProject(group.key),
+              })),
+            ],
+          },
         ],
-      },
-      ...(projects
-        ? [
-            {
-              id: "projects",
-              title:
-                selectableProjectGroups.find((group) => group.key === selectedProjectKey)?.label ??
-                (selectedProjectKey === null ? gt`All projects` : gt`Unavailable project`),
-              items: [
-                {
-                  id: "project:all",
-                  title: gt`All projects`,
-                  selected: selectedProjectKey === null,
-                  onPress: () => selectProject(null),
-                },
-                ...selectableProjectGroups.map((group) => ({
-                  id: `project:${group.key}`,
-                  title: group.archived ? gt`${{ project: group.label }} · Archived` : group.label,
-                  selected: selectedProjectKey === group.key,
-                  onPress: () => selectProject(group.key),
-                })),
-              ],
-            },
-          ]
-        : []),
-    ],
   };
 }
