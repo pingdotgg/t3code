@@ -7213,6 +7213,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       autoCompactWindow: "150000",
       model: "claude-sonnet-4-6",
       threshold: 117_000,
+      maxTokens: 150_000,
     },
     {
       name: "project settings override",
@@ -7221,6 +7222,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       userSettings: '{"autoCompactWindow":500000}',
       projectSettings: '{"autoCompactWindow":400000}',
       threshold: 367_000,
+      maxTokens: 400_000,
     },
     {
       name: "disabled via env",
@@ -7289,6 +7291,12 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         tokenUsages.map((u) => u.autoCompactThreshold),
         [row.threshold, row.threshold, row.threshold],
       );
+      if (row.maxTokens !== undefined) {
+        assert.deepEqual(
+          tokenUsages.map((u) => u.maxTokens),
+          [row.maxTokens, row.maxTokens, row.maxTokens],
+        );
+      }
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
