@@ -5,7 +5,6 @@ import {
   NavigationRouteContext,
   StackRouter,
   useNavigationBuilder,
-  usePreventRemoveContext,
   type NavigatorTypeBagBase,
   type ParamListBase,
   type StackActionHelpers,
@@ -54,9 +53,8 @@ import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { WorkspaceEmptyDetail } from "./WorkspaceEmptyDetail";
 import { NativeColumnContent as ColumnContent } from "../../native/NativeColumnContent.ios";
 import {
-  envelopeNavigation,
   modalEnvelopeOptions,
-  sheetEnvelopeRoute,
+  useSheetEnvelopes,
   V5CardStackView,
   V5StackView,
 } from "../../native/createV5StackNavigator.ios";
@@ -525,7 +523,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
   const { layout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs()!;
-  const { preventedRoutes } = usePreventRemoveContext();
+  const envelopes = useSheetEnvelopes(props);
   // Native dismiss commits the route pop after the transition. Restore the dock
   // when the primary screen starts appearing, including interactive back gestures.
   const [primaryVisible, setPrimaryVisible] = useState(false);
@@ -616,7 +614,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
     <NativeStackView
       presentationEnvelope
       {...props}
-      navigation={envelopeNavigation(props.navigation, overlays)}
+      navigation={envelopes.navigation}
       state={{ ...props.state, routes, index: routes.length - 1, preloadedRoutes: [] }}
       descriptors={{
         ...Object.fromEntries(
@@ -627,7 +625,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
               route.key,
               {
                 ...descriptor,
-                route: sheetEnvelopeRoute(group, preventedRoutes),
+                route: envelopes.routeOf(group),
                 options: modalEnvelopeOptions(descriptor.options),
                 // Before iOS 26 the JS columns wrap this whole navigator in the content pane.
                 render: () => (

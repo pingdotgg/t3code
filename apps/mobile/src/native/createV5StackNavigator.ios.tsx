@@ -2,6 +2,7 @@ import {
   createNavigatorFactory,
   NavigationContext,
   NavigationRouteContext,
+  StackActions,
   StackRouter,
   useNavigationBuilder,
   usePreventRemoveContext,
@@ -35,7 +36,6 @@ import { NativeColumnContent } from "./NativeColumnContent.ios";
 import {
   isPresentedRoute,
   nativeStackPopAction,
-  nativeWorkspacePopAction,
   partitionStackPresentations,
   reconcileStackScreens,
 } from "./workspace-stack-projection";
@@ -56,30 +56,26 @@ export function modalEnvelopeOptions(options: NativeStackNavigationOptions) {
   };
 }
 
-/**
- * The route an envelope reports for its sheet. The native stack holds a swipe only for that route,
- * so any page that guards its removal stands in for the sheet.
- */
-export function sheetEnvelopeRoute(
-  pages: V5StackViewProps["state"]["routes"],
-  preventedRoutes: ReturnType<typeof usePreventRemoveContext>["preventedRoutes"],
-) {
-  return pages.find((page) => preventedRoutes[page.key]?.preventRemove) ?? pages[0]!;
-}
-
-/** UIKit closes a sheet whole, so its dismissal pops from its first page in the live history. */
-export function envelopeNavigation(
-  navigation: V5StackViewProps["navigation"],
-  sheets: readonly V5StackViewProps["state"]["routes"][],
-): V5StackViewProps["navigation"] {
+/** UIKit closes a sheet whole: a guard on any page holds it, and closing pops every page but no later sheet. */
+export function useSheetEnvelopes({ navigation, describe }: V5StackViewProps) {
+  const { preventedRoutes } = usePreventRemoveContext();
+  const dispatch: typeof navigation.dispatch = (action) => {
+    const source = "source" in action ? action.source : undefined;
+    const { key: target, routes } = navigation.getState();
+    const sheet = partitionStackPresentations(routes, (route) =>
+      isPresentedRoute(describe(route, true).options),
+    ).find((pages) => pages.some((page) => page.key === source));
+    if (!sheet) return;
+    navigation.dispatch({
+      ...StackActions.pop(sheet.length),
+      source: sheet.at(-1)!.key,
+      target,
+    });
+  };
   return {
-    ...navigation,
-    dispatch: (action) => {
-      const source = "source" in action ? action.source : undefined;
-      const sheet = sheets.find((pages) => pages.some((page) => page.key === source));
-      const pop = sheet && nativeWorkspacePopAction(navigation.getState(), sheet[0]!.key);
-      navigation.dispatch(pop ?? action);
-    },
+    navigation: { ...navigation, dispatch },
+    routeOf: (pages: V5StackViewProps["state"]["routes"]) =>
+      pages.find((page) => preventedRoutes[page.key]?.preventRemove) ?? pages[0]!,
   };
 }
 
@@ -320,7 +316,7 @@ export function V5CardStackView(
 }
 
 export function V5StackView(props: V5StackViewProps) {
-  const { preventedRoutes } = usePreventRemoveContext();
+  const envelopes = useSheetEnvelopes(props);
   const groups = partitionStackPresentations(props.state.routes, (route) => {
     return isPresentedRoute(props.descriptors[route.key]?.options);
   });
@@ -333,7 +329,7 @@ export function V5StackView(props: V5StackViewProps) {
         first.key,
         {
           ...descriptor,
-          route: sheetEnvelopeRoute(group, preventedRoutes),
+          route: envelopes.routeOf(group),
           options: modalEnvelopeOptions(descriptor.options),
           render: () => (
             <V5CardStackView
@@ -354,7 +350,7 @@ export function V5StackView(props: V5StackViewProps) {
     <NativeStackView
       presentationEnvelope
       {...props}
-      navigation={envelopeNavigation(props.navigation, groups)}
+      navigation={envelopes.navigation}
       descriptors={descriptors}
       state={{ ...props.state, routes, index: routes.length - 1, preloadedRoutes: [] }}
     />
