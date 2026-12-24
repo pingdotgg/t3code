@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import {
   environmentFormFixedNote,
@@ -62,7 +63,6 @@ import {
 } from "./addProviderEditor.ts";
 import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { footerOf, providerConfigSections } from "./ProviderFields.tsx";
 import { acpAgentSearchAtom, useProviderAccounts } from "./providers.ts";
 import { AccentSwatches } from "./ProviderScreen.tsx";

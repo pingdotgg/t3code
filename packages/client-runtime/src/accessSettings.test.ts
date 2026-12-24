@@ -135,6 +135,16 @@ describe("createAccessSettingWriter", () => {
             Effect.try({ try: () => execute(input), catch: () => new CommandError({}) }),
         });
       const registry = AtomRegistry.make();
+      let undoneElsewhere = false;
+      const readLink = Effect.suspend(() =>
+        AtomRegistry.getResult(registry, linkState, { suspendOnWaiting: true }),
+      );
+      const undoElsewhere = Effect.gen(function* () {
+        yield* readLink;
+        current = { ...current, holdWebhooksWhileOffline: false };
+        registry.refresh(linkState);
+        yield* readLink;
+      });
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
       setManagedRelaySession(registry, {
         accountId: "account",
@@ -154,7 +164,10 @@ describe("createAccessSettingWriter", () => {
           }),
         },
         updateSettings: command("settings", () => {}),
-        refreshRelayEnvironments: command("refresh", () => {}),
+        refreshRelayEnvironments: createRuntimeCommand(Atom.runtime(Layer.empty), {
+          label: "refresh",
+          execute: () => (undoneElsewhere ? undoElsewhere : Effect.void),
+        }),
         onTunnelsChanged: () => {},
       });
       yield* AtomRegistry.getResult(registry, linkState);
@@ -189,6 +202,16 @@ describe("createAccessSettingWriter", () => {
       expect(seen.at(-1)).toBe(true);
       expect(seen).toContain(false);
       release();
+
+      // Another device undoes a save before it has settled here: the newer value shows.
+      preferencesFail = false;
+      current = { ...current, holdWebhooksWhileOffline: false };
+      registry.refresh(linkState);
+      yield* readLink;
+      undoneElsewhere = true;
+      yield* Effect.promise(() => save("webhooks", [mini], true, mSource));
+      const [entry] = registry.get(settingsAtom);
+      expect(entry && accessSettingTarget("webhooks", entry)?.on).toBe(false);
     }),
   );
 });
