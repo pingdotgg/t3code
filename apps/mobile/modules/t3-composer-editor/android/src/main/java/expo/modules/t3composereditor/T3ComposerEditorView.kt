@@ -14,6 +14,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.InputFilter
 import android.text.Layout
+import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
@@ -119,9 +120,12 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
         when {
           applyingNativeValue -> null
           editor.readOnly -> dest.subSequence(start, end)
-          // Expand the space in the IME edit so Android places the caret after the entire offer.
-          dest.isEmpty() && editor.placeholderHint.isNotEmpty() && to - from == 1 &&
-            (source[from] == ' ' || source[from] == '\u3000') -> editor.placeholder
+          editor.placeholderHint.isEmpty() || start != 0 || end != dest.length -> null
+          to - from != 1 || (source[from] != ' ' && source[from] != '\u3000') -> null
+          // Keep the composing span until commitText replaces the provisional space. Expanding
+          // it earlier drops the span, so the IME appends a second space after the suggestion.
+          source is Spannable && BaseInputConnection.getComposingSpanStart(source) >= 0 -> null
+          dest.isEmpty() || (dest.length == 1 && dest[0] == source[from]) -> editor.placeholder
           else -> null
         }
       }
