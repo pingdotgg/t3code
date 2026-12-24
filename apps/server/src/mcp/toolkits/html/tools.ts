@@ -24,6 +24,19 @@ const HtmlPath = Schema.String.annotate({
   description: "Absolute path to a full HTML document, not a fragment.",
 });
 
+// The handlers accept one page source, so the advertised schema rejects both or neither here,
+// where the model sees the rule next to the fields instead of learning it from a runtime failure.
+const exactlyOnePageSource = Schema.makeFilter<Record<string, unknown>>(
+  (input) =>
+    (input.html !== undefined) !== (input.path !== undefined) ||
+    "Pass exactly one of html or path.",
+  {
+    representation: { id: "@t3tools/server/exactlyOnePageSource", payload: null },
+    // Not exportable: it constrains two optional fields at once, not a single property.
+    toJsonSchema: () => [{}, true],
+  },
+);
+
 const PAGE_RULES = [
   "Self-contained: inline <style> and <script>. Local images as absolute paths are inlined in full-access threads. Remote URLs load as-is.",
   "Relative paths do not load; embed fonts and other local files as data: URIs.",
@@ -31,7 +44,7 @@ const PAGE_RULES = [
 ].join(" ");
 
 export const HtmlPreviewTool = Tool.make("html_preview", {
-  description: `Check HTML before html_render. Returns PNG, contentHeight, and console output. ${PAGE_RULES} Theme and layout rules are in html_render.`,
+  description: `Check HTML before html_render. Returns PNG, contentHeight, and console output. Pass exactly one of html or path. ${PAGE_RULES} Theme and layout rules are in html_render.`,
   parameters: Schema.Struct({
     path: Schema.optional(HtmlPath),
     html: Schema.optional(Html),
@@ -45,7 +58,7 @@ export const HtmlPreviewTool = Tool.make("html_preview", {
         description: "Override viewer mode.",
       }),
     ),
-  }),
+  }).check(exactlyOnePageSource),
   success: Schema.Struct({
     width: Schema.Int,
     contentHeight: Schema.Int,
@@ -80,7 +93,7 @@ export const HtmlPreviewTool = Tool.make("html_preview", {
 
 // This affects only the caller's thread, not its workspace, so read-only sandboxes and plan mode may use it.
 const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
-  description: `Show a finished HTML page (chart, diagram, mockup) inline in this thread, above your final reply. Do not announce or restate the page. Frame fits height to ${HTML_RENDER_MAX_FIT_HEIGHT}px. On mobile, content past the given height scrolls. ${HTML_RENDER_LAYOUT_GUIDE} ${HTML_RENDER_THEME_GUIDE}`,
+  description: `Show a finished HTML page (chart, diagram, mockup) inline in this thread, above your final reply. Do not announce or restate the page. Pass exactly one of html or path. Frame fits height to ${HTML_RENDER_MAX_FIT_HEIGHT}px. On mobile, content past the given height scrolls. ${HTML_RENDER_LAYOUT_GUIDE} ${HTML_RENDER_THEME_GUIDE}`,
   parameters: Schema.Struct({
     path: Schema.optional(HtmlPath),
     html: Schema.optional(Html),
@@ -91,7 +104,7 @@ const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
     height: Schema.Int.annotate({
       description: `Frame height in CSS pixels, ${HTML_RENDER_MIN_HEIGHT} to ${HTML_RENDER_MAX_HEIGHT}. Use the contentHeight from html_preview.`,
     }),
-  }),
+  }).check(exactlyOnePageSource),
   success: Schema.Struct({
     htmlRender: Schema.Struct({
       attachmentId: Schema.String,
