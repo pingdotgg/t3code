@@ -17,6 +17,7 @@ const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   ...DIRECT_TOOLS,
   TOOL_CALL,
   "t3_background_wait",
+  // Output requests name it, and an agent with its own `tool_search` only finds listed tools.
   "t3_submit_output",
   "request_secret",
   "send_to_user",

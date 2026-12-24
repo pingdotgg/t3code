@@ -1750,6 +1750,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...openRequests(),
           ...activeSeq(),
           ...req("session.move", { sessionID: SESSION, directory: target }),
+          ...launchedAndRunning,
+          ev("form.created", { form: { ...colorForm, sessionID: CHILD } }),
+          execOk(),
+          ...req("session.update", { sessionID: CHILD, permissions: "<any>" }),
           ...req(
             "session.prompt",
             { sessionID: SESSION, text: "<any>" },
@@ -1768,11 +1772,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         existingProviderThread: baseProviderThread(yield* DateTime.now),
         runtimePolicy: policy("full-access", target),
       });
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.equal(h.subagents()[0]?.status, "running");
       yield* thread.startTurn("hi").pipe(Effect.ignore);
-      assert.deepInclude(yield* h.awaitEventOf("turn.terminal"), {
-        status: "failed",
+      assert.deepInclude(yield* h.awaitEventOf("turn.terminal", (e) => e.status === "failed"), {
         threadDisposition: "broken",
       });
+      assert.equal(h.subagents()[0]?.status, "failed");
+      assert.deepEqual(
+        h.requests().map((request) => request.status),
+        ["cancelled"],
+      );
       const again = yield* thread.startTurn("hi").pipe(Effect.flip);
       assert.equal(again._tag, "ProviderAdapterProtocolError");
       assert.include(again.message, "not registered");
@@ -2538,29 +2548,82 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect(
-    "retains a background child's question past parent turn end and lets cancel carry on",
-    () =>
+  it.effect.each(["completed", "failed"] as const)(
+    "retains a background child's question past a %s parent turn and lets cancel carry on",
+    (status) =>
       Effect.gen(function* () {
         const form = { ...colorForm, sessionID: CHILD };
         const { harness, thread } = yield* openResumed([
           ...launchedAndRunning,
           ev("form.created", { form }),
-          execOk(),
+          status === "failed" ? execFail({ type: "provider", message: "failed" }) : execOk(),
           ...req("session.form.cancel", { sessionID: CHILD, formID: form.id, message: "<string>" }),
         ]);
         const turn = yield* thread.startTurn("hi");
         const r = yield* harness.awaitRequest();
         assert.equal(r.nativeRequestRef?.nativeId, form.id);
-        assert.deepEqual((yield* turn.awaitTerminal()).retainedRuntimeRequestIds, [r.id]);
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, status);
+        assert.deepEqual(terminal.retainedRuntimeRequestIds, [r.id]);
+        if (terminal.status === "failed") assert.isTrue(terminal.childTurnsContinue);
+        assert.equal(harness.subagents()[0]?.status, "running");
         assert.deepEqual(
           (yield* harness.awaitEventOf(
             "provider_turn.updated",
-            (e) => e.providerTurn.status === "completed",
+            (e) => e.providerTurn.status === status,
           )).retainedRuntimeRequestIds,
           [r.id],
         );
         yield* turn.respond({ requestId: r.id, decision: "cancel" });
+      }),
+  );
+
+  it.effect.each(["background", "foreground"] as const)(
+    "shows a nested background child's question after its %s launcher failed",
+    (launcher) =>
+      Effect.gen(function* () {
+        const form = { ...colorForm, sessionID: DEEP };
+        const { harness, thread } = yield* openResumed([
+          ...(launcher === "background"
+            ? launchedAndRunning
+            : [
+                ...promptSeq(),
+                execStart(),
+                ...subagentStart(SESSION, "call-background", CHILD, "Sleep", false),
+                execStart(CHILD),
+              ]),
+          ...subagentStart(CHILD, "call-deep", DEEP, "Deep"),
+          returnedRunning("call-deep", DEEP, CHILD),
+          execStart(DEEP),
+          execFail({ type: "provider", message: "failed" }, CHILD),
+          ...(launcher === "background"
+            ? []
+            : [
+                ev(
+                  "session.tool.failed",
+                  {
+                    ...toolOf(SESSION, "call-background"),
+                    error: { type: "unknown", message: "failed" },
+                    executed: false,
+                  },
+                  undefined,
+                  2,
+                ),
+              ]),
+          execOk(),
+          ev("form.created", { form }),
+        ]);
+        yield* thread.startTurn("hi");
+        const asked = yield* harness.awaitEventOf("runtime_request.updated");
+        assert.equal(asked.runtimeRequest.nativeRequestRef?.nativeId, form.id);
+        assert.equal(asked.threadId, threadId);
+        assert.deepEqual(
+          harness.subagents().map((s) => [s.title, s.status]),
+          [
+            ["Sleep", "failed"],
+            ["Deep", "running"],
+          ],
+        );
       }),
   );
 
