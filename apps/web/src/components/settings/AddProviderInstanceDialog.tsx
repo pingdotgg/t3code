@@ -709,9 +709,9 @@ export function AddProviderInstanceDialog({
 
               {!isAcpRegistry && driverSettingsFields.length > 0 ? (
                 <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
-                  {driver === "claudeAgent" ? (
+                  {wizardStep === 2 && driver === "claudeAgent" ? (
                     <div className="px-3 pb-2 sm:px-4">
-                      <Alert variant="info" role="note">
+                      <Alert variant="info" role="status">
                         <InfoIcon aria-hidden />
                         <AlertDescription>
                           <p className="m-0">
