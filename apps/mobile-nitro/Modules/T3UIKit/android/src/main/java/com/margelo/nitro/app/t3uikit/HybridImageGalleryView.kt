@@ -223,31 +223,28 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
-    // Local coordinates shift with this view's own zoom and pan, which the detector would read as
-    // finger movement. Parent coordinates stay put under a still finger.
+    // Local coordinates shift with this view's own zoom and pan, which would read as finger
+    // movement. Parent coordinates stay put under a still finger.
     val stableEvent = MotionEvent.obtain(event)
     stableEvent.transform(matrix)
     scaleDetector.onTouchEvent(stableEvent)
-    stableEvent.recycle()
     gestureDetector.onTouchEvent(event)
     if (isZoomed || event.pointerCount > 1) {
       parent?.requestDisallowInterceptTouchEvent(true)
     }
-    when (event.actionMasked) {
-      MotionEvent.ACTION_DOWN -> {
-        lastX = event.x
-        lastY = event.y
-      }
-      MotionEvent.ACTION_MOVE -> {
-        if (isZoomed && !scaleDetector.isInProgress) {
-          panX += event.x - lastX
-          panY += event.y - lastY
-          applyTransform()
-        }
-        lastX = event.x
-        lastY = event.y
-      }
+    // Follow the middle of the fingers still down, so a pinch or a lifted finger does not move the image.
+    val lifted = if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) event.actionIndex else -1
+    val held = (0 until event.pointerCount).filter { it != lifted }
+    val x = held.map { stableEvent.getX(it) }.average().toFloat()
+    val y = held.map { stableEvent.getY(it) }.average().toFloat()
+    if (event.actionMasked == MotionEvent.ACTION_MOVE && isZoomed && !scaleDetector.isInProgress) {
+      panX += x - lastX
+      panY += y - lastY
+      applyTransform()
     }
+    lastX = x
+    lastY = y
+    stableEvent.recycle()
     return true
   }
 
