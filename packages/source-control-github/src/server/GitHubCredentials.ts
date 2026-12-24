@@ -101,6 +101,10 @@ export class GitHubNotSignedInError extends Schema.TaggedError<GitHubNotSignedIn
   "GitHubNotSignedInError",
   { host: Schema.String, account: Schema.optional(Schema.String) },
 ) {
+  get userFacingDetail(): string {
+    return this.message;
+  }
+
   override get message(): string {
     return this.account === undefined
       ? `No GitHub credential for ${this.host}: run \`gh auth login --hostname ${this.host}\`.`

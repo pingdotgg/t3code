@@ -698,6 +698,24 @@ describe("GitHubSourceControlProvider writes", () => {
       assert.strictEqual(requests.length, 2);
     });
   });
+
+  it.effect("exposes userFacingDetail when GitHub is not signed in on the target host", () =>
+    Effect.gen(function* () {
+      const gh = yield* makeProvider({
+        rest: () =>
+          Effect.fail(
+            new GitHubCredentials.GitHubNotSignedInError({ host: "github.example.com" }),
+          ),
+      });
+      const error = yield* Effect.flip(
+        gh.getRepositoryCloneUrls({ cwd: "/repo", repository: "github.example.com/acme/web" }),
+      );
+      assert.strictEqual(
+        userFacingSourceControlDetail(error.cause),
+        "No GitHub credential for github.example.com: run `gh auth login --hostname github.example.com`.",
+      );
+    }),
+  );
 });
 
 describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
