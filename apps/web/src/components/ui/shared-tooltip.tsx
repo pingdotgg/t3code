@@ -16,7 +16,13 @@ import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
 
-import { Tooltip, TooltipPopup, TooltipTrigger, useTooltipScrollTracker } from "./tooltip";
+import {
+  setAriaDescribedBy,
+  Tooltip,
+  TooltipPopup,
+  TooltipTrigger,
+  useTooltipScrollTracker,
+} from "./tooltip";
 
 // Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
 const OPEN_DELAY_MS = 600;
@@ -59,17 +65,6 @@ interface SharedTooltipApi {
   /** An unmounting trigger drops its own pending open and closes the popup only if it is its. */
   release(anchor: HTMLElement): void;
   holdOpen(): void;
-}
-
-function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) {
-  const tokens = (element.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
-  const next = present
-    ? tokens.includes(id)
-      ? tokens
-      : [...tokens, id]
-    : tokens.filter((token) => token !== id);
-  if (next.length > 0) element.setAttribute("aria-describedby", next.join(" "));
-  else element.removeAttribute("aria-describedby");
 }
 
 function createPositionAnchor(anchor: HTMLElement) {

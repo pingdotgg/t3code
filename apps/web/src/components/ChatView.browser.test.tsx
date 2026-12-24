@@ -298,7 +298,8 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   );
   await userEvent.hover(badge);
   const issueName = `Issue ${issue.displayKey}: ${liveTitle}`;
-  const previewLink = page.getByRole("link", { name: issueName });
+  // Screen readers get a tooltip's text through its trigger, so the popup itself is hidden from them.
+  const previewLink = page.getByRole("link", { name: issueName, includeHidden: true });
   await userEvent.hover(previewLink.getByText("sam", { exact: true }));
   await expect.element(previewLink).toBeVisible();
   const contextMenu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
