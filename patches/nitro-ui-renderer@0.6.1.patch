@@ -698,6 +698,53 @@ index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10
    let width: CGFloat
    let height: CGFloat
    let contain: Bool
+diff --git a/Sources/NitroUIRenderer/Components/List/HybridListView.swift b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
+index cc7d74d95406bdfcf3ea792f859fa3802947307c..a4d3061c56efda66fb5eee5d57ac03eb4adf146b 100644
+--- a/Sources/NitroUIRenderer/Components/List/HybridListView.swift
++++ b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
+@@ -131,9 +131,10 @@ final class HybridListView: HybridListViewSpec {
+   }
+ 
+   func clearDataSource() throws {
++    // The rows stay: the list may be on a screen that is still animating out. If it gets another
++    // data source instead, its first snapshot reconfigures or removes every one of them.
+     view.collectionView.disconnectRenderer()
+-    pendingUpdate = .clear
+-    try scheduleApply()
++    pendingUpdate = nil
+   }
+ 
+   func setFrame(frame: Frame) throws {
+@@ -160,14 +161,22 @@ final class HybridListView: HybridListViewSpec {
+   private func applyPendingUpdates() {
+     isApplyScheduled = false
+     let collectionView = view.collectionView
+-    let crossAxisChanged = collectionView.updateFrame(
+-      view.bounds, estimatedItemSize: estimatedItemSize, contentPadding: contentPadding
+-    )
+-    if let update = pendingUpdate {
+-      pendingUpdate = nil
+-      collectionView.apply(update, crossAxisChanged: crossAxisChanged)
++    let update = pendingUpdate
++    pendingUpdate = nil
++    let apply = { [self] in
++      let crossAxisChanged = collectionView.updateFrame(
++        view.bounds, estimatedItemSize: estimatedItemSize, contentPadding: contentPadding
++      )
++      if let update {
++        collectionView.apply(update, crossAxisChanged: crossAxisChanged)
++      } else {
++        collectionView.updateContentLayout(crossAxisChanged: crossAxisChanged)
++      }
++    }
++    if update != nil || collectionView.frame.size != view.bounds.size {
++      collectionView.holdingPosition(apply)
+     } else {
+-      collectionView.updateContentLayout(crossAxisChanged: crossAxisChanged)
++      apply()
+     }
+   }
+ }
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1deee4415 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
@@ -747,10 +794,10 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed11db347e1 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..52b1c8c1daa44c505346fd7ed6bfc835b102bb29 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-@@ -1,9 +1,88 @@
+@@ -1,9 +1,22 @@
  internal import Dispatch
  internal import NitroModules
 +internal import QuartzCore
@@ -766,82 +813,16 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
 +  func scrollToEnd(animated: Bool)
 +}
 +
-+private final class NativeListFlowLayout: UICollectionViewFlowLayout {
-+  override func shouldInvalidateLayout(
-+    forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
-+    withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
-+  ) -> Bool {
-+    guard let cv = collectionView as? NativeListCollectionView else {
-+      return super.shouldInvalidateLayout(
-+        forPreferredLayoutAttributes: preferredAttributes,
-+        withOriginalAttributes: originalAttributes
-+      )
-+    }
-+    let delta = cv.isHorizontal
-+      ? abs(preferredAttributes.size.width - originalAttributes.size.width)
-+      : abs(preferredAttributes.size.height - originalAttributes.size.height)
-+    return delta > 0.5
-+  }
-+
-+  override func invalidationContext(
-+    forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
-+    withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
-+  ) -> UICollectionViewLayoutInvalidationContext {
-+    let context = super.invalidationContext(
-+      forPreferredLayoutAttributes: preferredAttributes,
-+      withOriginalAttributes: originalAttributes
-+    )
-+    guard let cv = collectionView as? NativeListCollectionView, !cv.isHorizontal else {
-+      return context
-+    }
-+    let deltaH = preferredAttributes.size.height - originalAttributes.size.height
-+    guard abs(deltaH) > 0.5 else { return context }
-+
-+    let minOffset = -cv.adjustedContentInset.top
-+    guard cv.contentOffset.y > minOffset + 1, !cv.isPinnedToEnd else {
-+      context.contentOffsetAdjustment = CGPoint(x: context.contentOffsetAdjustment.x, y: 0)
-+      return context
-+    }
-+
-+    // Use the visible top below the navigation bar (not raw bounds.minY), and anchor against the
-+    // item index the user was reading so fast upward flings compensate every newly-sized cell above
-+    // it without flickering or fighting kinetic deceleration.
-+    let visibleTop = cv.bounds.minY + cv.adjustedContentInset.top
-+    let strictlyAbove = originalAttributes.frame.maxY <= visibleTop + 1
-+    let isScrolling = cv.isDragging || cv.isDecelerating
-+    let aboveVisibleAnchor: Bool
-+    if cv.anchorsToEnd, let anchorIndex = cv.visibleAnchorItemIndex,
-+      originalAttributes.indexPath.item < anchorIndex
-+    {
-+      aboveVisibleAnchor = isScrolling || originalAttributes.frame.minY < visibleTop - 1
-+    } else if cv.visibleAnchorItemIndex == nil {
-+      aboveVisibleAnchor =
-+        isScrolling
-+        && originalAttributes.frame.minY < visibleTop + 1
-+        && originalAttributes.frame.midY < cv.bounds.midY
-+    } else {
-+      aboveVisibleAnchor = false
-+    }
-+
-+    if strictlyAbove || aboveVisibleAnchor {
-+      let clampedDelta = max(minOffset - cv.contentOffset.y, deltaH)
-+      context.contentOffsetAdjustment = CGPoint(
-+        x: context.contentOffsetAdjustment.x,
-+        y: clampedDelta
-+      )
-+    } else {
-+      context.contentOffsetAdjustment = CGPoint(x: context.contentOffsetAdjustment.x, y: 0)
-+    }
-+    return context
-+  }
-+}
-+
 +final class NativeListCollectionView: UICollectionView, UICollectionViewDelegateFlowLayout, EndAnchoredList {
-+  private let flowLayout: NativeListFlowLayout
++  private let stackLayout = NativeListLayout()
++  /// Set for a horizontal list only.
++  private var flowLayout: UICollectionViewFlowLayout?
++  private var estimatedItemSize: CGFloat = 0
++  private var contentPadding = UIEdgeInsets.zero
    private var diffableDataSource: UICollectionViewDiffableDataSource<Int, String>!
    private var anchorId: String?
    private var anchorAlignment: CGFloat = 0
-@@ -11,6 +90,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -11,6 +24,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // UIKit can request outgoing identifiers until an animated snapshot finishes.
    private var itemsById: [String: ListItemDescriptor] = [:]
    private var indices: [String: Int] = [:]
@@ -849,23 +830,23 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
    private var renderableIds: Set<String> = []
    private var registeredTypes: Set<String> = []
    private var nextCellId = 0.0
-@@ -19,23 +99,37 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -18,34 +32,54 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+   private var onApplied: (any Callback<(), Void>)?
    private var applyGeneration = 0
    private weak var bindingCell: NativeListCell?
-   private var hasScheduledLayoutInvalidation = false
-+  private var resizedCells: [NativeListCell] = []
+-  private var hasScheduledLayoutInvalidation = false
    private(set) var crossAxisSize: CGFloat = 0
    var onScroll: (any Callback<ScrollEvent, Void>)?
  
    init() {
 -    let layout = UICollectionViewFlowLayout()
-+    let layout = NativeListFlowLayout()
-     layout.minimumLineSpacing = 0
-     layout.minimumInteritemSpacing = 0
-     flowLayout = layout
-     super.init(frame: .zero, collectionViewLayout: layout)
+-    layout.minimumLineSpacing = 0
+-    layout.minimumInteritemSpacing = 0
+-    flowLayout = layout
+-    super.init(frame: .zero, collectionViewLayout: layout)
 -    backgroundColor = .clear
 -    contentInsetAdjustmentBehavior = .never
++    super.init(frame: .zero, collectionViewLayout: stackLayout)
      delegate = self
 +    backgroundColor = .clear
 +    // UIKit insets the list for the navigation bar, toolbars and home indicator, so its scroll edge
@@ -890,24 +871,58 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
    required init?(coder: NSCoder) {
      fatalError("init(coder:) has not been implemented")
    }
-@@ -71,14 +165,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+ 
+   var isHorizontal: Bool {
+-    return flowLayout.scrollDirection == .horizontal
++    return flowLayout != nil
+   }
+ 
+   func setHorizontal(_ horizontal: Bool) {
+-    flowLayout.scrollDirection = horizontal ? .horizontal : .vertical
++    guard horizontal != isHorizontal else { return }
++    guard horizontal else {
++      flowLayout = nil
++      collectionViewLayout = stackLayout
++      return
++    }
++    let layout = UICollectionViewFlowLayout()
++    layout.scrollDirection = .horizontal
++    layout.minimumLineSpacing = 0
++    layout.minimumInteritemSpacing = 0
++    layout.sectionInset = contentPadding
++    flowLayout = layout
++    collectionViewLayout = layout
+   }
+ 
+   func setAnchorItemId(_ id: String?, alignment: CGFloat) {
+@@ -61,6 +95,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+ 
+   func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+     anchorId = nil
++    touchedRowId = nil
+   }
+ 
+   func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+@@ -71,14 +106,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // A cell can resize after its snapshot has finished applying. If it precedes the anchor,
    // the anchor's frame can move without another snapshot. Read the frame after UIKit lays out
    // the cells so the anchor stays aligned through those later size changes.
 -  override func layoutSubviews() {
 -    super.layoutSubviews()
-+  private func alignAnchorItemIfNeeded() {
++  private func anchoredPosition() -> CGFloat? {
      guard let anchorId, bounds.width > 0, bounds.height > 0,
            let indexPath = diffableDataSource.indexPath(for: anchorId),
-           let attributes = flowLayout.layoutAttributesForItem(at: indexPath) else { return }
-     let insets = flowLayout.sectionInset
+-          let attributes = flowLayout.layoutAttributesForItem(at: indexPath) else { return }
+-    let insets = flowLayout.sectionInset
++          let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath) else { return nil }
++    let insets = contentPadding
      let extent: CGFloat
      let desired: CGFloat
 +    var minimum: CGFloat = 0
      if isHorizontal {
        extent = contentSize.width - bounds.width
        let viewport = bounds.width - insets.left - insets.right
-@@ -89,14 +183,17 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -89,22 +124,17 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
          desired = attributes.frame.minX - insets.left - shift
        }
      } else {
@@ -917,21 +932,65 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
 +      let top = adjustedContentInset.top
 +      let bottom = adjustedContentInset.bottom
 +      minimum = -top
-+      extent = contentSize.height + bottom - bounds.height
++      extent = collectionViewLayout.collectionViewContentSize.height + bottom - bounds.height
 +      let viewport = bounds.height - top - bottom - insets.top - insets.bottom
        let shift = (viewport - attributes.frame.height) * anchorAlignment
 -      desired = attributes.frame.minY - insets.top - shift
-+      desired = attributes.frame.minY - insets.top - top - shift
-     }
+-    }
 -    let maximum = max(0, extent)
 -    let nonnegative = max(0, desired)
 -    let offset = min(maximum, nonnegative)
+-    let previous = isHorizontal ? contentOffset.x : contentOffset.y
+-    let difference = abs(offset - previous)
+-    guard difference >= 1 / traitCollection.displayScale else { return }
+-    if isHorizontal {
+-      contentOffset.x = offset
+-    } else {
+-      contentOffset.y = offset
++      desired = attributes.frame.minY - insets.top - top - shift
+     }
 +    let maximum = max(minimum, extent)
-+    let offset = min(maximum, max(minimum, desired))
-     let previous = isHorizontal ? contentOffset.x : contentOffset.y
-     let difference = abs(offset - previous)
-     guard difference >= 1 / traitCollection.displayScale else { return }
-@@ -140,6 +237,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
++    return min(maximum, max(minimum, desired))
+   }
+ 
+   func disconnectRenderer() {
+@@ -114,6 +144,8 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+     onApplied = nil
+     snapshot = nil
+     renderableIds.removeAll()
++    // Rows scrolled in from here on would have no content.
++    if isDecelerating { setContentOffset(contentOffset, animated: false) }
+   }
+ 
+   func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: UIEdgeInsets) -> Bool {
+@@ -123,23 +155,28 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+     let nextCrossAxisSize = max(0, availableSize)
+     let crossAxisChanged = crossAxisSize != nextCrossAxisSize
+     crossAxisSize = nextCrossAxisSize
+-    if flowLayout.sectionInset != contentPadding {
+-      flowLayout.sectionInset = contentPadding
+-    }
+-    let previousEstimate = flowLayout.estimatedItemSize
+-    if crossAxisChanged || previousEstimate != .zero {
+-      let estimate = isHorizontal
+-        ? CGSize(width: estimatedItemSize, height: crossAxisSize)
+-        : CGSize(width: crossAxisSize, height: estimatedItemSize)
+-      if estimate != previousEstimate {
+-        flowLayout.estimatedItemSize = estimate
+-      }
++    let estimateChanged = self.estimatedItemSize != estimatedItemSize
++    self.estimatedItemSize = estimatedItemSize
++    self.contentPadding = contentPadding
++    if let flowLayout {
++      if flowLayout.sectionInset != contentPadding { flowLayout.sectionInset = contentPadding }
++      let estimate = CGSize(width: self.estimatedItemSize, height: crossAxisSize)
++      if flowLayout.estimatedItemSize != estimate { flowLayout.estimatedItemSize = estimate }
++    } else {
++      stackLayout.insets = contentPadding
++      if crossAxisChanged || estimateChanged { stackLayout.invalidateLayout() }
+     }
+     self.frame = frame
+     return crossAxisChanged
    }
  
    func apply(_ update: NativeListUpdate, crossAxisChanged: Bool) {
@@ -944,46 +1003,35 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -179,17 +282,290 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
-       cellRenderer = nil
-       onApplied = nil
-       renderableIds.removeAll()
-+      measuredSizes.removeAll()
-       animated = false
+@@ -174,30 +211,259 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+       cellRenderer = renderer
+       onApplied = completion
+       animated = shouldAnimate
+-    case .clear:
+-      snapshot = nil
+-      cellRenderer = nil
+-      onApplied = nil
+-      renderableIds.removeAll()
+-      animated = false
+-    }
+-    if crossAxisChanged {
+-      flowLayout.invalidateLayout()
      }
-     if crossAxisChanged {
-+      measuredSizes.removeAll()
-       flowLayout.invalidateLayout()
-     }
-+    let anchor = captureAnchor()
      diffableDataSource.apply(nativeSnapshot, animatingDifferences: animated) { [weak self] in
        self?.snapshotApplied(generation: generation)
      }
-+    if anchor == nil {
-+      layoutIfNeeded()
-+    } else {
-+      restore(anchor)
-+    }
-+  }
-+
-+  /// The first visible item and where it sits in the viewport, so updates above it (a streaming
-+  /// message, rows changing size or moving in) keep the content still, like
-+  /// maintainVisibleContentPosition. A list resting at its start edge has no anchor: new content
-+  /// there should show.
-+  private enum Anchor {
-+    case item(itemId: String, offsetFromViewport: CGFloat)
-+    /// Resting at the end of an end-anchored list (a chat): stay there as content grows.
-+    case end
-+  }
-+
++    setNeedsLayout()
+     layoutIfNeeded()
+   }
+ 
 +  /// A chat-style list: it opens at its end, follows new content while resting there, and keeps
 +  /// the first visible row still otherwise, including when history is prepended above it.
 +  public var anchorsToEnd = false {
 +    didSet {
 +      guard anchorsToEnd, !oldValue else { return }
 +      pinnedToEnd = true
++      setNeedsLayout()
 +      layoutIfNeeded()
-+      followEnd()
 +    }
 +  }
 +  /// Whether an end-anchored list rests at its end. Only the user's scrolling changes it, so rows
@@ -994,15 +1042,13 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
 +  /// Tracks whether the user left the end; programmatic offsets (ours, UIKit's) don't count.
 +  private func updatePinnedFromScroll() {
 +    guard anchorsToEnd, isTracking || isDragging || isDecelerating else { return }
-+    let approxEnd = max(-adjustedContentInset.top, contentSize.height + adjustedContentInset.bottom - bounds.height)
-+    if !pinnedToEnd && contentOffset.y < approxEnd - 120 { return }
 +    pinnedToEnd = contentOffset.y >= endOffset - 4
 +  }
 +
 +  // The header, composer and keyboard all arrive as insets; a pinned list keeps its end in view.
 +  override func adjustedContentInsetDidChange() {
 +    super.adjustedContentInsetDidChange()
-+    followEnd()
++    if isPinnedToEnd { settle(from: nil) }
 +  }
 +
 +  private var scrollUpdateLink: AnyObject?
@@ -1028,8 +1074,6 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
 +  }
 +
 +  override func layoutSubviews() {
-+    let held = heldRow.map { (itemId: $0.itemId, minY: $0.minY - contentOffset.y) }
-+    let heightBefore = contentSize.height
 +    if isDragging || isDecelerating {
 +      ListScrollActivity.activeList = self
 +      if #available(iOS 18.0, *), let link = scrollUpdateLink as? UIUpdateLink, !link.isEnabled {
@@ -1037,109 +1081,144 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
 +      }
 +    }
 +    updatePinnedFromScroll()
-+    if anchorsToEnd, !pinnedToEnd, !isHorizontal, visibleAnchorItemIndex == nil {
-+      let visibleTop = bounds.minY + adjustedContentInset.top
-+      let visibleBottom = bounds.maxY - adjustedContentInset.bottom
-+      visibleAnchorItemIndex =
-+        middleRow()?.index
-+        ?? currentVisibleAnchorIndex(visibleTop: visibleTop, visibleBottom: visibleBottom)
-+    }
++    if heldRow == nil { heldRow = rowToHold() }
++    let start = isUpdating ? positionBeforeUpdate : heldPosition()
 +    super.layoutSubviews()
-+    if anchorId != nil {
-+      alignAnchorItemIfNeeded()
-+    }
-+    let heightChanged = contentSize.height != heightBefore
-+    if heightChanged, let held, anchorsToEnd, !pinnedToEnd, !isTracking, !isDecelerating {
-+      if keepStill(held) {
-+        super.layoutSubviews()
-+      }
-+    }
 +    updatePinnedFromScroll()
-+    // Rows measure themselves as they appear and UIKit keeps its first visible row in place while
-+    // they do, both of which move a pinned list off its end; settle it back after every pass.
-+    if followEnd() {
++    // Moving can bring in rows that measure themselves, which moves the held row again.
++    var passes = 0
++    while passes < 3, settle(from: start) {
 +      super.layoutSubviews()
++      passes += 1
 +    }
-+    if anchorsToEnd, !pinnedToEnd, !isHorizontal {
-+      let visibleTop = bounds.minY + adjustedContentInset.top
-+      let visibleBottom = bounds.maxY - adjustedContentInset.bottom
-+      let midY = visibleBottom > visibleTop ? (visibleTop + visibleBottom) / 2 : contentOffset.y + bounds.height / 2
-+      if heightChanged || heldRow == nil || midY < heldRow!.minY || midY > heldRow!.maxY {
-+        heldRow = middleRow()
++    heldRow = refreshedHeldRow() ?? rowToHold()
++  }
++
++  // MARK: Position
++  //
++  // One thing stays put while content changes around it: the row `anchorId` names, else the end of
++  // a pinned chat, else `heldRow`. `settle` puts it back after every layout pass. It aims for an
++  // absolute offset, so UIKit or the layout having already moved part of the way is harmless.
++
++  /// The row being read, by id since a snapshot moves indices, with its edges as of the last layout
++  /// pass. A chat holds the row in the middle of the viewport, because its first row can be a "load
++  /// earlier" control that stays put as history arrives. Other lists hold their first visible row.
++  private var heldRow: (itemId: String, start: CGFloat, end: CGFloat)?
++  /// The chat row last touched, held in place of the middle one until the user drags: a row that expands
++  /// must not move away from the finger. Never the first row, which can be the "load earlier" control.
++  private var touchedRowId: String?
++
++  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
++    let view = super.hitTest(point, with: event)
++    if view != nil, event?.type == .touches, anchorsToEnd, !isUpdating {
++      let row = indexPathForItem(at: point).flatMap { $0.item > 0 ? $0 : nil }
++      touchedRowId = row.flatMap { diffableDataSource.itemIdentifier(for: $0) }
++      heldRow = row.flatMap { collectionViewLayout.layoutAttributesForItem(at: $0) }.flatMap { attributes in
++        touchedRowId.map { ($0, attributes.frame.minY, attributes.frame.maxY) }
++      } ?? rowToHold()
++    }
++    return view
++  }
++
++  /// Where the held row was before the snapshot or resize being applied, whose layout passes all aim for it.
++  private var positionBeforeUpdate: HeldPosition?
++  private var isUpdating = false
++
++  /// Runs a snapshot or resize. UIKit moves the offset during both, before the layout passes that
++  /// follow, and rendering a row can start another update inside this one, so only the outermost
++  /// notes where the held row was.
++  func holdingPosition(_ update: () -> Void) {
++    guard !isUpdating else { return update() }
++    isUpdating = true
++    positionBeforeUpdate = heldPosition()
++    update()
++    isUpdating = false
++    positionBeforeUpdate = nil
++  }
++
++  private struct HeldPosition {
++    let itemId: String
++    let offsetFromViewport: CGFloat
++  }
++
++  private var position: CGFloat { isHorizontal ? contentOffset.x : contentOffset.y }
++  private var restPosition: CGFloat { isHorizontal ? -adjustedContentInset.left : -adjustedContentInset.top }
++
++  /// The line a held row crosses or follows, in content coordinates.
++  private var holdLine: CGFloat {
++    let start = position - restPosition
++    guard anchorsToEnd, !isHorizontal else { return start }
++    return max(start, (start + position + bounds.height - adjustedContentInset.bottom) / 2)
++  }
++
++  /// The held row with its current edges, or nil once it has left the hold line.
++  private func refreshedHeldRow() -> (itemId: String, start: CGFloat, end: CGFloat)? {
++    guard let itemId = heldRow?.itemId, let indexPath = diffableDataSource.indexPath(for: itemId),
++      let frame = collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
++    let (start, end, line) = (startEdge(frame), endEdge(frame), holdLine)
++    let isHeld = itemId == touchedRowId ? frame.intersects(bounds) : start <= line && line < end
++    return isHeld ? (itemId, start, end) : nil
++  }
++
++  private func rowToHold() -> (itemId: String, start: CGFloat, end: CGFloat)? {
++    let line = holdLine
++    let rows = (collectionViewLayout.layoutAttributesForElements(in: bounds) ?? [])
++      .filter { $0.representedElementCategory == .cell }
++      .map { (indexPath: $0.indexPath, start: startEdge($0.frame), end: endEdge($0.frame)) }
++      .sorted { $0.start < $1.start }
++    guard let row = rows.first(where: { $0.end > line }) ?? rows.last,
++      let itemId = diffableDataSource.itemIdentifier(for: row.indexPath) else { return nil }
++    return (itemId, row.start, row.end)
++  }
++
++  private func startEdge(_ frame: CGRect) -> CGFloat { isHorizontal ? frame.minX : frame.minY }
++  private func endEdge(_ frame: CGRect) -> CGFloat { isHorizontal ? frame.maxX : frame.maxY }
++
++  /// Nil when the list rests at its start, where new content should show, or jumped away from the row.
++  private func heldPosition() -> HeldPosition? {
++    let extent = isHorizontal ? bounds.width : bounds.height
++    guard let heldRow, anchorsToEnd || position > restPosition + 1,
++      heldRow.end > position, heldRow.start < position + extent else { return nil }
++    return HeldPosition(itemId: heldRow.itemId, offsetFromViewport: heldRow.start - position)
++  }
++
++  func isAboveHeldRow(_ indexPath: IndexPath) -> Bool {
++    guard let heldRow, let held = diffableDataSource.indexPath(for: heldRow.itemId) else { return false }
++    return indexPath < held
++  }
++
++  /// Returns whether the list moved.
++  @discardableResult
++  private func settle(from start: HeldPosition?) -> Bool {
++    let isScrolling = isTracking || isDecelerating
++    let target: CGFloat
++    if let anchored = anchoredPosition() {
++      target = anchored
++    } else if isPinnedToEnd {
++      guard !isScrolling, contentSize.height > 0 else { return false }
++      target = endOffset
++    } else if let start, isUpdating || !isScrolling {
++      var held = position
++      if let indexPath = diffableDataSource.indexPath(for: start.itemId),
++        let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath)
++      {
++        held = startEdge(attributes.frame) - start.offsetFromViewport
 +      }
-+      visibleAnchorItemIndex = heldRow?.index ?? currentVisibleAnchorIndex(visibleTop: visibleTop, visibleBottom: visibleBottom)
++      // Collapsing a row or section can remove the held row or leave its old offset past the new end.
++      if isUpdating || anchorsToEnd, !isHorizontal, !isScrolling {
++        held = min(endOffset, max(restPosition, held))
++      }
++      target = held
 +    } else {
-+      if heldRow != nil { heldRow = nil }
-+      if visibleAnchorItemIndex != nil { visibleAnchorItemIndex = nil }
++      return false
 +    }
-+  }
-+
-+  /// The row in the middle of a chat scrolled away from its end, in content coordinates, as of the
-+  /// last layout pass. UIKit keeps the first visible row still while rows above self-size, but a
-+  /// chat's first row can be its own "load earlier" control, which stays put as history arrives
-+  /// above what is being read. Prepending also re-estimates every row, so the row is held by id.
-+  private var heldRow: (itemId: String, index: Int, minY: CGFloat, maxY: CGFloat)?
-+  private(set) var visibleAnchorItemIndex: Int?
-+
-+  private func middleRow() -> (itemId: String, index: Int, minY: CGFloat, maxY: CGFloat)? {
-+    guard anchorsToEnd, !pinnedToEnd, !isHorizontal else { return nil }
-+    let visibleTop = bounds.minY + adjustedContentInset.top
-+    let visibleBottom = bounds.maxY - adjustedContentInset.bottom
-+    let midY = visibleBottom > visibleTop ? (visibleTop + visibleBottom) / 2 : contentOffset.y + bounds.height / 2
-+    let line = CGRect(x: 0, y: midY, width: max(bounds.width, 1), height: 1)
-+    guard let attributes = collectionViewLayout.layoutAttributesForElements(in: line)?
-+      .first(where: { $0.representedElementCategory == .cell }),
-+      let itemId = diffableDataSource.itemIdentifier(for: attributes.indexPath) else { return nil }
-+    return (itemId, attributes.indexPath.item, attributes.frame.minY, attributes.frame.maxY)
-+  }
-+
-+  private func currentVisibleAnchorIndex(visibleTop: CGFloat, visibleBottom: CGFloat) -> Int? {
-+    let rect = CGRect(
-+      x: 0,
-+      y: visibleTop,
-+      width: max(bounds.width, 1),
-+      height: max(1, visibleBottom - visibleTop)
-+    )
-+    return (collectionViewLayout.layoutAttributesForElements(in: rect) ?? [])
-+      .filter { $0.representedElementCategory == .cell && $0.frame.maxY > visibleTop }
-+      .max(by: { $0.indexPath.item < $1.indexPath.item })?
-+      .indexPath.item
-+  }
-+
-+  @discardableResult
-+  private func keepStill(_ held: (itemId: String, minY: CGFloat)) -> Bool {
-+    guard let indexPath = diffableDataSource.indexPath(for: held.itemId),
-+      let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath) else { return false }
-+    let target = attributes.frame.minY - held.minY
-+    guard abs(target - contentOffset.y) > 0.5 else { return false }
-+    contentOffset.y = target
++    guard abs(target - position) > 0.5 else { return false }
++    if isHorizontal { contentOffset.x = target } else { contentOffset.y = target }
 +    return true
 +  }
 +
-+  @discardableResult
-+  private func followEnd() -> Bool {
-+    // An anchored row holds the viewport until the user drags or scrolls to the end, or the
-+    // row leaves the list.
-+    let anchorHeld = anchorId.map { diffableDataSource.indexPath(for: $0) != nil } ?? false
-+    guard anchorsToEnd, pinnedToEnd, !anchorHeld, !isTracking, !isDecelerating,
-+      contentSize.height > 0 else { return false }
-+    let target = endOffset
-+    guard abs(target - contentOffset.y) > 0.5 else { return false }
-+    contentOffset.y = target
-+    return true
-+  }
-+
-+  /// The offset that shows the content's end. The flow layout updates contentSize a pass after the
-+  /// last row self-sizes, so the last row's own frame decides when it reaches further.
 +  private var endOffset: CGFloat {
-+    var contentEnd = contentSize.height
-+    let count = numberOfSections > 0 ? numberOfItems(inSection: numberOfSections - 1) : 0
-+    if count > 0,
-+      let last = collectionViewLayout.layoutAttributesForItem(
-+        at: IndexPath(item: count - 1, section: numberOfSections - 1))
-+    {
-+      contentEnd = max(contentEnd, last.frame.maxY + flowLayout.sectionInset.bottom)
-+    }
++    let contentEnd = collectionViewLayout.collectionViewContentSize.height
 +    return max(-adjustedContentInset.top, contentEnd + adjustedContentInset.bottom - bounds.height)
 +  }
 +
@@ -1150,55 +1229,20 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
 +    setContentOffset(CGPoint(x: contentOffset.x, y: endOffset), animated: animated)
 +  }
 +
-+  private func captureAnchor() -> Anchor? {
-+    if anchorsToEnd, !isHorizontal, pinnedToEnd { return .end }
-+    let start = isHorizontal ? -adjustedContentInset.left : -adjustedContentInset.top
-+    let position = isHorizontal ? contentOffset.x : contentOffset.y
-+    guard anchorsToEnd || position > start + 1 else { return nil }
-+    let visible = CGRect(origin: contentOffset, size: bounds.size)
-+    let cells = (collectionViewLayout.layoutAttributesForElements(in: visible) ?? [])
-+      .filter { $0.representedElementCategory == .cell }
-+    // A chat keeps its own first row (a "load earlier" control) at index 0 while history arrives
-+    // above what is being read, so it anchors on the row in the middle of the viewport instead.
-+    let middle = CGPoint(x: visible.midX, y: visible.midY)
-+    let first =
-+      (anchorsToEnd && !isHorizontal ? cells.first { $0.frame.contains(CGPoint(x: $0.frame.midX, y: middle.y)) } : nil)
-+      ?? cells.min { isHorizontal ? $0.frame.minX < $1.frame.minX : $0.frame.minY < $1.frame.minY }
-+    guard let first, let itemId = diffableDataSource.itemIdentifier(for: first.indexPath) else { return nil }
-+    let edge = isHorizontal ? first.frame.minX : first.frame.minY
-+    return .item(itemId: itemId, offsetFromViewport: edge - position)
-+  }
-+
-+  private func restore(_ anchor: Anchor?) {
-+    guard let anchor else { return }
-+    layoutIfNeeded()
-+    if case .end = anchor {
-+      followEnd()
-+      return
-+    }
-+    let current = isHorizontal ? contentOffset.x : contentOffset.y
-+    var target = current
-+    if case let .item(itemId, offsetFromViewport) = anchor,
-+      let indexPath = diffableDataSource.indexPath(for: itemId),
-+      let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath)
-+    {
-+      let edge = isHorizontal ? attributes.frame.minX : attributes.frame.minY
-+      target = edge - offsetFromViewport
-+    }
-+    // Collapsing a section can remove the anchor or leave its old offset past the new end.
-+    if !anchorsToEnd, !isHorizontal, !isTracking, !isDragging, !isDecelerating {
-+      target = min(endOffset, max(-adjustedContentInset.top, target))
-+    }
-+    guard abs(target - current) > 0.5 else { return }
-+    var offset = contentOffset
-+    if isHorizontal { offset.x = target } else { offset.y = target }
-+    contentOffset = offset
-     layoutIfNeeded()
-   }
- 
 +  func recordMeasuredSize(_ size: CGSize, forItemId itemId: String) {
 +    guard crossAxisSize > 0, size.width.isFinite, size.height.isFinite else { return }
 +    measuredSizes[itemId] = size
++  }
++
++  /// Every row's height, in order: measured, set by the item, or estimated until it is on screen. After a
++  /// width change the old measurement is still the closest estimate.
++  func rowHeights() -> [CGFloat] {
++    guard numberOfSections > 0 else { return [] }
++    let ids = diffableDataSource.snapshot().itemIdentifiers
++    return (0..<numberOfItems(inSection: 0)).map { index in
++      guard ids.indices.contains(index) else { return estimatedItemSize }
++      return itemsById[ids[index]]?.height.map { CGFloat($0) } ?? measuredSizes[ids[index]]?.height ?? estimatedItemSize
++    }
 +  }
 +
 +  func collectionView(
@@ -1206,94 +1250,57 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
 +    layout collectionViewLayout: UICollectionViewLayout,
 +    sizeForItemAt indexPath: IndexPath
 +  ) -> CGSize {
-+    let estimate = flowLayout.estimatedItemSize
-+    guard crossAxisSize > 0,
-+      let itemId = diffableDataSource.itemIdentifier(for: indexPath)
-+    else {
-+      return estimate
++    guard let itemId = diffableDataSource.itemIdentifier(for: indexPath) else {
++      return CGSize(width: estimatedItemSize, height: crossAxisSize)
 +    }
-+    if let cached = measuredSizes[itemId] {
-+      if isHorizontal {
-+        return CGSize(width: cached.width, height: crossAxisSize)
-+      }
-+      return CGSize(width: crossAxisSize, height: cached.height)
-+    }
-+    if let item = itemsById[itemId] {
-+      if isHorizontal {
-+        let w = item.width.map { CGFloat($0) } ?? estimate.width
-+        let h = item.height.map { CGFloat($0) } ?? crossAxisSize
-+        return CGSize(width: w, height: h)
-+      } else {
-+        let w = item.width.map { CGFloat($0) } ?? crossAxisSize
-+        let h = item.height.map { CGFloat($0) } ?? estimate.height
-+        return CGSize(width: w, height: h)
-+      }
-+    }
-+    return estimate
++    let item = itemsById[itemId]
++    return CGSize(
++      width: measuredSizes[itemId]?.width ?? item?.width.map { CGFloat($0) } ?? estimatedItemSize,
++      height: item?.height.map { CGFloat($0) } ?? crossAxisSize
++    )
 +  }
 +
    func updateContentLayout(crossAxisChanged: Bool) {
      if crossAxisChanged {
        for visibleCell in visibleCells {
-@@ -205,19 +581,56 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+         guard let cell = visibleCell as? NativeListCell, let itemId = cell.itemId else { continue }
+         bind(cell, itemId: itemId)
+       }
+-      flowLayout.invalidateLayout()
++      collectionViewLayout.invalidateLayout()
+     }
++    if isUpdating { setNeedsLayout() }
+     layoutIfNeeded()
+   }
+ 
+@@ -205,19 +471,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
+-    if LayoutRequests.shared.isRunning {
+-      // A native view resized the cell outside a React commit. The row has to get its new size in the commit that
+-      // draws the cell's new content. UIKit sizes the cells in its next layout, after this pass.
+-      flowLayout.invalidateLayout()
+-      return
 +    if let itemId = cell.itemId {
 +      recordMeasuredSize(size, forItemId: itemId)
-+    }
-     if LayoutRequests.shared.isRunning {
-       // A native view resized the cell outside a React commit. The row has to get its new size in the commit that
-       // draws the cell's new content. UIKit sizes the cells in its next layout, after this pass.
-+      if let indexPath = indexPath(for: cell),
-+         let original = flowLayout.layoutAttributesForItem(at: indexPath) {
-+        let preferred = cell.preferredLayoutAttributesFitting(original)
-+        if flowLayout.shouldInvalidateLayout(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original) {
-+          let context = flowLayout.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
-+          flowLayout.invalidateLayout(with: context)
-+          return
-+        }
-+      }
-       flowLayout.invalidateLayout()
-       return
      }
-+    if !resizedCells.contains(where: { $0 === cell }) {
-+      resizedCells.append(cell)
-+    }
-     guard hasScheduledLayoutInvalidation == false else { return }
-     hasScheduledLayoutInvalidation = true
-     // UIKit sizes cells after the React commit updates their bounds.
-     DispatchQueue.main.async { [weak self] in
-       guard let self else { return }
-       self.hasScheduledLayoutInvalidation = false
+-    guard hasScheduledLayoutInvalidation == false else { return }
+-    hasScheduledLayoutInvalidation = true
+-    // UIKit sizes cells after the React commit updates their bounds.
+-    DispatchQueue.main.async { [weak self] in
+-      guard let self else { return }
+-      self.hasScheduledLayoutInvalidation = false
 -      self.flowLayout.invalidateLayout()
-+      let cells = self.resizedCells
-+      self.resizedCells.removeAll()
-+      let scrolling = self.isTracking || self.isDragging || self.isDecelerating
-+      let pinned = self.isPinnedToEnd
-+      // Flow layout keeps a self-sized cell's first measurement; a plain invalidateLayout() does not
-+      // ask the cell again. Feed the new size through the same path UIKit uses when it self-sizes so
-+      // invalidationContext adjusts contentOffset cleanly without fighting scroll deceleration.
-+      var invalidated = false
-+      for cell in cells {
-+        guard let indexPath = self.indexPath(for: cell),
-+              let original = self.flowLayout.layoutAttributesForItem(at: indexPath) else { continue }
-+        let preferred = cell.preferredLayoutAttributesFitting(original)
-+        guard self.flowLayout.shouldInvalidateLayout(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original) else { continue }
-+        let context = self.flowLayout.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
-+        self.flowLayout.invalidateLayout(with: context)
-+        invalidated = true
-+      }
-+      if invalidated && !scrolling {
-+        self.layoutIfNeeded()
-+        if pinned {
-+          self.followEnd()
-+        }
-+      }
++    // The rows below move in this view's next layout, in the commit that draws the new content.
++    if isHorizontal {
++      cell.invalidateIntrinsicContentSize()
++    } else if let indexPath = cell.itemId.flatMap({ diffableDataSource.indexPath(for: $0) }) {
++      stackLayout.resizeRow(at: indexPath, to: size.height)
      }
    }
  
-@@ -227,9 +640,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +488,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1307,7 +1314,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +684,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +532,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -1371,8 +1378,153 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
 +    if entries.count > 64 { entries.removeFirst(entries.count - 64) }
    }
  }
+diff --git a/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift b/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..8800cea510aebfa9e37776c2c16005f56e2549be
+--- /dev/null
++++ b/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift
+@@ -0,0 +1,129 @@
++internal import UIKit
++
++/// Stacks rows vertically at the heights the list last measured, or its estimate for new rows.
++///
++/// UICollectionViewFlowLayout keeps its own copy of self-sized heights. When a chat grew it could
++/// briefly lay out from a stale copy, putting the row being read at the top of the content.
++final class NativeListLayout: UICollectionViewLayout {
++  /// `heights[i]` is row i's height and `starts[i]` its top edge. `starts` has one more entry, the content's end.
++  private var heights: [CGFloat] = []
++  private var starts: [CGFloat] = [0]
++  private var needsReload = true
++
++  var insets = UIEdgeInsets.zero {
++    didSet {
++      if insets != oldValue { invalidateLayout() }
++    }
++  }
++
++  private var list: NativeListCollectionView? { collectionView as? NativeListCollectionView }
++
++  private final class RowContext: UICollectionViewLayoutInvalidationContext {}
++
++  override func prepare() {
++    super.prepare()
++    reloadIfNeeded()
++  }
++
++  private func reloadIfNeeded() {
++    guard needsReload, let list else { return }
++    needsReload = false
++    heights = list.rowHeights()
++    starts = [insets.top]
++    starts.reserveCapacity(heights.count + 1)
++    updateStarts(from: 0)
++  }
++
++  private func updateStarts(from row: Int) {
++    starts.removeSubrange((row + 1)...)
++    var end = starts[row]
++    for height in heights[row...] {
++      end += height
++      starts.append(end)
++    }
++  }
++
++  override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
++    // Everything but a resized row (new data, width or insets) reads the heights again.
++    if !(context is RowContext) { needsReload = true }
++    super.invalidateLayout(with: context)
++  }
++
++  override var collectionViewContentSize: CGSize {
++    reloadIfNeeded()
++    let end = (starts.last ?? insets.top) + insets.bottom
++    return CGSize(width: insets.left + (list?.crossAxisSize ?? 0) + insets.right, height: end)
++  }
++
++  override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
++    reloadIfNeeded()
++    let row = indexPath.item
++    guard heights.indices.contains(row) else { return nil }
++    let attributes = UICollectionViewLayoutAttributes(forCellWith: indexPath)
++    attributes.frame = CGRect(x: insets.left, y: starts[row], width: list?.crossAxisSize ?? 0, height: heights[row])
++    return attributes
++  }
++
++  override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
++    reloadIfNeeded()
++    // The first row that ends below the top of the rect.
++    var low = 0
++    var high = heights.count
++    while low < high {
++      let middle = (low + high) / 2
++      if starts[middle + 1] > rect.minY { high = middle } else { low = middle + 1 }
++    }
++    var result: [UICollectionViewLayoutAttributes] = []
++    while low < heights.count, starts[low] < rect.maxY {
++      if let attributes = layoutAttributesForItem(at: IndexPath(item: low, section: 0)) { result.append(attributes) }
++      low += 1
++    }
++    return result
++  }
++
++  override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
++    newBounds.size != collectionView?.bounds.size
++  }
++
++  override func shouldInvalidateLayout(
++    forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
++    withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
++  ) -> Bool {
++    let row = originalAttributes.indexPath.item
++    guard heights.indices.contains(row) else { return false }
++    return abs(preferredAttributes.size.height - heights[row]) > 0.5
++  }
++
++  override func invalidationContext(
++    forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
++    withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
++  ) -> UICollectionViewLayoutInvalidationContext {
++    let context = RowContext()
++    resize(originalAttributes.indexPath, to: preferredAttributes.size.height, in: context, keepsPlace: true)
++    return context
++  }
++
++  /// A row that changed size while on screen.
++  func resizeRow(at indexPath: IndexPath, to height: CGFloat) {
++    guard !needsReload, heights.indices.contains(indexPath.item), abs(height - heights[indexPath.item]) > 0.5 else { return }
++    let context = RowContext()
++    // At rest the list puts the held row back itself, from where it was before this resize.
++    let isScrolling = collectionView.map { $0.isTracking || $0.isDecelerating } ?? false
++    resize(indexPath, to: height, in: context, keepsPlace: isScrolling)
++    invalidateLayout(with: context)
++  }
++
++  private func resize(_ indexPath: IndexPath, to height: CGFloat, in context: RowContext, keepsPlace: Bool) {
++    let row = indexPath.item
++    guard let list, heights.indices.contains(row) else { return }
++    let delta = height - heights[row]
++    heights[row] = height
++    updateStarts(from: row)
++    context.contentSizeAdjustment = CGSize(width: 0, height: delta)
++    // Moving the offset here, unlike setting it, does not fight a fling's deceleration.
++    let rest = -list.adjustedContentInset.top
++    if keepsPlace, list.contentOffset.y > rest + 1, !list.isPinnedToEnd, list.isAboveHeldRow(indexPath) {
++      context.contentOffsetAdjustment = CGPoint(x: 0, y: max(rest - list.contentOffset.y, delta))
++    }
++  }
++}
+diff --git a/Sources/NitroUIRenderer/Components/List/NativeListUpdate.swift b/Sources/NitroUIRenderer/Components/List/NativeListUpdate.swift
+index 5d76f4497f913f17a6cdc9bb960e27db8483a457..985e210388c9e4816b695920f789d56f49e0414a 100644
+--- a/Sources/NitroUIRenderer/Components/List/NativeListUpdate.swift
++++ b/Sources/NitroUIRenderer/Components/List/NativeListUpdate.swift
+@@ -7,5 +7,4 @@ enum NativeListUpdate {
+     renderer: any Callback<(Double, any HybridViewSpec, String, Double), Void>,
+     onApplied: any Callback<(), Void>
+   )
+-  case clear
+ }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
-index 2c888df47875060857e816a82afd7b2c9efb8ae3..b60518f0c4ad82bb32889690e1bee2ca94f5eb6e 100644
+index 2c888df47875060857e816a82afd7b2c9efb8ae3..d66d53f2351919d7cad71415db507fce305db8b2 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
 @@ -32,6 +32,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
@@ -1383,11 +1535,43 @@ index 2c888df47875060857e816a82afd7b2c9efb8ae3..b60518f0c4ad82bb32889690e1bee2ca
    }
  
    var text: String {
+@@ -55,6 +56,11 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+     }
+   }
+ 
++  var verbatim: Bool {
++    get { return view.verbatim }
++    set { view.verbatim = newValue }
++  }
++
+   var isFocused: Bool {
+     return view.isFirstResponder
+   }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
-index b71f9da1fab742becc9363b053d78a4cc332ef4b..0666947f74dc10c1d57b8d49042d5171137077f9 100644
+index b71f9da1fab742becc9363b053d78a4cc332ef4b..f1419f62c623635b114091286023e4b92fc2bb61 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
-@@ -39,6 +39,12 @@ final class MultilineTextInputView: UITextView, NativeTextInput, UITextViewDeleg
+@@ -23,6 +23,19 @@ final class MultilineTextInputView: UITextView, NativeTextInput, UITextViewDeleg
+     set { textContainerInset = newValue }
+   }
+ 
++  var verbatim = false {
++    didSet {
++      guard verbatim != oldValue else { return }
++      autocapitalizationType = verbatim ? .none : .sentences
++      autocorrectionType = verbatim ? .no : .default
++      spellCheckingType = verbatim ? .no : .default
++      smartInsertDeleteType = verbatim ? .no : .default
++      smartDashesType = verbatim ? .no : .default
++      smartQuotesType = verbatim ? .no : .default
++      if #available(iOS 17.0, *) { inlinePredictionType = verbatim ? .no : .default }
++    }
++  }
++
+   func observeChanges(_ listener: @escaping () -> Void) {
+     onChange = listener
+     delegate = self
+@@ -39,6 +52,12 @@ final class MultilineTextInputView: UITextView, NativeTextInput, UITextViewDeleg
      placeholderLabel.isHidden = hasText
    }
  
@@ -1401,7 +1585,7 @@ index b71f9da1fab742becc9363b053d78a4cc332ef4b..0666947f74dc10c1d57b8d49042d5171
      let textSize = super.sizeThatFits(size)
      guard hasText == false else { return textSize }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
-index 0dc19b43a40da09dffd7dc6904efa67c3af4f75e..279f0704a349760374521dceeb47923c4c51897f 100644
+index 0dc19b43a40da09dffd7dc6904efa67c3af4f75e..264a024d7ff85b4bf40fe63b5009293ff9adc50b 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
 @@ -1,4 +1,4 @@
@@ -1410,7 +1594,12 @@ index 0dc19b43a40da09dffd7dc6904efa67c3af4f75e..279f0704a349760374521dceeb47923c
  
  /// The UIKit surface shared by the single-line and multiline implementations.
  protocol NativeTextInput: UITextInput {
-@@ -10,4 +10,35 @@ protocol NativeTextInput: UITextInput {
+@@ -6,8 +6,40 @@ protocol NativeTextInput: UITextInput {
+   var placeholder: String? { get set }
+   var font: UIFont? { get set }
+   var contentInsets: UIEdgeInsets { get set }
++  var verbatim: Bool { get set }
+   var onBeforeTextChange: ((NSRange, String) -> Bool)? { get set }
  
    func observeChanges(_ listener: @escaping () -> Void)
    func updatePlaceholder()
@@ -1447,10 +1636,30 @@ index 0dc19b43a40da09dffd7dc6904efa67c3af4f75e..279f0704a349760374521dceeb47923c
 +  }
  }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
-index fd36617c9fa4bdc6e3f8da75e3ac8ac0936f8957..37292081b99b5c96a51d90856ec324e17c223ac8 100644
+index fd36617c9fa4bdc6e3f8da75e3ac8ac0936f8957..0abe47c2e8b109190163c2eeeac65d9ddfdc9b38 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
-@@ -19,6 +19,25 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
+@@ -10,6 +10,19 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
+     set { text = newValue }
+   }
+ 
++  var verbatim = false {
++    didSet {
++      guard verbatim != oldValue else { return }
++      autocapitalizationType = verbatim ? .none : .sentences
++      autocorrectionType = verbatim ? .no : .default
++      spellCheckingType = verbatim ? .no : .default
++      smartInsertDeleteType = verbatim ? .no : .default
++      smartDashesType = verbatim ? .no : .default
++      smartQuotesType = verbatim ? .no : .default
++      if #available(iOS 17.0, *) { inlinePredictionType = verbatim ? .no : .default }
++    }
++  }
++
+   func observeChanges(_ listener: @escaping () -> Void) {
+     onChange = listener
+     delegate = self
+@@ -19,6 +32,25 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
  
    func updatePlaceholder() {}
  
@@ -1915,19 +2124,89 @@ index 00167f19bb9f2d09a8accdfd18e71645c56de1c7..e848ec454ab3debe0e6f9ea9293a8bb2
 +    return typeface
    }
  }
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/FloatingChrome.kt b/android/src/main/java/com/margelo/nitro/renderer/FloatingChrome.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..feda0db43d6aa673364ade7ca9604b04f14871f5
+--- /dev/null
++++ b/android/src/main/java/com/margelo/nitro/renderer/FloatingChrome.kt
+@@ -0,0 +1,63 @@
++package com.margelo.nitro.renderer
++
++import android.view.View
++import java.lang.ref.WeakReference
++
++/**
++ * App chrome that floats over the bottom of screens, such as the compose button. A screen it covers
++ * counts it in its bottom safe area, the way an iOS tab root counts the floating tab bar, so content
++ * and floating controls clear it without restating its size.
++ */
++object FloatingChrome {
++  private class Entry(val view: WeakReference<View>, val clearancePx: Int, val counts: (View) -> Boolean)
++
++  private val entries = ArrayList<Entry>(2)
++  private val controllers = ArrayList<WeakReference<HybridViewController>>(32)
++
++  /** Counts `view` while it is visible and `counts(view)`, plus `clearancePx` of room above it. */
++  fun register(view: View, clearancePx: Int, counts: (View) -> Boolean = { true }) {
++    entries.removeAll { it.view.get().let { existing -> existing == null || existing === view } }
++    entries.add(Entry(WeakReference(view), clearancePx, counts))
++    changed()
++  }
++
++  /** Call after a registered view shows, hides or moves, so screens re-report their insets. */
++  fun changed() {
++    controllers.removeAll { it.get() == null }
++    for (controller in controllers.toList()) controller.get()?.emitSafeAreaInsets()
++  }
++
++  internal fun track(controller: HybridViewController) {
++    controllers.add(WeakReference(controller))
++  }
++
++  /** How far into `view`'s bottom, in pixels, chrome drawn over it reaches, plus its clearance. */
++  internal fun bottomOverlap(view: View, viewLeft: Int, viewTop: Int): Int {
++    var overlap = 0
++    val at = IntArray(2)
++    for (entry in entries) {
++      val chrome = entry.view.get() ?: continue
++      if (chrome.visibility != View.VISIBLE || !chrome.isAttachedToWindow || !entry.counts(chrome)) continue
++      // Only screens under the chrome's container: a sheet presented over the tabs is not covered.
++      val container = chrome.parent as? View ?: continue
++      if (!isDescendant(view, container)) continue
++      // The laid-out frame, not the drawn one: the button scales in and out from its center, and a
++      // snackbar lifts it only for a moment.
++      container.getLocationInWindow(at)
++      val left = at[0] + chrome.left
++      val top = at[1] + chrome.top
++      if (left + chrome.width <= viewLeft || left >= viewLeft + view.width) continue
++      overlap = maxOf(overlap, viewTop + view.height - (top - entry.clearancePx))
++    }
++    return overlap
++  }
++
++  private fun isDescendant(view: View, ancestor: View): Boolean {
++    var current: View? = view
++    while (current != null) {
++      if (current === ancestor) return true
++      current = current.parent as? View
++    }
++    return false
++  }
++}
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt b/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
-index b730f04ff673166ad9ac45ff5ffb85522b23788b..40d2d46eab3fa27721c8c7bc1fb98e3aef27042f 100644
+index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a30dacdcb 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
-@@ -38,6 +38,7 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -38,6 +38,8 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
        require(recognizer is AndroidGesture) { "Unsupported Android gesture recognizer." }
        recognizer
      }
 +  private val ripple: PressRipple?
++  private val takesTaps = handlers.any { it is HybridTapGestureRecognizer }
  
    init {
      if (view is GestureHost) view.observeTouch = { event -> onTouch(view, event) }
-@@ -48,6 +49,17 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -48,6 +50,17 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
            it is HybridLongPressGestureRecognizer && it.minimumPressDuration == 0.0
        }
      if (clickable) view.setOnClickListener { for (handler in handlers) handler.onClick(host.owner) }
@@ -1945,19 +2224,26 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..40d2d46eab3fa27721c8c7bc1fb98e3a
      val longClickable = handlers.any { it is HybridLongPressGestureRecognizer }
      if (longClickable)
        view.setOnLongClickListener {
-@@ -60,6 +72,7 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -60,17 +73,26 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
  
    override fun onTouch(v: View, event: MotionEvent): Boolean {
      if (!v.isEnabled) return false
+-    for (handler in handlers) handler.onTouch(host, event)
 +    ripple?.onTouch(event)
-     for (handler in handlers) handler.onTouch(host, event)
++    if (takesTaps && event.actionMasked == MotionEvent.ACTION_DOWN) tapTarget = this
++    val losesTap = event.actionMasked == MotionEvent.ACTION_UP && tapTarget !== this
++    for (handler in handlers) {
++      if (losesTap && handler is HybridTapGestureRecognizer) handler.cancel(host.owner)
++      else handler.onTouch(host, event)
++    }
      return true
    }
-@@ -67,10 +80,12 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+ 
    override fun onViewAttachedToWindow(v: View) {}
  
    override fun onViewDetachedFromWindow(v: View) {
 +    ripple?.cancel()
++    if (tapTarget === this) tapTarget = null
      for (handler in handlers) handler.cancel(host.owner)
    }
  
@@ -1966,6 +2252,19 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..40d2d46eab3fa27721c8c7bc1fb98e3a
      for (handler in handlers) handler.cancel(host.owner)
      if (view is GestureHost) view.observeTouch = null else view.setOnTouchListener(null)
      view.setOnClickListener(null)
+@@ -79,4 +101,12 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+     view.isLongClickable = false
+     view.removeOnAttachStateChangeListener(this)
+   }
++
++  private companion object {
++    /**
++     * The innermost tappable view under the finger, the only one a tap reaches, as on iOS. Parents see
++     * each event before their children, so the last view to claim the touch is the innermost.
++     */
++    var tapTarget: GestureDispatcher? = null
++  }
+ }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
@@ -2469,7 +2768,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabdc09cea04 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..c30213408dfc8bdb10eb46cd65541efc156ef24d 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,59 @@
@@ -2745,12 +3044,15 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
      contentPadding = padding
      appliedPaddingDensity = null
      scheduleApply()
-@@ -308,25 +491,30 @@ class HybridListView private constructor(
+@@ -308,25 +491,32 @@ class HybridListView private constructor(
      isApplyScheduled = false
      isApplying = true
      try {
-+      val hadClear = needsClearDataSource
-       if (needsClearDataSource) clearNativeDataSource()
+-      if (needsClearDataSource) clearNativeDataSource()
++      if (needsClearDataSource) recyclerView.stopScroll()
++      // The rows stay until another data source replaces them: the list may be on a screen that is still animating out.
++      val hadClear = needsClearDataSource && (pendingSnapshot != null || isClosed)
++      if (hadClear) clearNativeDataSource()
        if (isClosed) return
        val frame = nativeState.layoutFrame
 +      var needsContentLayout = hadClear
@@ -2784,7 +3086,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -337,22 +525,53 @@ class HybridListView private constructor(
+@@ -337,22 +527,53 @@ class HybridListView private constructor(
        appliedCrossAxisSize = crossAxisSize
        val snapshot = pendingSnapshot
        pendingSnapshot = null
@@ -2846,7 +3148,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -360,6 +579,7 @@ class HybridListView private constructor(
+@@ -360,6 +581,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -2854,7 +3156,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        }
      } finally {
        isApplying = false
-@@ -369,6 +589,7 @@ class HybridListView private constructor(
+@@ -369,6 +591,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -2862,7 +3164,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -387,7 +608,11 @@ class HybridListView private constructor(
+@@ -387,7 +610,11 @@ class HybridListView private constructor(
      val next = snapshot.items.map { descriptor ->
        val previousItem = previousById[descriptor.id]
        val stableId = previousItem?.stableId ?: nextItemId++
@@ -2875,7 +3177,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -430,7 +655,10 @@ class HybridListView private constructor(
+@@ -430,7 +657,10 @@ class HybridListView private constructor(
      onScroll = null
      trackedFirst.holder = null
      trackedLast.holder = null
@@ -2886,7 +3188,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -543,9 +771,12 @@ class HybridListView private constructor(
+@@ -543,9 +773,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -2900,7 +3202,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,8 +785,16 @@ class HybridListView private constructor(
+@@ -554,8 +787,16 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -2920,7 +3222,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
    }
  
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-index c9b2da4d758a340dc79f65dce072599e1d92e8fa..13a8a86a1eed2721b09ac126086c0be28cc05a8f 100644
+index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdadcfcabb0f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 @@ -1,6 +1,5 @@
@@ -2930,7 +3232,22 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..13a8a86a1eed2721b09ac126086c0be2
  import android.text.InputType
  import android.view.Gravity
  import android.view.inputmethod.InputMethodManager
-@@ -162,7 +161,6 @@ private constructor(
+@@ -67,6 +66,14 @@ private constructor(
+       contentSizeChanged()
+     }
+ 
++  // Without a capitals flag Android never capitalizes, so only suggestions need turning off.
++  override var verbatim: Boolean
++    get() = (editor.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0
++    set(value) {
++      if (value == verbatim) return
++      editor.inputType = editor.inputType xor InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
++    }
++
+   override val isFocused: Boolean
+     get() = editor.hasFocus()
+ 
+@@ -162,7 +169,6 @@ private constructor(
    companion object : HybridTextInputSpec.Companion {
      fun create(multiline: Boolean): HybridTextInput {
        val editor = NativeTextInputView(AndroidHost.context)
@@ -2938,6 +3255,27 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..13a8a86a1eed2721b09ac126086c0be2
        editor.textSize = 17f
        editor.includeFontPadding = false
        editor.minWidth = 0
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
+index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672d8026039 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
+@@ -27,6 +27,7 @@ class HybridViewController : HybridViewControllerSpec(), ActivityAttachment {
+ 
+   init {
+     AndroidHost.register(this)
++    FloatingChrome.track(this)
+     val size = AndroidHost.viewportSize
+     val frame = Frame(0.0, 0.0, size.width, size.height)
+     rootState.setFrame(frame)
+@@ -61,7 +62,7 @@ class HybridViewController : HybridViewControllerSpec(), ActivityAttachment {
+     }
+   }
+ 
+-  private fun emitSafeAreaInsets() {
++  internal fun emitSafeAreaInsets() {
+     if (!nativeView.isAttachedToWindow) return
+     val value = rootState.safeAreaInsets
+     val previous = lastSafeAreaInsets
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe97846a4f4 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
@@ -3404,7 +3742,7 @@ index 9c19fa457adbb6ff2e27626e3dcfc452bde84bb6..eb36ea5a4e8f1a9e860a1c57d4c539ee
      pixels = integer.coerceAtLeast(0)
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71f7ad52ad 100644
+index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f5995450e31e 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 @@ -26,7 +26,7 @@ class ViewState(
@@ -3444,7 +3782,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
    }
  
    /**
-@@ -124,7 +133,16 @@ class ViewState(
+@@ -124,11 +133,22 @@ class ViewState(
        val location = IntArray(2)
        view.getLocationInWindow(location)
        val root = view.rootView
@@ -3462,7 +3800,14 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
        val y = location[1]
        val top = maxOf(0, insets.top - y)
        val left = maxOf(0, insets.left - x)
-@@ -140,14 +158,22 @@ class ViewState(
+-      val bottom = maxOf(0, y + view.height - root.height + insets.bottom)
++      val windowX = location[0]
++      val bottom =
++        maxOf(0, y + view.height - root.height + insets.bottom, FloatingChrome.bottomOverlap(view, windowX, y))
+       val right = maxOf(0, x + view.width - root.width + insets.right)
+       val scale = density.toDouble()
+       shownSafeAreaInsets = EdgeInsets(top / scale, right / scale, bottom / scale, left / scale)
+@@ -140,14 +160,22 @@ class ViewState(
      get() = backgroundColorValue
  
    override fun setBackgroundColor(color: Double?) {
@@ -3487,7 +3832,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
      }
    }
  
-@@ -171,18 +197,24 @@ class ViewState(
+@@ -171,18 +199,24 @@ class ViewState(
    override var opacity: Double
      get() = view.alpha.toDouble()
      set(value) {
@@ -3516,7 +3861,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
        updateBorder()
      }
  
-@@ -191,6 +223,7 @@ class ViewState(
+@@ -191,6 +225,7 @@ class ViewState(
      get() = borderColorValue
  
    override fun setBorderColor(color: Double?) {
@@ -3524,7 +3869,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
      HybridAnimator.record(this)
      if (color != null) colorToArgb(color)
      borderColorValue = color
-@@ -203,41 +236,66 @@ class ViewState(
+@@ -203,41 +238,66 @@ class ViewState(
      applyAnimatedBorder(color, width)
    }
  
@@ -3606,7 +3951,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
      view.invalidateOutline()
    }
  
-@@ -390,7 +448,11 @@ class ViewState(
+@@ -390,7 +450,11 @@ class ViewState(
      val state = of(child)
      val previous = state.view.parent as? ViewGroup
      previous?.removeView(state.view)
@@ -3619,7 +3964,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
      state.parentReference = owner
    }
  
-@@ -415,15 +477,19 @@ class ViewState(
+@@ -415,15 +479,19 @@ class ViewState(
      state.parentReference = null
    }
  
@@ -3643,7 +3988,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
  
    internal fun updateClipping() {
      val paintsOutside = when (view) {
-@@ -434,17 +500,79 @@ class ViewState(
+@@ -434,17 +502,79 @@ class ViewState(
      val clipToOutline = clipsToBounds && cornerRadius > 0 && !paintsOutside
      if (view.clipToOutline != clipToOutline) view.clipToOutline = clipToOutline
      // Both containers clip at their own edge in dispatchDraw.
@@ -3726,7 +4071,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
    override fun setGestureRecognizers(gestureRecognizers: Array<HybridGestureRecognizerSpec>?) {
      gestures?.detach()
      // A dispatcher consumes every touch, so with no recognizers the touch must reach the parent.
-@@ -465,15 +593,26 @@ class ViewState(
+@@ -465,15 +595,26 @@ class ViewState(
    }
  
    private fun updateSolidColor(color: Int?) {
@@ -3759,7 +4104,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
    }
  
    internal fun applyAnimatedRadius(radius: Double) {
-@@ -482,6 +621,8 @@ class ViewState(
+@@ -482,6 +623,8 @@ class ViewState(
  
    companion object {
      private val squareCorners = FloatArray(8)
@@ -3768,7 +4113,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
      // Scratch space for getFrameInWindow. Views are only measured on the main thread, one at a time.
      private val windowMatrix = Matrix()
      private val windowRect = RectF()
-@@ -492,6 +633,31 @@ class ViewState(
+@@ -492,6 +635,31 @@ class ViewState(
          else -> error("View does not expose an Android native view.")
        }
  
@@ -3918,6 +4263,136 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..a56379d2120097e447a7135d3c8d3f14
      setVisible(next)
    }
  
+diff --git a/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp b/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp
+index 7e084aeef896a27e21fcb5b19d784aeba8581f6c..21ebaf447c501e1a78771b8d3192015ea3f71848 100644
+--- a/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp
++++ b/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp
+@@ -34,6 +34,7 @@ namespace margelo::nitro::renderer {
+       clazz.registerHybridProperty("selectedTextRange", &JHybridTextInputSpec::getSelectedTextRange);
+       clazz.registerHybridProperty("markedTextRange", &JHybridTextInputSpec::getMarkedTextRange);
+       clazz.registerHybridProperty("placeholder", &JHybridTextInputSpec::getPlaceholder, &JHybridTextInputSpec::setPlaceholder);
++      clazz.registerHybridProperty("verbatim", &JHybridTextInputSpec::getVerbatim, &JHybridTextInputSpec::setVerbatim);
+       clazz.registerHybridProperty("isFocused", &JHybridTextInputSpec::getIsFocused);
+       clazz.registerHybridMethod("setText", &JHybridTextInputSpec::setText);
+       clazz.registerHybridMethod("setOnBeforeTextChange", &JHybridTextInputSpec::setOnBeforeTextChange);
+@@ -107,6 +108,15 @@ namespace margelo::nitro::renderer {
+     static const auto __method = CxxPart::getClass()->getMethod<void(jni::alias_ref<JOptional<jni::JString>> /* placeholder */)>("setPlaceholder");
+     __method(_javaPart, placeholder);
+   }
++  jboolean JHybridTextInputSpec::getVerbatim() {
++    static const auto __method = CxxPart::getClass()->getMethod<jboolean()>("getVerbatim");
++    auto __result = __method(_javaPart);
++    return __result;
++  }
++  void JHybridTextInputSpec::setVerbatim(jboolean verbatim) {
++    static const auto __method = CxxPart::getClass()->getMethod<void(jboolean /* verbatim */)>("setVerbatim");
++    __method(_javaPart, verbatim);
++  }
+   jboolean JHybridTextInputSpec::getIsFocused() {
+     static const auto __method = CxxPart::getClass()->getMethod<jboolean()>("isFocused");
+     auto __result = __method(_javaPart);
+diff --git a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp
+index 7e893f6faf7fda0ea6e1111d6ec00a85e6ce62df..3ac6c6d11d69242990dd3ea8b0879de2cdb05430 100644
+--- a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp
++++ b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp
+@@ -74,6 +74,8 @@ namespace margelo::nitro::renderer {
+     jni::local_ref<JOptional<JTextRange>> getMarkedTextRange();
+     jni::local_ref<JOptional<jni::JString>> getPlaceholder();
+     void setPlaceholder(const jni::local_ref<JOptional<jni::JString>>& placeholder);
++    jboolean getVerbatim();
++    void setVerbatim(jboolean verbatim);
+     jboolean getIsFocused();
+ 
+   public:
+diff --git a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt
+index 5a566ca0c4102987a1bb235c965637a6d89f499b..73eb8f856e9f48d139b9eb513683cf61cf4ab594 100644
+--- a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt
++++ b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt
+@@ -49,6 +49,12 @@ abstract class HybridTextInputSpec: HybridViewSpec() {
+   @set:Keep
+   abstract var placeholder: String?
+ 
++  @get:DoNotStrip
++  @get:Keep
++  @set:DoNotStrip
++  @set:Keep
++  abstract var verbatim: Boolean
++
+   @get:DoNotStrip
+   @get:Keep
+   abstract val isFocused: Boolean
+diff --git a/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp b/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp
+index 5c8f57255d5afa82c11588c7691a86f55368720c..db69234b51c7ac39603119b526943131f7955cf6 100644
+--- a/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp
++++ b/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp
+@@ -42,6 +42,14 @@ namespace margelo::nitro::renderer {
+     return _swiftPart.setPlaceholder(placeholder);
+   }
+ 
++  bool HybridTextInputSpecSwift::getVerbatim() {
++    return _swiftPart.getVerbatim();
++  }
++
++  void HybridTextInputSpecSwift::setVerbatim(bool verbatim) {
++    return _swiftPart.setVerbatim(verbatim);
++  }
++
+   bool HybridTextInputSpecSwift::getIsFocused() {
+     return _swiftPart.getIsFocused();
+   }
+@@ -121,6 +129,7 @@ namespace margelo::nitro::renderer {
+       clazz.registerHybridProperty("selectedTextRange", &HybridTextInputSpecSwift::getSelectedTextRange);
+       clazz.registerHybridProperty("markedTextRange", &HybridTextInputSpecSwift::getMarkedTextRange);
+       clazz.registerHybridProperty("placeholder", &HybridTextInputSpecSwift::getPlaceholder, &HybridTextInputSpecSwift::setPlaceholder);
++      clazz.registerHybridProperty("verbatim", &HybridTextInputSpecSwift::getVerbatim, &HybridTextInputSpecSwift::setVerbatim);
+       clazz.registerHybridProperty("isFocused", &HybridTextInputSpecSwift::getIsFocused);
+       clazz.registerHybridMethod("setText", &HybridTextInputSpecSwift::setText);
+       clazz.registerHybridMethod("setOnBeforeTextChange", &HybridTextInputSpecSwift::setOnBeforeTextChange);
+diff --git a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp b/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp
+index 97b51892f34917eca50a0eb576f33f654c3cd04a..e56168ba91437efc1a2dfe3fd3a017a6c17de96f 100644
+--- a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp
++++ b/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp
+@@ -62,6 +62,8 @@ namespace margelo::nitro::renderer {
+     swift::Optional<::NitroUIRenderer::TextRange> getMarkedTextRange();
+     swift::Optional<swift::String> getPlaceholder();
+     void setPlaceholder(const swift::Optional<swift::String>& placeholder);
++    bool getVerbatim();
++    void setVerbatim(bool verbatim);
+     bool getIsFocused();
+     // Methods
+     void setText(const swift::String& text);
+diff --git a/nitrogen/generated/apple/swift/HybridTextInputSpec.swift b/nitrogen/generated/apple/swift/HybridTextInputSpec.swift
+index 20ea9a695dd49b31ff1304e0dc5d862fb608f55a..c6ff9abf1717c91f2880d123f9c71b11d8f4cf81 100644
+--- a/nitrogen/generated/apple/swift/HybridTextInputSpec.swift
++++ b/nitrogen/generated/apple/swift/HybridTextInputSpec.swift
+@@ -18,6 +18,7 @@ public protocol HybridTextInputSpec_protocol: HybridTextInputSpec_base, HybridOb
+   var selectedTextRange: TextRange? { get }
+   var markedTextRange: TextRange? { get }
+   var placeholder: String? { get set }
++  var verbatim: Bool { get set }
+   var isFocused: Bool { get }
+ 
+   // Methods
+diff --git a/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift b/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift
+index f60cd1d0798a5fccabdc1138824ba82ed17e982e..d88ec075408364e19ea86fb59f0b70c364b478d0 100644
+--- a/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift
++++ b/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift
+@@ -160,6 +160,15 @@ public final class HybridTextInputSpec_cxx: HybridViewSpec_cxx {
+     __implementation.placeholder = placeholder
+   }
+ 
++  public final func getVerbatim() -> Bool {
++    let value = __implementation.verbatim
++    return value
++  }
++
++  public final func setVerbatim(verbatim: Bool) -> Void {
++    __implementation.verbatim = verbatim
++  }
++
+   public final func getIsFocused() -> Bool {
+     let value = __implementation.isFocused
+     return value
 diff --git a/src/AndroidFastPath.ts b/src/AndroidFastPath.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..dc1f05d1c6723e520e208e448665e18881793456
@@ -4432,7 +4907,7 @@ index 967d224fb75a7afd9cd3cea3478953b818a43e7e..055457a36347f211d89e256f46997540
    }
  }
 diff --git a/src/NitroRendererHostConfig.ts b/src/NitroRendererHostConfig.ts
-index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1f96e5583 100644
+index 436e9d6818209de2bce9491a0f0261a7ef9e9630..d6ddf133842e7829fc89385304c88c74a0435e3b 100644
 --- a/src/NitroRendererHostConfig.ts
 +++ b/src/NitroRendererHostConfig.ts
 @@ -12,8 +12,20 @@ import type {
@@ -4557,17 +5032,26 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
        parentInstance.removeChild(child);
        const parentLayoutNode = getViewLayoutNode(parentInstance);
        const childLayoutNode = getViewLayoutNode(child);
-@@ -131,6 +175,9 @@ export function createNitroRenderer(rootView: View) {
+@@ -131,9 +175,17 @@ export function createNitroRenderer(rootView: View) {
      },
  
      removeChildFromContainer(container, child) {
 +      if (activePortalFlush !== null && container !== activePortalFlush) {
 +        activePortalFlush = null;
 +      }
++      const childLayoutNode = getViewLayoutNode(child);
++      if (container.isLeaving === true) {
++        mountedViews.delete(childLayoutNode);
++        portalRoots.delete(container);
++        return;
++      }
        container.rootView.removeChild(child);
        const parentLayoutNode = getViewLayoutNode(container.rootView);
-       const childLayoutNode = getViewLayoutNode(child);
-@@ -148,7 +195,9 @@ export function createNitroRenderer(rootView: View) {
+-      const childLayoutNode = getViewLayoutNode(child);
+       nitroLayout.NLRemoveChild(parentLayoutNode, childLayoutNode);
+       mountedViews.delete(childLayoutNode);
+       const childCount = nitroLayout.NLChildCount(parentLayoutNode);
+@@ -148,7 +200,9 @@ export function createNitroRenderer(rootView: View) {
      detachDeletedInstance(instance) {
        if (disposesImageViews && disposedViews.has(instance)) return;
        // Break native gesture callback cycles, including callbacks that capture this view.
@@ -4578,7 +5062,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
        const layoutNode = getViewLayoutNode(instance);
        mountedViews.delete(layoutNode);
        // TODO: eagerly "gc", figure out if this is a good idea performance wise
-@@ -200,22 +249,37 @@ export function createNitroRenderer(rootView: View) {
+@@ -200,22 +254,37 @@ export function createNitroRenderer(rootView: View) {
        return null;
      },
      resetAfterCommit() {
@@ -4618,7 +5102,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
        setInstanceHidden(instance, false);
      },
  
-@@ -317,25 +381,28 @@ export function createNitroRenderer(rootView: View) {
+@@ -317,25 +386,28 @@ export function createNitroRenderer(rootView: View) {
      queueMicrotask(() => {
        if (isLayoutPending) {
          performLayout();
@@ -4654,7 +5138,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
    }
  
    const reconciler = createReconciler(HostConfig);
-@@ -347,11 +414,22 @@ export function createNitroRenderer(rootView: View) {
+@@ -347,11 +419,22 @@ export function createNitroRenderer(rootView: View) {
      return reconciler.createPortal(children, container, null, key);
    }
  
@@ -4679,7 +5163,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
    }
  
    return {
-@@ -359,6 +437,7 @@ export function createNitroRenderer(rootView: View) {
+@@ -359,6 +442,7 @@ export function createNitroRenderer(rootView: View) {
      requestLayout: requestLayout,
      createPortal: createPortal,
      flushSync: flushSync,
@@ -4687,7 +5171,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
    };
  }
  
-@@ -384,6 +463,307 @@ function insertBefore(parent: View, child: View, beforeChild: View): void {
+@@ -384,6 +468,307 @@ function insertBefore(parent: View, child: View, beforeChild: View): void {
    nitroLayout.NLInsertBefore(parentNode, childNode, beforeNode);
  }
  
@@ -4995,7 +5479,7 @@ index 436e9d6818209de2bce9491a0f0261a7ef9e9630..01b06bd2c4995434022216620010f7c1
  const updatePropsOnView = ((
    view: View,
    type: ReconcilerElementType,
-@@ -434,7 +814,7 @@ const updatePropsOnView = ((
+@@ -434,7 +819,7 @@ const updatePropsOnView = ((
      propSetter(view, propValue, previousPropValue)
      needsAfterUpdate = true
    }
@@ -5121,12 +5605,12 @@ index de99141abd689a65371537dc988909a8810b18a1..004d8a5e7e2a8cd40d684ee265f97719
    style(view, style, previousStyle) {
      applyStyleProps(view, style, previousStyle, imageStylePropSetters);
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..9d845d15b559d74d927cf016b3810d9ec333e30e 100644
+index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..d3bf068fc0e5fd188efb1980708f8f12f7ac90d4 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
 -import { useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
-+import { memo, useCallback, useContext, useState, useSyncExternalStore, type ContextType, type ReactNode } from 'react'
++import { memo, useCallback, useContext, useInsertionEffect, useState, useSyncExternalStore, type ContextType, type ReactNode } from 'react'
  import { useOnScroll } from '../../hooks/useOnScroll'
  import type { ScrollEvent } from '../../specs/ScrollEvent'
  import { RendererContext } from '../../contexts/RendererContext'
@@ -5191,7 +5675,24 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..9d845d15b559d74d927cf016b3810d9e
  /** A recycling native list driven by stable, typed data-source snapshots. */
  export function List<Types>(props: ListProps<Types>) {
    const estimate = props.estimatedItemSize
-@@ -197,24 +223,23 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -113,6 +139,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
+   })
+   const [, setRevision] = useState(0)
+ 
++  // React removes a deleted portal's children even when the views around it go too, which would
++  // empty the rows of a screen that is still animating out. Unlike a ref or layout effect, an
++  // insertion effect cleans up only on deletion, not when Activity hides the list.
++  useInsertionEffect(() => {
++    for (const slot of slots.values()) slot.container.isLeaving = false
++    return () => {
++      for (const slot of slots.values()) slot.container.isLeaving = true
++    }
++  }, [slots])
++
+   const attachList = useCallback((view: ListView | null) => {
+     listRef.current = view
+     if (view === null) {
+@@ -197,24 +233,23 @@ function ListInstance<Types>(props: ListProps<Types>) {
          if (entry === undefined) {
            throw new Error(`Native List requested an item outside its snapshot: ${itemId}`)
          }
@@ -5227,7 +5728,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..9d845d15b559d74d927cf016b3810d9e
          if (__DEV__ && warnedTypes !== undefined) {
            const elapsed = performance.now() - start
            const type = entry.item.type
-@@ -237,7 +262,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -237,7 +272,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
          outgoing = undefined
          let removedSlot = false
          for (const [cellId, slot] of slots) {
@@ -5236,7 +5737,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..9d845d15b559d74d927cf016b3810d9e
              slots.delete(cellId)
              removedSlot = true
            }
-@@ -270,10 +295,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -270,10 +305,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
  
    const portals: ReactNode[] = []
    for (const slot of slots.values()) {
@@ -5422,6 +5923,40 @@ index eac6310ec57b774519cf38bb7acdbaae6f9bd342..3503613cbd48d10dd5c0cada90c5b248
      },
    },
  );
+diff --git a/src/components/TextInput/TextInputHost.ts b/src/components/TextInput/TextInputHost.ts
+index d44d3f763202b060c5a53898610f5d56f80f4ff4..000baa40e3306d4c0e0ebde2f1cbc4490cd15ecd 100644
+--- a/src/components/TextInput/TextInputHost.ts
++++ b/src/components/TextInput/TextInputHost.ts
+@@ -11,6 +11,8 @@ export type TextInputHostProps = Omit<SharedViewProps, 'children'> & {
+   initialText: string
+   /** The text displayed while empty. */
+   placeholder?: string
++  /** Turns off automatic capitals, corrections and suggestions. */
++  verbatim?: boolean
+ }
+ 
+ /** Internal host for the React TextInput component. */
+@@ -23,4 +25,7 @@ export const TextInputHost = registerView('TextInput', (props) => {
+   placeholder(input, value) {
+     input.placeholder = value
+   },
++  verbatim(input, value) {
++    input.verbatim = value ?? false
++  },
+ })
+diff --git a/src/components/TextInput/TextInputProps.ts b/src/components/TextInput/TextInputProps.ts
+index d326f0c505466e2bfaa6b89a6f7c66f807f802f4..db3187fe44ec0dcd67a129af0ccd5b48a7e4cedb 100644
+--- a/src/components/TextInput/TextInputProps.ts
++++ b/src/components/TextInput/TextInputProps.ts
+@@ -10,6 +10,8 @@ export type TextInputProps = Omit<SharedViewProps, 'children'> & RefAttributes<T
+   multiline?: boolean
+   /** The text displayed while empty. */
+   placeholder?: string
++  /** Turns off automatic capitals, corrections and suggestions, for names, paths and code. @default false */
++  verbatim?: boolean
+   /** Reports native text or marked-text changes, including provisional keyboard input. */
+   onTextChanged?: (change: TextInputChange) => void
+   /** Reports native selection or marked-text changes, including changes without a text edit. */
 diff --git a/src/components/View.ts b/src/components/View.ts
 index 3a1dff45ef8eff8859fcd5bfb534b8e36ba716d5..424a201c8b3c5b00a1bd030318ab943c53653bb8 100644
 --- a/src/components/View.ts
@@ -5493,4 +6028,34 @@ index 1202f93186b05b34743ed595975aec61a8b30392..bda6c507c2510139a5446001357f71bb
 +
 +export function setCachedViewLayoutNode(view: View, node: NLNodeRef): void {
 +  layoutNodeCache.set(view, node)
+ }
+diff --git a/src/specs/TextInput/TextInput.nitro.ts b/src/specs/TextInput/TextInput.nitro.ts
+index d20153c8e6cf0b8b2d51f6ba3a4cffd602e7bdba..0d058137633da16a4f0653b11f1821e427857f8d 100644
+--- a/src/specs/TextInput/TextInput.nitro.ts
++++ b/src/specs/TextInput/TextInput.nitro.ts
+@@ -22,6 +22,11 @@ export declare class TextInput extends View {
+   readonly markedTextRange?: TextRange
+   /** The text displayed while empty. Defaults to undefined. */
+   placeholder?: string
++  /**
++   * Whether the keyboard leaves the text as typed: no automatic capitals, corrections or
++   * suggestions. A change while focused applies the next time the keyboard opens. Defaults to false.
++   */
++  verbatim: boolean
+   /** Whether this input is the first responder. */
+   readonly isFocused: boolean
+ 
+diff --git a/src/types/ReactRoot.ts b/src/types/ReactRoot.ts
+index fc727f6f58749db4c83bafbd057e0d0f61c53d35..eda375bad04b76489a092e46f533c1002bd52ec0 100644
+--- a/src/types/ReactRoot.ts
++++ b/src/types/ReactRoot.ts
+@@ -11,4 +11,9 @@ import type { View } from "../specs/View.nitro";
+  */
+ export type ReactRoot = {
+   rootView: View
++  /**
++   * The native owner of this container is unmounting. Its content stays in place,
++   * because the screen it is on can still be visible while it animates out.
++   */
++  isLeaving?: boolean
  }

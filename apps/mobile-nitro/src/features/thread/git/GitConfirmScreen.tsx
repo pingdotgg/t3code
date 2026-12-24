@@ -63,9 +63,7 @@ export function GitConfirmScreen() {
           layout={{ alignItems: "center", gap: 4, paddingTop: 8, paddingBottom: 4 }}
         >
           <Text fontSize={12} fontWeight="bold" color={theme.muted}>
-            {m(
-              msg({ context: "eyebrow label above a confirmation title" })`Confirm`,
-            ).toLocaleUpperCase()}
+            {m(msg({ context: "eyebrow label above a confirmation title" })`Confirm`).toUpperCase()}
           </Text>
           <Text
             fontSize={30}
