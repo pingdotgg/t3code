@@ -14665,7 +14665,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
           if (
             Option.isSome(activeSession) &&
-            activeSession.value.providerSession.capabilities.turns.supportsActiveSteering
+            activeSession.value.providerSession.capabilities.turns.supportsActiveSteering &&
+            !(yield* stopReachedRun(command, command.threadId, activeRun.id))
           ) {
             dispatchMode = { type: "steer_active", targetRunId: activeRun.id };
           }

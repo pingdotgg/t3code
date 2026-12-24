@@ -3,11 +3,39 @@ import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contr
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 
 describe("Spec: Steering & Completion Races", () => {
   const story = Story.make({ name: "steering-completion" });
+
+  const messageQuestion = (
+    threadId: Parameters<typeof Provider.userInputRequest>[0],
+  ): ProviderEventBuilder => {
+    const request = Provider.userInputRequest(threadId, {
+      id: "question",
+      responseMode: "message",
+    });
+    return {
+      ...request,
+      build: (turn, context) =>
+        Effect.map(request.build(turn, context), (built) => ({
+          ...built,
+          events: built.events.map((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
+              ? {
+                  ...event,
+                  turnItem: {
+                    ...event.turnItem,
+                    questions: [{ id: "q", header: "Confirm", question: "Continue?", options: [] }],
+                  },
+                }
+              : event,
+          ),
+        })),
+    };
+  };
 
   const caller = Thread.ref("launcher");
   const launchNotice = (outcome: "completed" | "failed" | "cancelled") =>
@@ -150,6 +178,42 @@ describe("Spec: Steering & Completion Races", () => {
       );
     },
   );
+
+  it.effect("answers a message question safely while Stop is in flight", () => {
+    const noStop = Thread.ref("answer-question-no-stop");
+    const stopping = Thread.ref("answer-question-stopping");
+    const held = Thread.ref("answer-question-held");
+    return story(
+      Story.runningTurn(noStop, "first"),
+      Story.emit(messageQuestion(noStop)),
+      Story.when(Thread.respond(noStop, "question", { answers: { q: "Yes" } })),
+      Story.call(Provider.steerTurn, { threadId: noStop, text: /Continue\?\nYes/ }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(noStop, ["running"]),
+
+      Story.runningTurn(stopping, "first"),
+      Story.emit(messageQuestion(stopping)),
+      Story.when(Thread.stop(stopping)),
+      Story.call(Provider.interruptTurn, { threadId: stopping }),
+      Story.when(Thread.respond(stopping, "question", { answers: { q: "Yes" } })),
+      Story.runs(stopping, ["running", "queued"]),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(stopping)),
+      Story.turnStarts(stopping, /Continue\?\nYes/),
+      Story.runs(stopping, ["interrupted", "running"]),
+
+      Story.runningTurn(held, "first"),
+      Story.emit(messageQuestion(held)),
+      Story.when(Thread.queue(held, "already queued")),
+      Story.when(Thread.stop(held)),
+      Story.call(Provider.interruptTurn, { threadId: held }),
+      Story.when(Thread.respond(held, "question", { answers: { q: "Yes" } })),
+      Story.runs(held, ["running", "queued:held", "queued:held"]),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(held)),
+      Story.runs(held, ["interrupted", "queued:held", "queued:held"]),
+    );
+  });
 
   it.effect("a failed run's unanswered steer does not block the next send", () => {
     const t1 = Thread.ref("failed-with-unanswered-steer");
