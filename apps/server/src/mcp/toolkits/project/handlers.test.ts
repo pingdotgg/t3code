@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { PLACEMENT_INSTANCE_ID } from "@t3tools/contracts/placement";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -68,6 +69,7 @@ const clientLaunchHarness = (input: {
   readonly onDeleteProject?: (projectId: ProjectId) => void;
   readonly importThread?: ThreadImportService.ThreadImportService["Service"]["importThread"];
   readonly launchOnLeastBusy?: RemoteDelegation.RemoteDelegation["Service"]["launchOnLeastBusy"];
+  readonly placeForClient?: RemoteDelegation.RemoteDelegation["Service"]["placeForClient"];
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -262,6 +264,7 @@ const clientLaunchHarness = (input: {
         ...(input.launchOnLeastBusy === undefined
           ? {}
           : { launchOnLeastBusy: input.launchOnLeastBusy }),
+        ...(input.placeForClient === undefined ? {} : { placeForClient: input.placeForClient }),
       }),
     ),
   ).pipe(Layer.provide(layerSupport));
@@ -1169,6 +1172,68 @@ it.effect("a thread an agent launches joins the agent's profile, unless it names
       expect(launched.at(-1)?.modelSelection).toEqual(raised);
     }),
   ),
+);
+
+it.effect("a client asks where Auto puts its thread, and Auto may move the one it starts", () =>
+  Effect.gen(function* () {
+    const there = {
+      environmentId: EnvironmentId.make("box"),
+      label: "box",
+      projectId: ProjectId.make("project:box"),
+    };
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const asked: Array<unknown> = [];
+    const placeForClient: RemoteDelegation.RemoteDelegation["Service"]["placeForClient"] = (
+      _scope,
+      thread,
+    ) => {
+      asked.push(thread);
+      return Effect.succeed(thread.message === "Auto is off" ? null : there);
+    };
+    const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      placeForClient,
+    });
+    const place = (message: string) =>
+      call("t3_thread_place", { projectId, message }).pipe(
+        Effect.map((results) => results.at(-1)?.result),
+      );
+    expect(yield* place("Fix the flake")).toEqual({ ...there, modelSelection, autoPlaced: true });
+    expect(asked).toEqual([{ projectId, message: "Fix the flake", runs: { modelSelection } }]);
+    expect(yield* place("Auto is off")).toEqual({
+      environmentId,
+      projectId,
+      modelSelection,
+      autoPlaced: false,
+    });
+
+    const launch = (message: string, params: object) =>
+      call("t3_thread_launch", { title: "Fix", projectId, message, ...params });
+    yield* launch("Fix the flake", { autoPlaced: true });
+    yield* launch("Fix the flake", {});
+    yield* launch("Fix the iOS build", { autoPlaced: true });
+    expect(launched.map((input) => input.autoPlaced)).toEqual([true, undefined, undefined]);
+
+    // The default model can be a profile, which another machine knows by its id only.
+    const account = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" };
+    const profiled = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      overrideModel: { instanceId: PLACEMENT_INSTANCE_ID, model: "coding" },
+      placementProfiles: {
+        coding: { label: "Coding", entries: [{ selection: account, enabled: true }] },
+      },
+      placeForClient,
+    });
+    const placed = yield* profiled.call("t3_thread_place", { projectId, message: "Add a test" });
+    expect(asked.at(-1)).toMatchObject({ runs: { placementProfile: "coding" } });
+    expect(placed.at(-1)?.result).toEqual({
+      ...there,
+      placementProfile: "coding",
+      autoPlaced: true,
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("an agent's thread goes where Auto puts it, unless only this machine will do", () =>

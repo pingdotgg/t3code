@@ -3452,6 +3452,30 @@ it.effect("Auto starts an agent's thread on the idle box, once for a repeated re
       expect(threads).toMatchObject([{ title: "Fix the flake", autoPlaced: true }]);
       expect(started).toMatchObject({ threadId: threads[0]!.id });
 
+      // A client starts its own thread there. It did not write its task on the laptop.
+      yield* a.settings.updateSettings({
+        autoPlacement: { enabled: true, weights: { [laptop.environmentId]: 0 }, changedAt: 2 },
+      });
+      const place = (projectId: ProjectId | undefined) =>
+        a.delegation.placeForClient(
+          {
+            environmentId: laptop.environmentId,
+            requestNamespace: "test",
+            thread: undefined,
+            client: { sessionId: "session:client", label: "Client", access: "full-access" },
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 0,
+          },
+          { projectId, message: `Fix ${laptopRepo}/app.ts.`, runs: { modelSelection } },
+        );
+      const { environmentId } = box;
+      expect(yield* place(ProjectId.make("project:laptop"))).toEqual({
+        environmentId,
+        label: box.label,
+        projectId: "project:box",
+      });
+      expect(yield* place(undefined)).toEqual({ environmentId, label: box.label });
+
       // The agent lost that answer and asks again while the box is out of reach.
       yield* a.links.unlink(box.environmentId);
       expect((yield* Effect.flip(launch("Fix the flake.", "fix"))).message).toContain(
