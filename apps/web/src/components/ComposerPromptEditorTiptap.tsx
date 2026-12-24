@@ -984,6 +984,11 @@ function isSelectionInInlineCode(view: EditorView): boolean {
   return true;
 }
 
+/** `isInCode` reads only the start of a selection, which at a styled span's edge is outside it. */
+function pastesIntoCode(view: EditorView): boolean {
+  return isInCode(view) || isSelectionInInlineCode(view);
+}
+
 /** Shown source keeps its delimiters as text, so parse it to see which characters are code. */
 function shownCodeUnits(parent: ProseMirrorNode): boolean[] {
   const regions: { from: number; to: number }[] = [];
@@ -2116,7 +2121,8 @@ function ComposerPromptEditorTiptapInner(
           const captured = capturedPastes.current.get(event);
           capturedPastes.current.delete(event);
           const paste =
-            captured ?? readPastedComposerClipboard(clipboardData, literalText || isInCode(view));
+            captured ??
+            readPastedComposerClipboard(clipboardData, literalText || pastesIntoCode(view));
           if (!captured && clipboardData.files.length > 0 && !paste.context?.records.length)
             return false;
           if (!insertClipboardText(view, paste)) return false;
@@ -2182,7 +2188,7 @@ function ComposerPromptEditorTiptapInner(
     onPaste(event, (plainTextOnly) => {
       const paste = readPastedComposerClipboard(
         event.clipboardData,
-        plainTextOnly || literalText || (editor !== null && isInCode(editor.view)),
+        plainTextOnly || literalText || (editor !== null && pastesIntoCode(editor.view)),
       );
       capturedPastes.current.set(event.nativeEvent, paste);
       return paste;
