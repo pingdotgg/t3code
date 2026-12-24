@@ -591,7 +591,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
-          setPublishError(thrownErrorMessage(error, messages) ?? gt`An error occurred.`);
+          setPublishError(toBranchActionErrorMessage(error, messages));
         }
         return;
       }

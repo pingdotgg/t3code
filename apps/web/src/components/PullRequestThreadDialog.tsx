@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { gitCommandErrorDetail, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useDebouncedValue } from "@tanstack/react-pacer";
 import { useRef, useState } from "react";
@@ -176,6 +176,7 @@ export function PullRequestThreadDialog({
         setCheckoutError({
           target: checkoutTarget,
           message:
+            gitCommandErrorDetail(error) ??
             thrownErrorMessage(error, m) ??
             gt`Failed to prepare ${select(
               { term },
