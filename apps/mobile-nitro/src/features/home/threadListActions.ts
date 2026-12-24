@@ -348,7 +348,7 @@ export async function archiveThread(thread: Thread) {
   if (!checkPermission(live, m(ACTION_FAILURE_TITLES.archive))) return false;
   if (readPreferences().confirmThreadArchive && !(await confirm(archiveConfirmation([live], m))))
     return false;
-  return executeAction("archive", live);
+  return executeAction("archive", liveThread(live));
 }
 
 export async function confirmDeleteThread(thread: Thread) {

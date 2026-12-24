@@ -361,7 +361,7 @@ export function useThreadListActions(): {
       !(await confirmed(archiveConfirmation([thread], m)))
     )
       return false;
-    return executeAction("archive", thread);
+    return executeAction("archive", liveThread(thread));
   };
   const confirmUnpinThread = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not unpin thread")))) return false;
