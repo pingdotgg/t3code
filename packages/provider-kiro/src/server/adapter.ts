@@ -685,6 +685,7 @@ export const makeKiroAdapter = Effect.fn("makeKiroAdapter")(function* (
     instanceId: options.instanceId,
     flavor: makeKiroAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
+    environment: options.environment,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
   });
