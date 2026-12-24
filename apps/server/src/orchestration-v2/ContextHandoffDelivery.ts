@@ -1,6 +1,8 @@
-import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { RunId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import {
+  isAgentRelayedPrompt,
   isCompactionCommandMessage,
+  type OrchestrationV2Actor,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
@@ -20,11 +22,27 @@ const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
 const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
 const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
 
-/** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
-export const isSlashCommandMessage = (message: {
-  readonly role: string;
-  readonly text: string;
-}): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
+/**
+ * Providers only run a native command that opens the prompt, so its turn defers inline context to
+ * the next one. A message an agent relayed reaches the provider behind its sender line, so it runs
+ * nothing and carries context like any other.
+ */
+export const isSlashCommandMessage = (
+  message: {
+    readonly role: string;
+    readonly text: string;
+    readonly createdBy?: OrchestrationV2Actor | undefined;
+    readonly scheduledTaskId?: ScheduledTaskId | undefined;
+    readonly attachments?: ReadonlyArray<unknown> | undefined;
+  },
+  opensThread = false,
+): boolean =>
+  message.role === "user" &&
+  SLASH_COMMAND.test(message.text) &&
+  !(
+    message.createdBy !== undefined &&
+    isAgentRelayedPrompt({ ...message, createdBy: message.createdBy }, opensThread)
+  );
 
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>

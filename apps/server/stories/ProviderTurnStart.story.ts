@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -548,6 +549,35 @@ describe("Regressions: Provider turn startup", () => {
       ),
       Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
       Story.succeed(Provider.compactThread),
+    );
+  });
+
+  it.effect("[#24667] the adapter is told which prompts an agent relayed", () => {
+    const thread = Thread.ref("flagged-receiver");
+    const linked = {
+      createdBy: "agent",
+      creationSource: "mcp",
+      linkedSender: {
+        environmentId: EnvironmentId.make("elsewhere"),
+        threadId: Thread.ref("linked-sender"),
+        title: "Linked sender",
+      },
+    } as const;
+    return Story.make({ name: "flagged-receiver" })(
+      // The message that opens a thread is its task, whoever wrote it.
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "$deploy brief", linked)),
+      Story.call(Provider.startTurn, { threadId: thread, agentRelayed: false }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "$deploy now", linked)),
+      Story.call(Provider.startTurn, { threadId: thread, agentRelayed: true }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.when(Thread.send(thread, "$deploy steered", { ...linked, deliveryIntent: "auto" })),
+      Story.call(Provider.steerTurn, { threadId: thread, agentRelayed: true }),
+      Story.succeed(Provider.steerTurn),
     );
   });
 

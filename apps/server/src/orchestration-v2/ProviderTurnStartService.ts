@@ -1074,7 +1074,9 @@ export const layer: Layer.Layer<
         projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
       );
       const slashCommandMessageIds = new Set(
-        projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
+        projection.messages
+          .filter((candidate) => isSlashCommandMessage(candidate))
+          .map((candidate) => candidate.id),
       );
       let deliveredRuns: ReadonlySet<RunId> | undefined;
       const deliveredRunIds = () =>
@@ -1872,7 +1874,7 @@ export const layer: Layer.Layer<
           ),
           message: isCompactionCommandMessage(providerMessage)
             ? "compaction"
-            : isSlashCommandMessage(providerMessage) && !agentRelayed
+            : isSlashCommandMessage(providerMessage, opensThread)
               ? "other_slash"
               : "normal",
           run,
@@ -1905,7 +1907,7 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const slashCommand = isSlashCommandMessage(providerMessage) && !agentRelayed;
+      const slashCommand = isSlashCommandMessage(providerMessage, opensThread);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
@@ -2030,7 +2032,9 @@ export const layer: Layer.Layer<
       let compactionMessageIdSet: ReadonlySet<string> | undefined;
       const compactionMessageIds = () =>
         (compactionMessageIdSet ??= new Set(
-          projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
+          projection.messages
+            .filter((candidate) => isSlashCommandMessage(candidate))
+            .map((candidate) => candidate.id),
         ));
       const restartCancelledWork = pendingRestartCancelledBackgroundWork({
         runs: projection.runs,

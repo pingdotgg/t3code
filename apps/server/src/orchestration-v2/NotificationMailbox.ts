@@ -64,6 +64,9 @@ export function withMessageReferences<Message extends PromptMessage>(
   // `t3_thread_read` omits composer records, so a message carrying them is sent in full.
   const mentionsSkill =
     !message.context?.records.length &&
+    (message.senderThreadId !== undefined ||
+      message.linkedSender !== undefined ||
+      message.creationSource === "mcp") &&
     isAgentRelayedPrompt(message, opensThread) &&
     SKILL_SIGIL.test(message.text);
   if (!mentionsSkill && !isThreadMessage(message, opensThread)) return message;

@@ -1,7 +1,6 @@
 import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2RunAttempt,
-  isAgentRelayedPrompt,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -29,10 +28,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       attempt.reason === "steering_restart" &&
       input.session.supportsRestartSteerReceipts?.() === true &&
       !input.manualResume &&
-      !(
-        isSlashCommandMessage(providerMessage) &&
-        !isAgentRelayedPrompt(providerMessage, input.opensThread)
-      ) &&
+      !isSlashCommandMessage(providerMessage, input.opensThread) &&
       !isProviderCommand(providerMessage) &&
       input.attempts.some(
         (previous) =>
@@ -51,8 +47,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               item.providerThreadId === attempt.providerThreadId &&
               item.messageId !== providerMessage.id &&
               !item.textOmitted &&
-              (!isSlashCommandMessage({ role: "user", text: item.text }) ||
-                isAgentRelayedPrompt(item, false)) &&
+              !isSlashCommandMessage({ ...item, role: "user" }) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
                 ? [withMessageReferences(item, input.session, false)]
                 : [],
