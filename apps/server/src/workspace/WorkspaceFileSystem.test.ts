@@ -275,7 +275,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
-    it.effect("does not read server state files", () =>
+    it.effect("does not read or autosave over server state files", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const config = yield* ServerConfig.ServerConfig;
@@ -291,6 +291,15 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const error = yield* workspaceFileSystem.readFile(input).pipe(Effect.flip);
           expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
         }
+        const refused = yield* workspaceFileSystem
+          .writeFile({
+            cwd: config.stateDir,
+            relativePath: "statev2.sqlite",
+            contents: "",
+            ifRevisions: [fileContentRevision("example\n")],
+          })
+          .pipe(Effect.flip);
+        expect(refused).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
         const metadata = yield* workspaceFileSystem.getMetadata({
           paths: [
             path.join(config.secretsDir, "example.bin"),
@@ -591,6 +600,78 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const deleted = yield* Effect.flip(save("three\n", ""));
         expect(deleted._tag).toBe("WorkspaceFileChangedError");
         expect(yield* fileSystem.exists(file)).toBe(false);
+      }),
+    );
+
+    it.effect.each(
+      // Windows refuses to rename over a file that a save has open.
+      HostProcess.Platform.defaultValue() === "win32"
+        ? ["edited before the write", "edited after the write"]
+        : ["edited before the write", "edited after the write", "replaced by a rename"],
+    )("keeps an agent's text when the file is %s during a save", (how) =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const file = path.join(cwd, "notes.md");
+        yield* writeTextFile(cwd, "notes.md", "original");
+        const agentText = "agent finished editing";
+
+        // The service writes through node:fs/promises, whose ESM exports follow this object.
+        const fsPromises: typeof import("node:fs/promises") = NodeModule.createRequire(
+          import.meta.url,
+        )("node:fs/promises");
+        const { rename, writeFile } = fsPromises;
+        const probe = yield* Effect.promise(() => fsPromises.open(file));
+        const handles: typeof probe = Object.getPrototypeOf(probe);
+        const { read } = handles;
+        yield* Effect.promise(() => probe.close());
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            if (how === "edited before the write") {
+              handles.read = async function (this: typeof probe, ...args: Array<never>) {
+                const result = await Reflect.apply(read, this, args);
+                // The whole text was read to compare it, so the save goes on to write.
+                if (result.bytesRead === "original".length) await writeFile(file, agentText);
+                return result;
+              } as typeof read;
+            } else {
+              fsPromises.writeFile = async (...args) => {
+                if (how === "edited after the write") {
+                  await writeFile(...args);
+                  return writeFile(file, agentText);
+                }
+                await writeFile(`${file}.new`, agentText);
+                await rename(`${file}.new`, file);
+                await writeFile(...args);
+              };
+            }
+            NodeModule.syncBuiltinESMExports();
+          }),
+          () =>
+            Effect.sync(() => {
+              handles.read = read;
+              fsPromises.writeFile = writeFile;
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+
+        const save = yield* workspaceFileSystem
+          .writeFile({
+            cwd,
+            relativePath: "notes.md",
+            contents: "draft",
+            ifRevisions: [fileContentRevision("original")],
+          })
+          .pipe(Effect.result);
+        expect(yield* fileSystem.readFileString(file)).toBe(agentText);
+        // An edit after the write replaced a draft that was saved, so there is nothing to ask.
+        expect(save).toMatchObject(
+          how === "edited after the write"
+            ? { _tag: "Success" }
+            : { failure: { _tag: "WorkspaceFileChangedError" } },
+        );
       }),
     );
 
