@@ -296,6 +296,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* writeTextFile(cwd, "src/foo{bar}.ts");
         yield* writeTextFile(cwd, "src/main.ts");
         yield* writeTextFile(cwd, "src/notes.md");
+        yield* writeTextFile(cwd, "docs/What is new?.md");
 
         const search = (query: string) =>
           searchWorkspaceEntries({ cwd, query, limit: 10 }).pipe(
@@ -306,6 +307,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           expect(yield* search(query)).toContain("src/app/game/[id]/index.tsx");
         }
         expect(yield* search("foo{bar}.ts")).toContain("src/foo{bar}.ts");
+        for (const query of ["what is new?", "new?.md", "docs/What is new?.md"]) {
+          expect(yield* search(query)).toEqual(["docs/What is new?.md"]);
+        }
+        expect(yield* search("src/ma?n.ts")).toEqual(["src/main.ts"]);
+        expect(yield* search("src/main.ts?")).toEqual([]);
         expect((yield* search("*.{ts,tsx}")).toSorted()).toEqual([
           "src/app/game/[id]/index.tsx",
           "src/foo{bar}.ts",
