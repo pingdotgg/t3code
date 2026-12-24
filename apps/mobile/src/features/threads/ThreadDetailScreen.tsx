@@ -187,7 +187,7 @@ import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
-} from "./threadMessageJump";
+} from "@t3tools/client-runtime/thread-message-jump";
 import {
   clearThreadComposerError,
   threadComposerErrorsAtom,
