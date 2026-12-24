@@ -10653,6 +10653,58 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // Claude reports the interim stop as `completed`, then resumes the subagent when the shell ends.
+  it.effect("keeps a subagent running while it waits on its own background command", () =>
+    Effect.gen(function* () {
+      const TASK_ID = "agent-own-shell";
+      const LAUNCH = "toolu_agent_own_shell";
+      const OWN_SHELL = "toolu_own_shell";
+      const h = yield* makeClaudeHarness();
+      const shellEntry = {
+        task_id: "own-shell",
+        task_type: "local_bash",
+        description: "Run the tests",
+        parent_task_id: TASK_ID,
+      };
+
+      yield* h.startTurn("Launch a background agent.");
+      yield* h.claude.emitAll([
+        subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH }),
+        F.result({ result: "LAUNCHED" }),
+      ]);
+      yield* h.awaitTerminal(1);
+      for (const frame of [
+        ...subagentAssistant({ parentToolUseId: LAUNCH, bashToolUseId: OWN_SHELL }),
+        F.taskStarted({
+          taskId: shellEntry.task_id,
+          toolUseId: OWN_SHELL,
+          taskType: "local_bash",
+          description: shellEntry.description,
+          isBackgrounded: true,
+          parentTaskId: TASK_ID,
+        }),
+        F.bgTasksChanged([
+          { task_id: TASK_ID, task_type: "local_agent", description: "Audit" },
+          shellEntry,
+        ]),
+        subagentToolResult(LAUNCH, OWN_SHELL),
+        F.taskNotification({ taskId: TASK_ID, toolUseId: LAUNCH, summary: "WAITING" }),
+        F.bgTasksChanged([shellEntry]),
+      ]) {
+        yield* h.claude.emitAndWait(frame);
+      }
+      yield* h.awaitContinuation(1);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+      yield* h.finishTurn("Noted.");
+
+      assert.include(
+        h.publishedRoster().map((t) => t.taskId),
+        shellEntry.task_id,
+      );
+      assert.equal(h.harness.eventsOf("subagent.updated").at(-1)?.subagent.status, "running");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "reopens a completed background subagent that resumes under a new run_id while root is idle",
     () =>
