@@ -5383,6 +5383,37 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
 describe("CodexAdapter background commands, Stop containment & MCP apps", () => {
   const BG_COMMAND = "sleep 20 && echo CODEX_BG_WAKE_DONE";
 
+  it.effect("wakes the thread for a root turn Codex starts from its own queue", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller, continuationRequests, nativeThreadId } =
+        yield* openCodexHarness({
+          scenario: "codex-external-queue",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller.emitTextTurn({ threadId, turnId, text: "READY" }),
+          },
+        });
+      yield* thread.turn("Reply with the word READY.");
+      assert.isEmpty(continuationRequests);
+
+      const queued = { threadId: nativeThreadId(), turnId: "codex-queued-turn" };
+      yield* controller.emitTurnStarted(queued);
+      yield* controller.emitItem({
+        ...queued,
+        phase: "completed",
+        item: {
+          type: "userMessage",
+          id: "queued-prompt",
+          content: [{ type: "text", text: "Reply with the word QUEUED.", text_elements: [] }],
+        },
+      });
+      yield* controller.emitTextTurn({ ...queued, text: "QUEUED" });
+
+      assert.lengthOf(continuationRequests, 1);
+      assert.equal(continuationRequests[0]?.threadId, harness.defaultThreadId);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("marks a background command with completionWake and wakes when it finishes", () =>
     Effect.gen(function* () {
       const releaseCmd = yield* Deferred.make<void>();
