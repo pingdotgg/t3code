@@ -1,5 +1,7 @@
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadHistoryPage,
@@ -10,6 +12,8 @@ import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV
 import * as DateTime from "effect/DateTime";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
+
+import { UNFINISHED_RUN_STATUSES } from "./orchestrationV2Projection.ts";
 
 export type ThreadHistoryRow = OrchestrationV2ProjectedTurnItem & {
   /** The disclosure still owns its loaded rows after the last page clears the cursor. */
@@ -46,6 +50,42 @@ export function oldestHistorySeam(
 ): ThreadHistoryGapSeam | undefined {
   const first = items.find((row) => row.item.type !== "run_interrupt_request");
   return first && { seamItemId: first.sourceItemId, ordinal: first.item.ordinal };
+}
+
+/**
+ * What an event may have changed in rows older than the loaded ones: any of them, one run's, or
+ * none. A page fetched ahead is dropped when it predates such a change.
+ */
+export function olderHistoryChange(
+  projection: OrchestrationV2ThreadProjection,
+  event: OrchestrationV2DomainEvent,
+  latestLocalTurnOrdinal: number | null,
+): "any-page" | RunId | null {
+  const statusOf = (runId: RunId) => projection.runs.findLast((run) => run.id === runId)?.status;
+  switch (event.type) {
+    case "run.updated":
+      return statusOf(event.payload.id) === event.payload.status ? null : "any-page";
+    case "run-attempt.updated":
+      return event.payload.status === "superseded" ? "any-page" : null;
+    case "turn-item.updated":
+      if (
+        event.payload.type === "run_interrupt_request" ||
+        ((latestLocalTurnOrdinal === null || event.payload.ordinal <= latestLocalTurnOrdinal) &&
+          projection.turnItems.findLast((item) => item.id === event.payload.id) === undefined)
+      ) {
+        return "any-page";
+      }
+      break;
+    case "message.updated":
+    case "subagent.updated":
+      break;
+    default:
+      return null;
+  }
+  const { runId } = event.payload;
+  if (runId === null) return event.type === "turn-item.updated" ? null : "any-page";
+  const status = statusOf(runId);
+  return status !== undefined && UNFINISHED_RUN_STATUSES.has(status) ? null : runId;
 }
 
 /** Whether `cursor` still loads rows the timeline lacks: its top, or one of its gaps. */

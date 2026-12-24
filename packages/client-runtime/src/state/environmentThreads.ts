@@ -43,7 +43,7 @@ import * as HttpClient from "effect/http/HttpClient";
 
 import { observeServerTime } from "../clock.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import { connectionProjectionPhase } from "../connection/model.ts";
+import { connectionProjectionPhase, type PreparedConnection } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
@@ -84,6 +84,7 @@ import {
   mergeOlderSubagentsIntoProjection,
   mergeRestoredHistoryMessagesIntoProjection,
   nextEarlierHistoryContinuationBudget,
+  olderHistoryChange,
   oldestHistorySeam,
   type ThreadHistoryGap,
   type ThreadHistoryMeta,
@@ -619,6 +620,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // replacement even when both snapshots share a cursor (including null), without
   // invalidating loads on incremental reconciliations that keep history.loading.
   let snapshotGeneration = 0;
+  type HeldPage = {
+    readonly cursor: string;
+    readonly generation: number;
+    readonly prepared: PreparedConnection;
+    readonly fiber: Fiber.Fiber<OrchestrationV2ThreadHistoryPage | undefined>;
+    readonly changedRunSequences: Map<RunId, number>;
+    olderHistorySequence: number;
+  };
+  let heldPage: HeldPage | undefined;
   // Set once a server ignores deferred-turn expansion (e.g. downgrade) so subsequent
   // snapshots and history pages stop requesting `deferTurns` / `acceptDeferredTurns`.
   const deferTurnsDisabled = yield* Ref.make(false);
@@ -798,6 +808,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
       // Expanded can remain true after the last page. Only unloaded history needs partial updates.
       const partial = partialFor(current);
+      if (partial !== undefined && heldPage !== undefined) {
+        const change = olderHistoryChange(
+          current.data.value,
+          item.event,
+          partial.latestLocalTurnOrdinal,
+        );
+        if (change === "any-page") heldPage.olderHistorySequence = item.sequence;
+        else if (change !== null) heldPage.changedRunSequences.set(change, item.sequence);
+      }
       const next = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
       if (next === null || next === current.data.value) {
         return [{ _tag: "noop" }, current];
@@ -1225,9 +1244,74 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
+  const scope = yield* Scope.Scope;
+  const heldPageFor = (cursor: string | null, prepared: Option.Option<PreparedConnection>) => {
+    if (
+      heldPage?.cursor === cursor &&
+      heldPage.generation === snapshotGeneration &&
+      heldPage.prepared === Option.getOrUndefined(prepared)
+    ) {
+      return heldPage;
+    }
+    heldPage?.fiber.interruptUnsafe();
+    heldPage = undefined;
+    return undefined;
+  };
+  const holdEarlierPage = Effect.gen(function* () {
+    const { data, history } = yield* SubscriptionRef.get(state);
+    const cursor = history.historyCursor;
+    const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+    if (
+      cursor === null ||
+      !history.hasMoreHistory ||
+      history.loading ||
+      history.error !== null ||
+      Option.exists(data, ({ thread }) => thread.forkedFrom?.type === "run") ||
+      Option.isNone(prepared) ||
+      Option.isNone(httpClient) ||
+      heldPageFor(cursor, prepared) !== undefined
+    ) {
+      return;
+    }
+    const generation = snapshotGeneration;
+    const fiber = yield* fetchEnvironmentThreadHistoryPage({
+      prepared: prepared.value,
+      threadId,
+      cursor,
+      deferTurns: !(yield* Ref.get(deferTurnsDisabled)),
+      signer: dpopSigner,
+      remoteAuthorization,
+    }).pipe(
+      Effect.provideService(HttpClient.HttpClient, httpClient.value),
+      Effect.orElseSucceed(() => undefined),
+      Effect.forkIn(scope),
+    );
+    heldPage = {
+      cursor,
+      generation,
+      prepared: prepared.value,
+      fiber,
+      changedRunSequences: new Map(),
+      olderHistorySequence: 0,
+    };
+  });
+  const isFresh = (held: HeldPage, page: OrchestrationV2ThreadHistoryPage) =>
+    held === heldPage &&
+    held.prepared === Option.getOrUndefined(SubscriptionRef.getUnsafe(supervisor.prepared)) &&
+    page.snapshotSequence >= held.olderHistorySequence &&
+    page.items.every(
+      ({ item }) =>
+        item.runId === null ||
+        (held.changedRunSequences.get(item.runId) ?? 0) <= page.snapshotSequence,
+    );
+
   const loadEarlier: ThreadHistoryController.ThreadHistoryHandler["loadEarlier"] = Effect.fn(
     "EnvironmentThreadState.loadEarlier",
   )(function* (throughEntryId, workAnchorId, range) {
+    if (range?.hold === true) {
+      yield* holdEarlierPage;
+      return { _tag: "noop" };
+    }
     const workDeferredOf = (latest: EnvironmentThreadState, anchorId: string) =>
       Option.getOrNull(latest.data)?.visibleTurnItems.find((row) => row.sourceItemId === anchorId)
         ?.item.deferredWork;
@@ -1296,6 +1380,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (!hasOlderHistory && deferredTurnAnchors.length === 0) return { _tag: "noop" };
     if (workAnchorId === undefined && current.history.loading) return { _tag: "busy" };
     let requestCursor: string | null = initialCursor;
+    let ahead =
+      !jumping && !fromGap && !throughStart && workAnchorId === undefined
+        ? heldPageFor(initialCursor, SubscriptionRef.getUnsafe(supervisor.prepared))
+        : undefined;
+    const aheadExit = ahead?.fiber.pollUnsafe();
+    const aheadReady =
+      ahead !== undefined &&
+      aheadExit !== undefined &&
+      Exit.isSuccess(aheadExit) &&
+      aheadExit.value !== undefined &&
+      isFresh(ahead, aheadExit.value);
+    const releaseAhead = () => {
+      if (heldPage === ahead) heldPage = undefined;
+      ahead = undefined;
+    };
     const holdsPosition = (history: ThreadHistoryMeta, cursor: string | null) =>
       snapshotGeneration === startGeneration &&
       (cursor === null ? history.historyCursor === null : holdsHistoryCursor(history, cursor));
@@ -1310,14 +1409,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       workAnchorId !== undefined && workCursor(latest) !== null
         ? { _tag: "error", message: WORK_HISTORY_CHANGED_ERROR }
         : { _tag: "noop" };
-    const markLoading =
-      workAnchorId === undefined
-        ? patchHistoryMeta((history) =>
-            holdsPosition(history, requestCursor)
-              ? { ...history, loading: true, error: null }
-              : history,
-          )
-        : Effect.void;
+    const showLoading = patchHistoryMeta((history) =>
+      holdsPosition(history, requestCursor) ? { ...history, loading: true, error: null } : history,
+    );
+    const markLoading = workAnchorId === undefined && !aheadReady ? showLoading : Effect.void;
     const failLoad = (message: string) =>
       SubscriptionRef.modify(
         state,
@@ -1411,18 +1506,32 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (Option.isNone(preparedOption) || Option.isNone(httpClient))
           return yield* failLoad("Environment is not connected.");
         const deferTurns = !(yield* Ref.get(deferTurnsDisabled));
-        const pageResult = yield* fetchEnvironmentThreadHistoryPage({
-          prepared: preparedOption.value,
-          threadId,
-          cursor: fetchCursor,
-          throughEntryId: workAnchorId ?? throughEntryId,
-          view: workAnchorId === undefined ? undefined : "work",
-          detach: detach || throughStart,
-          throughStart: throughStart && fetchCursor === initialCursor,
-          deferTurns,
-          signer: dpopSigner,
-          remoteAuthorization,
-        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
+        const aheadResult = ahead === undefined ? undefined : yield* Fiber.await(ahead.fiber);
+        const aheadPage =
+          aheadResult !== undefined && Exit.isSuccess(aheadResult) ? aheadResult.value : undefined;
+        if (ahead !== undefined && (aheadPage === undefined || !isFresh(ahead, aheadPage))) {
+          releaseAhead();
+          yield* showLoading;
+          continue;
+        }
+        const pageResult =
+          aheadPage !== undefined
+            ? Result.succeed(aheadPage)
+            : yield* fetchEnvironmentThreadHistoryPage({
+                prepared: preparedOption.value,
+                threadId,
+                cursor: fetchCursor,
+                throughEntryId: workAnchorId ?? throughEntryId,
+                view: workAnchorId === undefined ? undefined : "work",
+                detach: detach || throughStart,
+                throughStart: throughStart && fetchCursor === initialCursor,
+                deferTurns,
+                signer: dpopSigner,
+                remoteAuthorization,
+              }).pipe(
+                Effect.provideService(HttpClient.HttpClient, httpClient.value),
+                Effect.result,
+              );
         // Transport errors carry the request URL and cursor; the fetch span keeps them.
         if (Result.isFailure(pageResult)) return yield* failLoad(HISTORY_LOAD_ERROR);
         const page = pageResult.success;
@@ -1534,10 +1643,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               (
                 latest,
               ): readonly [
-                ThreadHistoryController.ThreadHistoryLoadEarlierResult,
+                ThreadHistoryController.ThreadHistoryLoadEarlierResult | null,
                 EnvironmentThreadState,
               ] => {
                 if (!isCurrent(latest)) return [staleResult(latest), latest];
+                if (ahead !== undefined && !isFresh(ahead, page)) return [null, latest];
                 if (Option.isNone(latest.data) || latest.status === "deleted")
                   return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
                 let projection = latest.data.value;
@@ -1593,10 +1703,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 ];
               },
             );
-            if (applied._tag === "loaded") yield* remember();
+            if (applied?._tag === "loaded") yield* remember();
             return applied;
           }),
         );
+        releaseAhead();
+        if (result === null) {
+          yield* showLoading;
+          continue;
+        }
         if (result._tag !== "loaded") return result;
         if (!keepPaging || page.nextCursor === null) return { _tag: "loaded" } as const;
         if (nextBudget !== null) continuationBudget = nextBudget;
@@ -1620,7 +1735,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                       : latest.history,
             }))
           : Effect.void,
-    );
+    ).pipe(Effect.ensuring(Effect.sync(releaseAhead)));
   });
 
   // A cached item can stay running after the server finished it, and no event will ever
@@ -1687,7 +1802,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   );
 
   if (Option.isSome(historyController)) {
-    const scope = yield* Scope.Scope;
     const registration = yield* historyController.value.register(environmentId, threadId, {
       loadEarlier: (throughEntryId, workAnchorId, range) => {
         const loading = Effect.forkIn(loadEarlier(throughEntryId, workAnchorId, range), scope);
@@ -1975,8 +2089,8 @@ export class EnvironmentThreads extends Context.Service<
     /**
      * Loads the open thread's earlier history, or with `workAnchorId` that fold's deferred work
      * pages; through `throughEntryId`, loads until that entry. `detach` takes a far-back target's
-     * page alone, leaving a gap, and `gapSeamItemId` fills the gap before that row. A thread
-     * nobody reads is a noop.
+     * page alone, leaving a gap, and `gapSeamItemId` fills the gap before that row. `hold`
+     * only fetches the next earlier page, for the load after it. A thread nobody reads is a noop.
      */
     readonly loadEarlier: (
       ref: ScopedThreadRef,
@@ -1987,6 +2101,7 @@ export class EnvironmentThreads extends Context.Service<
         readonly gapSeamItemId?: string | undefined;
         readonly runId?: RunId | null | undefined;
         readonly throughStart?: boolean | undefined;
+        readonly hold?: boolean | undefined;
       },
     ) => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
     /** Asks the server about the open thread's pending background items and settles them. */
@@ -2102,7 +2217,8 @@ const make = Effect.gen(function* () {
         options?.detach === undefined &&
           options?.gapSeamItemId === undefined &&
           options?.runId === undefined &&
-          options?.throughStart === undefined
+          options?.throughStart === undefined &&
+          options?.hold === undefined
           ? undefined
           : {
               ...(options.detach === undefined ? {} : { detach: options.detach }),
@@ -2111,6 +2227,7 @@ const make = Effect.gen(function* () {
                 : { gapSeamItemId: options.gapSeamItemId }),
               ...(options.runId === undefined ? {} : { runId: options.runId }),
               ...(options.throughStart === undefined ? {} : { throughStart: options.throughStart }),
+              ...(options.hold === undefined ? {} : { hold: options.hold }),
             },
       );
     }),

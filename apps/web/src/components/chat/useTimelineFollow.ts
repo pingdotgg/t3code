@@ -339,7 +339,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const handlePageScrollStart = useStableCallback((key: PageScrollKey) => {
     if ((key === "PageUp" && timelineRealContentOverflowsViewport()) || !isTimelineAtLogicalEnd()) {
       // Through the viewport, so a running position restore stops too.
-      viewportRef.current?.navigate({ releasesFollow: true });
+      viewportRef.current?.navigate({
+        releasesFollow: true,
+        direction: key === "PageUp" ? "up" : "down",
+      });
     }
   });
   const onComposerPageScrollKeyUp = (key: string) => {

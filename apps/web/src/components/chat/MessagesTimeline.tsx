@@ -9,6 +9,7 @@ import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
   historyGapSeamsByRow,
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  shouldHoldEarlierPage,
   threadErrorText,
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadBoundary,
@@ -264,9 +265,11 @@ const CITED_HISTORY_LOADING: CitedHistory = { _tag: "loading" };
 
 export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
+  readonly cursor?: string | null;
   readonly loading: boolean;
   readonly error: string | null;
   readonly onLoadEarlier: (throughEntryId?: string, runId?: RunId | null) => void;
+  readonly onHoldEarlier?: () => void;
   readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap?: (seamItemId: string) => Promise<unknown>;
 }
@@ -1194,6 +1197,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       autoLoadSettleFrameRef.current = null;
     }
   };
+  const firstHistoryRow = rows[0];
+  const historyLeadingItemId =
+    historyControls?.cursor ??
+    (firstHistoryRow === undefined
+      ? null
+      : firstHistoryRow.kind === "work" || firstHistoryRow.kind === "work-live"
+        ? (firstHistoryRow.groupedEntries[0]?.id ?? firstHistoryRow.id)
+        : firstHistoryRow.id);
   const dispatchHistoryAutoLoad = (type: "scroll" | "intent-up" | "sync" | "layout-settled") => {
     if (historyControls === undefined && historyAutoLoadRef.current.phase === "idle") return;
     const listState = listRef.current?.getState?.();
@@ -1222,18 +1233,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
         }
       }
     }
-    const firstRow = rows[0];
-    const leadingItemId =
-      firstRow === undefined
-        ? null
-        : firstRow.kind === "work" || firstRow.kind === "work-live"
-          ? (firstRow.groupedEntries[0]?.id ?? firstRow.id)
-          : firstRow.id;
     const boundary: ThreadHistoryAutoLoadBoundary = {
       hasMoreHistory: historyControls?.hasMoreHistory ?? false,
       loading: historyControls?.loading ?? false,
       error: historyControls?.error ?? null,
-      leadingItemId,
+      leadingItemId: historyLeadingItemId,
       gaps,
     };
     const next = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
@@ -1245,6 +1249,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (next.effect?.type === "load" && historyControls) {
       if (next.effect.target.kind === "top") {
         historyControls.onLoadEarlier();
+        historyControls.onHoldEarlier?.();
       } else {
         void historyControls.onLoadGap?.(next.effect.target.seamItemId);
       }
@@ -1252,9 +1257,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const dispatchHistoryAutoLoadStable = useStableCallback(dispatchHistoryAutoLoad);
 
+  const historyHasMore = historyControls?.hasMoreHistory ?? false;
+  const historyLoading = historyControls?.loading ?? false;
+  const historyError = historyControls?.error ?? null;
+  const historyGapsSignature =
+    historyControls?.gaps?.map((gap) => `${gap.seamItemId}:${gap.ordinal}`).join(",") ?? "";
+  const heldCursorRef = useRef<string | null>(null);
+  const holdEarlierHistory = useStableCallback(() => {
+    if (!historyControls?.onHoldEarlier) return;
+    if (!shouldHoldEarlierPage(historyControls, heldCursorRef.current)) return;
+    heldCursorRef.current = historyControls.cursor ?? null;
+    historyControls.onHoldEarlier();
+  });
+  const draggingRef = useRef(false);
   const handleScroll = () => {
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
+    const previousOffset = lastRememberedRef.current?.position.scrollOffset ?? 0;
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
+    const offset = lastRememberedRef.current?.position.scrollOffset ?? 0;
+    if (draggingRef.current && offset < previousOffset) holdEarlierHistory();
     if (isAtEnd !== undefined && !citationPositioning) {
       onIsAtEndChange(isAtEnd);
     }
@@ -1264,18 +1285,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   };
   const handleScrollStable = useStableCallback(handleScroll);
-  const historyHasMore = historyControls?.hasMoreHistory ?? false;
-  const historyLoading = historyControls?.loading ?? false;
-  const historyError = historyControls?.error ?? null;
-  const firstHistoryRow = rows[0];
-  const historyLeadingItemId =
-    firstHistoryRow === undefined
-      ? null
-      : firstHistoryRow.kind === "work" || firstHistoryRow.kind === "work-live"
-        ? (firstHistoryRow.groupedEntries[0]?.id ?? firstHistoryRow.id)
-        : firstHistoryRow.id;
-  const historyGapsSignature =
-    historyControls?.gaps?.map((gap) => `${gap.seamItemId}:${gap.ordinal}`).join(",") ?? "";
   const syncHistoryAutoLoadStable = useStableCallback(
     (snapshot: {
       readonly threadKey: string;
@@ -1288,6 +1297,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }) => {
       if (autoLoadThreadKeyRef.current !== snapshot.threadKey) {
         autoLoadThreadKeyRef.current = snapshot.threadKey;
+        heldCursorRef.current = null;
+        draggingRef.current = false;
         cancelAutoLoadSettleFrame();
         historyAutoLoadRef.current = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
           type: "reset",
@@ -1654,6 +1665,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
+      draggingRef.current =
+        navigation.source === "touch" ||
+        (navigation.source === "pointer" && navigation.onScrollbar);
+      if (
+        navigation.source === "scroll" ||
+        ("direction" in navigation && navigation.direction === "up")
+      ) {
+        holdEarlierHistory();
+      }
       if (
         (navigation.source === "wheel" || navigation.source === "key") &&
         navigation.direction === "up" &&

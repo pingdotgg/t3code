@@ -44,6 +44,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  shouldHoldEarlierPage,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -93,6 +94,7 @@ import {
   List,
   type ListItem,
   type ListRenderers,
+  type ScrollEvent,
   Text,
   View,
 } from "nitro-ui-renderer";
@@ -2129,10 +2131,35 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
   );
 
+  const lastScrollOffsetRef = useRef(0);
+  const heldCursorRef = useRef<string | null>(null);
+  const holdEarlierOnScrollUp = useCallback(
+    ({ contentOffset }: ScrollEvent) => {
+      const previousOffset = lastScrollOffsetRef.current;
+      lastScrollOffsetRef.current = contentOffset.y;
+      if (contentOffset.y >= previousOffset) return;
+      const history = appAtomRegistry.get(environmentThreadDetails.historyAtom(threadRef));
+      const held = { ...history, cursor: history.historyCursor };
+      if (!shouldHoldEarlierPage(held, heldCursorRef.current)) return;
+      heldCursorRef.current = held.cursor;
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.loadEarlierHistory,
+        {
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, hold: true },
+        },
+        { reportFailure: false },
+      );
+    },
+    [threadRef],
+  );
+
   const timeline = useMemo(
     () => (
       <List
         dataSource={rows}
+        {...(hasMoreHistory ? { onScroll: holdEarlierOnScrollUp } : {})}
         renderers={renderers}
         estimatedItemSize={140}
         {...(jumpAnchor
@@ -2150,7 +2177,15 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         layout={{ flex: 1 }}
       />
     ),
-    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [
+      rows,
+      hasMoreHistory,
+      holdEarlierOnScrollUp,
+      jumpAnchor,
+      openAnchorKey,
+      contentSidesLeft,
+      contentSidesRight,
+    ],
   );
 
   const showEmptyPlaceholder =
