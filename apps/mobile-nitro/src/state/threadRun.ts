@@ -51,6 +51,9 @@ import {
   clearDraftAttachments,
   type DraftAttachment,
   draftAttachmentKeysAtom,
+  draftAttachmentsLoading,
+  draftImportKeysAtom,
+  draftImportsPending,
   moveDraftAttachments,
   readDraftAttachments,
   uploadAttachmentsForSend,
@@ -369,15 +372,19 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const threadDraft = readComposerDraft(key);
   // The started message keeps its own attachments, so their chips must not follow the edit back.
   const recoveredText = withoutAttachmentChips(draft.text, edit);
+  const attached = attachments.length > 0 || draftAttachmentsLoading(editKey);
+  const threadDraftEmpty =
+    isEmptyComposerDraft(threadDraft) &&
+    readDraftAttachments(key).length === 0 &&
+    !draftImportsPending(key);
   const exit = resolveQueuedEditExit({
-    editChanged: draft.text !== edit.originalText || attachments.length > 0,
+    editChanged: draft.text !== edit.originalText || attached,
     // A cleared edit has nothing to put back, so it can only be discarded.
-    threadDraftEmpty:
-      (recoveredText.trim() !== "" || attachments.length > 0) &&
-      isEmptyComposerDraft(threadDraft) &&
-      readDraftAttachments(key).length === 0,
+    threadDraftEmpty: (recoveredText.trim() !== "" || attached) && threadDraftEmpty,
   });
   if (exit !== "kept") {
+    // An open picker is no change yet, but what it returns must not vanish with an untouched edit.
+    if (exit === "clean" && threadDraftEmpty) moveDraftAttachments(editKey, key, ref.environmentId);
     discardEditDraft(ref, edit.runId);
     return;
   }
@@ -388,7 +395,11 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 
 const unsentDraftKeysAtom = Atom.make((get) => {
   if (!get(composerDraftsReadyAtom) || !get(reviewCommentsReadyAtom)) return [];
-  const keys = new Set([...get(draftAttachmentKeysAtom), ...get(reviewCommentThreadKeysAtom)]);
+  const keys = new Set([
+    ...get(draftAttachmentKeysAtom),
+    ...get(draftImportKeysAtom),
+    ...get(reviewCommentThreadKeysAtom),
+  ]);
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
     if (!isEmptyComposerDraft(draft)) keys.add(key);
   }
@@ -412,6 +423,7 @@ export function installMovedThreadDrafts(): () => void {
       if (
         !isEmptyComposerDraft(destination) ||
         readDraftAttachments(toKey).length > 0 ||
+        draftImportsPending(toKey) ||
         readPendingReviewComments(to).length > 0
       ) {
         return;

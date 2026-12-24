@@ -24,6 +24,7 @@ import {
 import { getMessages, msg } from "gt-react";
 
 import { movePendingKeys } from "./pendingKeys";
+import { countPreparingComposerImages } from "./preparingComposerImages";
 import { discardComposerDraftContent } from "../../lib/discardComposerDraft";
 import {
   attachmentContextRecord,
@@ -120,17 +121,20 @@ export function recoverQueuedMessageEdit(input: {
     : undefined;
   const modelChanged =
     modelSelection !== undefined && !Equal.equals(modelSelection, input.originalModelSelection);
+  const hasPreparingImages = countPreparingComposerImages(composerTargetKey(input.editTarget)) > 0;
   const recovery = resolveQueuedEditExit({
     editChanged:
       modelChanged ||
+      hasPreparingImages ||
       input.removedExistingAttachment === true ||
       !Equal.equals(draft?.replyTo ?? null, input.originalReplyTo) ||
       (draft !== null &&
         (draft.prompt !== input.originalText || draft.images.length > 0 || draft.files.length > 0)),
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
-      composerDraftHasUserContent(recoveredDraft) &&
-      !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
+      (hasPreparingImages || composerDraftHasUserContent(recoveredDraft)) &&
+      !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)) &&
+      countPreparingComposerImages(composerTargetKey(input.threadTarget)) === 0,
   });
   // Keys can join an occupied draft without copying the original queued message back into it.
   const movedKeys = movePendingKeys(

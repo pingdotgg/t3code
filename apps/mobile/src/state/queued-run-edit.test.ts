@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts/composerContext";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
+import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
   beginQueuedRunEdit,
   getQueuedRunEdit,
@@ -167,6 +168,28 @@ describe("beginQueuedRunEdit", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
       "That message already started. Your edit is back in the composer.",
     );
+  });
+
+  it.each([
+    { attaches: "loading", text: "original" },
+    { attaches: "picking", text: "" },
+  ] as const)("takes a $attaches image along from an unchanged edit", async (row) => {
+    await waitForComposerDraftsLoaded();
+    const threadKey = `env-exit:thread-${row.attaches}`;
+    const runId = RunId.make("run-1");
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    beginQueuedRunEdit(threadKey, { ...edit([]), originalText: "original" }, runs);
+    const image = startComposerDraftOperation(queuedEditDraftKey(threadKey, runId), row.attaches);
+
+    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+    await flushComposerDrafts();
+
+    expect(image.signal.aborted).toBe(false);
+    expect(image.draftKey()).toBe(threadKey);
+    expect(getComposerDraftSnapshot(threadKey).text).toBe(row.text);
+    image.finish();
   });
 
   it("ends a changed edit when its run starts, without the thread's composer mounted", () => {

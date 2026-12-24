@@ -18,6 +18,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  addPastedImages,
   addPastedTextAttachment,
   clearDraftAttachments,
   draftImportsPending,
@@ -33,17 +34,27 @@ import {
   setNewChatTarget,
 } from "./composerDrafts.ts";
 
-const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
-  () => ({
-    registry: { current: undefined as unknown },
-    phaseAtoms: new Map<string, unknown>(),
-    configAtoms: new Map<string, unknown>(),
-    runAttachmentUploadCycle: vi.fn(),
-    uploadCacheFile: vi.fn(),
-  }),
-);
+const {
+  registry,
+  phaseAtoms,
+  configAtoms,
+  runAttachmentUploadCycle,
+  uploadCacheFile,
+  importAttachmentFiles,
+} = vi.hoisted(() => ({
+  registry: { current: undefined as unknown },
+  phaseAtoms: new Map<string, unknown>(),
+  configAtoms: new Map<string, unknown>(),
+  runAttachmentUploadCycle: vi.fn(),
+  uploadCacheFile: vi.fn(),
+  importAttachmentFiles: vi.fn(),
+}));
 
-vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("app-t3uikit", () => ({
+  T3UIKit: class {
+    importAttachmentFiles = importAttachmentFiles;
+  },
+}));
 vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
@@ -300,11 +311,14 @@ vi.mock("./threads.ts", () => ({
   },
   environmentThreadDetails: {
     statusAtom: () => Atom.make("live"),
-    quietThreadAtom: () => Atom.make({ projection: { runs: [{ id: runId, status: "queued" }] } }),
+    quietThreadAtom: () => threadAtom,
   },
 }));
 
 const runId = RunId.make("queued");
+const threadAtom = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }] } }).pipe(
+  Atom.keepAlive,
+);
 let saved: EditQueuedRunInput | undefined;
 
 it("saves without the queued file after deleting its last inline chip", async () => {
@@ -349,4 +363,41 @@ it("saves without the queued file after deleting its last inline chip", async ()
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
+});
+
+it("takes an image still being copied along when its queued message starts", async () => {
+  const { beginQueuedRunEdit, composerDraftKey } = await import("./threadRun.ts");
+  const { environmentId } = environment("paste-exit", "offline", null);
+  const ref = { environmentId, threadId: ThreadId.make("thread") };
+  beginQueuedRunEdit(ref, {
+    runId,
+    messageId: MessageId.make("message"),
+    originalText: "Original",
+    existingAttachments: [],
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    followsThreadSelection: true,
+  });
+  const copy = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(copy.promise);
+  const pasted = addPastedImages({
+    key: composerDraftKey(ref),
+    environmentId,
+    existingCount: 0,
+    fileURLs: ["file:///screen.png"],
+    providerFailed: false,
+    onFailure: () => {},
+  });
+
+  atoms.set(threadAtom, { projection: { runs: [{ id: runId, status: "running" }] } });
+  const key = composerDraftKey(ref);
+  expect(readComposerDraft(key).text).toBe("Original");
+  expect(draftImportsPending(key)).toBe(true);
+  copy.resolve({
+    attachments: [{ kind: "image", name: "screen.png", mimeType: "image/png", sizeBytes: 3 }],
+    failedNames: [],
+  });
+  await pasted;
+
+  expect(readDraftAttachments(key).map(({ name }) => name)).toEqual(["screen.png"]);
+  expect(draftImportsPending(key)).toBe(false);
 });

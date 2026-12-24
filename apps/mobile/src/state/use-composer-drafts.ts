@@ -79,6 +79,9 @@ import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
   abortComposerDraftOperationsWhere,
+  composerDraftImportKeysAtom,
+  hasComposerDraftImports,
+  moveComposerDraftImports,
 } from "./composerDraftOperations";
 import {
   isNewTaskDraftKey,
@@ -1961,23 +1964,27 @@ export function subscribeComposerDraftModelReconciliation(input: {
 }
 
 /** Drafts holding something the user wrote, which a thread's move takes along. */
-export const unsentComposerDraftKeysAtom = Atom.map(composerDraftsAtom, (drafts) =>
-  Object.entries(drafts).flatMap(([key, draft]) =>
-    draft.text.length > 0 || draft.attachments.length > 0 ? [key] : [],
-  ),
-);
+export const unsentComposerDraftKeysAtom = Atom.make((get) => [
+  ...new Set([
+    ...Object.entries(get(composerDraftsAtom)).flatMap(([key, draft]) =>
+      draft.text.length > 0 || draft.attachments.length > 0 ? [key] : [],
+    ),
+    ...get(composerDraftImportKeysAtom),
+  ]),
+]);
 
 /**
  * Moves `from`'s unsent text, attachments and context to `to`, unless `to` has its own. An
  * attachment uploaded to `from`'s machine uploads again when sent from `to`.
  */
 export function moveComposerDraftContent(from: string, to: string): void {
+  const { text, attachments } = getComposerDraftSnapshot(to);
+  if (text.length > 0 || attachments.length > 0 || hasComposerDraftImports(to)) return;
+  moveComposerDraftImports(from, to);
   updateComposerDrafts((current) => {
     const source = current[from];
     const destination = normalizeDraft(current[to]);
-    if (!source || destination.text.length > 0 || destination.attachments.length > 0) {
-      return current;
-    }
+    if (!source) return current;
     const moved = withComposerDraft(current, to, {
       ...destination,
       text: source.text,

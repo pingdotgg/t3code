@@ -224,6 +224,9 @@ vi.mock("./environments.ts", () => ({
 }));
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentKeysAtom: Atom.make([]),
+  draftAttachmentsLoading: () => false,
+  draftImportKeysAtom: Atom.make([]),
+  draftImportsPending: () => false,
   clearDraftAttachments: vi.fn(),
   moveDraftAttachments: vi.fn(),
   readDraftAttachments: () => [],

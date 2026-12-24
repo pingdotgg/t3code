@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 
+import { composerDraftImportsMoved } from "../../state/composerDraftOperations";
+
 type HeldSend = { readonly followUp?: ActiveTurnComposerAction };
 type PasteState = {
   readonly pendingImages: number;
@@ -76,6 +78,10 @@ function createPasteQueue() {
         missingImages += delta;
       } else if (delta < 0) finish(-delta, true);
     },
+    /** The draft moved with its pastes still pending; a send of the old draft must not follow. */
+    dropHeldSend: () => {
+      held = null;
+    },
     deferSend: (followUp?: ActiveTurnComposerAction) => {
       if (!pending) return false;
       held = { followUp };
@@ -109,7 +115,12 @@ export function useSubmitAfterNativeImages(props: {
   const generation = props.readResetGeneration();
   const initial = () => ({ draftKey, generation, queue: createPasteQueue() });
   const [current, setCurrent] = useState(initial);
-  if (current.draftKey !== draftKey || current.generation !== generation) setCurrent(initial());
+  if (current.draftKey !== draftKey || current.generation !== generation) {
+    const moved =
+      current.draftKey !== draftKey && composerDraftImportsMoved(current.draftKey, draftKey);
+    if (moved) current.queue.dropHeldSend();
+    setCurrent(moved ? { ...current, draftKey, generation } : initial());
+  }
   const { queue } = current;
   const { pendingImages, pendingText, released } = useSyncExternalStore(
     queue.subscribe,

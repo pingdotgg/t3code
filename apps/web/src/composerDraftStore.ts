@@ -13,7 +13,12 @@ import {
   hasPendingKeys,
   movePendingKeys,
 } from "./components/chat/pendingKeys";
-import { countPreparingComposerImages } from "./components/chat/preparingComposerImages";
+import {
+  countPreparingComposerImages,
+  movePreparingComposerImagesToThread,
+  preparingComposerImageTargetKeys,
+  subscribePreparingComposerImages,
+} from "./components/chat/preparingComposerImages";
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -4872,10 +4877,17 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (fromKey.length === 0 || toKey.length === 0 || fromKey === toKey) {
             return;
           }
+          if (
+            composerDraftHasUserContent(get().draftsByThreadKey[toKey]) ||
+            countPreparingComposerImages(composerTargetKey(to)) > 0
+          ) {
+            return;
+          }
+          movePreparingComposerImagesToThread(composerTargetKey(from), to);
           set((state) => {
             const source = state.draftsByThreadKey[fromKey];
             const destination = state.draftsByThreadKey[toKey] ?? createEmptyThreadDraft();
-            if (!source || composerDraftHasUserContent(destination)) {
+            if (!source) {
               return state;
             }
             const destinationEnvironmentId =
@@ -5020,14 +5032,18 @@ export function subscribeComposerDraftModelReconciliation(input: {
 export function subscribeMovedComposerDrafts(
   input: Omit<Parameters<typeof subscribeMovedThreadDrafts>[0], "draftKeysAtom" | "move">,
 ): () => void {
-  const draftKeysOf = (drafts: ComposerDraftStoreState["draftsByThreadKey"]) =>
-    Object.entries(drafts).flatMap(([key, draft]) =>
-      composerDraftHasUserContent(draft) ? [key] : [],
-    );
-  const draftKeysAtom = Atom.make(draftKeysOf(composerDraftStore.getState().draftsByThreadKey));
-  const unsubscribeDrafts = composerDraftStore.subscribe((state) =>
-    input.registry.set(draftKeysAtom, draftKeysOf(state.draftsByThreadKey)),
-  );
+  const readDraftKeys = () => [
+    ...new Set([
+      ...Object.entries(composerDraftStore.getState().draftsByThreadKey).flatMap(([key, draft]) =>
+        composerDraftHasUserContent(draft) ? [key] : [],
+      ),
+      ...preparingComposerImageTargetKeys(),
+    ]),
+  ];
+  const draftKeysAtom = Atom.make(readDraftKeys());
+  const updateDraftKeys = () => input.registry.set(draftKeysAtom, readDraftKeys());
+  const unsubscribeDrafts = composerDraftStore.subscribe(updateDraftKeys);
+  const unsubscribePreparingImages = subscribePreparingComposerImages(updateDraftKeys);
   const unsubscribeMoves = subscribeMovedThreadDrafts({
     ...input,
     draftKeysAtom,
@@ -5035,6 +5051,7 @@ export function subscribeMovedComposerDrafts(
   });
   return () => {
     unsubscribeMoves();
+    unsubscribePreparingImages();
     unsubscribeDrafts();
   };
 }

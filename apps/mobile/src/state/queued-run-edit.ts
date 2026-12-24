@@ -24,7 +24,11 @@ import {
 
 import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
-import { abortComposerDraftOperations } from "./composerDraftOperations";
+import {
+  abortComposerDraftOperations,
+  hasComposerDraftImports,
+  moveComposerDraftImports,
+} from "./composerDraftOperations";
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { setThreadComposerError } from "./thread-composer-error";
 import {
@@ -112,7 +116,11 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
     startedIds.has(ref.contextId) ? "" : ref.source,
   );
-  const editRestorable = recoveredText.trim().length > 0 || editDraft.attachments.length > 0;
+  const attachmentsLoading = hasComposerDraftImports(editDraftKey, "loading");
+  const editRestorable =
+    recoveredText.trim().length > 0 || editDraft.attachments.length > 0 || attachmentsLoading;
+  const threadDraftEmpty =
+    threadDraft.text.trim().length === 0 && threadDraft.attachments.length === 0;
   const modelChanged =
     editDraft.modelSelection !== undefined &&
     !Equal.equals(editDraft.modelSelection, edit.modelSelection);
@@ -121,13 +129,15 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       modelChanged ||
       editDraft.text !== edit.originalText ||
       editDraft.attachments.length > 0 ||
+      attachmentsLoading ||
       edit.removedExistingAttachment === true,
     // A cleared edit has nothing to put back, so it can only be discarded.
-    threadDraftEmpty:
-      editRestorable &&
-      threadDraft.text.trim().length === 0 &&
-      threadDraft.attachments.length === 0,
+    threadDraftEmpty: editRestorable && threadDraftEmpty,
   });
+  // An open picker is no change yet, but what it returns must not vanish with an untouched edit.
+  if (recovery === "kept" || (recovery === "clean" && threadDraftEmpty)) {
+    moveComposerDraftImports(editDraftKey, threadKey);
+  }
   if (recovery === "kept") {
     if (modelChanged)
       updateComposerDraftSettings(threadKey, { modelSelection: editDraft.modelSelection });

@@ -30,9 +30,12 @@ import {
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
+import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { getQueuedRunEdit, keptQueuedEditAttachments } from "./queued-run-edit";
 import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
+
+type ComposerDraftOperationHandle = ReturnType<typeof startComposerDraftOperation>;
 
 export function useComposerAttachmentActions(props: {
   readonly draftKey: string | null;
@@ -44,21 +47,23 @@ export function useComposerAttachmentActions(props: {
   const m = useMessages();
   const reservedNames = useRef(new Map<string, Set<string>>());
   const capabilities = props.serverConfig?.environment.capabilities;
-  const readEdit = () =>
-    props.queuedEditThreadKey ? getQueuedRunEdit(props.queuedEditThreadKey) : null;
+  const readEdit = (key: string) => {
+    const threadKey = props.queuedEditThreadKey;
+    const edit = threadKey ? getQueuedRunEdit(threadKey) : null;
+    return threadKey && edit && queuedEditDraftKey(threadKey, edit.runId) === key ? edit : null;
+  };
   const countAfterSelection = (key: string, insertion: ComposerDraftInsertion) => {
-    const edit = readEdit();
+    const edit = readEdit(key);
     if (edit === null) return countComposerDraftAttachmentsAfterSelection(key, insertion);
     const retained = getComposerDraftAfterSelection(key, insertion);
     return retained.attachments.length + keptQueuedEditAttachments(edit, retained.context).length;
   };
   const append = async (
-    key: string,
-    signal: AbortSignal,
+    operation: ComposerDraftOperationHandle,
     attachments: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
   ) => {
-    if (signal.aborted) {
+    if (operation.signal.aborted) {
       await Promise.all(
         attachments.flatMap((item) =>
           item.fileUri ? [removePersistedComposerAttachmentFile(item.fileUri)] : [],
@@ -66,7 +71,8 @@ export function useComposerAttachmentActions(props: {
       );
       return 0;
     }
-    const edit = readEdit();
+    const key = operation.draftKey();
+    const edit = readEdit(key);
     return appendComposerDraftAttachments(key, attachments, {
       appendReference: true,
       skipImageReferencesWithoutText: true,
@@ -80,9 +86,13 @@ export function useComposerAttachmentActions(props: {
     });
   };
   // A picker may finish after its draft was discarded or the composer moved off it.
-  const withDraftOperation = async <T>(key: string, work: (signal: AbortSignal) => Promise<T>) => {
-    const operation = startComposerDraftOperation(key);
-    return work(operation.signal).finally(operation.finish);
+  const withDraftOperation = async <T>(
+    key: string,
+    attaches: "loading" | "picking",
+    work: (operation: ComposerDraftOperationHandle) => Promise<T>,
+  ) => {
+    const operation = startComposerDraftOperation(key, attaches);
+    return work(operation).finally(operation.finish);
   };
   const report = (title: string, error: string | null | undefined, rejected: number) => {
     const problems = [
@@ -101,7 +111,7 @@ export function useComposerAttachmentActions(props: {
     const key = props.draftKey;
     if (!key || props.locked) return;
     const insertion = captureComposerDraftInsertion(key);
-    await withDraftOperation(key, async (signal) => {
+    await withDraftOperation(key, "picking", async (operation) => {
       const result = await pickComposerMedia({
         existingCount: countAfterSelection(key, insertion),
         source,
@@ -111,7 +121,7 @@ export function useComposerAttachmentActions(props: {
       report(
         m(msg("Could not attach photo or video")),
         result.error,
-        await append(key, signal, result.attachments, insertion),
+        await append(operation, result.attachments, insertion),
       );
     });
   };
@@ -127,7 +137,7 @@ export function useComposerAttachmentActions(props: {
       return;
     }
     const insertion = captureComposerDraftInsertion(key);
-    await withDraftOperation(key, async (signal) => {
+    await withDraftOperation(key, "picking", async (operation) => {
       const result = await pickComposerFiles({
         existingCount: countAfterSelection(key, insertion),
         maxBytes,
@@ -136,7 +146,7 @@ export function useComposerAttachmentActions(props: {
       report(
         m(msg("Could not attach file")),
         result.error,
-        await append(key, signal, result.files, insertion),
+        await append(operation, result.files, insertion),
       );
     });
   };
@@ -149,7 +159,7 @@ export function useComposerAttachmentActions(props: {
       ? m(msg("Could not attach file"))
       : m(msg("Could not paste images"));
     const maxFileBytes = capabilities?.fileAttachments?.maxUploadBytes;
-    return withDraftOperation(key, async (signal) => {
+    return withDraftOperation(key, "loading", async (operation) => {
       try {
         const images = await convertPastedImagesToAttachments({
           uris: uris.filter((uri) => !isPastedFileUri(uri)),
@@ -161,9 +171,9 @@ export function useComposerAttachmentActions(props: {
         });
         const attachments = [...images.attachments, ...files.attachments];
         const problems = [images.error, files.error].filter((problem) => problem !== null);
-        const rejected = await append(key, signal, attachments, insertion);
+        const rejected = await append(operation, attachments, insertion);
         report(failureTitle, problems.join("\n\n"), rejected);
-        if (signal.aborted) return false;
+        if (operation.signal.aborted) return false;
         if (problems.length > 0) return false;
         if (rejected > 0) return false;
         return attachments.length > 0;
@@ -178,10 +188,10 @@ export function useComposerAttachmentActions(props: {
     if (!key || props.locked) return;
     const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
     const insertion = captureComposerDraftInsertion(key);
-    await withDraftOperation(key, async (signal) => {
-      const file = await loadFile(signal);
+    await withDraftOperation(key, "loading", async (operation) => {
+      const file = await loadFile(operation.signal);
       if (!file) return;
-      if (signal.aborted) {
+      if (operation.signal.aborted) {
         file.dispose();
         return;
       }
@@ -202,9 +212,9 @@ export function useComposerAttachmentActions(props: {
           sizeBytes: null,
           maxBytes: clampFileAttachmentUploadBytes(maxBytes),
         }).finally(file.dispose);
-        const rejected = await append(key, signal, [attachment], insertion);
+        const rejected = await append(operation, [attachment], insertion);
         if (rejected) await removePersistedComposerAttachmentFile(attachment.fileUri);
-        if (!signal.aborted) report(m(msg("Could not attach file")), null, rejected);
+        if (!operation.signal.aborted) report(m(msg("Could not attach file")), null, rejected);
         return;
       }
       const result = await convertPastedImagesToAttachments({
@@ -212,8 +222,8 @@ export function useComposerAttachmentActions(props: {
         previewNames: [file.name],
         resizeImages: await loadResizeImageAttachments(),
       }).finally(file.dispose);
-      const rejected = await append(key, signal, result.attachments, insertion);
-      if (!signal.aborted)
+      const rejected = await append(operation, result.attachments, insertion);
+      if (!operation.signal.aborted)
         report(m(msg("Could not attach photo or video")), result.error, rejected);
     });
   };
@@ -227,24 +237,24 @@ export function useComposerAttachmentActions(props: {
     reservedNames.current.set(key, names);
     const name = nextPastedTextFileName([
       ...names,
-      ...(readEdit()?.existingAttachments.map(({ name }) => name) ?? []),
+      ...(readEdit(key)?.existingAttachments.map(({ name }) => name) ?? []),
       ...getComposerDraftSnapshot(key).attachments.map((attachment) => attachment.name),
     ]);
     names.add(name);
-    return withDraftOperation(key, async (signal) => {
+    return withDraftOperation(key, "loading", async (operation) => {
       try {
         const attachment = await createPastedTextComposerAttachment({
           text: paste.text,
           name,
           maxBytes: clampFileAttachmentUploadBytes(maxBytes),
         });
-        const rejected = await append(key, signal, [attachment], {
+        const rejected = await append(operation, [attachment], {
           text: paste.value,
           ...paste.selection,
         });
         if (rejected) await removePersistedComposerAttachmentFile(attachment.fileUri);
         report(m(msg("Could not attach pasted text")), null, rejected);
-        if (signal.aborted) return false;
+        if (operation.signal.aborted) return false;
         return rejected === 0;
       } catch (error) {
         Dialog.alert(
