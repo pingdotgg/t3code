@@ -10,7 +10,6 @@ import {
   ClientSettingsSchema,
   globalIdleCompaction,
   idleCompactionPatch,
-  readsIdleCompactionModes,
   ServerSettings,
   type ClientSettingsPatch,
   type ProjectScopedServerSettingKey,
@@ -226,19 +225,6 @@ export const narrowSettingsScope = (
     ),
   ),
 });
-
-/**
- * Servers store the idle compaction mode differently by version, so selected
- * environments are compared by the mode each resolves to, and "Never" is offered
- * only when every one of them can store it.
- */
-export function scopedIdleCompaction(targets: readonly Pick<ScopedSettingsTarget, "settings">[]) {
-  const modes = targets.map((candidate) => globalIdleCompaction(candidate.settings));
-  return {
-    mixed: modes.some((mode) => mode !== modes[0]),
-    neverAvailable: targets.every((candidate) => readsIdleCompactionModes(candidate.settings)),
-  };
-}
 
 export type ScopedSettingSource = ProjectSettingSource | "mixed";
 

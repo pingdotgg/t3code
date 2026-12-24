@@ -8232,5 +8232,13 @@
   "5517dfe58a4742e8": "Filter settings environments",
   "663d705def9eac8b": "This app can't edit it there.",
   "d94d4dd444c65354": "Differs between checkouts",
-  "2e34de0062311a6e": "Submit answer"
+  "2e34de0062311a6e": "Submit answer",
+  "12be08143e973c23": "Off",
+  "e057f123111a678b": [["count", "plural", { "one": ["Every ", ["count"], " minute"], "other": ["Every ", ["count"], " minutes"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Every ", ["count"], " second"], "other": ["Every ", ["count"], " seconds"] }]],
+  "7328ef5a5167c6e2": "Advanced",
+  "3da1d993be0e661e": "Compacting applies to Claude threads over 200,000 tokens.",
+  "488894c9b68517b1": "Automatic updates",
+  "0636e5ba7d87a000": "While no agent is working",
+  "47df001126c2c3d8": "Status checks"
 }

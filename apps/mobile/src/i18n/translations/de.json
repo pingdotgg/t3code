@@ -8884,5 +8884,13 @@
   "5517dfe58a4742e8": "Umgebungen der Einstellungen filtern",
   "663d705def9eac8b": "Diese App kann es dort nicht bearbeiten.",
   "d94d4dd444c65354": "Je nach Checkout verschieden",
-  "2e34de0062311a6e": "Antwort senden"
+  "2e34de0062311a6e": "Antwort senden",
+  "12be08143e973c23": "Aus",
+  "e057f123111a678b": [["count", "plural", { "one": ["Jede Minute"], "other": ["Alle ", ["count"], " Minuten"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Jede Sekunde"], "other": ["Alle ", ["count"], " Sekunden"] }]],
+  "7328ef5a5167c6e2": "Erweitert",
+  "3da1d993be0e661e": "Komprimiert werden Claude-Threads mit über 200.000 Tokens.",
+  "488894c9b68517b1": "Automatische Updates",
+  "0636e5ba7d87a000": "Während kein Agent arbeitet",
+  "47df001126c2c3d8": "Statusprüfungen"
 }

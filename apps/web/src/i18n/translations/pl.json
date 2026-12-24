@@ -13907,5 +13907,8 @@
   "663d705def9eac8b": "Ta aplikacja nie może tego tam edytować.",
   "d94d4dd444c65354": "Różni się między checkoutami",
   "9b85cddd49582738": ["Model jest niedostępny w środowiskach ", ["environments"], ". Zachowano tam dotychczasowy wybór."],
-  "e52765b6de6e856c": "Zastosuj do wszystkich"
+  "e52765b6de6e856c": "Zastosuj do wszystkich",
+  "12be08143e973c23": "Wyłączone",
+  "e057f123111a678b": [["count", "plural", { "few": ["Co ", ["count"], " minuty"], "many": ["Co ", ["count"], " minut"], "one": ["Co ", ["count"], " minutę"], "other": ["Co ", ["count"], " minuty"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "few": ["Co ", ["count"], " sekundy"], "many": ["Co ", ["count"], " sekund"], "one": ["Co ", ["count"], " sekundę"], "other": ["Co ", ["count"], " sekundy"] }]]
 }

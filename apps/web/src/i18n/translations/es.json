@@ -13103,5 +13103,8 @@
   "663d705def9eac8b": "Esta app no puede editarlo allí.",
   "d94d4dd444c65354": "Varía según el checkout",
   "9b85cddd49582738": ["Modelo no disponible en ", ["environments"], ". Se mantuvo la selección anterior en esos entornos."],
-  "e52765b6de6e856c": "Aplicar a todos"
+  "e52765b6de6e856c": "Aplicar a todos",
+  "12be08143e973c23": "Desactivado",
+  "e057f123111a678b": [["count", "plural", { "one": ["Cada ", ["count"], " minuto"], "other": ["Cada ", ["count"], " minutos"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Cada ", ["count"], " segundo"], "other": ["Cada ", ["count"], " segundos"] }]]
 }

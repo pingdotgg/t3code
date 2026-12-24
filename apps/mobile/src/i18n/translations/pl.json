@@ -9366,5 +9366,13 @@
   "5517dfe58a4742e8": "Filtruj środowiska ustawień",
   "663d705def9eac8b": "Ta aplikacja nie może tego tam edytować.",
   "d94d4dd444c65354": "Różni się między checkoutami",
-  "2e34de0062311a6e": "Prześlij odpowiedź"
+  "2e34de0062311a6e": "Prześlij odpowiedź",
+  "12be08143e973c23": "Wyłączone",
+  "e057f123111a678b": [["count", "plural", { "few": ["Co ", ["count"], " minuty"], "many": ["Co ", ["count"], " minut"], "one": ["Co ", ["count"], " minutę"], "other": ["Co ", ["count"], " minuty"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "few": ["Co ", ["count"], " sekundy"], "many": ["Co ", ["count"], " sekund"], "one": ["Co ", ["count"], " sekundę"], "other": ["Co ", ["count"], " sekundy"] }]],
+  "7328ef5a5167c6e2": "Zaawansowane",
+  "3da1d993be0e661e": "Kompaktowane są wątki Claude powyżej 200 000 tokenów.",
+  "488894c9b68517b1": "Automatyczne aktualizacje",
+  "0636e5ba7d87a000": "Gdy żaden agent nie pracuje",
+  "47df001126c2c3d8": "Sprawdzanie stanu"
 }

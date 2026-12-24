@@ -12569,5 +12569,8 @@
   "663d705def9eac8b": "This app can't edit it there.",
   "d94d4dd444c65354": "Differs between checkouts",
   "9b85cddd49582738": ["Model unavailable on ", ["environments"], ". Kept the existing selection there."],
-  "e52765b6de6e856c": "Apply to all"
+  "e52765b6de6e856c": "Apply to all",
+  "12be08143e973c23": "Off",
+  "e057f123111a678b": [["count", "plural", { "one": ["Every ", ["count"], " minute"], "other": ["Every ", ["count"], " minutes"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Every ", ["count"], " second"], "other": ["Every ", ["count"], " seconds"] }]]
 }

@@ -13162,5 +13162,8 @@
   "663d705def9eac8b": "Cette app ne peut pas le modifier là-bas.",
   "d94d4dd444c65354": "Diffère selon le checkout",
   "9b85cddd49582738": ["Modèle indisponible sur ", ["environments"], ". La sélection actuelle y est conservée."],
-  "e52765b6de6e856c": "Appliquer à tous"
+  "e52765b6de6e856c": "Appliquer à tous",
+  "12be08143e973c23": "Désactivé",
+  "e057f123111a678b": [["count", "plural", { "one": ["Toutes les ", ["count"], " minutes"], "other": ["Toutes les ", ["count"], " minutes"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Toutes les ", ["count"], " secondes"], "other": ["Toutes les ", ["count"], " secondes"] }]]
 }

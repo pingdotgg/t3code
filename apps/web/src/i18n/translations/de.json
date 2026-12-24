@@ -13357,5 +13357,8 @@
   "663d705def9eac8b": "Diese App kann es dort nicht bearbeiten.",
   "d94d4dd444c65354": "Je nach Checkout verschieden",
   "9b85cddd49582738": ["Modell nicht verfügbar auf ", ["environments"], ". Die bisherige Auswahl bleibt dort erhalten."],
-  "e52765b6de6e856c": "Auf alle anwenden"
+  "e52765b6de6e856c": "Auf alle anwenden",
+  "12be08143e973c23": "Aus",
+  "e057f123111a678b": [["count", "plural", { "one": ["Jede Minute"], "other": ["Alle ", ["count"], " Minuten"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Jede Sekunde"], "other": ["Alle ", ["count"], " Sekunden"] }]]
 }
