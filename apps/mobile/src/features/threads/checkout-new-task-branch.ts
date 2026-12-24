@@ -9,13 +9,11 @@ import type {
   VcsListRefsResult,
   VcsSwitchRefInput,
   VcsSwitchRefResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
 import { deriveLocalBranchNameFromRemoteRef } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react-native";
-
-import { m } from "../../i18n/messages";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { getMessages, msg } from "gt-react-native";
 
 const VCS_REF_QUERY_MAX_LENGTH = 256;
 
@@ -32,6 +30,7 @@ export async function checkoutNewTaskBranch<E>(input: {
     readonly input: VcsSwitchRefInput;
   }) => Promise<AtomCommandResult<VcsSwitchRefResult, E>>;
 }): Promise<AtomCommandResult<VcsRef, E | Error>> {
+  const m = await getMessages();
   if (!input.project) {
     return AsyncResult.failure(
       Cause.fail(
@@ -109,11 +108,8 @@ export async function checkoutNewTaskBranch<E>(input: {
   }));
 }
 
-// A remote name can itself contain slashes; prefer the authoritative prefix.
 function localBranchName(branch: VcsRef): string {
-  if (!branch.isRemote) return branch.name;
-  const prefix = branch.remoteName ? `${branch.remoteName}/` : null;
-  return prefix && branch.name.startsWith(prefix)
-    ? branch.name.slice(prefix.length)
-    : deriveLocalBranchNameFromRemoteRef(branch.name);
+  return branch.isRemote
+    ? deriveLocalBranchNameFromRemoteRef(branch.name, branch.remoteName)
+    : branch.name;
 }

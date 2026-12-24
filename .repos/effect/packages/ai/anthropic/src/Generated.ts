@@ -14560,9 +14560,9 @@ export const BetaStopReason = Schema.Literals([
 export type BetaRefusalStopDetails = {
   readonly "category": BetaRefusalCategory | null
   readonly "explanation": string | null
-  readonly "fallback_credit_token": string | null
-  readonly "fallback_has_prefill_claim": boolean | null
-  readonly "recommended_model": string | null
+  readonly "fallback_credit_token"?: string | null
+  readonly "fallback_has_prefill_claim"?: boolean | null
+  readonly "recommended_model"?: string | null
   readonly "type": "refusal"
 }
 
@@ -14578,24 +14578,30 @@ export const BetaRefusalStopDetails = Schema.Struct({
       "Human-readable explanation of the refusal.\n\nThis text is not guaranteed to be stable. `null` when no explanation is available for the category.",
     "default": null
   }),
-  "fallback_credit_token": Schema.Union([Schema.String, Schema.Null]).annotate({
-    "title": "Fallback Credit Token",
-    "description":
-      "Opaque code that refunds the cache-miss cost when retrying this refused\nrequest on the fallback model. Pass it as `fallback_credit_token` on the\nretry request. Expires 5 minutes after the refusal.\n\nThe retry is sent either with the same request body (`system`, `messages`,\n`tools`, and other render-shaping fields), or with the same body plus one\nappended `assistant` message whose content is the partial text (with any\ntrailing whitespace stripped from the final text block) and paired\nserver-tool blocks from this refusal — which also authorizes that\nappended turn as an assistant-prefill continuation on models that otherwise\ndisallow prefill. A token minted mid-server-tool-loop whose partial content\nwas continuable may only be redeemed the second way — if a same-body retry\nis rejected with a 400 saying the token must be redeemed by continuing the\npartial response, retry the second way instead. Either way: same workspace,\nsame platform; a mismatch is a 400. Resending a token for an already-warm\nprefix is permitted but yields no additional credit.\n\n`null` when the refused model isn't eligible for a fallback credit.",
-    "default": null
-  }),
-  "fallback_has_prefill_claim": Schema.Union([Schema.Boolean, Schema.Null]).annotate({
-    "title": "Fallback Has Prefill Claim",
-    "description":
-      "Whether the accompanying `fallback_credit_token` may be redeemed with the\nappended-assistant retry form. Only set when `fallback_credit_token` is\npresent.\n\n`true`: retry by resending the same request body plus one appended\n`assistant` message whose content is this response's `content` with any\ntrailing whitespace stripped from the final text block and unpaired\n`tool_use` blocks omitted (the same appended-turn shape described on\n`fallback_credit_token`), with the token attached. `false`: retry by\nresending the original request body unchanged, with the token attached —\nthe appended-assistant form is not available for this refusal (no\ncontinuable partial content, or the request uses `output_format` or a\n`tool_choice` that forces tool use). One exception: when the request used\n`output_format` or a forced `tool_choice` and the refusal arrived after\nserver tools (including MCP connector tools) had already executed, the\ntoken may not be redeemable by either retry form; if the exact-body retry\nis then rejected with a 400 saying the token must be redeemed by\ncontinuing the partial response, discard the token and retry without it.\n\nAdvisory: if an appended-assistant retry is rejected with a 400 despite\n`true`, fall back to resending the original request body with the token.",
-    "default": null
-  }),
-  "recommended_model": Schema.Union([Schema.String, Schema.Null]).annotate({
-    "title": "Recommended Model",
-    "description":
-      "The server's suggested retry target for this refusal. Populated when a fallback attempt could not be made (the fallback model's rate limit was exhausted, or it was overloaded); names the fallback model the caller can retry directly. Null otherwise.",
-    "default": null
-  }),
+  "fallback_credit_token": Schema.optionalKey(
+    Schema.Union([Schema.String, Schema.Null]).annotate({
+      "title": "Fallback Credit Token",
+      "description":
+        "Opaque code that refunds the cache-miss cost when retrying this refused\nrequest on the fallback model. Pass it as `fallback_credit_token` on the\nretry request. Expires 5 minutes after the refusal.\n\nThe retry is sent either with the same request body (`system`, `messages`,\n`tools`, and other render-shaping fields), or with the same body plus one\nappended `assistant` message whose content is the partial text (with any\ntrailing whitespace stripped from the final text block) and paired\nserver-tool blocks from this refusal — which also authorizes that\nappended turn as an assistant-prefill continuation on models that otherwise\ndisallow prefill. A token minted mid-server-tool-loop whose partial content\nwas continuable may only be redeemed the second way — if a same-body retry\nis rejected with a 400 saying the token must be redeemed by continuing the\npartial response, retry the second way instead. Either way: same workspace,\nsame platform; a mismatch is a 400. Resending a token for an already-warm\nprefix is permitted but yields no additional credit.\n\n`null` when the refused model isn't eligible for a fallback credit.",
+      "default": null
+    })
+  ),
+  "fallback_has_prefill_claim": Schema.optionalKey(
+    Schema.Union([Schema.Boolean, Schema.Null]).annotate({
+      "title": "Fallback Has Prefill Claim",
+      "description":
+        "Whether the accompanying `fallback_credit_token` may be redeemed with the\nappended-assistant retry form. Only set when `fallback_credit_token` is\npresent.\n\n`true`: retry by resending the same request body plus one appended\n`assistant` message whose content is this response's `content` with any\ntrailing whitespace stripped from the final text block and unpaired\n`tool_use` blocks omitted (the same appended-turn shape described on\n`fallback_credit_token`), with the token attached. `false`: retry by\nresending the original request body unchanged, with the token attached —\nthe appended-assistant form is not available for this refusal (no\ncontinuable partial content, or the request uses `output_format` or a\n`tool_choice` that forces tool use). One exception: when the request used\n`output_format` or a forced `tool_choice` and the refusal arrived after\nserver tools (including MCP connector tools) had already executed, the\ntoken may not be redeemable by either retry form; if the exact-body retry\nis then rejected with a 400 saying the token must be redeemed by\ncontinuing the partial response, discard the token and retry without it.\n\nAdvisory: if an appended-assistant retry is rejected with a 400 despite\n`true`, fall back to resending the original request body with the token.",
+      "default": null
+    })
+  ),
+  "recommended_model": Schema.optionalKey(
+    Schema.Union([Schema.String, Schema.Null]).annotate({
+      "title": "Recommended Model",
+      "description":
+        "The server's suggested retry target for this refusal. Populated when a fallback attempt could not be made (the fallback model's rate limit was exhausted, or it was overloaded); names the fallback model the caller can retry directly. Null otherwise.",
+      "default": null
+    })
+  ),
   "type": Schema.Literal("refusal").annotate({ "title": "Type", "default": "refusal" })
 }).annotate({
   "title": "RefusalStopDetails",
@@ -17115,6 +17121,52 @@ export const SucceededResult = Schema.Struct({
   "message": Message,
   "type": Schema.Literal("succeeded").annotate({ "title": "Type", "default": "succeeded" })
 }).annotate({ "title": "SucceededResult", "identifier": "SucceededResult" })
+
+export type BetaMessageBatchIndividualResponse = {
+  readonly "custom_id": string
+  readonly "result": BetaSucceededResult | BetaErroredResult | BetaCanceledResult | BetaExpiredResult
+}
+
+export const BetaMessageBatchIndividualResponse = Schema.Struct({
+  "custom_id": Schema.String.annotate({
+    "title": "Custom Id",
+    "description":
+      "Developer-provided ID created for each request in a Message Batch. Useful for matching results to requests, as results may be given out of request order.\n\nMust be unique for each request within the Message Batch."
+  }),
+  "result": Schema.Union([BetaSucceededResult, BetaErroredResult, BetaCanceledResult, BetaExpiredResult], {
+    mode: "oneOf"
+  }).annotate({
+    "title": "Result",
+    "description":
+      "Processing result for this request.\n\nContains a Message output if processing was successful, an error response if processing failed, or the reason why processing was not attempted, such as cancellation or expiration."
+  })
+}).annotate({
+  "title": "MessageBatchIndividualResponse",
+  "description": "This is a single line in the response `.jsonl` file and does not represent the response as a whole.",
+  "identifier": "BetaMessageBatchIndividualResponse"
+})
+
+export type MessageBatchIndividualResponse = {
+  readonly "custom_id": string
+  readonly "result": SucceededResult | ErroredResult | CanceledResult | ExpiredResult
+}
+
+export const MessageBatchIndividualResponse = Schema.Struct({
+  "custom_id": Schema.String.annotate({
+    "title": "Custom Id",
+    "description":
+      "Developer-provided ID created for each request in a Message Batch. Useful for matching results to requests, as results may be given out of request order.\n\nMust be unique for each request within the Message Batch."
+  }),
+  "result": Schema.Union([SucceededResult, ErroredResult, CanceledResult, ExpiredResult], { mode: "oneOf" }).annotate({
+    "title": "Result",
+    "description":
+      "Processing result for this request.\n\nContains a Message output if processing was successful, an error response if processing failed, or the reason why processing was not attempted, such as cancellation or expiration."
+  })
+}).annotate({
+  "title": "MessageBatchIndividualResponse",
+  "description": "This is a single line in the response `.jsonl` file and does not represent the response as a whole.",
+  "identifier": "MessageBatchIndividualResponse"
+})
 
 export type BetaMemoryTool_20250818_CreateCommand = {
   readonly "command": "create"
@@ -20204,11 +20256,29 @@ export const make = <E, R>(
               "anthropic-workspace-id": options?.params?.["anthropic-workspace-id"] ?? undefined
             }),
             withResponse(options?.config)(HttpClientResponse.matchStatus({
+              "2xx": decodeBinary,
               "4xx": decodeError("MessageBatchesResults4XX", MessageBatchesResults4XX),
               orElse: unexpectedStatus
             }))
           )
         )
+      ),
+    "messageBatchesResultsStream": (messageBatchId, options) =>
+      Stream.unwrap(
+        __makePathRequest(HttpClientRequest.get, [messageBatchId], () =>
+          "/v1/messages/batches/" + __encodePathParam(messageBatchId) + "/results")
+          .pipe(
+            Effect.map((request) =>
+              request.pipe(
+                HttpClientRequest.setHeaders({
+                  "anthropic-version": options?.params?.["anthropic-version"] ?? undefined,
+                  "x-api-key": options?.params?.["x-api-key"] ?? undefined,
+                  "anthropic-workspace-id": options?.params?.["anthropic-workspace-id"] ?? undefined
+                }),
+                binaryRequest
+              )
+            )
+          )
       ),
     "messagesCountTokensPost": (options: Parameters<AnthropicClient["messagesCountTokensPost"]>[0]) =>
       HttpClientRequest.post("/v1/messages/count_tokens").pipe(
@@ -20692,11 +20762,30 @@ export const make = <E, R>(
               "anthropic-workspace-id": options?.params?.["anthropic-workspace-id"] ?? undefined
             }),
             withResponse(options?.config)(HttpClientResponse.matchStatus({
+              "2xx": decodeBinary,
               "4xx": decodeError("BetaMessageBatchesResults4XX", BetaMessageBatchesResults4XX),
               orElse: unexpectedStatus
             }))
           )
         )
+      ),
+    "betaMessageBatchesResultsStream": (messageBatchId, options) =>
+      Stream.unwrap(
+        __makePathRequest(HttpClientRequest.get, [messageBatchId], () =>
+          "/v1/messages/batches/" + __encodePathParam(messageBatchId) +
+          "/results?beta=true").pipe(
+            Effect.map((request) =>
+              request.pipe(
+                HttpClientRequest.setHeaders({
+                  "anthropic-beta": options?.params?.["anthropic-beta"] ?? undefined,
+                  "anthropic-version": options?.params?.["anthropic-version"] ?? undefined,
+                  "x-api-key": options?.params?.["x-api-key"] ?? undefined,
+                  "anthropic-workspace-id": options?.params?.["anthropic-workspace-id"] ?? undefined
+                }),
+                binaryRequest
+              )
+            )
+          )
       ),
     "betaMessagesCountTokensPost": (options: Parameters<AnthropicClient["betaMessagesCountTokensPost"]>[0]) =>
       HttpClientRequest.post("/v1/messages/count_tokens?beta=true").pipe(
@@ -21387,7 +21476,7 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
       messageBatchId: string,
       options: { readonly params?: typeof MessageBatchesResultsParams.Encoded | undefined; readonly config: Config }
     ): Effect.Effect<
-      WithOptionalResponse<void, Config>,
+      WithOptionalResponse<Uint8Array, Config>,
       | E
       | HttpClientError.HttpClientError
       | SchemaError
@@ -21401,7 +21490,7 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
         readonly config?: Config | undefined
       } | undefined
     ): Effect.Effect<
-      WithOptionalResponse<void, Config | undefined>,
+      WithOptionalResponse<Uint8Array, Config | undefined>,
       | E
       | HttpClientError.HttpClientError
       | SchemaError
@@ -21409,6 +21498,17 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
       R
     >
   }
+  /**
+   * Streams the results of a Message Batch as a `.jsonl` file.
+   *
+   * Each line in the file is a JSON object containing the result of a single request in the Message Batch. Results are not guaranteed to be in the same order as requests. Use the `custom_id` field to match results to requests.
+   *
+   * Learn more about the Message Batches API in our [user guide](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
+   */
+  readonly "messageBatchesResultsStream": (
+    messageBatchId: string,
+    options: { readonly params?: typeof MessageBatchesResultsParams.Encoded | undefined } | undefined
+  ) => Stream.Stream<Uint8Array, E | HttpClientError.HttpClientError, R>
   /**
    * Count the number of tokens in a Message.
    *
@@ -22171,7 +22271,7 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
       messageBatchId: string,
       options: { readonly params?: typeof BetaMessageBatchesResultsParams.Encoded | undefined; readonly config: Config }
     ): Effect.Effect<
-      WithOptionalResponse<void, Config>,
+      WithOptionalResponse<Uint8Array, Config>,
       | E
       | HttpClientError.HttpClientError
       | SchemaError
@@ -22185,7 +22285,7 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
         readonly config?: Config | undefined
       } | undefined
     ): Effect.Effect<
-      WithOptionalResponse<void, Config | undefined>,
+      WithOptionalResponse<Uint8Array, Config | undefined>,
       | E
       | HttpClientError.HttpClientError
       | SchemaError
@@ -22193,6 +22293,17 @@ export interface AnthropicClient<E = HttpClientError.HttpClientError, R = never>
       R
     >
   }
+  /**
+   * Streams the results of a Message Batch as a `.jsonl` file.
+   *
+   * Each line in the file is a JSON object containing the result of a single request in the Message Batch. Results are not guaranteed to be in the same order as requests. Use the `custom_id` field to match results to requests.
+   *
+   * Learn more about the Message Batches API in our [user guide](https://platform.claude.com/docs/en/build-with-claude/batch-processing)
+   */
+  readonly "betaMessageBatchesResultsStream": (
+    messageBatchId: string,
+    options: { readonly params?: typeof BetaMessageBatchesResultsParams.Encoded | undefined } | undefined
+  ) => Stream.Stream<Uint8Array, E | HttpClientError.HttpClientError, R>
   /**
    * Count the number of tokens in a Message.
    *

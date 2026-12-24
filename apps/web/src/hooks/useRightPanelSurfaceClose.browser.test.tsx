@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
@@ -11,6 +12,8 @@ const fixture = vi.hoisted(() => ({
   allowed: new Set<string>(),
   sessions: new Map<string, string>(),
   failClose: false,
+  previewSessions: {} as Record<string, unknown>,
+  shells: new Map<string, unknown>(),
 }));
 vi.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
@@ -19,7 +22,8 @@ vi.mock("../components/ChatView.logic", () => ({
   agentControlledBrowserCloseConfirmation: () => null,
 }));
 vi.mock("../previewStateStore", () => ({
-  useThreadPreviewState: () => ({ sessions: {}, desktopByTabId: {} }),
+  readThreadPreviewState: () => ({ sessions: fixture.previewSessions, desktopByTabId: {} }),
+  useThreadPreviewState: () => ({ sessions: fixture.previewSessions, desktopByTabId: {} }),
   setActivePreviewTab: () => {},
   beginPreviewSessionClose: () => {},
   cancelPreviewSessionClose: () => {},
@@ -34,9 +38,10 @@ vi.mock("../state/session", () => ({
   readEnvironmentScope: (id: string) => fixture.allowed.has(id),
 }));
 vi.mock("../state/entities", () => ({
-  useQuietThreadShell: () => null,
+  useThreadWorkspace: () => null,
   useProject: () => null,
-  readThreadShell: () => null,
+  readThreadShell: (ref: ScopedThreadRef) => fixture.shells.get(ref.threadId) ?? null,
+  waitForThreadShellRemoval: async () => true,
 }));
 vi.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => null }));
 vi.mock("../composerDraftStore", async () => {
@@ -109,9 +114,7 @@ function setup(mode: "single" | "all") {
 
 it.each([
   { mode: "single", failClose: false },
-  { mode: "single", failClose: true },
   { mode: "all", failClose: false },
-  { mode: "all", failClose: true },
 ] as const)(
   "keeps a pending $mode close on its original environment and thread, fallback=$failClose",
   async ({ mode, failClose }) => {

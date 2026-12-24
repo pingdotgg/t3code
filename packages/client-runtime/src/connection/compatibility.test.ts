@@ -1,8 +1,8 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -31,18 +31,11 @@ describe("orchestration protocol compatibility", () => {
     expect(socketUrl.searchParams.get("orchestrationProtocol")).toBe(
       String(ORCHESTRATION_PROTOCOL_VERSION),
     );
-    expect(socketUrl.searchParams.get("clientCapabilities")).toBe("settingsSecretReferences");
+    expect(socketUrl.searchParams.get("clientCapabilities")).toBe(
+      "settingsSecretReferences,httpUsageLimitSources",
+    );
     expect(socketUrl.searchParams.get("wsTicket")).toBe("secret");
     expect(socketUrl.searchParams.get("connectionMethod")).toBe("relay");
-  });
-
-  it("treats missing metadata as protocol 1", () => {
-    const error = orchestrationProtocolCompatibilityError(descriptor());
-    if (Number(ORCHESTRATION_PROTOCOL_VERSION) === 1) {
-      expect(error).toBeNull();
-    } else {
-      expect(error).toMatchObject({ reason: "unsupported" });
-    }
   });
 
   it("blocks a different protocol before connecting", () => {

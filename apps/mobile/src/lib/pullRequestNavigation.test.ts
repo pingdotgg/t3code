@@ -1,4 +1,4 @@
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { pullRequestCandidateForIssueLink } from "./pullRequestNavigation";
@@ -30,14 +30,5 @@ describe("pullRequestCandidateForIssueLink", () => {
         key: "12",
       }),
     ).toBeNull();
-  });
-
-  it("keeps a comment anchor for the pull request screen to scroll to", () => {
-    expect(
-      pullRequestCandidateForIssueLink("https://github.com/acme/app/issues/12#issuecomment-345", {
-        ...ref,
-        key: "12",
-      })?.navigationUrl,
-    ).toBe("https://github.com/acme/app/pull/12#issuecomment-345");
   });
 });

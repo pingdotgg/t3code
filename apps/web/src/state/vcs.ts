@@ -4,12 +4,29 @@ import {
   createVcsStatusRevalidationAtomFamily,
 } from "@t3tools/client-runtime/state/vcs";
 import * as Equal from "effect/Equal";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { subscribeDocumentReturn } from "../lib/documentActivity";
 
-export const vcsEnvironment = createVcsEnvironmentAtoms(connectionAtomRuntime);
+const vcs = createVcsEnvironmentAtoms(connectionAtomRuntime);
+const statusWithEquality = Atom.family((status: ReturnType<typeof vcs.status>) =>
+  Atom.withEquality(
+    status,
+    (previous, next) =>
+      Object.is(previous, next) ||
+      (AsyncResult.isSuccess(previous) &&
+        AsyncResult.isSuccess(next) &&
+        previous.waiting === next.waiting &&
+        Equal.equals(previous.value, next.value)),
+  ),
+);
+
+export const vcsEnvironment = {
+  ...vcs,
+  status: (target: Parameters<typeof vcs.status>[0]) => statusWithEquality(vcs.status(target)),
+};
 export const vcsActionManager = createVcsActionManager(connectionAtomRuntime);
 
 /** Only what a chat view reads, so changing file counts don't re-render it on every edit. */
@@ -17,8 +34,8 @@ export const chatGitStatusAtom = Atom.family((status: ReturnType<typeof vcsEnvir
   Atom.map(status, (result) => {
     const data = AsyncResult.getOrElse(result, () => null);
     if (data === null) return null;
-    const { isRepo, refName, hasWorkingTreeChanges, pr } = data;
-    return { isRepo, refName, hasWorkingTreeChanges, pr };
+    const { isRepo, refName, headSha, hasWorkingTreeChanges, pr } = data;
+    return { isRepo, refName, headSha, hasWorkingTreeChanges, pr };
   }).pipe(Atom.withEquality(Equal.equals)),
 );
 export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Atom.make(null);
@@ -29,6 +46,7 @@ export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Ato
  */
 export const vcsStatusRevalidation = createVcsStatusRevalidationAtomFamily({
   refreshStatus: vcsEnvironment.refreshStatus,
+  makeInput: (cwd) => ({ cwd, omitResult: true }),
   subscribeWake: subscribeDocumentReturn,
   wakeDebounceMs: 250,
 });

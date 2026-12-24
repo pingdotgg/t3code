@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedProjectKey, scopedProjectKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectCloneSnapshot, ScopedProjectRef } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { create } from "zustand";
 
 import { environmentServerConfigsAtom } from "./server";
 import { sourceControlEnvironment } from "./sourceControl";
@@ -39,6 +43,18 @@ export function useEnvironmentProjectClones(
 }
 
 const silencedCloneToasts = new Set<string>();
+export const useProjectCloneToastHolds = create<ReadonlySet<string>>(() => new Set());
+
+/** Defers toasts for a newly requested project until its start reply is handled. */
+export function holdProjectCloneToasts(ref: ScopedProjectRef) {
+  const key = scopedProjectKey(ref);
+  useProjectCloneToastHolds.setState((held) => new Set(held).add(key), true);
+  return () => {
+    const held = new Set(useProjectCloneToastHolds.getState());
+    held.delete(key);
+    useProjectCloneToastHolds.setState(held, true);
+  };
+}
 
 /**
  * Keeps a clone's progress out of toasts once the user is looking at its
@@ -47,6 +63,10 @@ const silencedCloneToasts = new Set<string>();
  */
 export function silenceProjectCloneToasts(ref: ScopedProjectRef) {
   silencedCloneToasts.add(scopedProjectKey(ref));
+}
+
+export function unsilenceProjectCloneToasts(ref: ScopedProjectRef) {
+  silencedCloneToasts.delete(scopedProjectKey(ref));
 }
 
 export function isProjectCloneToastSilenced(ref: ScopedProjectRef): boolean {

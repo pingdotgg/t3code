@@ -1,27 +1,26 @@
+import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
-import type {
-  ProviderApprovalDecision,
-  ResponseContextRecord,
-  RuntimeRequestId,
-  WorktreeSetupSnapshot,
-} from "@t3tools/contracts";
 import {
+  type RuntimeRequestId,
   type EnvironmentId,
   type MessageId,
-  type OrchestrationV2TurnItem,
   type RunAttemptId,
-  type ScopedThreadRef,
-  type ServerProviderSkill,
   type RunId,
-  ThreadId,
   type TurnItemId,
-} from "@t3tools/contracts";
-import type { AsyncResult, Atom } from "effect/reactivity";
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
-import { useEffect, useRef, createContext, type MouseEvent, type ReactNode } from "react";
+import { createContext, type MouseEvent, type ReactNode } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import type { PendingApproval } from "../../session-logic";
@@ -60,10 +59,15 @@ export interface TimelineRowSharedState {
   timestampFormat: TimestampFormat;
   routeThreadKey: string;
   threadRef: ScopedThreadRef | null;
+  readAloudEnabled: boolean;
   markdownCwd: string | undefined;
   resolvedTheme: "light" | "dark";
   workspaceRoot: string | undefined;
-  skills: ReadonlyArray<ServerProviderSkill>;
+  /** Bare commands on this host run in cmd or PowerShell. */
+  windowsHost?: boolean;
+  /** The host's `windowsDrivePaths` capability; on `false` a prose `C:\x` is read aloud as written. */
+  windowsDrivePaths?: boolean | undefined;
+  skills: ReadonlyArray<ProviderMentionSkill>;
   runs: ReadonlyArray<HandoffTimelineRun>;
   activeThreadEnvironmentId: EnvironmentId;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
@@ -75,8 +79,6 @@ export interface TimelineRowSharedState {
   onImageExpand: (preview: ExpandedImagePreview) => void;
   displayThreadKey?: string;
   onOpenToolDiff: ((target: ToolCallDiffTarget) => void) | undefined;
-  /** Unset where there is no diff to open, so the timeline shows no "Open diff" button. */
-  onOpenTurnDiff: ((runId: RunId, filePath?: string) => void) | undefined;
   /**
    * Draws a published HTML visual. Unset, the row loads it from the environment; the guest page
    * loads it through its own route.
@@ -84,6 +86,7 @@ export interface TimelineRowSharedState {
   renderHtmlRender: ((row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode) | undefined;
   /** Unset, expanded rows read detail and command output from the environment. */
   turnItemSource: TurnItemSource | undefined;
+  subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
     environmentId?: EnvironmentId,
@@ -101,8 +104,7 @@ export interface TimelineRowSharedState {
   onFileDownload: (attachment: ChatFileAttachment) => void;
   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
   onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
-  onToggleWorkEntry: (anchorKey: string, collapsed: boolean, entryId?: string) => void;
-  onWorkEntryContentReady?: (anchorKey: string, entryId: string) => void;
+  onToggleWorkEntry: (anchorKey: string) => void;
   onCancelWorktreeSetup: (() => void) | null;
   retryableWorkspacePreparationRunIds: ReadonlySet<RunId>;
   onRetryWorkspacePreparation: ((runId: RunId) => void) | null;
@@ -142,8 +144,7 @@ export interface WorkGroupViewedImage {
 export const WorkGroupViewCtx = createContext<{
   state: WorkGroupViewState;
   viewedImages: ReadonlyArray<WorkGroupViewedImage>;
-  onToggleEntry: (collapsed: boolean, entryId: string) => void;
-  onContentReady?: ((entryId: string) => void) | undefined;
+  onToggleEntry: () => void;
 } | null>(null);
 
 export type TimelineWorkEntry = Extract<
@@ -152,14 +153,3 @@ export type TimelineWorkEntry = Extract<
 >["groupedEntries"][number];
 
 export type TimelineRow = MessagesTimelineRow;
-
-export function useInitialOutputReady(pending: boolean, onReady: (() => void) | undefined) {
-  const notified = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals a disclosure after its first async output commits
-  useEffect(() => {
-    if (!pending && !notified.current) {
-      notified.current = true;
-      onReady?.();
-    }
-  }, [pending, onReady]);
-}

@@ -1,7 +1,7 @@
 {
   "name": "effect",
   "type": "module",
-  "version": "4.1.5",
+  "version": "4.2.0",
   "license": "MIT",
   "description": "The missing standard library for TypeScript, for writing production-grade software.",
   "homepage": "https://effect.website",
@@ -29,6 +29,16 @@
     "./src/schema/SchemaJITCompiler/enable.ts",
     "./dist/schema/SchemaJITCompiler/enable.js"
   ],
+  "imports": {
+    "#ui/dev": {
+      "production": "./src/ui/internal/devOff.ts",
+      "default": "./src/ui/internal/devOn.ts"
+    },
+    "#ui/hot": {
+      "production": "./src/ui/html/internal/hotOff.ts",
+      "default": "./src/ui/html/internal/hotOn.ts"
+    }
+  },
   "exports": {
     "./package.json": "./package.json",
     ".": "./src/index.ts",
@@ -57,6 +67,17 @@
     "./sql": "./src/sql/index.ts",
     "./workflow": "./src/workflow/index.ts",
     "./workers": "./src/workers/index.ts",
+    "./ui": "./src/ui/index.ts",
+    "./ui/testing": "./src/ui/testing/index.ts",
+    "./ui/html": "./src/ui/html/index.ts",
+    "./ui/html/testing": "./src/ui/html/testing/index.ts",
+    "./ui/html/MarkdownContent": {
+      "types": "./src/ui/html/MarkdownContent.d.ts"
+    },
+    "./ui/html/HtmlServerViteDocument": {
+      "types": "./src/ui/html/HtmlServerViteDocument.d.ts"
+    },
+    "./ui/kit": "./src/ui/kit/index.ts",
     "./*": "./src/*.ts",
     "./ai/internal/*": null,
     "./chat/internal/*": null,
@@ -73,6 +94,9 @@
     "./protobuf/internal/*": null,
     "./rpc/internal/*": null,
     "./workflow/internal/*": null,
+    "./ui/internal/*": null,
+    "./ui/html/internal/*": null,
+    "./ui/kit/internal/*": null,
     "./internal/*": null,
     "./index": null,
     "./*/index": null
@@ -91,6 +115,16 @@
   "publishConfig": {
     "access": "public",
     "provenance": true,
+    "imports": {
+      "#ui/dev": {
+        "production": "./dist/ui/internal/devOff.js",
+        "default": "./dist/ui/internal/devOn.js"
+      },
+      "#ui/hot": {
+        "production": "./dist/ui/html/internal/hotOff.js",
+        "default": "./dist/ui/html/internal/hotOn.js"
+      }
+    },
     "exports": {
       "./package.json": "./package.json",
       ".": "./dist/index.js",
@@ -119,7 +153,21 @@
       "./sql": "./dist/sql/index.js",
       "./workflow": "./dist/workflow/index.js",
       "./workers": "./dist/workers/index.js",
+      "./ui": "./dist/ui/index.js",
+      "./ui/testing": "./dist/ui/testing/index.js",
+      "./ui/html": "./dist/ui/html/index.js",
+      "./ui/html/testing": "./dist/ui/html/testing/index.js",
+      "./ui/html/MarkdownContent": {
+        "types": "./src/ui/html/MarkdownContent.d.ts"
+      },
+      "./ui/html/HtmlServerViteDocument": {
+        "types": "./src/ui/html/HtmlServerViteDocument.d.ts"
+      },
+      "./ui/kit": "./dist/ui/kit/index.js",
       "./*": "./dist/*.js",
+      "./ui/internal/*": null,
+      "./ui/html/internal/*": null,
+      "./ui/kit/internal/*": null,
       "./internal/*": null,
       "./cli/internal/*": null,
       "./cluster/internal/*": null,
@@ -146,17 +194,21 @@
     "check": "tsc -b tsconfig.json"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "ajv": "^8.20.0",
     "ajv-draft-04": "^1.0.0",
     "ast-types": "^0.16.3",
+    "commonmark-spec": "^0.31.2",
     "esbuild": "^0.28.2",
     "fake-indexeddb": "^6.2.8",
-    "immer": "^11.2.10",
-    "jose": "6.2.17",
+    "immer": "^11.2.13",
+    "jose": "6.2.18",
     "miniflare": "5.20260925.0-alpha",
     "protobufjs": "^8.8.1",
-    "tinybench": "^6.2.3",
-    "valibot": "^1.5.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tinybench": "^6.2.5",
+    "valibot": "^1.5.0",
+    "yaml": "^2.9.1"
   }
 }

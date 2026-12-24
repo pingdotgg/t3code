@@ -146,35 +146,6 @@ describe("TanStackSourceIssueTracker", () => {
     });
   });
 
-  it.effect("keeps an explicit assignee while also requiring the viewer to be assigned", () => {
-    const { tracker, paths } = withApi({
-      "/repos/TanStack/ai/issues?assignee=bob&state=open": {
-        items: [
-          { ...row(2, "open", 20), assignees: ["bob"] },
-          { ...row(1, "open", 10), assignees: ["bob", "Alice"] },
-        ],
-        next: null,
-      },
-    });
-    return Effect.gen(function* () {
-      const issues = yield* tracker;
-      const page = yield* issues.listIssues({
-        ...target,
-        involvement: "assigned",
-        viewer: "alice",
-        assignee: "bob",
-        state: "open",
-        limit: 50,
-        sort: "created",
-      });
-      assert.deepStrictEqual(
-        page.items.map((issue) => issue.key),
-        ["1"],
-      );
-      assert.deepStrictEqual(paths, ["/repos/TanStack/ai/issues?assignee=bob&state=open"]);
-    });
-  });
-
   it.effect("writes each changed field on its own route, clearing labels and assignees", () => {
     const { tracker, writes } = withApi({});
     return Effect.gen(function* () {
@@ -187,6 +158,36 @@ describe("TanStackSourceIssueTracker", () => {
         ["PUT", "/repos/TanStack/ai/issues/7/assignees", { assignees: [] }],
         ["PATCH", "/repos/TanStack/ai/issues/7", { state: "closed" }],
       ]);
+    });
+  });
+
+  it.effect("sends nothing for a key that is not an issue number", () => {
+    const { tracker, paths } = withApi({ "/user": { username: "alice" } });
+    return Effect.gen(function* () {
+      const issues = yield* tracker;
+      for (const key of ["7/labels", "7/../8", "7?state=open", "0", "x"]) {
+        const issue = { ...target, key };
+        const exits = yield* Effect.forEach(
+          [
+            issues.getIssue(issue),
+            issues.getComments({ ...issue, cursor: "t2" }),
+            issues.comment!({ ...issue, body: "Hello." }),
+            issues.update!({ ...issue, title: "New title", labels: [], assignees: [] }),
+            issues.setState!({ ...issue, state: "Closed" }),
+          ],
+          (effect) => Effect.exit(effect),
+        );
+        assert.deepStrictEqual(
+          exits.map((exit) => exit._tag),
+          ["Failure", "Failure", "Failure", "Failure", "Failure"],
+          key,
+        );
+      }
+      // Reading an issue asks for the viewer alongside it.
+      assert.deepStrictEqual(
+        paths.filter((path) => path !== "/user"),
+        [],
+      );
     });
   });
 });

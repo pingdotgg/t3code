@@ -1,17 +1,18 @@
 import { useAuth, useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import {
   type ConnectMcpApprovalCall,
   ConnectMcpApprovalUnavailableError,
 } from "@t3tools/client-runtime/state/connectMcpApproval";
-import { type AuthMcpApprovalDetails, EnvironmentId } from "@t3tools/contracts";
+import type { AuthMcpApprovalDetails } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT } from "gt-react";
+import { getMessages, msg, T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
-
-import { m } from "../../i18n/messages";
 
 import { isElectron } from "../../env";
 import { runConnectMcpApproval } from "../../state/connectMcpApproval";
@@ -28,6 +29,7 @@ import {
 } from "./ConnectAgentSurface";
 
 const isUnavailable = Schema.is(ConnectMcpApprovalUnavailableError);
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 function readEnvironmentId(): EnvironmentId | null {
   const value = new URL(window.location.href).searchParams.get("environment");
@@ -44,10 +46,19 @@ function connectTransport(
   ): Promise<McpApprovalAnswer<AuthMcpApprovalDetails>> => {
     const result = await runConnectMcpApproval(environmentId, call);
     if (Result.isFailure(result)) {
+      const { failure } = result;
+      const m = await getMessages();
+      if (isConnectionTransientError(failure) && failure.verificationCode !== undefined) {
+        return {
+          kind: "error",
+          message: errorDisplayMessage(failure, m) ?? failure.message,
+          deviceCode: failure.verificationCode,
+        };
+      }
       return {
         kind: "error",
-        message: isUnavailable(result.failure)
-          ? result.failure.message
+        message: isUnavailable(failure)
+          ? failure.message
           : m(msg("Could not reach this environment. Try again.")),
       };
     }
@@ -109,8 +120,8 @@ export function ApproveAgentSurface() {
   if (environmentId === null || transport === null) {
     return (
       <Message
-        title={gt("This sign-in link is incomplete")}
-        description={gt("Close this page and start the sign-in again from your agent.")}
+        title={gt`This sign-in link is incomplete`}
+        description={gt`Close this page and start the sign-in again from your agent.`}
       />
     );
   }
@@ -118,8 +129,8 @@ export function ApproveAgentSurface() {
   if (framed) {
     return (
       <Message
-        title={gt("Open this page in its own window")}
-        description={gt("For your safety, agent sign-ins cannot be approved inside another site.")}
+        title={gt`Open this page in its own window`}
+        description={gt`For your safety, agent sign-ins cannot be approved inside another site.`}
       />
     );
   }
@@ -127,8 +138,8 @@ export function ApproveAgentSurface() {
   if (loadFailed) {
     return (
       <Message
-        title={gt("Could not load sign-in")}
-        description={gt("T3 Connect sign-in did not load. Check your connection, then try again.")}
+        title={gt`Could not load sign-in`}
+        description={gt`T3 Connect sign-in did not load. Check your connection, then try again.`}
       >
         <div className="mt-6">
           <Button type="button" onClick={retryClerkLoad}>
@@ -143,9 +154,9 @@ export function ApproveAgentSurface() {
     return (
       <StandalonePage>
         <StandalonePageHeader
-          context={gt("Agent sign-in")}
-          title={gt("Connecting to T3 Connect")}
-          description={gt("One moment while your account loads.")}
+          context={gt`Agent sign-in`}
+          title={gt`Connecting to T3 Connect`}
+          description={gt`One moment while your account loads.`}
         />
         <Spinner className="mt-6" size="lg" tone="muted" />
       </StandalonePage>
@@ -155,8 +166,8 @@ export function ApproveAgentSurface() {
   if (!isSignedIn) {
     return (
       <Message
-        title={gt("Sign in to approve")}
-        description={gt("Sign in to T3 Connect with the account this environment is linked to.")}
+        title={gt`Sign in to approve`}
+        description={gt`Sign in to T3 Connect with the account this environment is linked to.`}
       >
         <div className="mt-6">
           <Button type="button" onClick={openSignIn}>
@@ -214,7 +225,7 @@ function Message({
   const gt = useGT();
   return (
     <StandalonePage>
-      <StandalonePageHeader context={gt("Agent sign-in")} title={title} description={description} />
+      <StandalonePageHeader context={gt`Agent sign-in`} title={title} description={description} />
       {children}
     </StandalonePage>
   );

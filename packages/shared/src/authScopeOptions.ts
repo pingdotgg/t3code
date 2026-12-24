@@ -5,7 +5,6 @@ import {
   AuthEnvironmentMaintainScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
-  type AuthGrantScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -17,9 +16,10 @@ import {
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
-} from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+  type AuthGrantScope,
+} from "@t3tools/contracts/auth";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 export const AUTH_SCOPE_OPTIONS: ReadonlyArray<{
   readonly scope: AuthGrantScope;
@@ -124,7 +124,7 @@ export function sessionPermissionsUnavailableMessage(
     /** The environment answered that this session is not signed in; retrying will not change that. */
     readonly rejected: boolean;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ): string {
   if (!input.connected)
     return resolve(msg("Connect to this environment to view this session’s permissions."));

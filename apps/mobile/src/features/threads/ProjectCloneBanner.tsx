@@ -1,5 +1,8 @@
 import { Button } from "../../components/ui/Button";
-import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t3tools/contracts";
+import {
+  projectCloneDisplayName,
+  type ProjectCloneSnapshot,
+} from "@t3tools/contracts/projectClone";
 import { projectCloneProgressSummary } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { View } from "react-native";
@@ -32,7 +35,7 @@ export function ProjectCloneBanner(props: {
             {projectCloneProgressSummary(clone, m)}
           </Text>
         </View>
-        <BannerAction label={gt("Cancel")} onPress={props.onCancel} />
+        <BannerAction label={gt`Cancel`} onPress={props.onCancel} />
       </View>
     );
   }
@@ -51,9 +54,7 @@ export function ProjectCloneBanner(props: {
         )}
         numberOfLines={1}
       >
-        {cancelled
-          ? gt("Cancelled cloning {name}", { name })
-          : gt("Failed to clone {name}", { name })}
+        {cancelled ? gt`Cancelled cloning ${{ name }}` : gt`Failed to clone ${{ name }}`}
       </Text>
       {clone.error ? (
         <Text className="mt-0.5 text-xs text-danger-foreground" numberOfLines={3}>
@@ -61,8 +62,8 @@ export function ProjectCloneBanner(props: {
         </Text>
       ) : null}
       <View className="mt-2 flex-row justify-end gap-2">
-        <BannerAction label={gt("Remove project")} onPress={props.onRemove} />
-        <BannerAction label={gt("Retry")} onPress={props.onRetry} />
+        <BannerAction label={gt`Remove project`} onPress={props.onRemove} />
+        <BannerAction label={gt`Retry`} onPress={props.onRetry} />
       </View>
     </View>
   );

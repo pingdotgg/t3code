@@ -1,8 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- PATH probing uses accessSync, detached spawns and win32/posix path rules
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import type * as NodeStream from "node:stream";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -11,10 +12,12 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
-import type { ShellEnvironmentPatch } from "@t3tools/contracts";
+import type { ShellEnvironmentPatch } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "./HostProcess.ts";
 import * as Context from "effect/Context";
+import { routineSpan } from "./observability.ts";
 const SHELL_ENV_NAME_PATTERN = /^[A-Z0-9_]+$/;
 const WINDOWS_PATH_DELIMITER = ";";
 const POSIX_PATH_DELIMITER = ":";
@@ -23,17 +26,115 @@ const WINDOWS_SHELL_PROBE_TIMEOUT_MS = 5000;
 // A shell stuck in the kernel survives the kill and holds stdout, so execFile's callback never fires.
 const WINDOWS_SHELL_PROBE_DEADLINE = Duration.millis(WINDOWS_SHELL_PROBE_TIMEOUT_MS + 1000);
 
-type ExecFileSyncLike = (
+const LOGIN_SHELL_PROBE_TIMEOUT = Duration.seconds(5);
+// execFileSync's default maxBuffer.
+const POSIX_PROBE_MAX_OUTPUT_BYTES = 1024 * 1024;
+
+export class PosixProbeTimeoutError extends Schema.TaggedError<PosixProbeTimeoutError>()(
+  "PosixProbeTimeoutError",
+  { file: Schema.String },
+) {
+  override get message(): string {
+    return `${this.file} timed out.`;
+  }
+}
+
+class PosixProbeError extends Schema.TaggedError<PosixProbeError>()("PosixProbeError", {
+  file: Schema.String,
+  exitCode: Schema.optional(Schema.NullOr(Schema.Number)),
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    return this.exitCode === undefined
+      ? `${this.file} could not be read.`
+      : `${this.file} exited with code ${this.exitCode}.`;
+  }
+}
+
+export type PosixProbe = (
   file: string,
   args: ReadonlyArray<string>,
-  options: {
-    encoding: "utf8";
-    timeout: number;
-    killSignal?: NodeJS.Signals | number;
-    detached?: true;
-    stdio?: ["ignore", "pipe", "ignore"];
-  },
-) => string;
+  timeout: Duration.Duration,
+) => Effect.Effect<string, PosixProbeTimeoutError | PosixProbeError>;
+
+/**
+ * A probe's timeout starts once this completes. Work that blocks the event loop beside the probe
+ * would otherwise use up the timeout of a command that has already finished.
+ */
+export const PosixProbeTimeoutStart = Context.Reference<Effect.Effect<void>>(
+  "@t3tools/shared/shell/PosixProbeTimeoutStart",
+  { defaultValue: () => Effect.void },
+);
+
+/**
+ * Reads a command's stdout without blocking the event loop. Like execFileSync, it waits for stdout
+ * to close, which a background job started by a shell profile can delay until the timeout.
+ */
+export const runPosixProbe: PosixProbe = (file, args, timeout) => {
+  const read = Effect.callback<string, PosixProbeError>((resume) => {
+    const fail = (fields: { readonly exitCode?: number | null; readonly cause?: unknown }) =>
+      resume(Effect.fail(new PosixProbeError({ file, ...fields })));
+    let child: NodeChildProcess.ChildProcessByStdio<null, NodeStream.Readable, null>;
+    try {
+      // Interactive startup loads PATH entries; detaching prevents job control on an
+      // inherited controlling TTY from stopping the probe.
+      child = NodeChildProcess.spawn(file, args, {
+        detached: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch (cause) {
+      fail({ cause });
+      return;
+    }
+    const stop = () => {
+      // Only the shell: its process group also holds jobs the profile started to outlive it.
+      child.kill("SIGKILL");
+      // Releases stdout even when one of those jobs still holds the other end.
+      child.stdout.destroy();
+      child.unref();
+    };
+    const chunks: Array<Buffer> = [];
+    let bytes = 0;
+    let ended = false;
+    let exitCode: number | null | undefined;
+    const settle = () => {
+      if (!ended || exitCode === undefined) return;
+      if (exitCode === 0) resume(Effect.succeed(Buffer.concat(chunks).toString("utf8")));
+      else fail({ exitCode });
+    };
+    child.once("error", (cause) => fail({ cause }));
+    // A failed spawn may have no pipes; its error event follows.
+    if (child.pid === undefined) return;
+    child.once("exit", (code) => {
+      exitCode = code;
+      settle();
+    });
+    child.stdout.once("error", (cause) => {
+      stop();
+      fail({ cause });
+    });
+    child.stdout.once("end", () => {
+      ended = true;
+      settle();
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > POSIX_PROBE_MAX_OUTPUT_BYTES) {
+        stop();
+        fail({ cause: new Error("The output is too long.") });
+        return;
+      }
+      chunks.push(chunk);
+    });
+    return Effect.sync(stop);
+  });
+  const expire = PosixProbeTimeoutStart.pipe(
+    Effect.flatten,
+    Effect.andThen(Effect.sleep(timeout)),
+    Effect.andThen(Effect.fail(new PosixProbeTimeoutError({ file }))),
+  );
+  return Effect.raceFirst(read, expire);
+};
 
 function canExecuteFile(filePath: string): boolean {
   try {
@@ -77,6 +178,20 @@ export type SpawnExecutableResolver = (
   env: NodeJS.ProcessEnv,
 ) => string | undefined | Promise<string | undefined>;
 
+function isExplicitCommandPath(command: string, platform: NodeJS.Platform): boolean {
+  return command.includes("/") || (platform === "win32" && command.includes("\\"));
+}
+
+export async function isExecutableFileWithNode(filePath: string): Promise<boolean> {
+  try {
+    if (!(await NodeFS.promises.stat(filePath)).isFile()) return false;
+    await NodeFS.promises.access(filePath, NodeFS.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function resolveSpawnExecutableWithNode(
   command: string,
   platform: NodeJS.Platform,
@@ -91,21 +206,26 @@ async function resolveSpawnExecutableWithNode(
     path.extname,
   );
   const isExecutable = async (candidate: string) => {
+    if (platform !== "win32") return isExecutableFileWithNode(candidate);
     try {
       if (!(await NodeFS.promises.stat(candidate)).isFile()) return false;
-      if (platform === "win32") {
-        return windowsPathExtensions.includes(path.extname(candidate).toUpperCase());
-      }
-      await NodeFS.promises.access(candidate, NodeFS.constants.X_OK);
-      return true;
+      return windowsPathExtensions.includes(path.extname(candidate).toUpperCase());
     } catch {
       return false;
     }
   };
 
-  if (command.includes("/") || command.includes("\\")) {
-    for (const candidate of candidates) {
+  if (isExplicitCommandPath(command, platform)) {
+    const prefix = platform === "win32" ? explicitPathPrefix(command) : undefined;
+    let listing: Promise<ResolverPathDirectoryListing | undefined> | undefined;
+    for (const [index, candidate] of candidates.entries()) {
       if (await isExecutable(candidate)) return candidate;
+      if (prefix === undefined || !endsSpellingGroup(candidates, index)) continue;
+      listing ??= listResolverPathDirectory(path.dirname(command), path.isAbsolute);
+      const listedByLower = (await listing)?.listedByLower;
+      for (const listed of listedExplicitSpellings(prefix, candidates, index, listedByLower)) {
+        if (await isExecutable(listed)) return listed;
+      }
     }
     return undefined;
   }
@@ -116,12 +236,12 @@ async function resolveSpawnExecutableWithNode(
     const emptyComponent = pathEntry === "" && pathValue !== "" && platform !== "win32";
     const normalizedPathEntry = emptyComponent ? "." : normalizePathEntry(pathEntry, platform);
     if (normalizedPathEntry.length === 0) continue;
-    const names =
+    const listing =
       platform === "win32"
         ? await listResolverPathDirectory(normalizedPathEntry, path.isAbsolute)
         : undefined;
-    for (const candidate of candidates) {
-      if (isAbsentFromListing(names, candidate)) continue;
+    for (const candidate of candidateProbeOrder(candidates, listing?.listedByLower)) {
+      if (isAbsentFromListing(listing?.names, candidate)) continue;
       const candidatePath = path.join(normalizedPathEntry, candidate);
       // Anchored before the probe: callers may launch it from another cwd or through a wrapper,
       // and the cwd can change while the probe waits.
@@ -133,7 +253,10 @@ async function resolveSpawnExecutableWithNode(
           continue;
         }
       }
-      if (await isExecutable(probePath)) return probePath;
+      if (await isExecutable(probePath)) {
+        const cased = listedCandidateName(listing, candidate);
+        return cased === candidate ? probePath : path.join(normalizedPathEntry, cased);
+      }
     }
   }
   return undefined;
@@ -184,20 +307,11 @@ export function listLoginShellCandidates(
   return candidates;
 }
 
-export function readPathFromLaunchctl(
-  execFile: ExecFileSyncLike = NodeChildProcess.execFileSync,
-): string | undefined {
-  try {
-    return trimNonEmpty(
-      execFile("/bin/launchctl", ["getenv", "PATH"], {
-        encoding: "utf8",
-        timeout: 2000,
-      }),
-    );
-  } catch {
-    return undefined;
-  }
-}
+export const readPathFromLaunchctl = (probe: PosixProbe) =>
+  probe("/bin/launchctl", ["getenv", "PATH"], Duration.seconds(2)).pipe(
+    Effect.map(trimNonEmpty),
+    Effect.orElseSucceed(() => undefined),
+  );
 
 export function mergePathEntries(
   preferredPath: string | undefined,
@@ -223,6 +337,30 @@ export function mergePathEntries(
   return merged.length > 0 ? merged.join(delimiter) : undefined;
 }
 
+function isDirectory(dirPath: string): boolean {
+  try {
+    return NodeFS.statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+// Last resort when no PATH probe answers: a slow profile trips the login-shell
+// timeout, and `launchctl getenv PATH` is unset on recent macOS, which leaves a
+// Finder launch on the bare `/usr/bin:/bin:/usr/sbin:/sbin` PATH. Callers append
+// these after the inherited PATH so a caller-chosen nvm/mise/fnm binary still wins.
+export function listExistingPosixCliDirs(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): ReadonlyArray<string> {
+  const home = trimNonEmpty(env.HOME);
+  return [
+    platform === "darwin" ? "/opt/homebrew/bin" : "/home/linuxbrew/.linuxbrew/bin",
+    "/usr/local/bin",
+    ...(home ? [`${home}/.local/bin`] : []),
+  ].filter(isDirectory);
+}
+
 function envCaptureStart(name: string): string {
   return `__T3CODE_ENV_${name}_START__`;
 }
@@ -232,10 +370,20 @@ function envCaptureEnd(name: string): string {
 }
 
 const DEBUG_TRAP_SHELLS = new Set(["bash", "zsh", "sh", "ksh", "ksh93"]);
-const POSIX_CAPTURE_SYNTAX = { assignment: "__T3CODE_PRINTENV=$(", orElse: " || " };
+const POSIX_CAPTURE_SYNTAX = {
+  assignment: "__T3CODE_PRINTENV=$(",
+  orElse: " || ",
+  // Bash can export a nameref even when its target is unset. Other shells may
+  // reject -R. Escape test so a login profile's alias cannot skip set names.
+  unlessUnset: (name: string) => `! \\test -R ${name} 2>/dev/null && \\test -z "\${${name}+x}" || `,
+};
 const PRINTENV_CAPTURE_SYNTAX = new Map(
   [...DEBUG_TRAP_SHELLS, "dash", "ash"].map((shell) => [shell, POSIX_CAPTURE_SYNTAX] as const),
-).set("fish", { assignment: "set -l __T3CODE_PRINTENV (", orElse: "; or " });
+).set("fish", {
+  assignment: "set -l __T3CODE_PRINTENV (",
+  orElse: "; or ",
+  unlessUnset: (name: string) => `not set -q ${name}; or `,
+});
 // Network PATH entries must be probed inside the shell's deadline, away from the desktop thread.
 const PRINTENV_LOOKUP_COMMAND = `/bin/sh -c 'command -v printenv || { [ -n "$1" ] && PATH="$1" command -v printenv; } || printf %s /usr/bin/printenv' t3`;
 
@@ -252,8 +400,12 @@ export function buildEnvironmentCaptureCommand(
     .filter(Boolean)
     .map((entry) => NodePath.posix.resolve(entry))
     .join(POSIX_PATH_DELIMITER);
-  const lookupPrintenv = `${PRINTENV_LOOKUP_COMMAND} '${inheritedPath.replaceAll("'", "'\\''")}'`;
-  const { assignment, orElse } = syntax ?? POSIX_CAPTURE_SYNTAX;
+  const escapedPath =
+    executableName === "fish"
+      ? inheritedPath.replaceAll("\\", "\\\\").replaceAll("'", "\\'")
+      : inheritedPath.replaceAll("'", "'\\''");
+  const lookupPrintenv = `${PRINTENV_LOOKUP_COMMAND} '${escapedPath}'`;
+  const { assignment, orElse, unlessUnset } = syntax ?? POSIX_CAPTURE_SYNTAX;
   const resolvePrintenv = `${assignment}${lookupPrintenv}); `;
 
   const capture = names
@@ -283,10 +435,12 @@ export function buildEnvironmentCaptureCommand(
         ].join("; ");
       }
 
+      // A digit-led name is not a shell variable but can still be exported.
+      const guard = /^[0-9]/.test(name) ? "" : unlessUnset(name);
       return [
         `printf '%s\\n' '${envCaptureStart(name)}'`,
         supportsFallback
-          ? `printenv ${name}${orElse}"$__T3CODE_PRINTENV" ${name}${orElse}true`
+          ? `${guard}printenv ${name}${orElse}"$__T3CODE_PRINTENV" ${name}${orElse}true`
           : `printenv ${name} || true`,
         `printf '%s\\n' '${envCaptureEnd(name)}'`,
       ].join("; ");
@@ -312,7 +466,14 @@ export function windowsEnvironmentValueCommand(name: string): string {
       ") | Where-Object { $_ }) -join ';'"
     );
   }
-  return `$value = [Environment]::GetEnvironmentVariable('${name}')`;
+  // A variable saved after this process started is only in the User or Machine registry scope.
+  return (
+    "$value = @(" +
+    `[Environment]::GetEnvironmentVariable('${name}','Process'),` +
+    `[Environment]::GetEnvironmentVariable('${name}','User'),` +
+    `[Environment]::GetEnvironmentVariable('${name}','Machine')` +
+    ") | Where-Object { $_ } | Select-Object -First 1"
+  );
 }
 
 function buildWindowsEnvironmentCaptureCommand(names: ReadonlyArray<string>): string {
@@ -342,13 +503,13 @@ function extractEnvironmentValue(output: string, name: string): string | undefin
   if (startIndex === -1) return undefined;
 
   const valueStartIndex = startIndex + startMarker.length;
-  const endIndex = output.indexOf(endMarker, valueStartIndex);
-  if (endIndex === -1) return undefined;
+  // The end marker is only a framing line; the same text may appear inside the value.
+  const endLine = new RegExp(`\\r?\\n${endMarker}(?=\\r?\\n|$)`, "g");
+  endLine.lastIndex = valueStartIndex;
+  const endMatch = endLine.exec(output);
+  if (endMatch === null) return undefined;
 
-  const value = output
-    .slice(valueStartIndex, endIndex)
-    .replace(/^\r?\n/, "")
-    .replace(/\r?\n$/, "");
+  const value = output.slice(valueStartIndex, endMatch.index).replace(/^\r?\n/, "");
 
   return value.length > 0 ? value : undefined;
 }
@@ -368,33 +529,21 @@ export function extractEnvironmentValues(
   return environment;
 }
 
-export type ShellEnvironmentReader = (
-  shell: string,
-  names: ReadonlyArray<string>,
-  execFile?: ExecFileSyncLike,
-) => Partial<Record<string, string>>;
-
-export const readEnvironmentFromLoginShell: ShellEnvironmentReader = (
-  shell,
-  names,
-  execFile = NodeChildProcess.execFileSync,
-) => {
-  if (names.length === 0) {
-    return {};
-  }
-
-  // Interactive startup loads PATH entries; detaching prevents job control on an
-  // inherited controlling TTY from stopping the probe while the parent waits.
-  const output = execFile(shell, ["-ilc", buildEnvironmentCaptureCommand(shell, names)], {
-    encoding: "utf8",
-    timeout: 5000,
-    killSignal: "SIGKILL",
-    detached: true,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-
-  return extractEnvironmentValues(output, names);
-};
+export const readEnvironmentFromLoginShell = Effect.fn("shell.readEnvironmentFromLoginShell")(
+  function* (
+    shell: string,
+    names: ReadonlyArray<string>,
+    probe: PosixProbe,
+    timeout = LOGIN_SHELL_PROBE_TIMEOUT,
+  ) {
+    const output = yield* probe(
+      shell,
+      ["-ilc", buildEnvironmentCaptureCommand(shell, names)],
+      timeout,
+    );
+    return extractEnvironmentValues(output, names);
+  },
+);
 
 export type WindowsShellEnvironmentReader = (
   names: ReadonlyArray<string>,
@@ -443,6 +592,114 @@ const execWindowsEnvironmentProbe = (
     });
   });
 
+// HKEY_LOCAL_MACHINE then HKEY_CURRENT_USER, as in windowsEnvironmentValueCommand.
+const WINDOWS_PATH_REGISTRY_KEYS = [
+  [-0x7ffffffe, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"],
+  [-0x7fffffff, "Environment"],
+] as const;
+const ERROR_FILE_NOT_FOUND = 2;
+const REG_EXPAND_SZ = 2;
+const RRF_NOEXPAND = 0x10000000;
+const RRF_RT_PATH_STRING = 0x6; // REG_SZ | REG_EXPAND_SZ
+
+type RegistryPathValue = { readonly value: string; readonly expand: boolean };
+export type WindowsPathReader = () => Promise<ReadonlyArray<RegistryPathValue>>;
+export const WindowsPathRegistry = Context.Reference<WindowsPathReader | undefined>(
+  "@t3tools/shared/shell/WindowsPathRegistry",
+  { defaultValue: () => undefined },
+);
+
+export function makeWindowsPathReader(
+  loadKoffi: () => Promise<typeof import("koffi")>,
+): WindowsPathReader {
+  const read = async () => {
+    const koffi = await loadKoffi();
+    const getValue = koffi
+      .load("advapi32.dll")
+      .func("__stdcall", "RegGetValueW", "int32", [
+        "intptr_t",
+        "str16",
+        "str16",
+        "uint32",
+        "void *",
+        "void *",
+        "void *",
+      ]);
+    const result: Array<RegistryPathValue> = [];
+    for (const [root, key] of WINDOWS_PATH_REGISTRY_KEYS) {
+      const type = Buffer.alloc(4);
+      const data = Buffer.alloc(128 * 1024);
+      const bytes = Buffer.alloc(4);
+      bytes.writeUInt32LE(data.length);
+      const code = await new Promise<number>((resolve, reject) => {
+        getValue.async(
+          root,
+          key,
+          "Path",
+          RRF_NOEXPAND | RRF_RT_PATH_STRING,
+          type,
+          data,
+          bytes,
+          (error: Error | null, status: number) => (error ? reject(error) : resolve(status)),
+        );
+      });
+      if (code === ERROR_FILE_NOT_FOUND) continue;
+      if (code !== 0) throw new Error("Cannot read the Windows PATH");
+      const value = data.subarray(0, bytes.readUInt32LE()).toString("utf16le");
+      if (!value.endsWith("\0") || value.indexOf("\0") !== value.length - 1) {
+        throw new Error("Unexpected Windows PATH encoding");
+      }
+      result.push({ value: value.slice(0, -1), expand: type.readUInt32LE() === REG_EXPAND_SZ });
+    }
+    return result;
+  };
+  // The timeout can stop waiting, but it cannot cancel a native call. Bound outstanding reads.
+  let pending: ReturnType<typeof read> | undefined;
+  return () =>
+    (pending ??= read().finally(() => {
+      pending = undefined;
+    }));
+}
+
+export const readWindowsRegistryPath = Effect.fn("shell.readWindowsRegistryPath")(function* (
+  env: NodeJS.ProcessEnv,
+) {
+  const read = yield* WindowsPathRegistry;
+  if (read === undefined) return undefined;
+  const values = yield* Effect.tryPromise({
+    try: read,
+    catch: () => "RegistryReadFailed" as const,
+  }).pipe(
+    Effect.timeoutOption(Duration.seconds(1)),
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  if (Option.isNone(values)) return undefined;
+  // Desktop may already have applied a cached shell environment. Expand with the same fresh
+  // launch snapshot the no-profile subprocess receives, including case-insensitive lookup.
+  const inherited = new Map(
+    Object.entries(env).map(([name, value]) => [name.toUpperCase(), value]),
+  );
+  const paths = values.value.map(({ value, expand }) => {
+    if (!expand) return value;
+    // Windows consumes the closing % only for known names. In "100%;%SystemRoot%"
+    // the second % still starts a variable.
+    const parts = value.split("%");
+    let result = parts[0]!;
+    for (let i = 1; i < parts.length; i++) {
+      const name = parts[i]!;
+      const replacement = i + 1 < parts.length ? inherited.get(name.toUpperCase()) : undefined;
+      if (replacement === undefined) {
+        result += `%${name}`;
+      } else {
+        i++;
+        result += replacement + parts[i]!;
+      }
+    }
+    return result;
+  });
+  return [readEnvPath(env), ...paths].filter(Boolean).join(WINDOWS_PATH_DELIMITER) || undefined;
+});
+
 export const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentFromWindowsShell")(
   function* (
     names: ReadonlyArray<string>,
@@ -450,6 +707,10 @@ export const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentF
     execFile: typeof execWindowsEnvironmentProbe = execWindowsEnvironmentProbe,
   ) {
     if (names.length === 0) return {};
+    if (!options.loadProfile && names.length === 1 && names[0] === "PATH") {
+      const PATH = yield* readWindowsRegistryPath(yield* HostProcess.Environment);
+      if (PATH !== undefined) return { PATH };
+    }
 
     const command = buildWindowsEnvironmentCaptureCommand(names);
     const args = [
@@ -599,10 +860,17 @@ export const CommandResolutionCache = Context.Reference<Map<string, CommandResol
   },
 );
 
-interface PathDirectoryListing {
-  readonly modified: number | null | undefined;
+interface DirectoryNameIndex {
   /** Lowercased entry names; undefined when the directory cannot be listed. */
   readonly names: ReadonlySet<string> | undefined;
+  /** Entry names as the directory spells them; undefined with `names`. */
+  readonly casedNames: ReadonlySet<string> | undefined;
+  /** Lowercased entry names to exact spellings matching `LISTED_NAME_PATTERN`. */
+  readonly listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined;
+}
+
+interface PathDirectoryListing extends DirectoryNameIndex {
+  readonly modified: number | null | undefined;
   readonly reusable: boolean;
 }
 
@@ -611,10 +879,35 @@ const PATH_DIRECTORY_LISTINGS_MAX_ENTRIES = 1024;
 // without moving its mtime, so its listing serves the lookups waiting on it but is not kept.
 const PATH_DIRECTORY_SETTLE_MS = 2_000;
 const NO_DIRECTORY_NAMES: ReadonlySet<string> = new Set();
+const NO_LISTED_BY_LOWER: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
 
 // A listing only speaks for names Windows matches by ASCII case folding. It omits 8.3 aliases
-// (`~`), Windows trims a trailing dot, and other characters fold differently than in JS.
-const LISTED_NAME_PATTERN = /^[\w.+-]*[\w+-]$/;
+// (`~`), Windows trims a trailing dot or space, and other characters fold differently than in JS.
+const LISTED_NAME_PATTERN = /^[\w.+ ()-]*[\w+()-]$/;
+
+function buildDirectoryNameIndex(entries: ReadonlyArray<string>): {
+  readonly names: ReadonlySet<string>;
+  readonly casedNames: ReadonlySet<string>;
+  readonly listedByLower: ReadonlyMap<string, ReadonlyArray<string>>;
+} {
+  const names = new Set<string>();
+  const casedNames = new Set<string>();
+  const listedByLower = new Map<string, string[]>();
+  for (const entry of entries) {
+    const lower = entry.toLowerCase();
+    names.add(lower);
+    casedNames.add(entry);
+    if (LISTED_NAME_PATTERN.test(entry)) {
+      const group = listedByLower.get(lower);
+      if (group === undefined) {
+        listedByLower.set(lower, [entry]);
+      } else {
+        group.push(entry);
+      }
+    }
+  }
+  return { names, casedNames, listedByLower };
+}
 
 function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: string): boolean {
   return (
@@ -622,6 +915,77 @@ function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: 
     LISTED_NAME_PATTERN.test(candidate) &&
     !names.has(candidate.toLowerCase())
   );
+}
+
+// A case-folded probe can succeed under a spelling the directory does not hold.
+function listedCandidateName(listing: DirectoryNameIndex | undefined, candidate: string): string {
+  if (
+    !listing?.casedNames ||
+    !listing.listedByLower ||
+    listing.casedNames.has(candidate) ||
+    !LISTED_NAME_PATTERN.test(candidate)
+  ) {
+    return candidate;
+  }
+  return listing.listedByLower.get(candidate.toLowerCase())?.[0] ?? candidate;
+}
+
+// A case-sensitive directory holds only its own spelling, such as `code.Cmd`. After the generated
+// spellings of a name, also probe the listed ones.
+function candidateProbeOrder(
+  candidates: ReadonlyArray<string>,
+  listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined,
+): ReadonlyArray<string> {
+  if (!listedByLower || listedByLower.size === 0) return candidates;
+  let result: string[] | undefined;
+  for (let index = 0; index < candidates.length; index++) {
+    const candidate = candidates[index]!;
+    const extra = listedSpellings(candidates, index, listedByLower);
+    if (extra.length > 0) {
+      result ??= candidates.slice(0, index);
+      result.push(candidate, ...extra);
+    } else if (result !== undefined) {
+      result.push(candidate);
+    }
+  }
+  return result ?? candidates;
+}
+
+// The listed spellings of a candidate the generated ones miss, once its last generated one is probed.
+function listedSpellings(
+  candidates: ReadonlyArray<string>,
+  index: number,
+  listedByLower: ReadonlyMap<string, ReadonlyArray<string>>,
+): ReadonlyArray<string> {
+  const candidate = candidates[index]!;
+  const folded = candidate.toLowerCase();
+  if (candidates[index + 1]?.toLowerCase() === folded) return [];
+  if (!LISTED_NAME_PATTERN.test(candidate)) return [];
+  const entries = listedByLower.get(folded);
+  if (entries === undefined) return [];
+  return entries.filter((entry) => !candidates.includes(entry));
+}
+
+// An explicit Windows path's candidates share its directory, which may be case-sensitive. The
+// directory is listed only once a candidate's generated spellings miss.
+function explicitPathPrefix(command: string): string | undefined {
+  const name = NodePath.win32.basename(command);
+  return name.length > 0 && command.endsWith(name) ? command.slice(0, -name.length) : undefined;
+}
+
+function listedExplicitSpellings(
+  prefix: string,
+  candidates: ReadonlyArray<string>,
+  index: number,
+  listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined,
+): ReadonlyArray<string> {
+  if (!listedByLower || listedByLower.size === 0) return [];
+  const names = candidates.map((candidate) => candidate.slice(prefix.length));
+  return listedSpellings(names, index, listedByLower).map((name) => `${prefix}${name}`);
+}
+
+function endsSpellingGroup(candidates: ReadonlyArray<string>, index: number): boolean {
+  return candidates[index + 1]?.toLowerCase() !== candidates[index]!.toLowerCase();
 }
 
 // The listing must start after the mtime's timestamp step has passed, and a relative entry
@@ -650,16 +1014,33 @@ const listPathDirectory = Effect.fnUntraced(function* (
   const path = yield* Path.Path;
   const modified = yield* directoryMtime(directory);
   if (modified === null) {
-    return { modified, names: NO_DIRECTORY_NAMES, reusable: path.isAbsolute(directory) };
+    return {
+      modified,
+      names: NO_DIRECTORY_NAMES,
+      casedNames: NO_DIRECTORY_NAMES,
+      listedByLower: NO_LISTED_BY_LOWER,
+      reusable: path.isAbsolute(directory),
+    };
   }
-  if (modified === undefined) return { modified, names: undefined, reusable: false };
+  if (modified === undefined) {
+    return {
+      modified,
+      names: undefined,
+      casedNames: undefined,
+      listedByLower: undefined,
+      reusable: false,
+    };
+  }
   const listedAtMs = yield* Clock.currentTimeMillis;
   const entries = yield* FileSystem.FileSystem.use((fileSystem) =>
     fileSystem.readDirectory(directory),
   ).pipe(Effect.orElseSucceed(() => undefined));
+  const index = entries === undefined ? undefined : buildDirectoryNameIndex(entries);
   return {
     modified,
-    names: entries && new Set(entries.map((entry) => entry.toLowerCase())),
+    names: index?.names,
+    casedNames: index?.casedNames,
+    listedByLower: index?.listedByLower,
     reusable:
       entries !== undefined && isReusableListing(directory, modified, listedAtMs, path.isAbsolute),
   };
@@ -678,33 +1059,46 @@ export const PathDirectoryListings = Context.Reference(
   { defaultValue: () => Effect.runSync(makePathDirectoryListings) },
 );
 
+interface ResolverPathDirectoryListing {
+  readonly names: ReadonlySet<string>;
+  readonly casedNames: ReadonlySet<string>;
+  readonly listedByLower: ReadonlyMap<string, ReadonlyArray<string>>;
+}
+
 const resolverPathDirectoryListings = new Map<
   string,
-  { readonly modified: number; readonly names: ReadonlySet<string> }
+  { readonly modified: number; readonly listing: ResolverPathDirectoryListing }
 >();
 
 // The spawn resolver's counterpart of `PathDirectoryListings`, under the same rules.
 async function listResolverPathDirectory(
   directory: string,
   isAbsolute: (path: string) => boolean,
-): Promise<ReadonlySet<string> | undefined> {
+): Promise<ResolverPathDirectoryListing | undefined> {
   let modified: number;
   try {
     const stats = await NodeFS.promises.stat(directory);
     if (!stats.isDirectory()) return undefined;
     modified = stats.mtimeMs;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? NO_DIRECTORY_NAMES : undefined;
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? {
+          names: NO_DIRECTORY_NAMES,
+          casedNames: NO_DIRECTORY_NAMES,
+          listedByLower: NO_LISTED_BY_LOWER,
+        }
+      : undefined;
   }
   const cached = resolverPathDirectoryListings.get(directory);
-  if (cached?.modified === modified) return cached.names;
+  if (cached?.modified === modified) return cached.listing;
   resolverPathDirectoryListings.delete(directory);
   // This resolver runs outside Effect, so it has no Clock to read.
-  // @effect-diagnostics-next-line globalDate:off
+  // oxlint-disable-next-line effecttsgo/global-date
   const listedAtMs = Date.now();
-  let names: ReadonlySet<string>;
+  let listing: ResolverPathDirectoryListing;
   try {
-    names = new Set((await NodeFS.promises.readdir(directory)).map((entry) => entry.toLowerCase()));
+    const entries = await NodeFS.promises.readdir(directory);
+    listing = buildDirectoryNameIndex(entries);
   } catch {
     return undefined;
   }
@@ -713,9 +1107,9 @@ async function listResolverPathDirectory(
       const oldest = resolverPathDirectoryListings.keys().next().value;
       if (oldest !== undefined) resolverPathDirectoryListings.delete(oldest);
     }
-    resolverPathDirectoryListings.set(directory, { modified, names });
+    resolverPathDirectoryListings.set(directory, { modified, listing });
   }
-  return names;
+  return listing;
 }
 
 // An injected resolver or locator may answer differently for the same search, so its
@@ -801,6 +1195,16 @@ function pathSearchCwd(pathValue: string, platform: NodeJS.Platform): string | n
   }
 }
 
+const currentPathListing = Effect.fnUntraced(function* (
+  listings: Effect.Success<typeof makePathDirectoryListings>,
+  directory: string,
+) {
+  const listing = yield* Cache.get(listings, directory);
+  if (!listing.names || listing.modified === (yield* directoryMtime(directory))) return listing;
+  yield* Cache.invalidate(listings, directory);
+  return yield* Cache.get(listings, directory);
+});
+
 // Called within the traced command resolvers.
 const findOnPath = Effect.fnUntraced(function* (
   pathValue: string,
@@ -827,12 +1231,8 @@ const findOnPath = Effect.fnUntraced(function* (
   const listings = platform === "win32" ? yield* PathDirectoryListings : undefined;
   const matches: string[] = [];
   for (const pathEntry of pathEntries) {
-    let listing = listings && (yield* Cache.get(listings, pathEntry));
-    if (listings && listing?.names && listing.modified !== (yield* directoryMtime(pathEntry))) {
-      yield* Cache.invalidate(listings, pathEntry);
-      listing = yield* Cache.get(listings, pathEntry);
-    }
-    for (const candidate of commandCandidates) {
+    const listing = listings && (yield* currentPathListing(listings, pathEntry));
+    for (const candidate of candidateProbeOrder(commandCandidates, listing?.listedByLower)) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
       // Probe what is returned: other relative entries stay relative, since the cached cwd
       // spelling goes stale when the directory is renamed.
@@ -841,8 +1241,15 @@ const findOnPath = Effect.fnUntraced(function* (
           ? path.join(cwd, candidate)
           : path.join(pathEntry, candidate);
       if (yield* isExecutableFile(match, platform, windowsPathExtensions)) {
-        matches.push(match);
-        if (isLast(match)) return matches;
+        const cased = listedCandidateName(listing, candidate);
+        const returned =
+          cased === candidate
+            ? match
+            : anchorsCwd && pathEntry === "."
+              ? path.join(cwd, cased)
+              : path.join(pathEntry, cased);
+        matches.push(returned);
+        if (isLast(returned)) return matches;
         break;
       }
     }
@@ -850,7 +1257,9 @@ const findOnPath = Effect.fnUntraced(function* (
   return matches;
 });
 
-const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlatform")(function* (
+const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlatform", {
+  attributes: routineSpan,
+})(function* (
   command: string,
   options: CommandAvailabilityOptions & { readonly platform: NodeJS.Platform },
 ): Effect.fn.Return<string | null, never, FileSystem.FileSystem | Path.Path> {
@@ -865,10 +1274,28 @@ const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlat
     path.extname,
   );
 
-  if (command.includes("/") || command.includes("\\")) {
-    for (const candidate of commandCandidates) {
+  if (isExplicitCommandPath(command, platform)) {
+    const prefix = platform === "win32" ? explicitPathPrefix(command) : undefined;
+    let listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined;
+    let listed = false;
+    for (const [index, candidate] of commandCandidates.entries()) {
       if (yield* isExecutableFile(candidate, platform, windowsPathExtensions)) {
         return candidate;
+      }
+      if (prefix === undefined || !endsSpellingGroup(commandCandidates, index)) continue;
+      if (!listed) {
+        listed = true;
+        const listings = yield* PathDirectoryListings;
+        listedByLower = (yield* currentPathListing(listings, NodePath.win32.dirname(command)))
+          .listedByLower;
+      }
+      for (const spelling of listedExplicitSpellings(
+        prefix,
+        commandCandidates,
+        index,
+        listedByLower,
+      )) {
+        if (yield* isExecutableFile(spelling, platform, windowsPathExtensions)) return spelling;
       }
     }
     return null;
@@ -906,10 +1333,9 @@ const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlat
   return resolvedPath;
 });
 
-export const resolveCommandPath = Effect.fn("shell.resolveCommandPath")(function* (
-  command: string,
-  options: CommandAvailabilityOptions = {},
-) {
+export const resolveCommandPath = Effect.fn("shell.resolveCommandPath", {
+  attributes: routineSpan,
+})(function* (command: string, options: CommandAvailabilityOptions = {}) {
   return yield* resolveCommandPathForPlatform(command, {
     env: options.env ?? (yield* HostProcess.Environment),
     platform: yield* HostProcess.Platform,
@@ -917,7 +1343,9 @@ export const resolveCommandPath = Effect.fn("shell.resolveCommandPath")(function
 });
 
 // Matches for a bare command in PATH order, up to the first one `until` accepts; not cached.
-export const resolveCommandPaths = Effect.fn("shell.resolveCommandPaths")(function* (
+export const resolveCommandPaths = Effect.fn("shell.resolveCommandPaths", {
+  attributes: routineSpan,
+})(function* (
   command: string,
   options: CommandAvailabilityOptions & { readonly until: (match: string) => boolean },
 ) {
@@ -1175,7 +1603,7 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
   }
   // Cache successful PATH lookups. Explicit paths and misses stay uncached so
   // newly installed executables are discoverable immediately.
-  const explicitPath = command.includes("/") || command.includes("\\");
+  const explicitPath = isExplicitCommandPath(command, platform);
   const cache = yield* CommandResolutionCache;
   const cacheKey = [
     "spawn",
@@ -1200,6 +1628,11 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
   }
   const resolvedCommand = resolvedExecutable ?? command;
   const extension = NodePath.win32.extname(resolvedCommand).toLowerCase();
+  // Windows cannot execute a script entry such as an npm package's bin .js; node must run it.
+  if (extension === ".js" || extension === ".mjs" || extension === ".cjs") {
+    const node = yield* Effect.promise(async () => resolveExecutable("node", platform, env));
+    return { command: node ?? "node", args: [resolvedCommand, ...args], shell: false };
+  }
   if (extension !== ".cmd" && extension !== ".bat") {
     return { command: resolvedCommand, args: [...args], shell: false };
   }

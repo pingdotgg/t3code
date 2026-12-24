@@ -1,15 +1,16 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
+import { createReviewMetadataCache } from "@t3tools/client-runtime/review-diff-reuse";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges, turnHasChanges } from "@t3tools/client-runtime/state/thread-repositories";
-import type { ReviewDiffPreviewSource } from "@t3tools/contracts";
+import type { ReviewDiffPreviewSource } from "@t3tools/contracts/review";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Order from "effect/Order";
-import { msg } from "gt-react-native";
+import { mSource, msg, plural, part } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type ReviewSectionKind = "turn" | "working-tree" | "branch-range";
 export type ReviewGitSectionKind = Exclude<ReviewSectionKind, "turn">;
@@ -18,8 +19,8 @@ type ReviewGitSource = ReviewDiffPreviewSource & { readonly kind: ReviewGitSecti
 const CHANGES_SECTION_ID = "git:branch-range";
 const GIT_SECTION_KINDS = ["working-tree", "branch-range"] as const;
 const GIT_PLACEHOLDER_TITLES = {
-  "working-tree": msg("Uncommitted", { $context: "diff section: working tree" }),
-  "branch-range": msg("Changes", { $context: "diff section: branch changes" }),
+  "working-tree": msg({ context: "diff section: working tree" })`Uncommitted`,
+  "branch-range": msg({ context: "diff section: branch changes" })`Changes`,
 } as const satisfies Record<ReviewGitSectionKind, unknown>;
 const UNCOMMITTED_SUBTITLE = msg("Staged, unstaged, and untracked files");
 
@@ -59,6 +60,9 @@ export interface ReviewRenderableLineRow {
   readonly change: "context" | "add" | "delete";
   readonly oldLineNumber: number | null;
   readonly newLineNumber: number | null;
+  /** Where the row sits on each side, including the side it does not consume. */
+  readonly oldPosition: number;
+  readonly newPosition: number;
   readonly content: string;
   readonly additionTokenIndex: number | null;
   readonly deletionTokenIndex: number | null;
@@ -85,6 +89,7 @@ export interface ReviewRenderableFile {
   readonly additions: number;
   readonly deletions: number;
   readonly languageHint: string | null;
+  readonly hunks?: FileDiffMetadata["hunks"];
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
   // Only populated after validating the entire raw file block against its original hunk count.
@@ -129,18 +134,22 @@ export type ReviewParsedDiff =
     };
 
 function checkpointTitle(checkpoint: ThreadCheckpointSummary, resolve: MessageResolver): string {
-  return resolve(msg("Turn {count}", { count: checkpoint.checkpointTurnCount }));
+  return resolve(msg`Turn ${{ count: checkpoint.checkpointTurnCount }}`);
 }
 
 function checkpointSubtitle(checkpoint: ThreadCheckpointSummary, resolve: MessageResolver): string {
   if (checkpoint.status !== "ready" && !turnHasChanges(checkpoint)) {
-    return resolve(msg("Diff {status}", { status: checkpoint.status }));
+    return resolve(msg`Diff ${{ status: checkpoint.status }}`);
   }
   const { repositories, totals } = turnChanges(checkpoint);
   const files = resolve(
-    msg("{count, plural, one {{count} file changed} other {{count} files changed}}", {
-      count: totals.count,
-    }),
+    msg`${plural(
+      { count: totals.count },
+      {
+        one: part`${{ count: totals.count }} file changed`,
+        other: part`${{ count: totals.count }} files changed`,
+      },
+    )}`,
   );
   return repositories.length === 0
     ? files
@@ -318,7 +327,7 @@ function countReviewRenderableCharacters(file: ReviewRenderableFile): number {
 
 export function getReviewFilePreviewState(
   file: ReviewRenderableFile,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReviewFilePreviewState {
   const extension = getFileExtension(file.path);
   if (extension && NON_TEXT_FILE_EXTENSIONS.has(extension)) {
@@ -365,8 +374,9 @@ function buildRenderableRows(
       context: hunk.hunkContext ? stripTrailingNewline(hunk.hunkContext) : null,
     });
 
-    let deletionLineNumber = hunk.deletionStart;
-    let additionLineNumber = hunk.additionStart;
+    // A side with no lines names the line before the hunk.
+    let deletionLineNumber = hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0);
+    let additionLineNumber = hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0);
     let deletionTokenIndex = hunk.deletionLineIndex;
     let additionTokenIndex = hunk.additionLineIndex;
 
@@ -379,6 +389,8 @@ function buildRenderableRows(
             change: "context",
             oldLineNumber: deletionLineNumber,
             newLineNumber: additionLineNumber,
+            oldPosition: deletionLineNumber,
+            newPosition: additionLineNumber,
             content: stripTrailingNewline(
               file.additionLines[additionTokenIndex] ??
                 file.deletionLines[deletionTokenIndex] ??
@@ -407,6 +419,8 @@ function buildRenderableRows(
           change: "delete",
           oldLineNumber: deletionLineNumber,
           newLineNumber: null,
+          oldPosition: deletionLineNumber,
+          newPosition: additionLineNumber,
           content: stripTrailingNewline(file.deletionLines[deletionTokenIndex] ?? ""),
           additionTokenIndex: null,
           deletionTokenIndex,
@@ -429,6 +443,8 @@ function buildRenderableRows(
           change: "add",
           oldLineNumber: null,
           newLineNumber: additionLineNumber,
+          oldPosition: deletionLineNumber,
+          newPosition: additionLineNumber,
           content: stripTrailingNewline(file.additionLines[additionTokenIndex] ?? ""),
           additionTokenIndex,
           deletionTokenIndex: null,
@@ -470,8 +486,15 @@ function completePatchSource(file: FileDiffMetadata, rawPatch: string | null | u
       return undefined;
     }
   }
-  if (lines[index++] !== `--- ${added ? "/dev/null" : a}`) return undefined;
-  if (lines[index++] !== `+++ ${added ? b : "/dev/null"}`) return undefined;
+  // Git ends the path header with a tab when the path contains a space.
+  const pathHeader = (line: string | undefined, expected: string) =>
+    line === expected || line === `${expected}\t`;
+  if (added ? lines[index++] !== "--- /dev/null" : !pathHeader(lines[index++], `--- ${a}`)) {
+    return undefined;
+  }
+  if (added ? !pathHeader(lines[index++], `+++ ${b}`) : lines[index++] !== "+++ /dev/null") {
+    return undefined;
+  }
   // Pierre repairs both underfull and overfull hunks. Its resulting counts cannot
   // prove that patch lines cover the whole file; read the original header instead.
   const header = lines[index++] ?? "";
@@ -532,6 +555,7 @@ function mapRenderableFile(
     additions,
     deletions,
     languageHint: file.lang ?? null,
+    hunks: file.hunks,
     additionLines: file.additionLines,
     deletionLines: file.deletionLines,
     completePatchSource: completePatchSource(file, rawPatch),
@@ -550,7 +574,7 @@ export function getReviewSectionIdForCheckpoint(
 export function getReadyReviewCheckpoints(
   checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
 ): ReadonlyArray<ThreadCheckpointSummary> {
-  return pipe(
+  return Function.pipe(
     checkpoints,
     // A plain folder holding repositories never has a ready checkpoint of its own.
     Arr.filter((checkpoint) => checkpoint.status === "ready" || turnHasChanges(checkpoint)),
@@ -579,7 +603,7 @@ export function buildReviewSectionItems(input: {
   readonly rootName?: string;
   readonly resolve?: MessageResolver;
 }): ReadonlyArray<ReviewSectionItem> {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   const turnItems = getReadyReviewCheckpoints(input.checkpoints).map<ReviewSectionItem>(
     (checkpoint) => {
       const id = getReviewSectionIdForCheckpoint(checkpoint);
@@ -637,10 +661,33 @@ export function buildReviewSectionItems(input: {
   return [...turnItems, ...gitItems];
 }
 
+/** The section kind picked last; a thread without its own pick opens on it. */
+export type ReviewDefaultSection = "branch-range" | "working-tree" | "latest-turn";
+
 export function getDefaultReviewSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
+  preferred: ReviewDefaultSection = "branch-range",
 ): string | null {
-  return (sections.find((section) => section.id === CHANGES_SECTION_ID) ?? sections[0])?.id ?? null;
+  const kind = preferred === "latest-turn" ? "turn" : preferred;
+  return (
+    (
+      sections.find((section) => section.kind === kind) ??
+      sections.find((section) => section.id === CHANGES_SECTION_ID) ??
+      sections[0]
+    )?.id ?? null
+  );
+}
+
+/** Sections are newest turn first, so the first turn is the latest one. */
+export function reviewDefaultSectionFor(
+  sections: ReadonlyArray<ReviewSectionItem>,
+  sectionId: string,
+): ReviewDefaultSection | null {
+  const section = sections.find((item) => item.id === sectionId);
+  if (section?.kind === "branch-range" || section?.kind === "working-tree") return section.kind;
+  return section !== undefined && section === sections.find((item) => item.kind === "turn")
+    ? "latest-turn"
+    : null;
 }
 
 /**
@@ -651,16 +698,17 @@ export function getDefaultReviewSectionId(
 export function resolveReviewSelectedSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
   storedSectionId: string | null,
+  preferred?: ReviewDefaultSection,
 ): string | null {
   return storedSectionId !== null && sections.some((section) => section.id === storedSectionId)
     ? storedSectionId
-    : getDefaultReviewSectionId(sections);
+    : getDefaultReviewSectionId(sections, preferred);
 }
 
 export function buildReviewParsedDiff(
   diff: string | null | undefined,
   cacheScope: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReviewParsedDiff {
   if (!diff?.trim()) {
     return { kind: "empty" };
@@ -688,7 +736,7 @@ export function buildReviewParsedDiff(
         rawFiles.set(header, rawFiles.has(header) ? null : rawFile);
       }
     }
-    const files = pipe(
+    const files = Function.pipe(
       parsedPatches,
       Arr.flatMap((patch) => patch.files),
       Arr.map((file, index) =>
@@ -741,10 +789,17 @@ export function buildReviewParsedDiff(
   }
 }
 
+const reuseReviewDiffMetadata = createReviewMetadataCache<ReviewParsedDiff>();
+
+/** Returns the same object while the diff and its metadata are unchanged. */
 export function applyReviewDiffMetadata(
   previewDiff: ReviewParsedDiff,
-  selectedSection: Pick<ReviewSectionItem, "files" | "truncated"> | null,
-  resolve: MessageResolver = m,
+  selectedSection:
+    | (Pick<ReviewSectionItem, "files" | "truncated"> & {
+        readonly source?: Pick<ReviewGitSource, "diffHash">;
+      })
+    | null,
+  resolve: MessageResolver = mSource,
 ): ReviewParsedDiff {
   if (previewDiff.kind === "empty") return previewDiff;
   const notice = selectedSection?.truncated
@@ -756,20 +811,37 @@ export function applyReviewDiffMetadata(
         )
       : resolve(msg("This preview exceeds the size limit. Changes shown are incomplete."))
     : previewDiff.notice;
-  if (previewDiff.kind !== "files" || !selectedSection?.files) return { ...previewDiff, notice };
-  const totals = selectedSection.files.reduce(
+  const files = selectedSection?.files;
+  const version = selectedSection?.source?.diffHash ?? files;
+  return reuseReviewDiffMetadata(previewDiff, version, notice, () =>
+    withReviewDiffMetadata(previewDiff, files, notice),
+  );
+}
+
+function withReviewDiffMetadata(
+  previewDiff: Exclude<ReviewParsedDiff, { readonly kind: "empty" }>,
+  files: ReviewSectionItem["files"],
+  notice: string | null,
+): ReviewParsedDiff {
+  if (previewDiff.kind !== "files" || !files) return { ...previewDiff, notice };
+  const totals = files.reduce(
     (total, file) => ({
       additions: total.additions + file.additions,
       deletions: total.deletions + file.deletions,
     }),
     { additions: 0, deletions: 0 },
   );
-  const stats = new Map(selectedSection.files.map((file) => [file.path, file]));
-  const files = previewDiff.files.map((file) => {
+  const stats = new Map(files.map((file) => [file.path, file]));
+  const seenPaths = new Set<string>();
+  for (const file of previewDiff.files) {
+    if (seenPaths.has(file.path)) stats.delete(file.path);
+    seenPaths.add(file.path);
+  }
+  const shown = previewDiff.files.map((file) => {
     const stat = stats.get(file.path);
     return stat ? { ...file, additions: stat.additions, deletions: stat.deletions } : file;
   });
-  return { ...previewDiff, ...totals, files, fileCount: selectedSection.files.length, notice };
+  return { ...previewDiff, ...totals, files: shown, fileCount: files.length, notice };
 }
 
 /**

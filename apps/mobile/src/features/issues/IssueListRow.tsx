@@ -1,5 +1,6 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
-import { useGT } from "gt-react-native";
+import { issueDisplayKey } from "@t3tools/client-runtime/issue-presentation";
+import { useGT, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 
@@ -11,9 +12,9 @@ import { ListRowLabel } from "../pull-requests/PullRequestListRow";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import {
   selectedThreadRowColors,
-  THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
-  THREAD_LIST_V2_SIDEBAR_ROW_STYLE,
-} from "../threads/thread-list-v2-row-appearance";
+  THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
+  THREAD_LIST_SIDEBAR_ROW_STYLE,
+} from "../threads/thread-list-row-appearance";
 import { issueStatus } from "./issuePresentation";
 
 export const IssueListRow = memo(function IssueListRow(props: {
@@ -36,26 +37,30 @@ export const IssueListRow = memo(function IssueListRow(props: {
       : "text-foreground-muted";
   const status = issueStatus(item.state);
   return (
-    <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
+    <View style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ selected: props.selected }}
         accessibilityLabel={[
-          gt("Issue {key}", { key: item.displayKey }),
+          gt`Issue ${{ key: item.displayKey }}`,
           item.title,
           status.label,
-          gt("by {author}", { author: item.author?.login ?? gt("unknown author") }),
+          gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,
           item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
           item.commentCount
-            ? gt("{count, plural, other {{count} comments}}", {
-                count: item.commentCount,
-              })
+            ? gt`${plural(
+                { count: item.commentCount },
+                {
+                  one: part`${{ count: item.commentCount }} comment`,
+                  other: part`${{ count: item.commentCount }} comments`,
+                },
+              )}`
             : null,
         ]
           .filter(Boolean)
           .join(", ")}
         onPress={() => props.onSelect(item)}
-        style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE : undefined}
+        style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_STYLE : undefined}
         className={cn(
           "flex-row gap-3 overflow-hidden",
           !props.sidebar && "px-4 active:bg-row-hover",
@@ -76,10 +81,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
           <View className="flex-row items-center gap-1.5">
             <PullRequestAvatar actor={item.author} size={16} />
             <Text className={cn("min-w-0 flex-1 text-xs", muted)} numberOfLines={1}>
-              {/* A Linear key already names its team; a git host's number needs the repository. */}
-              {item.displayKey.startsWith(`${item.scope}-`)
-                ? item.displayKey
-                : `${item.scope} ${item.displayKey}`}
+              {issueDisplayKey(item)}
             </Text>
             <Text className={cn("text-2xs tabular-nums", muted)}>
               <RelativeTime timestamp={item.updatedAt} />

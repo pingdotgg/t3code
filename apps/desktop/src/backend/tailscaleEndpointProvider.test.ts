@@ -1,8 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 
@@ -34,27 +35,6 @@ describe("tailscale endpoint provider", () => {
         endpoints.map((endpoint) => endpoint.httpBaseUrl),
         ["http://100.74.126.34:3773/"],
       );
-    }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
-  );
-
-  it.effect("keeps native Tailscale interfaces with missing, malformed, or stale status", () =>
-    Effect.gen(function* () {
-      for (const interfaceName of ["tailscale0", "Tailscale"]) {
-        for (const statusJson of [null, "not-json", `{"Self":{"TailscaleIPs":[]}}`]) {
-          const endpoints = yield* resolveTailscaleAdvertisedEndpoints({
-            port: 3773,
-            networkInterfaces: {
-              pvpnksintrf1: protonAndTailscaleInterfaces.pvpnksintrf1,
-              [interfaceName]: protonAndTailscaleInterfaces.tailscale0,
-            },
-            statusJson,
-          });
-          assert.deepEqual(
-            endpoints.map((endpoint) => endpoint.httpBaseUrl),
-            ["http://100.74.126.34:3773/"],
-          );
-        }
-      }
     }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
   );
 

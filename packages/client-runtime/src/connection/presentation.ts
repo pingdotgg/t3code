@@ -1,7 +1,8 @@
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
@@ -28,6 +29,7 @@ export interface EnvironmentConnectionPresentation {
    * says where to approve it and shows the code, and is not a failure.
    */
   readonly awaitingApproval?: true;
+  readonly signInMissing?: true;
 }
 
 /**
@@ -47,11 +49,12 @@ export interface EnvironmentPresentation {
 
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
-): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId"> {
+): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId" | "signInMissing"> {
   return {
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
+    ...(failure?.failureCause === "sign_in_missing" ? { signInMissing: true } : {}),
   };
 }
 
@@ -96,7 +99,7 @@ export function presentConnectionState(
 /** The connection's error in the active language, or null when it has none. */
 export function connectionErrorText(
   connection: Pick<EnvironmentConnectionPresentation, "error" | "i18nError">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (connection.error === null) return null;
   return connection.i18nError !== undefined
@@ -106,14 +109,14 @@ export function connectionErrorText(
 
 export function connectionStatusText(
   connection: EnvironmentConnectionPresentation,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ): string {
   const error = connectionErrorText(connection, resolve);
   switch (connection.phase) {
     case "available":
-      return resolve(msg("Available", { $context: "connection status" }));
+      return resolve(msg({ context: "connection status" })`Available`);
     case "offline":
-      return resolve(msg("Offline", { $context: "connection status" }));
+      return resolve(msg({ context: "connection status" })`Offline`);
     case "connecting":
       return resolve(msg("Connecting..."));
     case "reconnecting":
@@ -121,22 +124,22 @@ export function connectionStatusText(
         return error ?? resolve(msg("Waiting for approval on the host"));
       }
       return error
-        ? resolve(msg("Failed to connect. Reconnecting... Reason: {error}", { error }))
+        ? resolve(msg`Failed to connect. Reconnecting... Reason: ${{ error }}`)
         : resolve(msg("Reconnecting..."));
     case "connected":
-      return resolve(msg("Connected", { $context: "connection status" }));
+      return resolve(msg({ context: "connection status" })`Connected`);
     case "unsupported":
       return resolve(msg("Client not supported"));
     case "error":
       return error
-        ? resolve(msg("Connection failed. Reason: {error}", { error }))
+        ? resolve(msg`Connection failed. Reason: ${{ error }}`)
         : resolve(msg("Connection failed"));
   }
 }
 
 export function connectionStatusTitle(
   connection: EnvironmentConnectionPresentation,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ): string {
   if (connection.awaitingApproval) {
     return resolve(msg("Waiting for approval"));
@@ -170,6 +173,22 @@ export function environmentMcpUrl(input: {
     if (mcpUrl !== null) return mcpUrl;
   }
   return null;
+}
+
+/**
+ * The MCP address for the environment this app runs. Agents only sign in over https or
+ * loopback, so a plain-http LAN address is not offered.
+ */
+export function localEnvironmentMcpUrl(input: {
+  readonly entry: ConnectionCatalogEntry;
+}): string | null {
+  const mcpUrl = environmentMcpUrl({ entry: input.entry });
+  return mcpUrl !== null && isAgentSignInMcpUrl(mcpUrl) ? mcpUrl : null;
+}
+
+function isAgentSignInMcpUrl(mcpUrl: string): boolean {
+  const url = new URL(mcpUrl);
+  return url.protocol === "https:" || isLocalLoopbackHost(url.hostname);
 }
 
 function mcpUrlFromBase(httpBaseUrl: string): string | null {

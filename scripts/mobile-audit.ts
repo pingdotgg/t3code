@@ -10,8 +10,11 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   renderBeforeAfterComparison,
@@ -246,7 +249,7 @@ const readCaptureSet = Effect.fn("mobileAudit.readCaptureSet")(function* (
   };
 });
 
-const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
+export const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
   readonly before: string;
   readonly after: string;
   readonly out: string;
@@ -268,6 +271,7 @@ const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
     listCapturedScreens(afterDir),
   ]);
   const afterSet = new Set(afterScreens.map((s) => `${s.platform}/${s.screen}`));
+  const missingScreens = beforeScreens.filter((s) => !afterSet.has(`${s.platform}/${s.screen}`));
   const pairs = beforeScreens.filter((s) => afterSet.has(`${s.platform}/${s.screen}`));
 
   if (pairs.length === 0) {
@@ -328,10 +332,21 @@ const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
   yield* Console.log(markdown.trimEnd());
 
   const totalRegressions = diffs.reduce((n, d) => n + d.regressions.length, 0);
-  if (input.failOnRegression && totalRegressions > 0) {
+  const failureReasons: string[] = [];
+  if (totalRegressions > 0) {
+    failureReasons.push(`${totalRegressions} accessibility regression(s) detected`);
+  }
+  if (missingScreens.length > 0) {
+    failureReasons.push(
+      `${missingScreens.length} baseline screen(s) missing from candidate captures: ${missingScreens
+        .map((s) => `${s.platform}/${s.screen}`)
+        .join(", ")}`,
+    );
+  }
+  if (input.failOnRegression && failureReasons.length > 0) {
     return yield* new MobileAuditError({
       operation: "compare",
-      detail: `${totalRegressions} accessibility regression(s) detected`,
+      detail: failureReasons.join("; "),
     });
   }
 });

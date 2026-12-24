@@ -1,13 +1,12 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   FILESYSTEM_METADATA_BATCH_LIMIT,
-  type EnvironmentId,
   type FilesystemEntryMetadata,
-  type ProjectEntry,
-  type ScopedThreadRef,
-  type ThreadId,
-  WS_METHODS,
-} from "@t3tools/contracts";
-import { normalizeProjectPathForComparison, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+} from "@t3tools/contracts/filesystem";
+import type { ProjectEntry } from "@t3tools/contracts/project";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -15,7 +14,9 @@ import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -81,9 +82,9 @@ export function createFileMetadataAtoms<R, E>(
     Atom.make(0).pipe(Atom.withLabel(`file-metadata-revision:${key}`)),
   );
   const revision = (environmentId: EnvironmentId, path: string) =>
-    revisions(JSON.stringify([environmentId, normalizeProjectPathForComparison(path)]));
+    revisions(JSON.stringify([environmentId, normalizeFileMetadataPath(path)]));
   const knownEntry = (session: RpcSession, path: string, now: number) => {
-    const key = normalizeProjectPathForComparison(path);
+    const key = normalizeFileMetadataPath(path);
     const cached = cache.get(session)?.get(key);
     return cached && cached.expires > now ? cached : undefined;
   };
@@ -99,7 +100,7 @@ export function createFileMetadataAtoms<R, E>(
       entries = new Map();
       cache.set(session, entries);
     }
-    const key = normalizeProjectPathForComparison(path);
+    const key = normalizeFileMetadataPath(path);
     entries.delete(key);
     const entry = { value, expires: now + METADATA_STALE_TIME_MS };
     entries.set(key, entry);
@@ -248,7 +249,7 @@ export function createFileMetadataAtoms<R, E>(
     refreshMissing(
       metadataFamily({
         ...target,
-        input: { ...target.input, path: normalizeProjectPathForComparison(target.input.path) },
+        input: { ...target.input, path: normalizeFileMetadataPath(target.input.path) },
       }),
     );
 
@@ -271,7 +272,7 @@ export function createFileMetadataAtoms<R, E>(
       }
 
       // A file listing can invalidate the cached kind but only a stat supplies full metadata.
-      const key = normalizeProjectPathForComparison(path);
+      const key = normalizeFileMetadataPath(path);
       const cached = cache.get(session.value);
       if (cached?.get(key)?.value?.kind === "file") continue;
       cached?.delete(key);
@@ -288,11 +289,11 @@ export function createFileMetadataAtoms<R, E>(
     const session = yield* SubscriptionRef.get(supervisor.session);
     if (session._tag === "Some") {
       invalidationVersions.set(session.value, (invalidationVersions.get(session.value) ?? 0) + 1);
-      const key = normalizeProjectPathForComparison(path);
+      const key = normalizeFileMetadataPath(path);
       for (const token of inFlight.get(session.value)?.get(key) ?? []) token.valid = false;
       cache.get(session.value)?.delete(key);
       for (const thread of retainedThreads.values())
-        thread.sessions.get(session.value)?.delete(normalizeProjectPathForComparison(path));
+        thread.sessions.get(session.value)?.delete(normalizeFileMetadataPath(path));
     }
   });
 

@@ -1,22 +1,26 @@
-import type {
-  DesktopPreviewColorScheme,
-  PreviewViewportSetting,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { DesktopPreviewColorScheme } from "@t3tools/contracts/ipc";
+import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { previewBridge } from "~/components/preview/previewBridge";
+import { guestRequests, previewBridge } from "~/components/preview/previewBridge";
 import {
   preventThumbButtonFocus,
   takeThumbButtonNavigation,
 } from "~/components/preview/thumbButtons";
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
+import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 
-import { resolveBrowserSurfacePanelRect, useBrowserSurfaceStore } from "./browserSurfaceStore";
+import { leaveBrowserSurface } from "./browserSurfaceFocus";
+import {
+  browserSurfaceElementId,
+  resolveBrowserSurfacePanelRect,
+  useBrowserSurfaceStore,
+} from "./browserSurfaceStore";
 import { useActiveBrowserRecordingTabIds } from "./browserRecording";
 import {
   browserViewportSettingKey,
@@ -27,6 +31,7 @@ import {
   resolveHiddenBrowserViewportSize,
 } from "./browserViewportLayout";
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
+import { lockedViewportAspectRatio } from "./browserDeviceToolbarState";
 import { BrowserViewportResizeHandles } from "./BrowserViewportResizeHandles";
 import { acquireDesktopTab, type AcquiredDesktopTab, withDesktopTab } from "./desktopTabLifetime";
 import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewStyle";
@@ -89,7 +94,11 @@ export function HostedBrowserWebview(props: {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<ElectronWebview | null>(null);
   const crashRecoveryRef = useRef<WebviewCrashRecoveryState>(INITIAL_WEBVIEW_CRASH_RECOVERY_STATE);
-  const [aspectRatioLocked, setAspectRatioLocked] = useState(false);
+  /** Page of a destroyed guest, until another one registers. */
+  const lostUrlRef = useRef<string | null>(null);
+  /** A config reload keeps the element and its guest, so this outlives the effect below. */
+  const registeredWebviewRef = useRef<ElectronWebview | null>(null);
+  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const presentation = useBrowserSurfaceStore(
     useShallow((state) => {
       const current = state.byTabId[runtimeTabId];
@@ -109,6 +118,7 @@ export function HostedBrowserWebview(props: {
   );
   const recordingActive = useActiveBrowserRecordingTabIds().has(runtimeTabId);
   usePreviewBridge({ threadRef, tabId, runtimeTabId, serverDriven });
+  const viewerSize = useThreadPreviewState(threadRef).desktopByTabId[tabId]?.viewerSize ?? null;
 
   const serverColorScheme = serverRendering?.colorScheme;
   const serverZoomFactor = serverRendering?.zoomFactor;
@@ -147,7 +157,7 @@ export function HostedBrowserWebview(props: {
   const shown = active || pictureInPicture;
   const reportedShown = useEffectEvent(() => serverDriven && shown);
   const remountCrashedWebview = useEffectEvent(() => {
-    setRecoverySrc(initialUrl ?? initialSrc);
+    setRecoverySrc(lostUrlRef.current ?? initialUrl ?? initialSrc);
     setWebviewGeneration((generation) => generation + 1);
   });
 
@@ -162,7 +172,7 @@ export function HostedBrowserWebview(props: {
     if (!clientSettingsHydrated || !webview || !config || !bridge) return;
     let disposed = false;
     let recoveryTimeout: ReturnType<typeof setTimeout> | null = null;
-    let registeredWebContentsId: number | null = null;
+    let guestId: number | null = null;
     const register = () => {
       const lease = tabLeaseRef.current;
       if (!lease) return;
@@ -173,8 +183,8 @@ export function HostedBrowserWebview(props: {
           if (disposed || webviewRef.current !== webview) return;
           const webContentsId = webview.getWebContentsId();
           if (Number.isInteger(webContentsId) && webContentsId > 0) {
+            guestId = webContentsId;
             await bridge.registerWebview(runtimeTabId, webContentsId);
-            registeredWebContentsId = webContentsId;
             withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, reportedShown()));
           }
         } catch {}
@@ -187,7 +197,8 @@ export function HostedBrowserWebview(props: {
       crashRecoveryRef.current = recovery.state;
       recoveryTimeout = setTimeout(() => {
         recoveryTimeout = null;
-        if (!disposed) remountCrashedWebview();
+        // A config reload restarts this effect but keeps the dead element, so it must not cancel this.
+        if (webviewRef.current === webview) remountCrashedWebview();
       }, recovery.delayMs);
     };
     // Guest clicks never reach this document, so replay a pointerdown to dismiss host popups.
@@ -203,26 +214,49 @@ export function HostedBrowserWebview(props: {
         dismissHostPopups();
       }
     };
+    // A guest that dies before the desktop registers it gets no state event.
+    const guestDestroyed = () => {
+      if (registeredWebviewRef.current === webview) return;
+      lostUrlRef.current = lostUrlRef.current ?? webview.src;
+      recoverGuest();
+    };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
-      if (changedTabId !== runtimeTabId || registeredWebContentsId === null) return;
-      if (state.webContentsId !== null) return;
-      registeredWebContentsId = null;
+      if (changedTabId !== runtimeTabId) return;
+      if (state.webContentsId !== null) {
+        // The reply to registerWebview can arrive after the guest is gone; these events are in order.
+        if (state.webContentsId !== guestId) return;
+        registeredWebviewRef.current = webview;
+        lostUrlRef.current = null;
+        return;
+      }
+      if (registeredWebviewRef.current !== webview) return;
+      registeredWebviewRef.current = null;
+      lostUrlRef.current = state.navStatus.kind === "Idle" ? "about:blank" : state.navStatus.url;
       recoverGuest();
+    });
+    guestRequests.set(runtimeTabId, (url) => {
+      if (lostUrlRef.current === null) return false;
+      if (url !== undefined) lostUrlRef.current = url;
+      crashRecoveryRef.current = INITIAL_WEBVIEW_CRASH_RECOVERY_STATE;
+      remountCrashedWebview();
+      return true;
     });
     webview.addEventListener("did-attach", register);
     webview.addEventListener("dom-ready", register);
     webview.addEventListener("render-process-gone", recoverGuest);
+    webview.addEventListener("destroyed", guestDestroyed);
     webview.addEventListener("focus", dismissHostPopups);
     webview.addEventListener("ipc-message", guestPointerDown);
     register();
     return () => {
       disposed = true;
-      if (recoveryTimeout !== null) clearTimeout(recoveryTimeout);
       unsubscribeState();
+      guestRequests.delete(runtimeTabId);
       webview.removeEventListener("did-attach", register);
       webview.removeEventListener("dom-ready", register);
       webview.removeEventListener("render-process-gone", recoverGuest);
+      webview.removeEventListener("destroyed", guestDestroyed);
       webview.removeEventListener("focus", dismissHostPopups);
       webview.removeEventListener("ipc-message", guestPointerDown);
     };
@@ -238,22 +272,26 @@ export function HostedBrowserWebview(props: {
   const layoutZoomFactor = useBrowserLayoutZoomFactor(zoomFactor);
   const viewportWidth = viewport._tag === "fill" ? null : viewport.width;
   const viewportHeight = viewport._tag === "fill" ? null : viewport.height;
-  const viewportAspectRatio =
-    viewportWidth === null || viewportHeight === null ? null : viewportWidth / viewportHeight;
-  const lockedAspectRatio =
-    aspectRatioLocked && viewportAspectRatio !== null ? viewportAspectRatio : null;
-  const handleAspectRatioChange = (aspectRatio: number | null) => {
-    setAspectRatioLocked(aspectRatio !== null);
-  };
+  const lockedAspectRatio = lockedViewportAspectRatio(aspectRatio, viewport);
+  if (viewport._tag !== "fill" && lockedAspectRatio !== aspectRatio) {
+    setAspectRatio(lockedAspectRatio);
+  }
   const content = presentation.content;
   const windowSize = useViewportSize();
-  const { width: hiddenWidth, height: hiddenHeight } = resolveHiddenBrowserViewportSize({
-    setting: viewport,
-    zoomFactor: layoutZoomFactor,
-    content,
-    lastRect,
-    windowSize,
-  });
+  // A streamed viewer's size is a page size at zoom 1, as a server-rendered tab applies it.
+  const watchedSize = shown || viewport._tag !== "fill" ? null : viewerSize;
+  const { width: hiddenWidth, height: hiddenHeight } = watchedSize
+    ? {
+        width: (watchedSize.width / zoomFactor) * layoutZoomFactor,
+        height: (watchedSize.height / zoomFactor) * layoutZoomFactor,
+      }
+    : resolveHiddenBrowserViewportSize({
+        setting: viewport,
+        zoomFactor: layoutZoomFactor,
+        content,
+        lastRect,
+        windowSize,
+      });
   // Build from primitives on each side of the resize hook to keep both objects cached.
   const containerSize =
     active && lastRect ? lastRect : { width: hiddenWidth, height: hiddenHeight };
@@ -274,7 +312,7 @@ export function HostedBrowserWebview(props: {
     aspectRatio: lockedAspectRatio,
   });
   const fittedSourceViewport =
-    presentation.fitSourceContent && lastRect
+    presentation.fitSourceContent && lastRect && !watchedSize
       ? resolveFittedBrowserViewport(viewport, presentation.fittedSourceContent, layoutZoomFactor)
       : null;
   const layout =
@@ -284,7 +322,8 @@ export function HostedBrowserWebview(props: {
 
   const syncContentPresentation = () => {
     const wrapper = wrapperRef.current;
-    if (!wrapper) return;
+    // The hidden fallback reads content back, so a viewer-sized layout would outlive the viewer.
+    if (!wrapper || watchedSize) return;
     useBrowserSurfaceStore.getState().presentContent(runtimeTabId, {
       x: layout.viewportX,
       y: layout.viewportY,
@@ -320,8 +359,28 @@ export function HostedBrowserWebview(props: {
     const bridge = window.desktopBridge?.preview;
     if (!clientSettingsHydrated || !bridge || !serverDriven) return;
     withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, shown));
+    // Registration can already have reported the new visibility before the old effect cleans up.
+    if (!shown) return;
     return () => withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, false));
   }, [clientSettingsHydrated, runtimeTabId, serverDriven, shown]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a guest outside the panel, hidden or in picture-in-picture, enters the host's top layer on HTML fullscreen and covers the app, so the host exits it
+  useEffect(() => {
+    const webview = webviewRef.current;
+    if (active || !webview) return;
+    const exitGuestFullscreen = () => {
+      if (document.fullscreenElement === webview) void document.exitFullscreen().catch(() => {});
+    };
+    exitGuestFullscreen();
+    document.addEventListener("fullscreenchange", exitGuestFullscreen);
+    return () => document.removeEventListener("fullscreenchange", exitGuestFullscreen);
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The webview mounts once settings and config load, and remounts after a crash; the listener follows the element.
+    clientSettingsHydrated,
+    config,
+    active,
+    webviewGeneration,
+  ]);
 
   // Captures copy the guest's raster, which a scaled guest only keeps at full detail on request.
   const fullDetail = backgroundActivity || pictureInPicture || recordingActive;
@@ -362,8 +421,6 @@ export function HostedBrowserWebview(props: {
   const wrapperStyle = resolveHostedBrowserWebviewWrapperStyle({
     active,
     renderingActive,
-    // Electron 43 can permanently blank a macOS webview after `visibility: hidden`.
-    keepPaintableWhenInactive: isMacPlatform(navigator.platform),
     cornerRadius: presentation.cornerRadius,
     zIndex: presentation.zIndex,
     rect: lastRect,
@@ -373,6 +430,7 @@ export function HostedBrowserWebview(props: {
   return (
     <div
       ref={wrapperRef}
+      id={browserSurfaceElementId(runtimeTabId)}
       className="fixed overflow-hidden bg-muted/35"
       style={{ ...wrapperStyle, overscrollBehavior: "contain" }}
       onScroll={syncContentPresentation}
@@ -381,13 +439,14 @@ export function HostedBrowserWebview(props: {
       data-preview-rendering={renderingActive ? "active" : "suspended"}
       data-preview-viewport={runtimeTabId}
     >
+      {active ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={-1} /> : null}
       <div className="relative" style={{ width: layout.canvasWidth, height: layout.canvasHeight }}>
         {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (
           <BrowserDeviceToolbar
             setting={effectiveViewport}
             width={Math.max(1, Math.round(active && lastRect ? lastRect.width : hiddenWidth))}
             aspectRatio={lockedAspectRatio}
-            onAspectRatioChange={handleAspectRatioChange}
+            onAspectRatioChange={setAspectRatio}
             onChange={commitViewportChange}
           />
         ) : null}
@@ -465,6 +524,22 @@ export function HostedBrowserWebview(props: {
           </>
         ) : null}
       </div>
+      {active ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={1} /> : null}
     </div>
+  );
+}
+
+/** Invisible tab stop at one edge of a page, where focus crosses between it and its slot. */
+function BrowserSurfaceGuard({ tabId, edge }: { readonly tabId: string; readonly edge: 1 | -1 }) {
+  return (
+    <span
+      aria-hidden
+      tabIndex={0}
+      className="pointer-events-none fixed top-0 left-0 size-px opacity-0"
+      onFocus={(event) => leaveBrowserSurface(event, tabId, edge)}
+      // The guest takes focus a frame late; focus recovery would read that as lost focus.
+      onBlur={(event) => event.stopPropagation()}
+      data-browser-surface-guard=""
+    />
   );
 }

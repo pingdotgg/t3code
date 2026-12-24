@@ -1,4 +1,5 @@
-import { type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
+import { sessionGrantsScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   AUTH_SCOPE_OPTIONS,
   sessionPermissionsUnavailableMessage,
@@ -36,8 +37,8 @@ export function SessionPermissions({
             <span>{messages(title)}</span>
             <span className="shrink-0 text-muted-foreground">
               {sessionGrantsScope(session.data!, scope)
-                ? gt("Allowed", { $context: "permission state" })
-                : gt("Not granted")}
+                ? gt({ context: "permission state" })`Allowed`
+                : gt`Not granted`}
             </span>
           </li>
         ))}

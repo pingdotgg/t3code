@@ -1,16 +1,15 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import {
+  SourceControlProviderKind,
+  SourceControlProviderError,
+  type ChangeRequest,
+} from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
-import {
-  PositiveInt,
-  SourceControlProviderError,
-  TrimmedNonEmptyString,
-  type ChangeRequest,
-} from "@t3tools/contracts";
 import {
   probeSourceControlProvider,
   providerAuth,
@@ -144,7 +143,7 @@ export const makeDiscovery = Effect.gen(function* () {
 
 const Repository = Schema.Struct({
   name: TrimmedNonEmptyString,
-  defaultBranch: Schema.NullOr(TrimmedNonEmptyString),
+  defaultBranch: Schema.NullOr(GitRefName),
 });
 const Pull = Schema.Struct({
   number: PositiveInt,
@@ -152,7 +151,7 @@ const Pull = Schema.Struct({
   state: Schema.Literals(["open", "closed", "merged"]),
   draft: Schema.Boolean,
   sourceBranch: TrimmedNonEmptyString,
-  targetBranch: TrimmedNonEmptyString,
+  targetBranch: GitRefName,
   headOid: Schema.optional(Schema.NullOr(Schema.String)),
   updatedAt: Schema.OptionFromNullOr(Schema.DateTimeUtcFromString),
 });

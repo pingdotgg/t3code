@@ -1,5 +1,8 @@
-import { constVoid } from "effect/Function";
+import * as Function from "effect/Function";
 import type { CDPSession } from "playwright-core";
+import { rawAsset } from "../rawAsset.ts";
+
+const pdfDocumentTemplate = rawAsset("preview/pdfDocument.raw.html");
 
 const escapeHtml = (value: string) =>
   value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
@@ -9,12 +12,20 @@ export const isPdfAssetUrl = (url: string) => {
   return pathname.startsWith("/api/assets/") && /\.pdf$/i.test(pathname);
 };
 
-export async function installPdfDocumentNavigation(cdp: CDPSession) {
+/**
+ * A session has one `Fetch.enable`, so HTTP auth challenges share it. Chromium
+ * raises `Fetch.authRequired` only for requests a pattern intercepts.
+ */
+export async function installPdfDocumentNavigation(
+  cdp: CDPSession,
+  { handleAuthRequests }: { readonly handleAuthRequests: boolean },
+) {
   const nativeViewer = await cdp.send("Runtime.evaluate", {
     expression: "navigator.pdfViewerEnabled",
     returnByValue: true,
   });
-  if (nativeViewer.result?.value === true) return;
+  const interceptPdfs = nativeViewer.result?.value !== true;
+  if (!interceptPdfs && !handleAuthRequests) return;
   const { frameTree } = await cdp.send("Page.getFrameTree");
   // The shell cannot open PDFs. Commit a document at the original URL so the
   // client can embed its signed bytes while Back and Forward keep working.
@@ -23,6 +34,7 @@ export async function installPdfDocumentNavigation(cdp: CDPSession) {
     const proceed = () => cdp.send("Fetch.continueRequest", { requestId });
     void (async () => {
       if (
+        !interceptPdfs ||
         request.method !== "GET" ||
         frameId !== frameTree.frame.id ||
         !isPdfAssetUrl(request.url)
@@ -57,16 +69,28 @@ export async function installPdfDocumentNavigation(cdp: CDPSession) {
           { name: "Content-Security-Policy", value: "default-src 'none'; sandbox" },
           { name: "X-Content-Type-Options", value: "nosniff" },
         ],
-        body: Buffer.from(
-          `<!doctype html><html><head><title>${name}</title></head><body><h1>${name}</h1><p>This PDF is displayed in the connected client.</p></body></html>`,
-        ).toString("base64"),
+        body: Buffer.from(pdfDocumentTemplate.replaceAll("__name__", () => name)).toString(
+          "base64",
+        ),
       });
-    })().catch(() => proceed().catch(constVoid));
+    })().catch(() => proceed().catch(Function.constVoid));
   });
   // Only document navigations pause; the client's PDF fetch gets the original bytes.
   await cdp.send("Fetch.enable", {
     patterns: [
-      { urlPattern: "*/api/assets/*", resourceType: "Document", requestStage: "Response" },
+      ...(interceptPdfs
+        ? [
+            {
+              urlPattern: "*/api/assets/*",
+              resourceType: "Document",
+              requestStage: "Response",
+            } as const,
+          ]
+        : []),
+      ...(handleAuthRequests
+        ? [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" } as const]
+        : []),
     ],
+    handleAuthRequests,
   });
 }

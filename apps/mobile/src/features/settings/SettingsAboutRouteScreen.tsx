@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { storeReviewUrl } from "@t3tools/client-runtime/app-store";
 import { T, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -10,7 +12,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useDeadlinePassed } from "../../lib/clock";
+import { openStorePage, storePlatform, storeUpdateAtom } from "../app-store/storeUpdate";
 import {
   type AppUpdateCheckState,
   isAppUpdateCheckAvailable,
@@ -26,7 +30,7 @@ export function SettingsAboutRouteScreen() {
   const insets = useSafeAreaInsets();
 
   return (
-    <SettingsScreen title={gt("About")}>
+    <SettingsScreen title={gt`About`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -50,6 +54,7 @@ function AppSettingsSection() {
   const confirmationExpired = useDeadlinePassed(checkState.settledUntil);
   const updateState =
     checkState.state === "current" && confirmationExpired ? "idle" : checkState.state;
+  const storeUpdate = useAtomValue(storeUpdateAtom);
   const updateInFlight = useRef(false);
   const hiddenUpdateTapCount = useRef(0);
 
@@ -73,7 +78,7 @@ function AppSettingsSection() {
     await settlePromise(() =>
       runAppUpdateCheck({
         applyMode: "immediate",
-        onFailure: (message) => Dialog.alert(gt("Update failed"), message),
+        onFailure: (message) => Dialog.alert(gt`Update failed`, message),
         onStateChange: (state) =>
           setCheckState({
             state,
@@ -95,15 +100,15 @@ function AppSettingsSection() {
 
   const statusLabel =
     updateState === "checking"
-      ? gt("Checking…")
+      ? gt`Checking…`
       : updateState === "downloading"
-        ? gt("Downloading…")
+        ? gt`Downloading…`
         : updateState === "ready"
-          ? gt("Update ready")
+          ? gt`Update ready`
           : updateState === "restarting"
-            ? gt("Restarting…")
-            : updateState === "current"
-              ? gt("Up to date")
+            ? gt`Restarting…`
+            : updateState === "current" && storeUpdate === null
+              ? gt`Up to date`
               : null;
 
   const versionRow = (
@@ -128,22 +133,30 @@ function AppSettingsSection() {
   );
 
   return (
-    <SettingsSection title={gt("App", { $context: "settings section about this mobile app" })}>
+    <SettingsSection title={gt({ context: "settings section about this mobile app" })`App`}>
+      {storeUpdate === null ? null : (
+        <SettingsRow
+          icon="arrow.down.circle"
+          label={gt`Update available`}
+          onPress={openStorePage}
+        />
+      )}
       <SettingsRow
-        icon="internaldrive"
-        label={gt("Client Storage")}
-        target="SettingsClientStorage"
+        icon="star"
+        label={gt`Rate T3 Code`}
+        onPress={() => void tryOpenExternalUrl(storeReviewUrl(storePlatform))}
       />
-      <SettingsRow icon="stethoscope" label={gt("Diagnostics")} target="SettingsDiagnostics" />
+      <SettingsRow icon="internaldrive" label={gt`Client Storage`} target="SettingsClientStorage" />
+      <SettingsRow icon="stethoscope" label={gt`Diagnostics`} target="SettingsDiagnostics" />
       <SettingsRow
         icon="doc.on.doc"
-        label={gt("Open source licenses")}
+        label={gt`Open source licenses`}
         target="SettingsOpenSourceLicenses"
       />
-      <SettingsRow icon="doc.text" label={gt("Legal")} fullScreenTarget="SettingsLegal" />
+      <SettingsRow icon="doc.text" label={gt`Legal`} fullScreenTarget="SettingsLegal" />
       {updateCheckAvailable ? (
         <Pressable
-          accessibilityLabel={gt("Version {version}", { version: versionLabel })}
+          accessibilityLabel={gt`Version ${{ version: versionLabel }}`}
           accessibilityRole="text"
           disabled={busy}
           onPress={handleVersionPress}

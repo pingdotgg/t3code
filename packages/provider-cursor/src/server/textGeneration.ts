@@ -4,11 +4,9 @@ import type { AgentOptions, RunResult, SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import {
-  type ProviderSetupError,
-  type ServerProviderModel,
-  TextGenerationError,
-} from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { CursorSettings } from "../settings.ts";
 
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
@@ -42,25 +40,11 @@ function cursorSdkResultDetail(result: RunResult): string {
       return "Cursor SDK request was cancelled.";
     case "error":
       return CursorAgentSdk.isCursorUsageLimitError(result.error)
-        ? "Cursor usage limit reached. Try again later or choose another text-generation provider."
+        ? "Grok Build usage limit reached. Try again later or choose another text-generation provider."
         : "Cursor SDK request finished with an error.";
     case "finished":
       return "Cursor SDK returned empty output.";
   }
-}
-
-// Sandboxing fails without cursorsandbox or after a process-wide unsupported result.
-function cursorSandboxUnsupported(cause: unknown): boolean {
-  const seen = new Set<object>();
-  let current = cause;
-  while (typeof current === "object" && current !== null && !seen.has(current)) {
-    seen.add(current);
-    if (current instanceof Error && current.message.includes("sandboxing is not supported")) {
-      return true;
-    }
-    current = Reflect.get(current, "cause");
-  }
-  return false;
 }
 
 const runCursorTextGenerationWithStore = <E>(input: {
@@ -75,7 +59,8 @@ const runCursorTextGenerationWithStore = <E>(input: {
 }): Effect.Effect<RunResult, E> => {
   const agentOptions = {
     apiKey: input.apiKey,
-    mode: "plan",
+    mode: "agent",
+    tools: [],
     model: input.model,
     local: {
       cwd: input.cwd,
@@ -123,11 +108,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
       { interruptible: true },
     );
     const run = yield* Effect.tryPromise({
-      try: (signal) =>
-        agent.send(input.prompt).then((started) => {
-          if (signal.aborted) void started.cancel().catch(() => undefined);
-          return started;
-        }),
+      try: (signal) => agent.send(input.prompt, { signal }),
       catch: (cause) => input.mapError("send", cause),
     });
     yield* Effect.addFinalizer(() =>
@@ -149,7 +130,9 @@ const runCursorTextGenerationWithStore = <E>(input: {
 
   // The SDK may reject sandboxing in create or lazily in send. Empty cwd and setting
   // sources isolate the unsandboxed retry from user projects.
-  return runPrompt(true).pipe(Effect.catchIf(cursorSandboxUnsupported, () => runPrompt(false)));
+  return runPrompt(true).pipe(
+    Effect.catchIf(CursorAgentSdk.cursorSandboxUnsupported, () => runPrompt(false)),
+  );
 };
 
 export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.runInProcess")(
@@ -178,7 +161,7 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
     );
     return yield* runCursorTextGenerationWithStore({
       Agent,
-      store: CursorAgentSdk.withNoopCursorRunEvents(store),
+      store: Object.assign(store, { persistRunEvents: false }),
       prompt: input.prompt,
       apiKey: input.apiKey,
       model: input.model,
@@ -209,7 +192,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
     if (!cursorSettings.enabled) {
       return yield* new TextGenerationError({
         operation,
-        detail: "Cursor is disabled in T3 Code settings.",
+        detail: "Grok Build is disabled in T3 Code settings.",
       });
     }
 
@@ -219,7 +202,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
     if (!apiKey) {
       return yield* new TextGenerationError({
         operation,
-        detail: "Sign in with Cursor or add CURSOR_API_KEY in provider settings.",
+        detail: "Sign in with Grok Build or add CURSOR_API_KEY in provider settings.",
       });
     }
 
@@ -240,7 +223,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         return yield* new TextGenerationError({
           operation,
           detail:
-            "Cursor text generation cannot enforce workspace isolation with a custom ~/.cursor/sandbox.json. Use another text-generation provider.",
+            "Grok Build text generation cannot enforce workspace isolation with a custom ~/.cursor/sandbox.json. Use another text-generation provider.",
         });
       }
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-text-" });
@@ -252,52 +235,50 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         getSdkModels?.() ?? [],
       );
       const runInWorker = sdkRunner?.textGenerate;
-      const executePrompt: Effect.Effect<RunResult, TextGenerationError> =
-        runInWorker !== undefined
-          ? runInWorker({
-              prompt,
-              apiKey,
-              model: resolvedModel,
-              cwd,
-              stateRoot,
-            }).pipe(
-              Effect.mapError((error) => sdkFailure(workerTextGenerationDetail(error))(error)),
-            )
-          : yield* Effect.gen(function* () {
-              const { Agent } = yield* Effect.try({
-                try: sdk.load,
-                catch: sdkFailure("Cursor SDK could not be loaded."),
-              });
-              const store = yield* Effect.acquireRelease(
-                Effect.tryPromise({
-                  try: () =>
-                    sdk.loadSqlite().SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot }),
-                  catch: sdkFailure("Cursor SDK agent store could not be opened."),
-                }),
-                (store) =>
-                  Effect.tryPromise({
-                    try: () => store.dispose(),
-                    catch: sdkFailure("Cursor SDK agent store could not be disposed."),
-                  }).pipe(Effect.ignore({ log: true })),
-              );
-              const textGenerationErrorDetail = {
-                create: "Cursor SDK agent could not be created.",
-                dispose: "Cursor SDK agent could not be disposed.",
-                send: "Cursor SDK request could not be sent.",
-                cancel: "Cursor SDK run could not be cancelled.",
-                wait: "Cursor SDK run failed.",
-              } as const;
-              return runCursorTextGenerationWithStore({
-                Agent,
-                store: CursorAgentSdk.withNoopCursorRunEvents(store),
-                prompt,
-                apiKey,
-                model: resolvedModel,
-                cwd,
-                mapError: (step, cause) => sdkFailure(textGenerationErrorDetail[step])(cause),
-                logDisposeErrors: true,
-              });
-            });
+      let executePrompt: Effect.Effect<RunResult, TextGenerationError>;
+      if (runInWorker !== undefined) {
+        executePrompt = runInWorker({
+          prompt,
+          apiKey,
+          model: resolvedModel,
+          cwd,
+          stateRoot,
+        }).pipe(Effect.mapError((error) => sdkFailure(workerTextGenerationDetail(error))(error)));
+      } else {
+        const { Agent } = yield* Effect.try({
+          try: sdk.load,
+          catch: sdkFailure("Cursor SDK could not be loaded."),
+        });
+        const store = yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: () =>
+              sdk.loadSqlite().SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot }),
+            catch: sdkFailure("Cursor SDK agent store could not be opened."),
+          }),
+          (store) =>
+            Effect.tryPromise({
+              try: () => store.dispose(),
+              catch: sdkFailure("Cursor SDK agent store could not be disposed."),
+            }).pipe(Effect.ignore({ log: true })),
+        );
+        const textGenerationErrorDetail = {
+          create: "Cursor SDK agent could not be created.",
+          dispose: "Cursor SDK agent could not be disposed.",
+          send: "Cursor SDK request could not be sent.",
+          cancel: "Cursor SDK run could not be cancelled.",
+          wait: "Cursor SDK run failed.",
+        } as const;
+        executePrompt = runCursorTextGenerationWithStore({
+          Agent,
+          store: Object.assign(store, { persistRunEvents: false }),
+          prompt,
+          apiKey,
+          model: resolvedModel,
+          cwd,
+          mapError: (step, cause) => sdkFailure(textGenerationErrorDetail[step])(cause),
+          logDisposeErrors: true,
+        });
+      }
       const request = Effect.gen(function* () {
         const promptResult = yield* executePrompt;
         const rawResult = promptResult.result?.trim() ?? "";

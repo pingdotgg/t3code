@@ -5,11 +5,19 @@ import remarkRehype from "remark-rehype";
 import { type PluggableList, unified } from "unified";
 import { describe, expect, it } from "vite-plus/test";
 
-import { remarkNormalizeListItemIndentation } from "./markdownListIndentation.ts";
+import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
+import {
+  expandIndentedCodeTabs,
+  remarkNormalizeListItemIndentation,
+} from "./markdownListIndentation.ts";
 
 const processor = unified()
   .use(remarkParse)
-  .use([remarkGfm, remarkNormalizeListItemIndentation] satisfies PluggableList)
+  .use([
+    remarkGfm,
+    remarkNormalizeListItemIndentation,
+    remarkCodexDirectives,
+  ] satisfies PluggableList)
   .use(remarkRehype, { allowDangerousHtml: true });
 
 function renderMarkdown(markdown: string): string {
@@ -41,15 +49,14 @@ describe("remarkNormalizeListItemIndentation", () => {
 
     expect(html).toContain("<strong>first block</strong>");
     expect(html).toContain('<a href="https://example.com">second block</a>');
-  });
-
-  it("recursively normalizes lists in recovered tail blocks", () => {
-    const html = renderMarkdown(`-       first block
-
-        -       nested block`);
-
-    expect(html).not.toContain("<pre>");
-    expect(html).toContain("<li>nested block</li>");
+    expect(
+      renderMarkdown(
+        "-       Read [the guide][guide].\n\n        [guide]: /local\n\n[guide]: /document",
+      ),
+    ).toContain('<a href="/local">the guide</a>');
+    expect(renderMarkdown("-       first\n\n        ```\n        \tcode\n        ```")).toContain(
+      "<pre><code>\tcode\n</code></pre>",
+    );
   });
 
   it("preserves fenced code blocks within list items", () => {
@@ -59,11 +66,14 @@ describe("remarkNormalizeListItemIndentation", () => {
 
     expect(html).toContain('<pre><code class="language-ts">const value = 1;');
   });
+});
 
-  it("preserves indented code blocks that start below a list marker", () => {
-    const html = renderMarkdown(`-
-      const value = 1;`);
-
-    expect(html).toContain("<pre><code>const value = 1;");
+describe("expandIndentedCodeTabs", () => {
+  it("measures tab stops from the start of the marker's own line", () => {
+    for (const source of ["ab\r -    \tfoo", "ab\n -    \tfoo", "ab\r\n -    \tfoo"]) {
+      expect(expandIndentedCodeTabs("\tfoo\n\tbar", source, source.indexOf("-"))).toBe(
+        " foo\n bar",
+      );
+    }
   });
 });

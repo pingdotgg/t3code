@@ -1,9 +1,7 @@
-import {
-  makeProviderSettingsSchema,
-  SettingsSecretValue,
-  SourceControlProviderKind,
-  TrimmedString,
-} from "@t3tools/contracts";
+import { TrimmedString } from "@t3tools/contracts/baseSchemas";
+import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
+import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -24,10 +22,33 @@ const safeShellArgument = /^[A-Za-z0-9._/@+=,-]+$/;
 const repositoryName = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pull-requests\/(\d+)(?:\/|$)/u;
-const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/commits\/([0-9a-f]+)\/?$/iu;
-const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/src\/[^/]/u;
+const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/(?:commits|pull-requests\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
+const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:src|pull-requests|commits)\/[^/]/u;
+// Cloud has no context path, so a repository is two segments; a workspace lists its own pull requests.
+const CLOUD_PAGE_PATH =
+  /^\/(?![^/]+\/workspace\/pull-requests\/?$)([^/]+\/[^/]+)\/(?:src|pull-requests|commits|branch|branches|pipelines)(?:\/|$)/u;
 
 const KIND = SourceControlProviderKind.make("bitbucket");
+
+// Bitbucket Cloud clones over SSH from these hosts but names every repository on `bitbucket.org`.
+const CLOUD_SSH_HOST_KEY = /^(?:alt)?ssh\.bitbucket\.org\/([^/]+\/[^/]+)$/u;
+
+function canonicalRepositoryKey(key: string): string | null {
+  const repository = CLOUD_SSH_HOST_KEY.exec(key)?.[1];
+  return repository === undefined ? null : `bitbucket.org/${repository}`;
+}
+
+function repositoryKeyFromRemote(key: string): string | null {
+  return canonicalRepositoryKey(key)?.replace(/\.git$/u, "") ?? null;
+}
+
+// Saved identities reach the predicates as written, so a key from before this mapping still matches.
+function withCanonicalKey<Identity extends { readonly canonicalKey: string }>(
+  identity: Identity,
+): Identity {
+  const canonicalKey = canonicalRepositoryKey(identity.canonicalKey);
+  return canonicalKey === null ? identity : { ...identity, canonicalKey };
+}
 
 function isBitbucketHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
@@ -38,6 +59,27 @@ function isBitbucketHost(hostname: string): boolean {
   );
 }
 
+const apiTokenScopes = [
+  "read:user:bitbucket",
+  "read:workspace:bitbucket",
+  "read:repository:bitbucket",
+  "write:repository:bitbucket",
+  "admin:repository:bitbucket",
+  "read:pullrequest:bitbucket",
+  "write:pullrequest:bitbucket",
+  "read:pipeline:bitbucket",
+  "write:pipeline:bitbucket",
+];
+
+const apiTokenCreationUrl = `https://id.atlassian.com/manage-profile/security/api-tokens?${new URLSearchParams(
+  {
+    autofillToken: "",
+    appId: "bitbucket",
+    selectedScopes: JSON.stringify(apiTokenScopes),
+    expiryDays: "30",
+  },
+)}`;
+
 const text = (annotations: Schema.Annotations.Key<string>) =>
   TrimmedString.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
@@ -47,7 +89,10 @@ const text = (annotations: Schema.Annotations.Key<string>) =>
 const secret = (annotations: Schema.Annotations.Key<SettingsSecretValue>) =>
   SettingsSecretValue.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
-    Schema.annotateKey({ ...annotations, providerSettingsForm: { control: "password" } }),
+    Schema.annotateKey({
+      ...annotations,
+      providerSettingsForm: { ...annotations.providerSettingsForm, control: "password" },
+    }),
   );
 
 export const settings = makeProviderSettingsSchema(
@@ -64,8 +109,10 @@ export const settings = makeProviderSettingsSchema(
     }),
     apiToken: secret({
       title: "API token",
-      description:
-        "Reaches every repository your Atlassian account can. Give it read and write access to repositories and pull requests, plus read:user:bitbucket and read:workspace:bitbucket.",
+      description: "Reaches every repository your Atlassian account can.",
+      providerSettingsForm: {
+        descriptionLink: { label: "Create an API token", href: apiTokenCreationUrl },
+      },
     }),
   },
   { order: ["accessToken", "email", "apiToken"] },
@@ -99,8 +146,10 @@ export const definition = defineSourceControl({
   commitUrl: (input) => buildCommitUrl(input, "commits"),
   parseCommitUrl: (url) =>
     isBitbucketHost(url.hostname) ? parseCommitPath(url, COMMIT_PATH) : null,
-  repositoryUrlFromPage: (url) =>
-    isBitbucketHost(url.hostname) ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) : null,
+  repositoryUrlFromPage: (url) => {
+    const route = url.hostname === "bitbucket.org" ? CLOUD_PAGE_PATH : REPOSITORY_PAGE_PATH;
+    return isBitbucketHost(url.hostname) ? repositoryUrlFromPagePath(url, route) : null;
+  },
   changeRequestUrlFromReferenceAutolink: () => null,
   // No endpoint reopens a declined pull request, and nothing documented moves one in or out of
   // draft, so neither is offered rather than failing when pressed.
@@ -131,9 +180,19 @@ export const definition = defineSourceControl({
       : hostname.split(".").includes("bitbucket")
         ? { kind: KIND, name: "Bitbucket Self-Hosted", baseUrl: `https://${host}` }
         : null,
-  isChangeRequestInRepository: (identity, link) =>
-    isChangeRequestInProjectRepository(projectChangeRequestHost(identity, KIND), identity, link),
-  canReadChangeRequestOnHost: (identity, link) =>
-    isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link),
+  repositoryKeyFromRemote,
+  canonicalRepositoryKey,
+  isChangeRequestInRepository: (saved, link) => {
+    const identity = withCanonicalKey(saved);
+    return isChangeRequestInProjectRepository(
+      projectChangeRequestHost(identity, KIND),
+      identity,
+      link,
+    );
+  },
+  canReadChangeRequestOnHost: (saved, link) => {
+    const identity = withCanonicalKey(saved);
+    return isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link);
+  },
   settings,
 });

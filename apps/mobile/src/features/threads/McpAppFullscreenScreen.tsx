@@ -1,5 +1,5 @@
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
@@ -64,9 +64,9 @@ export function McpAppFullscreenScreen({ route }: McpAppFullscreenScreenProps) {
     return (
       <View className="flex-1 bg-screen">
         <AppBar
-          title={gt("App")}
+          title={gt`App`}
           onClose={() => navigation.goBack()}
-          closeAccessibilityLabel={gt("Exit full screen")}
+          closeAccessibilityLabel={gt`Exit full screen`}
         />
         <Text className="m-6 text-sm text-foreground-muted">
           <T>This app cannot be shown.</T>
@@ -146,9 +146,9 @@ function McpAppFullscreen({
   return (
     <View className="flex-1 bg-screen">
       <AppBar
-        title={app?.server ?? gt("App")}
+        title={app?.server ?? gt`App`}
         onClose={onClose}
-        closeAccessibilityLabel={gt("Exit full screen")}
+        closeAccessibilityLabel={gt`Exit full screen`}
       />
       <View
         className="flex-1"

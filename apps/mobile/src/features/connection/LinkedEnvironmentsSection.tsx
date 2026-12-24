@@ -1,9 +1,10 @@
-import { useGT } from "gt-react-native";
+import { useGT, plural, part } from "gt-react-native";
 import { RegistryContext } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { useFocusEffect } from "@react-navigation/native";
-import { AuthAccessReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthAccessReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { useCallback, useContext, useState } from "react";
 import { AppState, View } from "react-native";
@@ -64,24 +65,25 @@ export function LinkedEnvironmentsSection(props: {
   const now = DateTime.makeUnsafe(nowMs);
   return (
     <View className="mt-5 gap-3">
-      <SettingsSection
-        title={gt("Linked from {environment}", { environment: props.environmentLabel })}
-      >
+      <SettingsSection title={gt`Linked from ${{ environment: props.environmentLabel }}`}>
         {links.data.links.map((link) => {
           const health = peerLinkHealth(link, now);
           const status =
             health.kind === "expired"
-              ? gt("Expired. Link it again with a new pairing code.")
+              ? gt`Expired. Link it again with a new pairing code.`
               : health.kind === "unreachable"
-                ? (health.detail ?? gt("Not answering right now."))
+                ? (health.detail ?? gt`Not answering right now.`)
                 : health.kind === "failing"
                   ? health.detail
                   : health.expiresInDays !== null
-                    ? gt(
-                        "{count, plural, one {Expires in {count} day} other {Expires in {count} days}}",
+                    ? gt`${plural(
                         { count: health.expiresInDays },
-                      )
-                    : gt("Reachable");
+                        {
+                          one: part`Expires in ${{ count: health.expiresInDays }} day`,
+                          other: part`Expires in ${{ count: health.expiresInDays }} days`,
+                        },
+                      )}`
+                    : gt`Reachable`;
           return (
             <View key={link.environmentId} className="gap-0.5 p-4">
               <Text className="text-base font-t3-bold text-foreground">{link.label}</Text>

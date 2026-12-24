@@ -282,4 +282,36 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
       database.close()
     })
   })
+
+  it.effect("closes stale connections when a newer version opens", () => {
+    const Table = IndexedDbTable.make({
+      name: "todo",
+      schema: Schema.Struct({ id: Schema.Number }),
+      keyPath: "id"
+    })
+    const Version = IndexedDbVersion.make(Table)
+    class V1 extends IndexedDbDatabase.make(Version, (api) => api.createObjectStore("todo")) {}
+    class V2 extends V1.add(Version, () => Effect.void) {}
+    const build = (database: IndexedDbDatabase.Any) =>
+      Layer.build(database.layer(databaseName).pipe(Layer.provide(layerFakeIndexedDb)))
+
+    return Effect.gen(function*() {
+      const rebuilt = yield* build(V1)
+      yield* IndexedDbDatabase.IndexedDbDatabase.use((database) => database.rebuild).pipe(Effect.provide(rebuilt))
+      const api = yield* V1.getQueryBuilder.pipe(Effect.provide(yield* build(V1)))
+      let notified = false
+      yield* api.use((database) => {
+        database.onversionchange = () => {
+          notified = true
+        }
+      })
+      yield* build(V2)
+      assert.isTrue(notified)
+
+      const select = yield* Effect.flip(api.from("todo").select())
+      const transaction = yield* Effect.flip(api.withTransaction({ tables: ["todo"], mode: "readonly" })(Effect.void))
+      assert.strictEqual(select.reason, "TransactionError")
+      assert.strictEqual(transaction.reason, "TransactionError")
+    })
+  })
 })

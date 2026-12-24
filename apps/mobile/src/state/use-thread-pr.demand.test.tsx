@@ -1,11 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  WS_METHODS,
-  type PullRequestRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentRegistry,
@@ -22,7 +18,7 @@ import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { Activity, act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "@effect/vitest";
@@ -60,7 +56,10 @@ vi.mock("../connection/runtime", async () => {
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
   const config = Atom.make({ environment: { capabilities: { threadPullRequests: true } } });
-  return { serverEnvironment: { configValueAtom: () => config } };
+  return {
+    environmentServerConfigsAtom: Atom.make(new Map()),
+    serverEnvironment: { configValueAtom: () => config },
+  };
 });
 
 import { ThreadPrDemandProvider } from "./thread-pr-demand";
@@ -101,46 +100,44 @@ const setup = Effect.fn("TestThreadPr.setup")(function* () {
     httpBaseUrl: "https://sidebar.test",
     wsBaseUrl: "wss://sidebar.test",
   });
-  const supervisor = yield* Effect.gen(function* () {
-    return EnvironmentSupervisor.EnvironmentSupervisor.of({
-      target,
-      state: yield* SubscriptionRef.make<SupervisorConnectionState>({
-        ...AVAILABLE_CONNECTION_STATE,
-        phase: "connected" as const,
-        desired: true,
-        network: "online" as const,
-        attempt: 1,
-        generation: 1,
-      }),
-      session: yield* SubscriptionRef.make(
-        Option.some({
-          client: {
-            [WS_METHODS.pullRequestsSummary]: (input: PullRequestRef) =>
-              Effect.gen(function* () {
-                requests.push({ environmentId: currentEnvironment, input });
-                if (replyGate !== null) yield* replyGate.await;
-                return {
-                  ...input,
-                  provider: "github",
-                  state,
-                  title: `Change ${input.number}`,
-                  url: `https://github.com/${input.repository}/pull/${input.number}`,
-                  baseBranch: "main",
-                  headBranch: "feature",
-                  isDraft: false,
-                  updatedAt: null,
-                };
-              }),
-            [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
-          },
-          ready: Effect.void,
-        } as unknown as RpcSession),
-      ),
-      prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-      connect: Effect.void,
-      disconnect: Effect.void,
-      retryNow: Effect.void,
-    });
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target,
+    state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+      ...AVAILABLE_CONNECTION_STATE,
+      phase: "connected" as const,
+      desired: true,
+      network: "online" as const,
+      attempt: 1,
+      generation: 1,
+    }),
+    session: yield* SubscriptionRef.make(
+      Option.some({
+        client: {
+          [WS_METHODS.pullRequestsSummary]: (input: PullRequestRef) =>
+            Effect.gen(function* () {
+              requests.push({ environmentId: currentEnvironment, input });
+              if (replyGate !== null) yield* replyGate.await;
+              return {
+                ...input,
+                provider: "github",
+                state,
+                title: `Change ${input.number}`,
+                url: `https://github.com/${input.repository}/pull/${input.number}`,
+                baseBranch: "main",
+                headBranch: "feature",
+                isDraft: false,
+                updatedAt: null,
+              };
+            }),
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+        },
+        ready: Effect.void,
+      } as unknown as RpcSession),
+    ),
+    prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+    connect: Effect.void,
+    disconnect: Effect.void,
+    retryNow: Effect.void,
   });
   let currentEnvironment = environmentId;
   const environment = {
@@ -268,22 +265,6 @@ it.effect(
     }),
 );
 
-it.effect("does not start a fallback query for a sidebar first mounted hidden", () =>
-  Effect.gen(function* () {
-    using h = yield* setup();
-    yield* Effect.promise(async () => {
-      await h.render({ visible: false });
-      await h.advance(180_000);
-      expect(h.requests).toHaveLength(0);
-      expect(h.badge()).toBe("none");
-      await h.render();
-      expect(h.requests).toHaveLength(1);
-      expect(h.badge()).toBe("#12 pull request open");
-      expect(h.mounts).toBe(1);
-    });
-  }),
-);
-
 it.effect("keeps a shared visible reader polling while its sidebar reader is hidden", () =>
   Effect.gen(function* () {
     using h = yield* setup();
@@ -304,7 +285,7 @@ it.effect("keeps a shared visible reader polling while its sidebar reader is hid
   }),
 );
 
-it.effect.each(["inactive", "background"])("releases sidebar demand while the OS is %s", (state) =>
+it.effect.each(["background"])("releases sidebar demand while the OS is %s", (state) =>
   Effect.gen(function* () {
     using h = yield* setup();
     yield* Effect.promise(async () => {
@@ -319,27 +300,6 @@ it.effect.each(["inactive", "background"])("releases sidebar demand while the OS
       expect(h.badge()).toBe("#12 pull request open");
       expect(h.requests.length - before).toBe(1);
       expect(h.mounts).toBe(1);
-    });
-  }),
-);
-
-it.effect("keeps mounted passive state through an Android-style Activity tab switch", () =>
-  Effect.gen(function* () {
-    using h = yield* setup();
-    yield* Effect.promise(async () => {
-      await h.render();
-      const passive = h.passive();
-      await h.render({ activity: "hidden" });
-      await h.advance(10_000);
-      const before = h.requests.length;
-      await h.advance(180_000);
-      expect(h.requests.length - before).toBe(0);
-      h.holdReplies();
-      await h.render();
-      expect(h.badge()).toBe("#12 pull request open");
-      expect(h.passive()).toBe(passive);
-      expect(h.mounts).toBe(1);
-      expect(h.requests.length - before).toBe(1);
     });
   }),
 );

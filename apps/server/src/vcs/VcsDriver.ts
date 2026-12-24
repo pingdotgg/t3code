@@ -1,15 +1,18 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
 
+import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
+import type { VcsInitInput } from "@t3tools/contracts/git";
 import type {
   VcsError,
-  VcsInitInput,
   VcsListRemotesResult,
   VcsListWorkspaceFilesResult,
   VcsRepositoryIdentity,
-} from "@t3tools/contracts";
-import { CheckpointRef } from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
 import * as VcsProcess from "./VcsProcess.ts";
+
+export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
 
 export interface VcsCaptureCheckpointInput {
   readonly cwd: string;
@@ -18,6 +21,26 @@ export interface VcsCaptureCheckpointInput {
   readonly previousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** A slow first add can prepare blobs for a future snapshot without publishing a checkpoint. */
+  readonly onStagingTimeout?: (prepare: Effect.Effect<void, VcsError>) => void;
+}
+
+/**
+ * A turn's range as its capture found it, so summarizing it need not ask Git again. Commits, not
+ * refs: a later capture cannot move them.
+ */
+export interface VcsCheckpointRange {
+  /** Where the turn started: the previous checkpoint, or its turn start after a branch switch. */
+  readonly from: string;
+  /** The checkpoint just captured. */
+  readonly to: string;
+  /** `from`'s commit time, in epoch seconds. */
+  readonly fromCapturedAt: string;
+  /** The HEAD `from` and `to` recorded as first parent; empty for none. */
+  readonly startHead: string;
+  readonly endHead: string;
+  /** `to` holds the same files as `from`, so the turn changed nothing. */
+  readonly unchanged: boolean;
 }
 
 export interface VcsCaptureHeadCheckpointInput {
@@ -55,12 +78,16 @@ export interface VcsDiffCheckpointsInput {
   readonly filePaths?: ReadonlyArray<string>;
   /** Folders below `cwd` left out of the diff, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** The refs' range as their capture returned it; the refs are then not read. */
+  readonly range?: VcsCheckpointRange;
 }
 
 export interface VcsListAuthoredPathsInput {
   readonly cwd: string;
   readonly fromCheckpointRef: CheckpointRef;
   readonly toCheckpointRef: CheckpointRef;
+  /** The refs' range as their capture returned it; the refs are then not read. */
+  readonly range?: VcsCheckpointRange;
 }
 
 export interface VcsDeleteCheckpointRefsInput {
@@ -69,7 +96,11 @@ export interface VcsDeleteCheckpointRefsInput {
 }
 
 export interface VcsCheckpointOps {
-  readonly captureCheckpoint: (input: VcsCaptureCheckpointInput) => Effect.Effect<void, VcsError>;
+  readonly prepareCheckpoint?: (cwd: string) => Effect.Effect<void>;
+  /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
+  readonly captureCheckpoint: (
+    input: VcsCaptureCheckpointInput,
+  ) => Effect.Effect<VcsCheckpointRange | null, VcsError>;
   /**
    * HEAD's commit when the folder matches it exactly: nothing staged, modified or untracked.
    * Null otherwise. One status, where a capture stages the whole worktree.
@@ -82,9 +113,33 @@ export interface VcsCheckpointOps {
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying
+   * nothing, when the source is absent or the folder holds populated submodules (their own refs).
+   */
+  readonly copyCheckpointRef: (
+    input: Omit<VcsListAuthoredPathsInput, "range">,
+  ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would
+   * record the files that commit holds, for the price of one status instead of staging them all.
+   * False, copying nothing, when a file, HEAD or a submodule changed, or when that cannot be told
+   * without a capture.
+   */
+  readonly copyCheckpointRefIfUnchanged: (
+    input: Omit<VcsListAuthoredPathsInput, "range"> & {
+      /** Folders below `cwd` left out, as in a capture. */
+      readonly excludePaths?: ReadonlyArray<string>;
+    },
+  ) => Effect.Effect<boolean, VcsError>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Copies the index of the folder's repository and its populated submodules until the scope closes.
+   * The returned effect puts the copies back; an index it cannot copy or put back is left alone.
+   */
+  readonly saveIndex: (cwd: string) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
   readonly diffCheckpoints: (input: VcsDiffCheckpointsInput) => Effect.Effect<string, VcsError>;
   readonly listAuthoredPaths: (
     input: VcsListAuthoredPathsInput,

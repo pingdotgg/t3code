@@ -2,7 +2,8 @@ import {
   mapAtomCommandResult,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { PreviewSessionSnapshot, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 
 import type { BrowserSettingsReadError, OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
@@ -26,6 +27,8 @@ export async function addBrowserSurface<E>(input: {
           ...(source.navStatus._tag === "Idle" ? {} : { url: source.navStatus.url }),
           ...(source.profileId === undefined ? {} : { profileId: source.profileId }),
           ...(source.viewport === undefined ? {} : { viewport: source.viewport }),
+          ...(source.zoomFactor === undefined ? {} : { zoomFactor: source.zoomFactor }),
+          ...(source.colorScheme === undefined ? {} : { colorScheme: source.colorScheme }),
           runtime: source.runtime ?? "desktop",
         }),
   });

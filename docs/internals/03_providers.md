@@ -18,12 +18,26 @@ clients read declared capabilities, never provider names.
   ACP agent deviates from or lacks part of the spec, let orchestration degrade through capabilities
   rather than special-casing it here. Dedicated ACP flavors (over `packages/provider-acp`) are
   reserved for first-party drivers that need behavior outside the ACP spec; native
-  `ProviderAdapterV2` adapters are only for non-ACP protocols.
+  `ProviderAdapter` adapters are only for non-ACP protocols.
 - **Package boundaries.** Providers live in `packages/provider-<name>` (see
   [Pi](../../packages/provider-pi) as reference). Server code imports only
   `@t3tools/provider-core/server/*`, contracts, and shared, reaching host capabilities through
   `ProviderHost` rather than `apps/server`. Client definitions (`./client`) must stay browser- and
   React Native-safe.
+
+## Choose the integration shape
+
+The generic ACP integration excludes per-agent branches, private vendor RPC or HTTP calls, and
+readers for a vendor CLI's credentials or history. A dedicated driver requires a maintainer's
+explicit decision to own that integration. Existing exceptions establish no precedent.
+
+Decline workarounds for agents that violate the ACP spec and ask the author to file an issue with
+the agent's maintainer, including a minimal protocol transcript and the relevant spec section.
+Missing portable capabilities belong upstream in ACP. Vendor-neutral primitives, including shared
+ACP text generation and user-hosted HTTP quota sources, are welcome.
+
+A misleading permission guarantee in T3 is a T3 bug. Correct the shared behavior so the capability
+and permission claims match what the protocol can enforce.
 
 ## Honest capabilities and permissions
 
@@ -35,6 +49,16 @@ clients read declared capabilities, never provider names.
   Pass native approval and question option IDs through unchanged, and ensure every request can be
   declined.
 - **Hide plan mode unless it produces proposed-plan cards.**
+- **Startup phases come from real signals.** An adapter reports the step a starting turn is on as
+  `startupPhase` on its provider session, and only when the protocol says so: a notification or an
+  awaited request with one meaning, never a timer. Clear it the moment the provider can be doing
+  something else. Clients show it until the run's first output. A session that serves several
+  threads names the one it describes with `startupPhaseThreadId`.
+  Before a turn opens, even before the server has the send, clients show "Starting" only when the
+  session is not live or reports a phase. A live session with no process reports `launch` while no
+  turn is open; an open turn, even one being stopped, would read it as starting.
+  Nothing an adapter emits during `openSession` is visible, because the session is not attached yet.
+  Turn start republishes `runtime.providerSession`, so a phase that spans it must be on that record.
 - **Reject conversation rollback before touching files** when the provider cannot roll back its
   conversation (see [checkpoints](./01_architecture.md#turn-completion-and-checkpoints)).
 
@@ -64,7 +88,11 @@ in tests.
 
 Prove adapter behavior with replay fixtures recorded from the real provider and replayed through the
 real orchestrator, adapter, and projections. Hand-written protocol frames guess at wire behavior; use
-unit tests for pure logic and failure paths a real provider cannot trigger on demand.
+unit tests for pure logic and failure paths a real provider cannot trigger on demand. Drive new
+adapter tests through `@t3tools/provider-testing/adapterHarness`, wire every `ProviderAdapter`
+into `@t3tools/provider-testing/adapterContract` for shared lifecycle and fault conformance, and
+reuse `@t3tools/provider-acp/testing` (`makeAcpContractDriver`, `AcpScript`) across ACP flavors
+instead of copying runtime stubs or JSON-RPC frame builders.
 
 Traps that have broken multiple adapters:
 
@@ -78,7 +106,9 @@ Traps that have broken multiple adapters:
 - **Work outliving a turn.** Background tasks, subagents, and provider-initiated continuations can
   report after T3's turn settles. Route subagent updates by subagent (not active run), request
   continuations when needed, and report pending background work so idle cleanup does not kill the
-  session.
+  session. A detached server the agent started, such as a dev server or a database, also ends with the
+  provider process, and no provider reports it. Check for a listening one before any optional
+  process replacement.
 - **Terminal settlement.** Every terminal path (completion, Stop, provider error, process exit) must
   settle open tool calls, subagents, and pending requests.
 - **Usage limits.** Classify quota/rate-limit errors as `usage_limit` (with reset time when

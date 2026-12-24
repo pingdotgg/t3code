@@ -1,12 +1,9 @@
 // What a run touched, for a person reading the run: the issue that started it, the pull request a
 // step merged. Anything that touches something calls `noteReference`; a new kind of thing is a
 // new caller, and nothing else changes.
-import {
-  type IssueRef,
-  type IssueState,
-  type PullRequestRef,
-  WorkflowReferenceKind,
-} from "@t3tools/contracts";
+import type { IssueRef, IssueState } from "@t3tools/contracts/issue";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -44,6 +41,14 @@ export const noteReference = (reference: ReferenceInput): Effect.Effect<void> =>
   Effect.flatMap(Effect.serviceOption(StepReferences), (current) =>
     current._tag === "None" ? Effect.void : current.value.note(reference),
   );
+
+/** Keep what `runId` is about, among what it touched too, so it opens as they do. */
+export const subjectSet = (
+  store: WorkflowStore["Service"],
+  runId: string,
+  subject: ReferenceInput,
+): Effect.Effect<void> =>
+  Effect.andThen(store.runSubject(runId, subject), noteFor(store, runId, null, subject));
 
 export const stepReferences = (
   store: WorkflowStore["Service"],

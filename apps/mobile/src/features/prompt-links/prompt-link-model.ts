@@ -1,7 +1,6 @@
-import type { PromptLinkRepository } from "@t3tools/shared/promptLinks";
 import { msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 const PROMPT_LINK_PARAM_KEYS = ["prompt", "repo", "pr", "provider", "model"] as const;
 
@@ -34,7 +33,7 @@ export function promptLinkNotice(
     readonly modelUnavailable?: boolean;
     readonly pullRequestUnavailable?: number | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return [
     input.hiddenCharacters > 0
@@ -49,10 +48,7 @@ export function promptLinkNotice(
       : null,
     input.pullRequestUnavailable != null
       ? resolve(
-          msg(
-            "Pull request #{number} could not be loaded, so this task starts from your default branch.",
-            { number: input.pullRequestUnavailable },
-          ),
+          msg`Pull request #${{ number: input.pullRequestUnavailable }} could not be loaded, so this task starts from your default branch.`,
         )
       : null,
   ]
@@ -60,7 +56,12 @@ export function promptLinkNotice(
     .join("\n\n");
 }
 
-export function linkedThreadDraftAction(currentText: string, prompt: string) {
+export function linkedThreadDraftAction(
+  currentText: string,
+  prompt: string,
+  hasAttachments: boolean,
+) {
+  if (hasAttachments) return "ask" as const;
   if (currentText.trim().length === 0) return "fill" as const;
   return currentText === prompt ? ("keep" as const) : ("ask" as const);
 }
@@ -89,9 +90,6 @@ export function latestThreadEnvironmentIds<Id extends string>(
     (latest.get(right) ?? "").localeCompare(latest.get(left) ?? ""),
   );
 }
-
-export const promptLinkRepositoryName = (repository: PromptLinkRepository) =>
-  `${repository.owner}/${repository.name}`;
 
 /**
  * Advances a parsed link at each navigation state; `resolve` is the link to apply. The first

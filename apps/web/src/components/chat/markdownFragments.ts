@@ -1,10 +1,9 @@
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { githubHeadingSlug } from "@t3tools/shared/markdownStreamBlocks";
 
-import { hastPlainTextDeep } from "./markdownHast.logic";
+export const SANITIZED_FRAGMENT_PREFIX = "user-content-";
 
-const SANITIZED_FRAGMENT_PREFIX = "user-content-";
-
-function decodeMarkdownFragmentId(href: string): string {
+export function decodeMarkdownFragmentId(href: string): string {
   const encodedId = href.slice(1);
   try {
     return decodeURIComponent(encodedId);
@@ -13,7 +12,8 @@ function decodeMarkdownFragmentId(href: string): string {
   }
 }
 
-function normalizeSanitizedFragmentId(id: string): string {
+/** Compatibility alias for older links that include or omit a clobber prefix. */
+export function legacyMarkdownFragmentId(id: string): string {
   let normalizedId = id;
   while (normalizedId.startsWith(SANITIZED_FRAGMENT_PREFIX)) {
     normalizedId = normalizedId.slice(SANITIZED_FRAGMENT_PREFIX.length);
@@ -21,21 +21,32 @@ function normalizeSanitizedFragmentId(id: string): string {
   return normalizedId;
 }
 
+export function renderedMarkdownFragmentId(id: string): string {
+  // Remove the prefix added by sanitization or heading generation, not authored text.
+  return id.startsWith(SANITIZED_FRAGMENT_PREFIX) ? id.slice(SANITIZED_FRAGMENT_PREFIX.length) : id;
+}
+
 function findMarkdownFragmentTarget(anchor: HTMLAnchorElement, href: string): HTMLElement | null {
   const decodedId = decodeMarkdownFragmentId(href);
-  const normalizedId = normalizeSanitizedFragmentId(decodedId);
+  // Add the sanitizer prefix without stripping prefixes that belong to the authored slug.
+  const sanitizedId = `${SANITIZED_FRAGMENT_PREFIX}${decodedId}`;
+  const normalizedId = legacyMarkdownFragmentId(decodedId);
   const matchesFragment = (element: HTMLElement) =>
-    element.id === decodedId || normalizeSanitizedFragmentId(element.id) === normalizedId;
+    element.id === decodedId || legacyMarkdownFragmentId(element.id) === normalizedId;
   const markdownRoot = anchor.closest<HTMLElement>(".chat-markdown");
   if (markdownRoot) {
     const localTargets = Array.from(markdownRoot.querySelectorAll<HTMLElement>("[id]"));
-    const localTarget = localTargets.find(matchesFragment);
+    const localTarget =
+      localTargets.find((element) => element.id === sanitizedId) ??
+      localTargets.find(matchesFragment);
     if (localTarget) return localTarget;
   }
 
+  const doc = anchor.ownerDocument;
   return (
-    document.getElementById(decodedId) ??
-    Array.from(document.querySelectorAll<HTMLElement>("[id]")).find(matchesFragment) ??
+    doc.getElementById(sanitizedId) ??
+    doc.getElementById(decodedId) ??
+    Array.from(doc.querySelectorAll<HTMLElement>("[id]")).find(matchesFragment) ??
     null
   );
 }
@@ -64,21 +75,27 @@ export function handleMarkdownFragmentClick(
 type HeadingHastNode = {
   type?: string;
   tagName?: string;
+  value?: unknown;
   properties?: Record<string, unknown>;
   children?: HeadingHastNode[];
 };
 
-export function githubHeadingSlug(text: string): string {
-  return text
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
-    .replace(/ /g, "-");
+// Math counts as its TeX source, as on GitHub, not as the glyphs its SVG draws.
+function headingText(node: HeadingHastNode): string {
+  if (node.properties?.dataMarkdownMath !== undefined) {
+    return String(node.children?.[0]?.properties?.ariaLabel ?? "");
+  }
+  if (node.type === "text") return String(node.value ?? "");
+  return node.children?.map(headingText).join("") ?? "";
+}
+
+export function markdownHeadingSlug(node: HeadingHastNode): string {
+  return githubHeadingSlug(headingText(node));
 }
 
 /**
  * Like the sanitizer's ids, they carry the `user-content-` prefix so they cannot clobber app
- * element ids; fragment lookup strips it.
+ * element ids; fragment lookup accounts for it.
  */
 export function rehypeHeadingIds() {
   return (tree: HeadingHastNode) => {
@@ -92,7 +109,7 @@ export function rehypeHeadingIds() {
     const nextSuffix = new Map<string, number>();
     const visit = (node: HeadingHastNode) => {
       if (node.type === "element" && node.tagName && /^h[1-6]$/.test(node.tagName)) {
-        const slug = githubHeadingSlug(hastPlainTextDeep(node));
+        const slug = markdownHeadingSlug(node);
         if (node.properties?.id === undefined && slug) {
           let count = nextSuffix.get(slug) ?? 0;
           let id = `${SANITIZED_FRAGMENT_PREFIX}${slug}`;

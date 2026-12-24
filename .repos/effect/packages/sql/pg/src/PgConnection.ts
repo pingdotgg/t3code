@@ -12,6 +12,7 @@
 import type * as Arr from "effect/Array"
 import * as Cause from "effect/Cause"
 import * as Channel from "effect/Channel"
+import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import type * as Duration from "effect/Duration"
@@ -19,12 +20,14 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Queue from "effect/Queue"
 import type * as Redacted from "effect/Redacted"
+import { TracerTimingEnabled } from "effect/References"
 import * as EffectResult from "effect/Result"
 import * as Scheduler from "effect/Scheduler"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import { AuthenticationError, ConnectionError, SqlError, type SqlErrorReason, UnknownError } from "effect/sql/SqlError"
 import * as Stream from "effect/Stream"
+import * as Tracer from "effect/Tracer"
 import { Buffer } from "node:buffer"
 import { randomBytes } from "node:crypto"
 import * as Net from "node:net"
@@ -32,7 +35,7 @@ import type { Duplex } from "node:stream"
 import * as Tls from "node:tls"
 import type { ConnectionOptions } from "node:tls"
 import { resolveConfig, type ResolvedConfig } from "./internal/config.ts"
-import { type ConnectionInternals, internalsKey } from "./internal/connection.ts"
+import { type ConnectionInternals, internalsKey, rootConnectSpan } from "./internal/connection.ts"
 import * as PasswordInternal from "./internal/password.ts"
 import { classifySqlState, validateChannelName } from "./internal/sqlError.ts"
 import * as PgAuth from "./PgAuth.ts"
@@ -77,6 +80,10 @@ export type TypeId = "~@effect/sql-pg/PgConnection"
  * `preparedStatementCacheSize`. Disable them for poolers that drop named
  * statements, such as PgBouncer with `max_prepared_statements = 0`, or for
  * workloads that generate unique SQL. Streams always use unnamed statements.
+ * With `multiplex`, PgBouncer before 1.26.0 with `max_prepared_statements > 0`
+ * can misorder or drop responses to pipelined `Close` messages and fail
+ * connections with `Unexpected ParseComplete during close`; set
+ * `prepare: false` or upgrade PgBouncer.
  *
  * With `multiplex` enabled, unpinned queries from multiple fibers are
  * pipelined. Transactions, streams, and listeners remain exclusive. An
@@ -133,6 +140,11 @@ export interface Config {
    * Forwarded without parsing `-c` flags or checking for duplicate GUCs.
    */
   readonly startupOptions?: string | undefined
+  /**
+   * Custom streams must emit `close` when their transport closes. Streams
+   * created with `emitClose: false` are unsupported; without the event, a pool
+   * slot can remain occupied indefinitely.
+   */
   readonly stream?: (() => Duplex) | undefined
   readonly types?: PgTypes.Registry | undefined
   readonly multiplex?: boolean | undefined
@@ -191,6 +203,22 @@ export interface Result {
 }
 
 /**
+ * The result of `queryTextValues`: positional rows holding each value as the
+ * server's text, or `null` for SQL `NULL`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.6
+ */
+export interface TextResult {
+  readonly command: string
+  readonly rowCount: number
+  readonly oid: number | null
+  readonly fields: ReadonlyArray<Field>
+  readonly values: ReadonlyArray<ReadonlyArray<string | null>>
+}
+
+/**
  * A `NOTIFY` message received while listening on a channel.
  *
  * @stability unstable
@@ -201,6 +229,18 @@ export interface Notification {
   readonly processId: number
   readonly channel: string
   readonly payload: string
+}
+
+/**
+ * One statement of a `batch`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface BatchStatement {
+  readonly sql: string
+  readonly params?: ReadonlyArray<unknown> | undefined
 }
 
 /**
@@ -223,8 +263,9 @@ export interface PgConnection {
    *
    * After release, queries, streams and listeners through the returned
    * connection fail, and its `interrupt` does nothing. Releasing a pin with
-   * an in-flight statement or an open listener closes the session and fails
-   * any listener queues, as does leaving a transaction the pin began aborted.
+   * an in-flight statement, an open listener, or an unfinished transaction it
+   * began closes the session and fails any listener queues. Transactions
+   * already open before the pin are left to the caller.
    */
   readonly pin: Effect.Effect<PgConnection, never, Scope.Scope>
   /**
@@ -235,10 +276,9 @@ export interface PgConnection {
    *
    * On interruption, the connection drains to `ReadyForQuery` and sends a
    * `CancelRequest` if needed. Unless the backend confirms cancellation with
-   * `57014`, a pool retires the session before its next checkout. A retained
-   * checkout and an unpooled session remain exposed to a late cancel.
-   * `statement_timeout` also reports `57014` and can be mistaken for
-   * confirmation.
+   * `57014`, the session is retired so neither the pool nor the current handle
+   * can send another statement on it. `statement_timeout` also reports `57014`
+   * and can be mistaken for confirmation.
    */
   readonly query: (
     sql: string,
@@ -254,6 +294,33 @@ export interface PgConnection {
     params?: ReadonlyArray<unknown>,
     prepare?: boolean
   ) => Effect.Effect<ReadonlyArray<ReadonlyArray<unknown>>, SqlError>
+  /**
+   * Runs a query and returns field metadata alongside positional rows of raw
+   * PostgreSQL text values (`string | null`), bypassing result codecs
+   * (including `Config.types`). Pass `false` to skip the prepared statement
+   * cache. Interruption behaves as for `query`.
+   */
+  readonly queryTextValues: (
+    sql: string,
+    params?: ReadonlyArray<unknown>,
+    prepare?: boolean
+  ) => Effect.Effect<TextResult, SqlError>
+  /**
+   * Sends the statements in one write closed by a single `Sync` and returns
+   * each statement's result. Interruption behaves as for `query`.
+   *
+   * **Details**
+   *
+   * Outside an explicit transaction the batch is one implicit transaction:
+   * transaction-local settings such as `set_config(..., true)` last until it
+   * ends, and a failing statement fails the batch and keeps nothing. Inside
+   * an explicit transaction a failing statement aborts it.
+   *
+   * Statements are unnamed, so a batch skips the prepared statement cache and
+   * is never retried. An empty batch returns `[]` without touching the
+   * session. A multiplexed connection pipelines the batch without pinning.
+   */
+  readonly batch: (statements: ReadonlyArray<BatchStatement>) => Effect.Effect<ReadonlyArray<Result>, SqlError>
   /**
    * Streams rows without collecting the full result. The session is pinned for
    * the lifetime of the stream. An early abort behaves like an interrupted
@@ -307,35 +374,94 @@ export const PgConnection = Context.Service<PgConnection>("@effect/sql-pg/PgConn
  * Use `sslmode=require` or explicit `ssl: true` to require encryption.
  * Unix sockets and custom streams should set `ssl.servername` explicitly.
  *
+ * When tracing is enabled, each session attempt emits a `sql.connect` client
+ * span with `error.type` on non-interrupt failures and `db.response.status_code`
+ * when the server supplies a valid SQLSTATE.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Scope.Scope> =>
   Effect.flatMap(resolveConfig(options), (config) =>
-    Effect.acquireRelease(
-      Effect.gen(function*() {
-        const password = yield* PasswordInternal.resolve(config.password)
-        const session = yield* connect(config, password)
-        return new PgConnectionImpl(options, config, session, options.types)
-      }),
-      (connection) => Effect.sync(() => connection.closeUnsafe()),
-      { interruptible: true }
-    ).pipe(
-      Effect.timeoutOrElse({
-        duration: config.connectTimeout,
-        orElse: () =>
-          Effect.fail(
-            new SqlError({
-              reason: new ConnectionError({
-                cause: new Error("Connection timed out"),
-                message: "PgConnection: Connection timed out",
-                operation: "connect"
+    Effect.withFiber((fiber) => {
+      const failure: ConnectFailure = {}
+      const attempt = Effect.acquireRelease(
+        Effect.gen(function*() {
+          const password = yield* PasswordInternal.resolve(config.password)
+          const session = yield* connect(config, password, failure)
+          return new PgConnectionImpl(options, config, session, options.types)
+        }),
+        (connection) => Effect.sync(() => connection.closeUnsafe()),
+        { interruptible: true }
+      ).pipe(
+        Effect.timeoutOrElse({
+          duration: config.connectTimeout,
+          orElse: () => {
+            failure.type = "timeout"
+            failure.sqlState = undefined
+            return Effect.fail(
+              new SqlError({
+                reason: new ConnectionError({
+                  cause: new Error("Connection timed out"),
+                  message: "PgConnection: Connection timed out",
+                  operation: "connect"
+                })
               })
+            )
+          }
+        }),
+        // Let nested connections inherit their caller's span.
+        Effect.provideService(rootConnectSpan, false)
+      )
+      if (!fiber.cache.tracerEnabled) return attempt
+
+      const clock = fiber.getRef(Clock.Clock)
+      const timingEnabled = fiber.getRef(TracerTimingEnabled)
+      return Effect.uninterruptibleMask((restore) =>
+        Effect.flatMap(
+          Effect.makeSpan("sql.connect", { kind: "client", root: fiber.getRef(rootConnectSpan) }),
+          (span) => {
+            span.attribute("db.system.name", "postgresql")
+            span.attribute("db.namespace", config.startupParameters.database ?? config.username)
+            if (config.path === undefined && config.stream === undefined) {
+              span.attribute("server.address", config.host)
+              span.attribute("server.port", config.port)
+            }
+            return Effect.onExit(restore(Effect.withParentSpan(attempt, span)), (exit) => {
+              // Keep raw error text out of the span's exit.
+              let spanExit: Exit.Exit<unknown, unknown> = Exit.void
+              if (Exit.isSuccess(exit)) {
+                exit.value[internalsKey].connectSpan = Tracer.externalSpan({
+                  spanId: span.spanId,
+                  traceId: span.traceId,
+                  sampled: span.sampled
+                })
+              } else if (Cause.hasInterruptsOnly(exit.cause)) {
+                spanExit = exit
+              } else {
+                const { type = "other", sqlState } = failure
+                span.attribute("error.type", type)
+                if (sqlState !== undefined) span.attribute("db.response.status_code", sqlState)
+                spanExit = Exit.fail(new Error(`PgConnection: connect failed (${type})`))
+              }
+              span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0, spanExit)
+              return Effect.void
             })
-          )
-      })
-    ))
+          }
+        )
+      )
+    }))
+
+type ConnectFailureType = "timeout" | "refused" | "auth" | "other"
+
+interface ConnectFailure {
+  type?: ConnectFailureType | undefined
+  sqlState?: string | undefined
+}
+
+const sqlStatePattern = /^[0-9A-Z]{5}$/
+const bigint0 = BigInt(0)
 
 interface Session {
   readonly socket: Duplex
@@ -422,7 +548,11 @@ class PgConnectionImpl implements PgConnection {
     this[internalsKey] = {
       base: this,
       deadError: () => this.deadWith,
-      retireHooks: this.retireHooks
+      retireHooks: this.retireHooks,
+      onTransportClose: (f) => {
+        if (session.socket.closed) f()
+        else session.socket.once("close", f)
+      }
     }
     session.parser.onFieldError = this.onFieldError
     session.socket.on("data", this.onData)
@@ -468,13 +598,16 @@ class PgConnectionImpl implements PgConnection {
       case "ErrorResponse":
         if (message.fields.code === queryCanceledCode) this.cancelPending = false
         break
-      case "ReadyForQuery":
+      case "ReadyForQuery": {
         this.transactionStatus = message.status
-        if (this.cancelPending) {
-          this.cancelPending = false
-          this.retire()
-        }
-        break
+        if (!this.cancelPending) break
+        // Without a 57014 response, a late cancel could interrupt the next statement.
+        // Retire before waking the caller, which may immediately submit another query.
+        const consumer = this.consumer
+        this.consumer = undefined
+        this.fatal(unconfirmedCancelError())
+        return consumer?.onMessage(message)
+      }
       case "NotificationResponse": {
         const queues = this.channels.get(message.channel)
         if (queues !== undefined) {
@@ -507,16 +640,15 @@ class PgConnectionImpl implements PgConnection {
     )
   }
 
-  /** Marks the session dead: optionally destroys the socket, fails the active statement
-   * and every listen queue, and notifies pool hooks unless the session's own
-   * scope is being released. */
   fatal(error: SqlError, destroySocket = true): void {
     if (this.deadWith !== undefined) return
     this.deadWith = error
     if (destroySocket) this.session.socket.destroy()
     const consumer = this.consumer
     this.consumer = undefined
-    this.retire()
+    if (!this.closed) {
+      for (const hook of this.retireHooks) hook()
+    }
     consumer?.onFatal(error)
     const sets = Array.from(this.channels.values())
     this.channels.clear()
@@ -524,11 +656,6 @@ class PgConnectionImpl implements PgConnection {
     for (const set of sets) {
       for (const queue of set) Queue.failCauseUnsafe(queue, cause)
     }
-  }
-
-  private retire(): void {
-    if (this.closed) return
-    for (const hook of this.retireHooks) hook()
   }
 
   closeUnsafe(): void {
@@ -570,8 +697,15 @@ class PgConnectionImpl implements PgConnection {
   readonly encodeQuery = (
     sql: string,
     params: ReadonlyArray<unknown>,
-    cache: PreparedCache | undefined
-  ): Plan => encodeQuery(sql, params, this.registry, this.bindEncoder, cache)
+    cache: PreparedCache | undefined,
+    output: Output = "rows"
+  ): Plan => encodeQuery(sql, params, this.registry, this.bindEncoder, cache, output === "text")
+
+  readonly queryCycle = (sql: string, params: ReadonlyArray<unknown>): EncodeCycle => (cache, output) =>
+    this.encodeQuery(sql, params, cache, output)
+
+  readonly batchCycle = (statements: ReadonlyArray<BatchStatement>): EncodeCycle => () =>
+    encodeBatch(statements, this.registry, this.bindEncoder)
 
   /**
    * Routes backend messages to the oldest statement still on the wire.
@@ -650,8 +784,9 @@ class PgConnectionImpl implements PgConnection {
     // be in place before the parser reads on.
     this.session.parser.readField = this.pipelineInFlight[this.pipelineHead]?.machine.readField
     if (!entry.abandoned) Deferred.doneUnsafe(entry.deferred, result)
-    if (this.pipelineHead === this.pipelineInFlight.length) {
-      this.pipelineInFlight.length = 0
+    // Compact once half consumed so a continuously busy pipeline stays bounded.
+    if (this.pipelineHead * 2 >= this.pipelineInFlight.length) {
+      this.pipelineInFlight.splice(0, this.pipelineHead)
       this.pipelineHead = 0
     }
   }
@@ -706,9 +841,8 @@ class PgConnectionImpl implements PgConnection {
    * serializing them.
    */
   private readonly pipelineCycle = (
-    sql: string,
-    params: ReadonlyArray<unknown>,
-    wantRows: boolean,
+    encode: EncodeCycle,
+    output: Output,
     cache: PreparedCache | undefined
   ): Effect.Effect<QueryOutput, SqlError> =>
     Effect.flatMap(
@@ -716,13 +850,13 @@ class PgConnectionImpl implements PgConnection {
         if (this.deadWith !== undefined) return Effect.fail(this.deadWith)
         let plan: Plan
         try {
-          plan = this.encodeQuery(sql, params, cache)
+          plan = encode(cache, output)
         } catch (cause) {
           return Effect.fail(queryError(cause, "PgConnection: Failed to encode query"))
         }
         const deferred = Deferred.makeUnsafe<QueryOutput, SqlError>()
         let entry: PipelineEntry
-        const machine = new QueryMachine(this, plan, wantRows, (result) => this.finishPipelineEntry(entry, result))
+        const machine = new QueryMachine(this, plan, output, (result) => this.finishPipelineEntry(entry, result))
         entry = { plan, deferred, machine, abandoned: false }
         this.pipelinePending.push(entry)
         this.consumer = this.pipelineConsumer
@@ -738,7 +872,7 @@ class PgConnectionImpl implements PgConnection {
           )
         )
         if (cache === undefined || entry.plan.parses) return awaited
-        return retryStale(entry.plan, cache, awaited, () => this.pipelineCycle(sql, params, wantRows, undefined))
+        return retryStale(entry.plan, cache, awaited, () => this.pipelineCycle(encode, output, undefined))
       }
     )
 
@@ -747,11 +881,10 @@ class PgConnectionImpl implements PgConnection {
    * because competing pinned work and streams must acquire `owner` first.
    */
   readonly cycleOwned = (
-    sql: string,
-    params: ReadonlyArray<unknown>,
-    wantRows: boolean,
+    encode: EncodeCycle,
+    output: Output,
     cache: PreparedCache | undefined
-  ): Effect.Effect<QueryOutput, SqlError> => Effect.suspend(() => this.attempt(sql, params, wantRows, cache))
+  ): Effect.Effect<QueryOutput, SqlError> => Effect.suspend(() => this.attempt(encode, output, cache))
 
   /**
    * Runs one cycle. A reused statement the backend has since dropped, or whose
@@ -759,28 +892,27 @@ class PgConnectionImpl implements PgConnection {
    * that attempt skips the cache, so it cannot loop.
    */
   private readonly attempt = (
-    sql: string,
-    params: ReadonlyArray<unknown>,
-    wantRows: boolean,
+    encode: EncodeCycle,
+    output: Output,
     cache: PreparedCache | undefined
   ): Effect.Effect<QueryOutput, SqlError> => {
     if (this.deadWith !== undefined) return Effect.fail(this.deadWith)
     let plan: Plan
     try {
-      plan = this.encodeQuery(sql, params, cache)
+      plan = encode(cache, output)
     } catch (cause) {
       return Effect.fail(queryError(cause, "PgConnection: Failed to encode query"))
     }
-    const run = runQuery(this, plan, wantRows)
+    const run = runQuery(this, plan, output)
     if (cache === undefined || plan.parses) return run
-    return retryStale(plan, cache, run, () => this.attempt(sql, params, wantRows, undefined))
+    return retryStale(plan, cache, run, () => this.attempt(encode, output, undefined))
   }
 
   /** Sends a `CancelRequest` for this session on a side connection. */
   readonly cancel: Effect.Effect<void> = Effect.suspend(() => {
     if (this.deadWith !== undefined) return Effect.void
-    this.cancelPending = true
-    if (this.consumer === undefined) this.retire()
+    if (this.consumer === undefined) this.fatal(unconfirmedCancelError())
+    else this.cancelPending = true
     return sendCancelRequest(this.resolved, this.session)
   })
 
@@ -820,12 +952,12 @@ class PgConnectionImpl implements PgConnection {
               new Error("Pinned connection released with work outstanding"),
               "PgConnection: Pinned connection released with work outstanding"
             ))
-          } else if (view.startedIdle && this.transactionStatus === "E") {
-            // A failed cleanup, such as a cancelled `ROLLBACK`, leaves every later
-            // statement failing. A transaction open before the pin is its caller's.
+          } else if (view.startedIdle && this.transactionStatus !== "I") {
+            // An unfinished transaction the pin began would leak into the next
+            // checkout; transactions open before the pin belong to the caller.
             this.fatal(connectionQueryError(
-              new Error("Pinned connection released in an aborted transaction"),
-              "PgConnection: Pinned connection released in an aborted transaction"
+              new Error("Pinned connection released inside a transaction"),
+              "PgConnection: Pinned connection released inside a transaction"
             ))
           }
           return idle ? Effect.andThen(this.wire.release(1), this.owner.release(1)) : this.owner.release(1)
@@ -835,26 +967,47 @@ class PgConnectionImpl implements PgConnection {
   )
 
   private readonly run = (
-    sql: string,
-    params: ReadonlyArray<unknown>,
-    wantRows: boolean,
-    prepare: boolean
-  ): Effect.Effect<QueryOutput, SqlError> => {
-    const cache = prepare ? this.prepared : undefined
-    return this.multiplex
-      ? this.pipelineCycle(sql, params, wantRows, cache)
-      : this.owner.withPermit(this.cycleOwned(sql, params, wantRows, cache))
-  }
+    encode: EncodeCycle,
+    output: Output,
+    cache: PreparedCache | undefined
+  ): Effect.Effect<QueryOutput, SqlError> =>
+    this.multiplex
+      ? this.pipelineCycle(encode, output, cache)
+      : this.owner.withPermit(this.cycleOwned(encode, output, cache))
 
   readonly query = (sql: string, params?: ReadonlyArray<unknown>, prepare = true): Effect.Effect<Result, SqlError> =>
-    Effect.map(this.run(sql, params ?? emptyParams, true, prepare), takeResult)
+    Effect.map(
+      this.run(this.queryCycle(sql, params ?? emptyParams), "rows", prepare ? this.prepared : undefined),
+      takeResult
+    )
 
   readonly queryValues = (
     sql: string,
     params?: ReadonlyArray<unknown>,
     prepare = true
   ): Effect.Effect<ReadonlyArray<ReadonlyArray<unknown>>, SqlError> =>
-    Effect.map(this.run(sql, params ?? emptyParams, false, prepare), takeValues)
+    Effect.map(
+      this.run(this.queryCycle(sql, params ?? emptyParams), "values", prepare ? this.prepared : undefined),
+      takeValues
+    )
+
+  readonly queryTextValues = (
+    sql: string,
+    params?: ReadonlyArray<unknown>,
+    prepare = true
+  ): Effect.Effect<TextResult, SqlError> =>
+    Effect.map(
+      this.run(this.queryCycle(sql, params ?? emptyParams), "text", prepare ? this.prepared : undefined),
+      takeText
+    )
+
+  readonly batch = (statements: ReadonlyArray<BatchStatement>): Effect.Effect<ReadonlyArray<Result>, SqlError> =>
+    Effect.suspend(() => {
+      const snapshot = statements.slice()
+      return snapshot.length === 0
+        ? Effect.succeed([])
+        : Effect.map(this.run(this.batchCycle(snapshot), "rows", undefined), takeResults)
+    })
 
   readonly stream = (sql: string, params?: ReadonlyArray<unknown>): Stream.Stream<Row, SqlError> =>
     streamRows(this, this.pin, sql, params ?? emptyParams)
@@ -894,15 +1047,14 @@ class PinnedPgConnection implements PgConnection {
 
   // Check the lease under the wire permit so queued work cannot run after release.
   private cycle(
-    sql: string,
-    params: ReadonlyArray<unknown>,
-    wantRows: boolean,
-    prepare: boolean
+    encode: EncodeCycle,
+    output: Output,
+    cache: PreparedCache | undefined
   ): Effect.Effect<QueryOutput, SqlError> {
     return this.base.wire.withPermit(Effect.suspend(() =>
       this.released
         ? Effect.fail(pinReleasedError())
-        : this.base.cycleOwned(sql, params, wantRows, prepare ? this.base.prepared : undefined)
+        : this.base.cycleOwned(encode, output, cache)
     ))
   }
 
@@ -917,14 +1069,38 @@ class PinnedPgConnection implements PgConnection {
   }
 
   readonly query = (sql: string, params?: ReadonlyArray<unknown>, prepare = true): Effect.Effect<Result, SqlError> =>
-    Effect.map(this.cycle(sql, params ?? emptyParams, true, prepare), takeResult)
+    Effect.map(
+      this.cycle(this.base.queryCycle(sql, params ?? emptyParams), "rows", prepare ? this.base.prepared : undefined),
+      takeResult
+    )
 
   readonly queryValues = (
     sql: string,
     params?: ReadonlyArray<unknown>,
     prepare = true
   ): Effect.Effect<ReadonlyArray<ReadonlyArray<unknown>>, SqlError> =>
-    Effect.map(this.cycle(sql, params ?? emptyParams, false, prepare), takeValues)
+    Effect.map(
+      this.cycle(this.base.queryCycle(sql, params ?? emptyParams), "values", prepare ? this.base.prepared : undefined),
+      takeValues
+    )
+
+  readonly queryTextValues = (
+    sql: string,
+    params?: ReadonlyArray<unknown>,
+    prepare = true
+  ): Effect.Effect<TextResult, SqlError> =>
+    Effect.map(
+      this.cycle(this.base.queryCycle(sql, params ?? emptyParams), "text", prepare ? this.base.prepared : undefined),
+      takeText
+    )
+
+  readonly batch = (statements: ReadonlyArray<BatchStatement>): Effect.Effect<ReadonlyArray<Result>, SqlError> =>
+    Effect.suspend(() => {
+      const snapshot = statements.slice()
+      return snapshot.length === 0
+        ? Effect.succeed([])
+        : Effect.map(this.cycle(this.base.batchCycle(snapshot), "rows", undefined), takeResults)
+    })
 
   readonly stream = (sql: string, params?: ReadonlyArray<unknown>): Stream.Stream<Row, SqlError> =>
     streamRows(this.base, this.pin, sql, params ?? emptyParams)
@@ -935,8 +1111,12 @@ class PinnedPgConnection implements PgConnection {
     listenChannel(this.base, this.pin, channel)
 }
 
+/** What a cycle collects: object rows, decoded positional rows, or positional text. */
+type Output = "rows" | "values" | "text"
+
 interface QueryOutput {
-  readonly result: Result
+  /** One result per statement, in order. */
+  readonly results: ReadonlyArray<Result>
   readonly values: ReadonlyArray<ReadonlyArray<unknown>>
 }
 
@@ -981,16 +1161,31 @@ const inferScalar = (value: unknown): PgTypes.Parameter => {
       new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     )
   }
+  // Reject extra fields rather than discard them; the codec validates field types.
+  if (
+    typeof value === "object" && Reflect.ownKeys(value).length === 3 &&
+    Object.hasOwn(value, "months") && Object.hasOwn(value, "days") && Object.hasOwn(value, "microseconds")
+  ) {
+    return inferredParameter(PgTypes.OID.interval, value)
+  }
   throw new PgTypes.CodecError({ message: `Cannot infer a PostgreSQL type for ${String(value)}` })
+}
+
+/** Quoting every element keeps delimiters, whitespace and the string `"NULL"` intact. */
+const arrayLiteral = (values: ReadonlyArray<unknown>): string => {
+  let literal = "{"
+  for (let index = 0; index < values.length; index++) {
+    if (index > 0) literal += ","
+    const value = values[index]
+    literal += value === null ? "NULL" : `"${String(value).replace(/[\\"]/g, "\\$&")}"`
+  }
+  return literal + "}"
 }
 
 const inferParameter = (value: unknown, registry: PgTypes.Registry | undefined): PgTypes.Parameter => {
   if (!Array.isArray(value)) return inferScalar(value)
-  if (value.length === 0) {
-    // Let the backend infer the array type from the statement, as for scalar strings.
-    return inferredParameter(0, "{}")
-  }
   let elementOid: number | undefined
+  let strings = false
   const values: Array<unknown> = new Array(value.length)
   for (let index = 0; index < value.length; index++) {
     const element = value[index]
@@ -998,26 +1193,26 @@ const inferParameter = (value: unknown, registry: PgTypes.Registry | undefined):
       throw new PgTypes.CodecError({ message: "Nested array parameters are not supported" })
     }
     const parameter = inferScalar(element)
-    // A scalar string binds untyped, but an array names its element type.
-    let oid = parameter.oid
-    if (oid === 0) {
-      if (parameter.value === null) {
-        values[index] = null
-        continue
-      }
-      oid = PgTypes.OID.text
-    }
     if (Array.isArray(parameter.value)) {
       throw new PgTypes.CodecError({ message: "Nested array parameters are not supported" })
     }
-    if (elementOid === undefined) elementOid = oid
-    else if (elementOid !== oid) {
+    values[index] = parameter.value
+    if (parameter.oid === 0) {
+      if (parameter.value !== null) strings = true
+      continue
+    }
+    if (elementOid === undefined) elementOid = parameter.oid
+    else if (elementOid !== parameter.oid) {
       throw new PgTypes.CodecError({ message: "Array parameter elements must have the same inferred OID" })
     }
-    values[index] = parameter.value
   }
   if (elementOid === undefined) {
-    throw new PgTypes.CodecError({ message: "Cannot infer the type of an array containing only null values" })
+    // Only strings and nulls: the backend infers the array type, as for scalar strings.
+    return inferredParameter(0, arrayLiteral(values))
+  }
+  // Next to typed elements, plain strings bind as `text`.
+  if (strings && elementOid !== PgTypes.OID.text) {
+    throw new PgTypes.CodecError({ message: "Array parameter elements must have the same inferred OID" })
   }
   const arrayOid = PgTypes.arrayOidFor(elementOid, registry)
   if (arrayOid === undefined) {
@@ -1046,25 +1241,33 @@ const concat = (chunks: ReadonlyArray<Uint8Array>): Uint8Array => {
 
 const emptyParams: ReadonlyArray<unknown> = []
 
-const takeResult = (output: QueryOutput): Result => output.result
+const takeResult = (output: QueryOutput): Result => output.results[0]
+const takeResults = (output: QueryOutput): ReadonlyArray<Result> => output.results
 const takeValues = (output: QueryOutput): ReadonlyArray<ReadonlyArray<unknown>> => output.values
+const takeText = ({ results, values }: QueryOutput): TextResult => {
+  const result = results[0]
+  return {
+    command: result.command,
+    rowCount: result.rowCount,
+    oid: result.oid,
+    fields: result.fields,
+    values: values as ReadonlyArray<ReadonlyArray<string | null>>
+  }
+}
 
 /**
  * The tail of every extended-query frame. `Describe` names the unnamed portal,
  * `Execute` runs it without a row limit, and `Sync` closes the cycle; none of
  * the three carries per-query state, so the bytes are encoded once.
  */
-const describeExecuteSync: Uint8Array = concat([
-  PgProtocol.encodeDescribe({ target: "portal", name: "" }),
-  PgProtocol.encodeExecute({ portal: "", maxRows: 0 }),
-  PgProtocol.encodeSync()
-])
+const sync: Uint8Array = PgProtocol.encodeSync()
+const execute: Uint8Array = PgProtocol.encodeExecute({ portal: "", maxRows: 0 })
+/** `Describe` / `Execute` for one batch statement; the batch ends with one `Sync`. */
+const describeExecute: Uint8Array = concat([PgProtocol.encodeDescribe({ target: "portal", name: "" }), execute])
+const describeExecuteSync: Uint8Array = concat([describeExecute, sync])
 
 /** The same tail for a statement whose columns are already known. */
-const executeSync: Uint8Array = concat([
-  PgProtocol.encodeExecute({ portal: "", maxRows: 0 }),
-  PgProtocol.encodeSync()
-])
+const executeSync: Uint8Array = concat([execute, sync])
 
 /** The default number of statements a connection keeps prepared. */
 const defaultPreparedStatements = 100
@@ -1101,6 +1304,25 @@ interface Plan {
   readonly description: Description | undefined
   /** Set by the cycle when the backend rejected the name or the cached plan. */
   stale: boolean
+  /** Number of statements in the cycle. */
+  readonly statements: number
+}
+
+/** Plans one attempt. The cache is `undefined` on a retry; batches ignore both arguments. */
+type EncodeCycle = (cache: PreparedCache | undefined, output: Output) => Plan
+
+const encodeUnnamedParseBind = (
+  sql: string,
+  parameters: ReadonlyArray<PgTypes.Parameter>,
+  parameterTypes: ReadonlyArray<number>,
+  encodeBind: BindEncoder,
+  textResults = false
+): readonly [parse: Uint8Array, bind: Uint8Array] => {
+  const parse = PgProtocol.encodeParse({ name: "", query: sql, parameterTypes })
+  if (EffectResult.isFailure(parse)) throw parse.failure
+  const bind = encodeBind({ portal: "", statement: "", parameters, textResults })
+  if (EffectResult.isFailure(bind)) throw bind.failure
+  return [parse.success, bind.success]
 }
 
 /** The unnamed path: `Parse` / `Bind` / `Describe` / `Execute` / `Sync`. */
@@ -1108,20 +1330,63 @@ const encodeUnnamed = (
   sql: string,
   parameters: ReadonlyArray<PgTypes.Parameter>,
   parameterTypes: ReadonlyArray<number>,
-  encodeBind: BindEncoder
+  encodeBind: BindEncoder,
+  textResults: boolean
 ): Plan => {
-  const parse = PgProtocol.encodeParse({ name: "", query: sql, parameterTypes })
-  if (EffectResult.isFailure(parse)) throw parse.failure
-  const bind = encodeBind({ portal: "", statement: "", parameters })
-  if (EffectResult.isFailure(bind)) throw bind.failure
+  const [parse, bind] = encodeUnnamedParseBind(sql, parameters, parameterTypes, encodeBind, textResults)
   return {
-    frame: concat([parse.success, bind.success, describeExecuteSync]),
+    frame: concat([parse, bind, describeExecuteSync]),
     closes: 0,
     parses: true,
     describes: true,
     prepared: undefined,
     description: undefined,
-    stale: false
+    stale: false,
+    statements: 1
+  }
+}
+
+const inferParameters = (
+  params: ReadonlyArray<unknown>,
+  registry: PgTypes.Registry | undefined
+): { readonly parameters: Array<PgTypes.Parameter>; readonly parameterTypes: Array<number> } => {
+  const count = params.length
+  const parameters: Array<PgTypes.Parameter> = new Array(count)
+  const parameterTypes: Array<number> = new Array(count)
+  for (let index = 0; index < count; index++) {
+    const parameter = inferParameter(params[index], registry)
+    parameters[index] = parameter
+    parameterTypes[index] = parameter.oid
+  }
+  return { parameters, parameterTypes }
+}
+
+/**
+ * Unnamed `Parse` / `Bind` / `Describe` / `Execute` per statement, then one
+ * `Sync`. Nothing is named, so a batch bypasses the prepared statement cache
+ * and is never retried.
+ */
+const encodeBatch = (
+  statements: ReadonlyArray<BatchStatement>,
+  registry: PgTypes.Registry | undefined,
+  encodeBind: BindEncoder
+): Plan => {
+  const chunks: Array<Uint8Array> = []
+  for (const statement of statements) {
+    const { parameterTypes, parameters } = inferParameters(statement.params ?? emptyParams, registry)
+    const [parse, bind] = encodeUnnamedParseBind(statement.sql, parameters, parameterTypes, encodeBind)
+    chunks.push(parse, bind, describeExecute)
+  }
+  chunks.push(sync)
+  return {
+    frame: concat(chunks),
+    closes: 0,
+    parses: true,
+    describes: true,
+    prepared: undefined,
+    description: undefined,
+    stale: false,
+    statements: statements.length
   }
 }
 
@@ -1140,29 +1405,23 @@ const encodeQuery = (
   params: ReadonlyArray<unknown>,
   registry: PgTypes.Registry | undefined,
   encodeBind: BindEncoder,
-  cache: PreparedCache | undefined
+  cache: PreparedCache | undefined,
+  textResults: boolean
 ): Plan => {
-  const count = params.length
-  const parameters: Array<PgTypes.Parameter> = new Array(count)
-  const parameterTypes: Array<number> = new Array(count)
-  for (let index = 0; index < count; index++) {
-    const parameter = inferParameter(params[index], registry)
-    parameters[index] = parameter
-    parameterTypes[index] = parameter.oid
-  }
+  const { parameterTypes, parameters } = inferParameters(params, registry)
 
   if (cache === undefined) {
-    return encodeUnnamed(sql, parameters, parameterTypes, encodeBind)
+    return encodeUnnamed(sql, parameters, parameterTypes, encodeBind, textResults)
   }
 
-  const prepared = cache.get(sql, parameterTypes)
+  const prepared = cache.get(sql, parameterTypes, textResults)
   if (!prepared.ready && prepared.parsing) {
     // Another cycle is already on the wire carrying this name's `Parse`.
     // Naming it again would collide, and reusing it would mean binding to
     // columns nobody has seen yet, so this execution goes unnamed.
-    return encodeUnnamed(sql, parameters, parameterTypes, encodeBind)
+    return encodeUnnamed(sql, parameters, parameterTypes, encodeBind, textResults)
   }
-  const bind = encodeBind({ portal: "", statement: prepared.name, parameters })
+  const bind = encodeBind({ portal: "", statement: prepared.name, parameters, textResults })
   if (EffectResult.isFailure(bind)) throw bind.failure
   const parse = prepared.ready ? undefined : PgProtocol.encodeParse({ name: prepared.name, query: sql, parameterTypes })
   if (parse !== undefined && EffectResult.isFailure(parse)) throw parse.failure
@@ -1178,7 +1437,8 @@ const encodeQuery = (
       describes: false,
       prepared,
       description: prepared.description,
-      stale: false
+      stale: false,
+      statements: 1
     }
   }
 
@@ -1192,14 +1452,15 @@ const encodeQuery = (
     describes: true,
     prepared,
     description: undefined,
-    stale: false
+    stale: false,
+    statements: 1
   }
 }
 
 /**
- * The statements one connection has prepared, keyed by SQL text and the
- * parameter OIDs inferred for it: the same text with differently typed
- * parameters is a different statement to the backend.
+ * Prepared statements for one connection, keyed by result format, parameter
+ * OIDs, and SQL text. Text-format runs are keyed separately because cached
+ * descriptions hold format-specific column readers.
  *
  * The cache is bounded and evicts least-recently-used. An evicted statement is
  * closed on the backend, but its `Close` waits for the next statement to go
@@ -1216,8 +1477,8 @@ class PreparedCache {
     this.max = max
   }
 
-  get(sql: string, parameterTypes: ReadonlyArray<number>): Prepared {
-    const key = parameterTypes.length === 0 ? sql : `${sql}\u0000${parameterTypes.join(",")}`
+  get(sql: string, parameterTypes: ReadonlyArray<number>, textResults: boolean): Prepared {
+    const key = `${textResults ? "T" : "B"}\u0000${parameterTypes.join(",")}\u0000${sql}`
     const found = this.statements.get(key)
     if (found !== undefined) {
       // Re-insert to move it to the end: `Map` iterates in insertion order, so
@@ -1307,6 +1568,7 @@ type BindEncoder = (options: {
   readonly portal: string
   readonly statement: string
   readonly parameters: ReadonlyArray<PgTypes.Parameter>
+  readonly textResults: boolean
 }) => EffectResult.Result<Uint8Array, PgProtocol.EncodeError | PgTypes.CodecError>
 
 /**
@@ -1351,6 +1613,12 @@ const connectionQueryError = (cause: unknown, message: string): SqlError =>
 const pinReleasedError = (): SqlError =>
   connectionQueryError(new Error("Pinned connection was released"), "PgConnection: Pinned connection was released")
 
+const unconfirmedCancelError = (): SqlError =>
+  connectionQueryError(
+    new Error("Connection retired after unconfirmed cancellation"),
+    "PgConnection: Connection retired after unconfirmed cancellation"
+  )
+
 const escapeIdentifier = (identifier: string): string => `"${identifier.replaceAll("\"", "\"\"")}"`
 
 type QueryPhase = "close" | "parse" | "bind" | "describe" | "rows" | "complete" | "error" | "drain"
@@ -1363,6 +1631,11 @@ type QueryPhase = "close" | "parse" | "bind" | "describe" | "rows" | "complete" 
 const skippedWhileDraining = (message: PgProtocol.BackendMessage<unknown>): boolean =>
   message._tag === "DataRow" || message._tag === "CommandComplete" || message._tag === "EmptyQueryResponse" ||
   message._tag === "ErrorResponse"
+
+/** Backend messages that open each subsequent statement in a batch. */
+const opensStatement = (message: PgProtocol.BackendMessage<unknown>): boolean =>
+  message._tag === "ParseComplete" || message._tag === "BindComplete" || message._tag === "RowDescription" ||
+  message._tag === "NoData"
 
 /**
  * Splits a command tag such as `SELECT 3` or `INSERT 0 1`. Reading the two
@@ -1404,9 +1677,13 @@ class QueryMachine implements Consumer {
   private readonly finish: (effect: Effect.Effect<QueryOutput, SqlError>) => void
   /** Installed on the parser while this machine is at the head of the queue. */
   readonly readField: PgProtocol.FieldReader<unknown> | undefined
+  private readonly output: Output
   /** Object rows, or `undefined` when the caller asked for positional ones. */
-  private readonly rows: Array<Row> | undefined
-  private readonly values: Array<ReadonlyArray<unknown>> | undefined
+  private rows: Array<Row> | undefined
+  private values: Array<ReadonlyArray<unknown>> | undefined
+  /** Statements left, including the current one. */
+  private remaining: number
+  private readonly results: Array<Result> = []
 
   private closes: number
   private phase: QueryPhase
@@ -1424,14 +1701,16 @@ class QueryMachine implements Consumer {
   constructor(
     conn: PgConnectionImpl,
     plan: Plan,
-    wantRows: boolean,
+    output: Output,
     finish: (effect: Effect.Effect<QueryOutput, SqlError>) => void
   ) {
     this.conn = conn
     this.plan = plan
     this.finish = finish
-    this.rows = wantRows ? [] : undefined
-    this.values = wantRows ? undefined : []
+    this.output = output
+    this.rows = output === "rows" ? [] : undefined
+    this.values = output === "rows" ? undefined : []
+    this.remaining = plan.statements
     this.closes = plan.closes
     this.phase = plan.closes > 0 ? "close" : plan.parses ? "parse" : "bind"
     const description = plan.description
@@ -1445,10 +1724,38 @@ class QueryMachine implements Consumer {
     return this.done
   }
 
+  /** Saves the statement's result, then waits for `ReadyForQuery` or the next `Parse`. */
+  private endStatement(): void {
+    this.results.push({
+      command: this.command,
+      rowCount: this.rowCount,
+      oid: this.oid,
+      rows: this.rows ?? emptyRows,
+      fields: this.resultFields
+    })
+    if (--this.remaining === 0) {
+      this.phase = "complete"
+      return
+    }
+    this.rows = this.output === "rows" ? [] : undefined
+    this.values = this.output === "rows" ? undefined : []
+    this.fieldCount = 0
+    this.resultFields = emptyFields
+    this.rowBuilder = undefined
+    this.command = ""
+    this.rowCount = 0
+    this.oid = null
+    this.conn.session.parser.readField = undefined
+    this.phase = "parse"
+  }
+
   abort(onDrained: () => void): void {
     if (this.done) return onDrained()
     this.aborted = true
     this.drainDone = onDrained
+    // Draining skips later `RowDescription`s, so don't decode their rows
+    // with this statement's reader.
+    this.conn.session.parser.readField = undefined
   }
 
   private complete(effect: Effect.Effect<QueryOutput, SqlError>): void {
@@ -1462,7 +1769,9 @@ class QueryMachine implements Consumer {
   }
 
   private failDesync(message: string): void {
-    this.conn.fatal(connectionQueryError(new Error(message), `PgConnection: ${message}`))
+    const error = connectionQueryError(new Error(message), `PgConnection: ${message}`)
+    this.conn.fatal(error)
+    this.onFatal(error)
   }
 
   onFatal(error: SqlError): void {
@@ -1493,7 +1802,7 @@ class QueryMachine implements Consumer {
     }
     if (this.phase === "drain") {
       if (message._tag === "ReadyForQuery") return this.complete(Effect.fail(this.failure!))
-      if (skippedWhileDraining(message)) return
+      if (skippedWhileDraining(message) || (this.remaining > 1 && opensStatement(message))) return
       return this.failDesync(`Unexpected ${message._tag} after a row failed to decode`)
     }
     if (this.phase === "error") {
@@ -1522,7 +1831,7 @@ class QueryMachine implements Consumer {
         return
       case "RowDescription": {
         if (this.phase !== "describe") return this.failDesync(`Unexpected RowDescription during ${this.phase}`)
-        const description = describe(message.fields, this.conn.registry)
+        const description = describe(message.fields, this.conn.registry, this.output === "text")
         if (EffectResult.isFailure(description)) {
           return this.conn.fatal(queryError(description.failure, "PgConnection: Failed to decode row"))
         }
@@ -1568,13 +1877,11 @@ class QueryMachine implements Consumer {
         this.command = parsed.command
         this.rowCount = parsed.rowCount
         this.oid = parsed.oid
-        this.phase = "complete"
-        return
+        return this.endStatement()
       }
       case "EmptyQueryResponse":
         if (this.phase !== "rows") return this.failDesync(`Unexpected EmptyQueryResponse during ${this.phase}`)
-        this.phase = "complete"
-        return
+        return this.endStatement()
       case "ErrorResponse": {
         if (isStalePreparedStatement(message.fields.code)) this.plan.stale = true
         // A cycle that carried this statement's `Parse` but failed before its
@@ -1597,16 +1904,7 @@ class QueryMachine implements Consumer {
       }
       case "ReadyForQuery":
         if (this.phase !== "complete") return this.failDesync(`Unexpected ReadyForQuery during ${this.phase}`)
-        return this.complete(Effect.succeed({
-          result: {
-            command: this.command,
-            rowCount: this.rowCount,
-            oid: this.oid,
-            rows: this.rows ?? emptyRows,
-            fields: this.resultFields
-          },
-          values: this.values ?? emptyValues
-        }))
+        return this.complete(Effect.succeed({ results: this.results, values: this.values ?? emptyValues }))
       case "CopyInResponse":
       case "CopyOutResponse":
       case "CopyBothResponse":
@@ -1652,14 +1950,14 @@ const drainAborted = (
 const runQuery = (
   conn: PgConnectionImpl,
   plan: Plan,
-  wantRows: boolean
+  output: Output
 ): Effect.Effect<QueryOutput, SqlError> =>
   Effect.callback<QueryOutput, SqlError>((resume) => {
     if (conn.deadWith !== undefined) {
       resume(Effect.fail(conn.deadWith))
       return
     }
-    const machine = new QueryMachine(conn, plan, wantRows, (effect) => {
+    const machine = new QueryMachine(conn, plan, output, (effect) => {
       conn.consumer = undefined
       resume(effect)
     })
@@ -1683,6 +1981,27 @@ const runQuery = (
     })
   })
 
+// Preserve leading U+FEFF as data rather than stripping it as a BOM.
+const textDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+
+const readText: PgProtocol.FieldReader<string | null> = (bytes, offset, size) =>
+  size < 0 ? null : textDecoder.decode(bytes.subarray(offset, offset + size))
+
+const makeTextReader = (
+  fields: ReadonlyArray<PgProtocol.FieldDescription>
+): EffectResult.Result<PgProtocol.FieldReader<string | null>, PgTypes.CodecError> => {
+  for (let index = 0; index < fields.length; index++) {
+    if (fields[index].format !== 0) {
+      return EffectResult.fail(
+        new PgTypes.CodecError({
+          message: `Only the text format is supported, column ${index} has format ${fields[index].format}`
+        })
+      )
+    }
+  }
+  return EffectResult.succeed(readText)
+}
+
 /** Turns one decoded row into an object keyed by column name. */
 type RowBuilder = (rowValues: ReadonlyArray<unknown>) => Row
 
@@ -1698,9 +2017,10 @@ const emptyFields: ReadonlyArray<Field> = []
 /** Derives the per-column readers and the row constructor for a description. */
 const describe = (
   fields: ReadonlyArray<PgProtocol.FieldDescription>,
-  registry: PgTypes.Registry | undefined
+  registry: PgTypes.Registry | undefined,
+  textResults = false
 ): EffectResult.Result<Description, PgTypes.CodecError> => {
-  const reader = PgTypes.makeFieldReader(fields, registry)
+  const reader = textResults ? makeTextReader(fields) : PgTypes.makeFieldReader(fields, registry)
   if (EffectResult.isFailure(reader)) return EffectResult.fail(reader.failure)
   const resultFields: Array<Field> = new Array(fields.length)
   for (let index = 0; index < fields.length; index++) {
@@ -2033,7 +2353,7 @@ const unlisten = (conn: PgConnectionImpl, pinned: PinnedPgConnection, identifier
         unlistenTimeoutMillis
       )
       return Effect.ensuring(
-        Effect.ignore(conn.cycleOwned(`UNLISTEN ${identifier}`, emptyParams, true, conn.prepared)),
+        Effect.ignore(conn.cycleOwned(conn.queryCycle(`UNLISTEN ${identifier}`, emptyParams), "rows", conn.prepared)),
         Effect.andThen(Effect.sync(() => clearTimeout(timeout)), releaseUnlisten(conn, pinned))
       )
     }
@@ -2106,7 +2426,11 @@ const sendCancelRequest = (config: ResolvedConfig, session: Session): Effect.Eff
     return Effect.sync(finish)
   })
 
-const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): Effect.Effect<Session, SqlError> =>
+const connect = (
+  config: ResolvedConfig,
+  resolvedPassword: string | undefined,
+  failure: ConnectFailure
+): Effect.Effect<Session, SqlError> =>
   Effect.callback<Session, SqlError>((resume) => {
     let done = false
     let socket: Duplex
@@ -2117,20 +2441,35 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
     let processId = 0
     let secretKey = 0
 
-    const fail = (reason: SqlErrorReason): void => {
+    const fail = (reason: SqlErrorReason, type: ConnectFailureType, sqlState?: string): void => {
       if (done) return
       done = true
+      failure.type = type
+      failure.sqlState = sqlState
       socket?.destroy()
       resume(Effect.fail(new SqlError({ reason })))
     }
-    const failConnect = (cause: unknown, message: string): void =>
-      fail(new ConnectionError({ cause, message, operation: "connect" }))
+    const failConnect = (cause: unknown, message: string, type: ConnectFailureType = "other"): void =>
+      fail(new ConnectionError({ cause, message, operation: "connect" }), type)
     const failAuth = (cause: unknown, message: string): void =>
-      fail(new AuthenticationError({ cause, message, operation: "connect" }))
+      fail(new AuthenticationError({ cause, message, operation: "connect" }), "auth")
+    const failErrorResponse = (fields: PgProtocol.ErrorFields, message: string): void => {
+      const reason = classifyFields(fields, message, "connect")
+      const code = fields.code
+      fail(
+        reason,
+        reason._tag === "AuthenticationError" ? "auth" : "refused",
+        code !== undefined && sqlStatePattern.test(code) ? code : undefined
+      )
+    }
 
-    const onError = (cause: Error) => failConnect(cause, "PgConnection: Failed to connect")
+    const onError = (cause: Error) => failConnect(cause, "PgConnection: Failed to connect", "refused")
     const onClose = () =>
-      failConnect(new Error("Connection closed unexpectedly"), "PgConnection: Connection closed during startup")
+      failConnect(
+        new Error("Connection closed unexpectedly"),
+        "PgConnection: Connection closed during startup",
+        "refused"
+      )
 
     const password = (): string | undefined => {
       if (resolvedPassword === undefined) {
@@ -2219,7 +2558,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
           secretKey = message.secret
           return
         case "ErrorResponse":
-          return fail(classifyFields(message.fields, "PgConnection: Failed to connect", "connect"))
+          return failErrorResponse(message.fields, "PgConnection: Failed to connect")
         case "ReadyForQuery":
           if (scram !== undefined) {
             return failAuth(
@@ -2280,7 +2619,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
             "PgConnection: Invalid SSLRequest response"
           )
         }
-        return fail(classifyFields(message.fields, "PgConnection: Failed to negotiate TLS", "connect"))
+        return failErrorResponse(message.fields, "PgConnection: Failed to negotiate TLS")
       }
       socket.off("data", onSslResponse)
       if (chunk.length !== 1) {
@@ -2295,7 +2634,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
       }
       if (response.success === "N") {
         if (config.sslOptional) return startup()
-        return failConnect(new Error("The server does not support TLS"), "PgConnection: Server refused TLS")
+        return failConnect(new Error("The server does not support TLS"), "PgConnection: Server refused TLS", "refused")
       }
       const raw = socket
       raw.off("error", onError)
@@ -2334,11 +2673,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
           ...(config.keepAlive !== undefined && { keepAlive: true, keepAliveInitialDelay: config.keepAlive })
         })
     } catch (cause) {
-      resume(Effect.fail(
-        new SqlError({
-          reason: new ConnectionError({ cause, message: "PgConnection: Failed to connect", operation: "connect" })
-        })
-      ))
+      failConnect(cause, "PgConnection: Failed to connect", "refused")
       return
     }
     socket.on("error", onError)

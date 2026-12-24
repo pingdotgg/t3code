@@ -1,4 +1,6 @@
 import type { StaticScreenProps } from "@react-navigation/native";
+import type { TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { AddProjectDestinationScreen } from "./AddProjectScreen";
 
 type AddProjectDestinationRouteParams = {
@@ -8,6 +10,8 @@ type AddProjectDestinationRouteParams = {
   readonly repositoryTitle?: string | string[];
   readonly repositoryName?: string | string[];
   readonly prompt?: string | string[];
+  readonly subdirectory?: string;
+  readonly handoff?: ScopedThreadRef & { readonly turnItemId?: TurnItemId };
 };
 
 export function AddProjectDestinationRoute({

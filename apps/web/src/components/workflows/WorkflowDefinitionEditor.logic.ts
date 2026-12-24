@@ -1,3 +1,5 @@
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+
 /**
  * What a new version of the file on disk means for an editor holding `baseline`. A change that
  * lands while a save is out is never the save's own unless it is the saved text itself.
@@ -7,9 +9,9 @@ export function diskChange(input: {
   readonly baseline: string;
   readonly dirty: boolean;
   readonly saving: string | null;
-}): "follow" | "stale" | "ignore" {
+}): "follow" | "stale" | "settle" | "ignore" {
   if (input.saving !== null) return input.source === input.saving ? "ignore" : "stale";
-  if (input.source === input.baseline) return "ignore";
+  if (input.source === input.baseline) return input.dirty ? "settle" : "ignore";
   return input.dirty ? "stale" : "follow";
 }
 
@@ -21,3 +23,13 @@ export interface DiskChange {
 /** The warning after a save: the change the person saved over is settled, any later one stays. */
 export const staleAfterSave = (now: DiskChange | null, overwrote: DiskChange | null) =>
   now === overwrote ? null : now;
+
+/** Plain Cmd+S on macOS or Ctrl+S elsewhere; another modifier makes it a different shortcut. */
+export const isSaveChord = (
+  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">,
+  mac: boolean,
+) =>
+  (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+  !event.shiftKey &&
+  !event.altKey &&
+  resolveEventKeys(event).has("s");

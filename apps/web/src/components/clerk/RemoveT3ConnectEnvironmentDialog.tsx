@@ -1,5 +1,5 @@
 import { Discovery } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
@@ -51,7 +51,7 @@ export function RemoveT3ConnectEnvironmentDialog({
       <T>T3 Connect settings</T>
     </InlineButton>
   ) : (
-    gt("T3 Connect settings")
+    gt`T3 Connect settings`
   );
 
   return (
@@ -79,7 +79,7 @@ export function RemoveT3ConnectEnvironmentDialog({
                   <Var>{accountPageLink}</Var> to free it.
                 </T>
               ) : shown.registration === "unregistered" ? (
-                gt("It's no longer on your T3 Connect account.")
+                gt`It's no longer on your T3 Connect account.`
               ) : (
                 <T>
                   This doesn't change your T3 Connect account. To deregister it there, use{" "}

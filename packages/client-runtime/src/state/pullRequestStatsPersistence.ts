@@ -3,7 +3,7 @@ import {
   PullRequestListStatsInput,
   type PullRequestListStatsResult,
   type PullRequestRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -36,6 +36,9 @@ export function persistPullRequestStats(): QueryPersistence<PullRequestListStats
           const ref = input.refs.find(
             (ref) =>
               ref.projectId === stat.projectId &&
+              (stat.host === undefined ||
+                ref.host === undefined ||
+                ref.host.toLowerCase() === stat.host) &&
               ref.repository === stat.repository &&
               ref.number === stat.number,
           );

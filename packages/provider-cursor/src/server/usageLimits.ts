@@ -1,4 +1,4 @@
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { CursorSettings } from "../settings.ts";
 import { CURSOR_USAGE_WINDOWS } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
@@ -80,7 +80,7 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
         return makeUnavailableUsageLimits({
           checkedAt,
           reason: "unsupported",
-          message: "Cursor usage for an API key requires the default Cursor endpoint.",
+          message: "Grok Build usage for an API key requires the default Cursor endpoint.",
         });
       }
       token = yield* exchangeCursorApiKey(apiKey);
@@ -107,7 +107,7 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
       makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",
-        message: "Cursor could not read usage limits.",
+        message: "Grok Build could not read usage limits.",
       }),
     ),
   );

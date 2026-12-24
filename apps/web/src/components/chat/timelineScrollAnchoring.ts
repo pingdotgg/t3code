@@ -1,4 +1,5 @@
-import type { MessageId, RunId } from "@t3tools/contracts";
+import type { RunFolds } from "@t3tools/client-runtime/work-log/run-folds";
+import type { MessageId, RunId, RunAttemptId } from "@t3tools/contracts/baseSchemas";
 
 export interface TimelineRunObservation {
   readonly threadKey: string | null;
@@ -32,7 +33,6 @@ export function observeTimelineRun(
   }
   return { observation, anchorMessageId: input.messageId };
 }
-import type { RunAttemptId } from "@t3tools/contracts";
 
 // Match the titlebar fade inset so draft promotion preserves the first row's position.
 export const CHAT_TIMELINE_ANCHOR_OFFSET = 24;
@@ -91,34 +91,13 @@ export function timelineContentOverflowsViewport(
   return lastBottom > visibleScrollLength;
 }
 
-export function resolveDisclosureRevealScrollDelta({
-  rowTop,
-  rowBottom,
-  viewportTop,
-  viewportBottom,
-  composerOverlayHeight,
-  anchorOffset,
-}: {
-  readonly rowTop: number;
-  readonly rowBottom: number;
-  readonly viewportTop: number;
-  readonly viewportBottom: number;
-  readonly composerOverlayHeight: number;
-  readonly anchorOffset: number;
-}): number {
-  const hiddenBelow = rowBottom - (viewportBottom - composerOverlayHeight);
-  if (!(hiddenBelow > 0)) return 0;
-  const roomAbove = rowTop - (viewportTop + anchorOffset);
-  return Math.max(0, Math.min(hiddenBelow, roomAbove));
-}
-
 export interface RememberedTimelinePosition {
   readonly rowId: string;
   readonly offsetWithinRow: number;
   readonly scrollOffset: number;
   readonly atEnd: boolean;
   readonly disclosures?: {
-    readonly runs: ReadonlySet<RunId>;
+    readonly runs: RunFolds;
     readonly workGroups: ReadonlySet<string>;
     readonly attempts: ReadonlySet<RunAttemptId>;
     readonly workGroupState: {

@@ -2,8 +2,8 @@ import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-label
 import {
   clampManagedRuntimeMode,
   type ManagedPolicySummary,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedPolicy";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
@@ -41,11 +41,11 @@ export function ManagedRuntimeModeNotice(props: {
   return (
     <View className="gap-2 px-4 pb-3">
       <AppText textRole="footnote" className="text-foreground-muted">
-        {gt("{denial} Switch this thread's mode to continue.", { denial })}
+        {gt`${{ denial }} Switch this thread's mode to continue.`}
       </AppText>
       {target === undefined || targetLabel === undefined ? null : (
         <Button
-          label={gt("Switch to {mode}", { mode: messages(targetLabel) })}
+          label={gt`Switch to ${{ mode: messages(targetLabel) }}`}
           onPress={() => updateComposerDraftSettings(props.threadKey, { runtimeMode: target })}
         />
       )}

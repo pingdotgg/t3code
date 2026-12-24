@@ -4,7 +4,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { PullRequestCardGroup, PullRequestCardRow } from "./PullRequestControls";
-import { pullRequestLayerParams } from "./pullRequestStack";
+import { pullRequestLayerParams } from "@t3tools/client-runtime/pull-request-stack";
 import { pullRequestStatus } from "./pullRequestStatus";
 import type { PullRequestParams } from "./usePullRequestDiff";
 import type { PullRequestStackState } from "./usePullRequestStack";
@@ -29,9 +29,9 @@ export function PullRequestStackCard(props: {
     return (
       <PullRequestCardGroup>
         <PullRequestCardRow
-          title={gt("Stack", { $context: "stacked pull requests" })}
+          title={gt({ context: "stacked pull requests" })`Stack`}
           icon={PullRequestGlyph.stack}
-          value={gt("{position} of {total}", { position: summary.position, total: summary.size })}
+          value={gt`${{ position: summary.position }} of ${{ total: summary.size }}`}
           last
         />
       </PullRequestCardGroup>
@@ -41,16 +41,13 @@ export function PullRequestStackCard(props: {
   return (
     <PullRequestCardGroup>
       <PullRequestCardRow
-        title={gt("Stack", { $context: "stacked pull requests" })}
+        title={gt({ context: "stacked pull requests" })`Stack`}
         icon={PullRequestGlyph.stack}
-        value={gt("{position} of {total}", { position, total: stack.layers.length })}
+        value={gt`${{ position }} of ${{ total: stack.layers.length }}`}
         accessibilityLabel={
           props.state.isFresh
-            ? gt("Stack, {position} of {total}", { position, total: stack.layers.length })
-            : gt("Stack, {position} of {total}, showing saved stack", {
-                position,
-                total: stack.layers.length,
-              })
+            ? gt`Stack, ${{ position }} of ${{ total: stack.layers.length }}`
+            : gt`Stack, ${{ position }} of ${{ total: stack.layers.length }}, showing saved stack`
         }
         expanded={expanded}
         onPress={() => setExpanded(!expanded)}
@@ -70,13 +67,8 @@ export function PullRequestStackCard(props: {
                   title={layer.title ?? layer.headBranch}
                   icon={status.icon}
                   tint={status.tint}
-                  value={
-                    selected ? gt("Current", { $context: "current stack layer" }) : status.label
-                  }
-                  detail={`#${layer.number} · ${gt("{position} of {total}", {
-                    position: index + 1,
-                    total: stack.layers.length,
-                  })}`}
+                  value={selected ? gt({ context: "current stack layer" })`Current` : status.label}
+                  detail={`#${layer.number} · ${gt`${{ position: index + 1 }} of ${{ total: stack.layers.length }}`}`}
                   onPress={
                     selected
                       ? undefined

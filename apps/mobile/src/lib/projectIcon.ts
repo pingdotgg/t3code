@@ -1,6 +1,7 @@
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts";
+import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
 import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
+import { projectMonogram } from "@t3tools/shared/projectMonogram";
 import type { AppSymbolName } from "../components/ui/AppSymbol";
 
 export type ProjectIconGlyph =
@@ -12,26 +13,9 @@ export function countGlyphs(text: string): number {
   return Array.from(text.replace(/\p{M}/gu, "")).length;
 }
 
-function projectMonogram(projectName: string): string {
-  const words =
-    projectName
-      .normalize("NFKC")
-      .trim()
-      .match(/[\p{L}\p{N}]+/gu) ?? [];
-  const firstWord = words[0];
-  if (!firstWord) return "PR";
-
-  const glyphs = Array.from(firstWord);
-  const first = glyphs[0] ?? "P";
-  const second =
-    glyphs.slice(1).find((glyph) => /\p{N}/u.test(glyph)) ??
-    (words.length > 1 ? Array.from(words.at(-1) ?? "")[0] : glyphs.at(-1)) ??
-    first;
-  return Array.from(`${first}${second}`.toUpperCase()).slice(0, 2).join("");
-}
-
 function projectMonogramColor(projectName: string): ProjectIconColor {
-  const seed = projectName.normalize("NFKC").trim().toLocaleLowerCase("en-US") || "project";
+  // Same mapping as en-US, but Hermes on Android routes the locale-aware call through Java (~5 ms each).
+  const seed = projectName.normalize("NFKC").trim().toLowerCase() || "project";
   let index = 0;
   for (const glyph of seed) {
     index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % ProjectIconColor.literals.length;
@@ -78,20 +62,25 @@ export function resolveProjectIconSymbol(
 
 export type ProjectChipIcon = { readonly kind: "favicon"; readonly uri: string } | ProjectIconGlyph;
 
-export function resolveProjectChipIcon(
-  project: {
-    readonly title: string;
-    readonly workspaceRoot: string;
-    readonly projectIcon?: ProjectIconOverride | null;
-  } | null,
+interface ProjectChipIconSource {
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly projectIcon?: ProjectIconOverride | null;
+}
+
+export function resolveProjectChipIcon<Project extends ProjectChipIconSource>(
+  project: Project,
   scratchWorkspaceRoot: string | null | undefined,
-  faviconUrl: () => string | null,
+  faviconUrl: (source: Project) => string | null,
+  fallbacks: ReadonlyArray<Project> = [],
 ): ProjectChipIcon | null {
-  if (!project || isScratchProject(project, scratchWorkspaceRoot)) return null;
-  const glyph = resolveProjectIconGlyph(project.projectIcon, project.title);
-  if (glyph) return glyph;
-  const url = faviconUrl();
-  if (url && !isProjectFaviconFallbackUrl(url)) return { kind: "favicon", uri: url };
+  if (isScratchProject(project, scratchWorkspaceRoot)) return null;
+  for (const source of [project, ...fallbacks]) {
+    const glyph = resolveProjectIconGlyph(source.projectIcon, project.title);
+    if (glyph) return glyph;
+    const url = faviconUrl(source);
+    if (url && !isProjectFaviconFallbackUrl(url)) return { kind: "favicon", uri: url };
+  }
   return projectAutoMonogram(project.title);
 }
 

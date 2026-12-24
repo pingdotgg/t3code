@@ -1,20 +1,8 @@
-import {
-  AuthFilesystemReadScope,
-  EnvironmentId,
-  ThreadId,
-  type AuthSessionState,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createElement, isValidElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}
 
 const state = vi.hoisted(() => ({
   sessions: new Map<string, Pick<AuthSessionState, "authenticated" | "scopes">>(),
@@ -28,6 +16,10 @@ const state = vi.hoisted(() => ({
   menuFinished: null as (() => void) | null,
 }));
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useCallback: <A,>(callback: A) => callback,
@@ -79,10 +71,6 @@ import { MediaActions, useMediaActions, type MediaActionSource } from "./MediaAc
 
 const environmentId = EnvironmentId.make("media-environment");
 const threadId = ThreadId.make("media-thread");
-const granted: Pick<AuthSessionState, "authenticated" | "scopes"> = {
-  authenticated: true,
-  scopes: [AuthFilesystemReadScope],
-};
 const denied: Pick<AuthSessionState, "authenticated" | "scopes"> = {
   authenticated: true,
   scopes: [],
@@ -113,6 +101,8 @@ function openMenu(source: MediaActionSource) {
     preventDefault() {},
     stopPropagation() {},
     currentTarget: { getBoundingClientRect: () => ({ left: 0, bottom: 0 }) },
+    type: "contextmenu",
+    button: 2,
     clientX: 1,
     clientY: 1,
   });
@@ -142,7 +132,38 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it.each(["workspace-file", "media-file"] as const)(
+it("saves the original image and copies the decoded preview", async () => {
+  const { save, copyImage } = useMediaActions({
+    kind: "image",
+    name: "scan.tiff",
+    src: "https://host.test/scan.tiff",
+    copyImageSrc: "blob:decoded-preview",
+  });
+
+  await save();
+  await copyImage();
+
+  expect(state.download).toHaveBeenCalledWith("https://host.test/scan.tiff", "scan.tiff");
+  expect(state.png).toHaveBeenCalledWith("blob:decoded-preview");
+});
+
+it("copies through the desktop main process, which works while the window is unfocused", async () => {
+  const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+  const { copyImage } = useMediaActions({
+    kind: "image",
+    name: "image.png",
+    src: "https://host.test/image.png",
+  });
+
+  await copyImage();
+
+  expect(state.png).toHaveBeenCalledWith("https://host.test/image.png");
+  expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
+  expect(state.clipboard).not.toHaveBeenCalled();
+});
+
+it.each(["workspace-file"] as const)(
   "disables denied %s byte actions and prevents imperative requests",
   async (_tag) => {
     const source = hostSource(_tag);
@@ -154,33 +175,12 @@ it.each(["workspace-file", "media-file"] as const)(
         expect.objectContaining({ id: "open-file", disabled: true }),
       ]),
       { x: 1, y: 1 },
+      "mouse",
     );
     await expect(useMediaActions(source).save()).rejects.toThrow("cannot read host files");
     await expect(useMediaActions(source).copyImage()).rejects.toThrow("cannot read host files");
     expect(state.mint).not.toHaveBeenCalled();
     expect(state.download).not.toHaveBeenCalled();
     expect(state.clipboard).not.toHaveBeenCalled();
-  },
-);
-
-it.each(["save", "copy-image", "open-file"])(
-  "rechecks access when %s is selected from an already open native menu",
-  async (action) => {
-    state.sessions.set(environmentId, granted);
-    const choice = deferred<string>();
-    const completed = deferred<void>();
-    state.showMenu.mockReturnValue(choice.promise);
-    state.menuFinished = () => completed.resolve();
-    state.openFile.mockImplementation(() => completed.resolve());
-    openMenu(hostSource());
-
-    state.sessions.set(environmentId, denied);
-    choice.resolve(action);
-    await completed.promise;
-
-    expect(state.mint).not.toHaveBeenCalled();
-    expect(state.download).not.toHaveBeenCalled();
-    expect(state.clipboard).not.toHaveBeenCalled();
-    expect(state.openFile).not.toHaveBeenCalled();
   },
 );

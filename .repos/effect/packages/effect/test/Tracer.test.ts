@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { assertNone, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Scheduler, Tracer } from "effect"
+import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Logger, References, Scheduler, Tracer } from "effect"
 import { HttpBody, HttpClient, HttpClientResponse } from "effect/http"
 import { OtlpSerialization, OtlpTracer } from "effect/observability"
 import { TestClock } from "effect/testing"
@@ -229,6 +229,44 @@ describe("Tracer", () => {
 
         strictEqual(result, 42)
       }))
+  })
+
+  describe("Effect.fn", () => {
+    it.effect("ends its span under the caller's tracer context and restores the caller's frame", () => {
+      let active: string | undefined
+      const endedUnder: Array<[string, string | undefined]> = []
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options)
+          const end = span.end
+          span.end = (endTime, exit) => {
+            endedUnder.push([span.name, active])
+            end.call(span, endTime, exit)
+          }
+          return span
+        },
+        context(primitive, fiber) {
+          const previous = active
+          active = fiber.cache.span?._tag === "Span" ? fiber.cache.span.name : undefined
+          try {
+            return primitive["~effect/Effect/evaluate"](fiber)
+          } finally {
+            active = previous
+          }
+        }
+      })
+      const inner = Effect.fn("inner")(() => References.CurrentStackFrame)
+      return Effect.gen(function*() {
+        const outerFrame = yield* References.CurrentStackFrame
+        const frame = yield* inner()
+        strictEqual(frame?.parent?.parent, outerFrame)
+        strictEqual(yield* References.CurrentStackFrame, outerFrame)
+      }).pipe(
+        Effect.withSpan("outer"),
+        Effect.withTracer(tracer),
+        Effect.map(() => deepStrictEqual(endedUnder, [["inner", "outer"], ["outer", undefined]]))
+      )
+    })
   })
 
   describe("ended spans", () => {
@@ -489,6 +527,32 @@ describe("Tracer", () => {
           annotations: Context.empty()
         })
       ))
+
+    it.effect("treats an external span as parent context rather than a recording target", () =>
+      Effect.gen(function*() {
+        const external = Tracer.externalSpan({ traceId: "trace", spanId: "span" })
+        yield* Effect.gen(function*() {
+          const outer = (yield* Effect.currentSpan) as Tracer.NativeSpan
+          yield* Effect.gen(function*() {
+            yield* Effect.log("under external")
+            yield* Effect.annotateCurrentSpan("key", "value")
+            assert.isTrue(Cause.isNoSuchElementError(yield* Effect.flip(Effect.currentSpan)))
+            strictEqual(yield* Effect.currentParentSpan, external)
+            const child = (yield* Effect.log("under child").pipe(
+              Effect.andThen(Effect.currentSpan),
+              Effect.withSpan("child")
+            )) as Tracer.NativeSpan
+            strictEqual(getParent(child), external)
+            deepStrictEqual(child.events.map(([name]) => name), ["under child"])
+          }).pipe(Effect.withParentSpan(external))
+          strictEqual(outer.attributes.has("key"), false)
+          deepStrictEqual(outer.events, [])
+        }).pipe(
+          Effect.withSpan("outer"),
+          Effect.provide(Logger.layer([Logger.tracerLogger]))
+        )
+        deepStrictEqual(external, Tracer.externalSpan({ traceId: "trace", spanId: "span" }))
+      }))
   })
 
   describe("Effect.withTracerEnabled", () => {

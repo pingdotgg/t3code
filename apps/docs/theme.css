@@ -1,0 +1,228 @@
+/* Matches the t3.codes palette in apps/marketing/src/layouts/Layout.astro. */
+:root,
+:root[data-theme="dark"] {
+  --blume-background: #000;
+  --blume-foreground: #f5f5f5;
+  --blume-muted: #0d0d0d;
+  --blume-muted-foreground: #a3a3a3;
+  --blume-border: rgba(255, 255, 255, 0.08);
+  --blume-accent: oklch(0.68 0.17 264);
+  --blume-code-background: #0a0a0a;
+  /* t3.codes stack. Blume self-hosts Inter (the -src variable) where the
+     marketing site loads @fontsource-variable/inter. */
+  --blume-font-display:
+    -apple-system, BlinkMacSystemFont, var(--blume-font-body-src, "Segoe UI", system-ui, sans-serif);
+  --blume-font-body:
+    -apple-system, BlinkMacSystemFont, var(--blume-font-body-src, "Segoe UI", system-ui, sans-serif);
+  --blume-font-mono:
+    ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --t3-border-strong: rgba(255, 255, 255, 0.14);
+  /* The t3.codes container (1240px) widened to fit the docs' three columns. */
+  --t3-frame: 82rem;
+  --t3-frame-inset: max(1.125rem, calc((100% - var(--t3-frame)) / 2 + 1.125rem));
+}
+
+/* Header: the t3.codes nav, lined up with the sidebar text below it. */
+[data-blume-header] {
+  border-bottom: 1px solid var(--blume-border);
+}
+[data-blume-header] a[href="https://t3.codes"] {
+  align-items: baseline;
+  gap: 4px;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+}
+[data-blume-header] a[href="https://t3.codes"] > span:first-child {
+  height: auto;
+  align-self: baseline;
+}
+[data-blume-header] a[href="https://t3.codes"] svg {
+  height: 1cap;
+}
+[data-blume-header] a[href="https://t3.codes"] > span:last-child {
+  color: var(--blume-muted-foreground);
+}
+[data-blume-header] a[href="https://t3.codes/download"] {
+  font-weight: 400;
+}
+
+/* One centered frame for header, columns, and footer. */
+[data-blume-doc-grid] {
+  max-width: var(--t3-frame);
+}
+@media (min-width: 64rem) {
+  [data-blume-header],
+  [data-blume-footer] {
+    padding-inline: var(--t3-frame-inset);
+  }
+  #blume-nav-drawer {
+    padding-inline: 0.5rem;
+  }
+}
+@media (min-width: 80rem) {
+  /* Wide enough for every sidebar label but the three longest. */
+  [data-blume-doc-grid]:has(> [data-blume-toc]) {
+    grid-template-columns: 18.5rem minmax(0, 1fr) 17.5rem;
+  }
+  [data-blume-doc-grid]:has(> [data-blume-toc]) > #blume-content {
+    padding-inline: 2rem;
+  }
+}
+
+/* Sidebar: full labels, a neutral current row, and links set in under
+   their group heading along a guide line at the heading's text edge. */
+.blume-nav-link,
+.blume-nav-heading > span {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+.blume-nav-link {
+  border-radius: 6px;
+}
+.blume-nav-link[aria-current="page"] {
+  background: rgba(255, 255, 255, 0.08);
+}
+.blume-nav-heading + div {
+  margin-inline-start: 0.625rem;
+  padding-inline-start: 0.375rem;
+  border-inline-start: 1px solid var(--blume-border);
+}
+
+/* "Show more" (Sidebar.astro): a collapsed group keeps its first five links
+   and the current page. */
+[data-t3-collapsed] > ul > li:nth-child(n + 6):not(:has([aria-current="page"])) {
+  display: none;
+}
+.t3-nav-more {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  width: 100%;
+  border-radius: 6px;
+  padding: 0.375rem 0.625rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  text-align: start;
+  color: var(--blume-muted-foreground);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .t3-nav-more:hover {
+    background: var(--blume-muted);
+    color: var(--blume-foreground);
+  }
+}
+.t3-nav-more svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+}
+.t3-nav-more[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+/* Images narrower than the article column sit centered in it. */
+.prose :where(img) {
+  margin-inline: auto;
+}
+
+/* Right rail keeps the outline, Edit on GitHub, and Copy as Markdown. */
+[data-blume-scroll-top] {
+  display: none;
+}
+
+/* Prose: the t3.codes legal-page type scale (LegalPage.astro). */
+.prose {
+  font-size: 0.98rem;
+  line-height: 1.75;
+}
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  letter-spacing: -0.02em;
+}
+.prose :where(h1) {
+  font-size: 2.25rem;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+.prose :where(h2) {
+  font-size: 1.5rem;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  margin-top: 2.75rem;
+}
+.prose :where(h3) {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+@media (max-width: 640px) {
+  .prose :where(h1) {
+    font-size: 2rem;
+  }
+  .prose :where(h2) {
+    font-size: 1.375rem;
+  }
+}
+.prose :where(a):not(:where(.blume-heading-anchor, [data-blume-card])) {
+  text-decoration-color: color-mix(in srgb, var(--blume-accent) 55%, transparent);
+  text-decoration-style: solid;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 0.16s ease;
+}
+.prose :where(a):not(:where(.blume-heading-anchor, [data-blume-card])):hover {
+  text-decoration-color: var(--blume-accent);
+}
+.prose :where(blockquote) {
+  font-style: normal;
+  quotes: none;
+}
+
+/* Prev/next: the t3.codes ghost button hover instead of a white outline. */
+nav[aria-label="Pagination"] a span {
+  display: block;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  -webkit-line-clamp: unset;
+}
+nav[aria-label="Pagination"] a:hover {
+  border-color: var(--t3-border-strong);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+/* 404: sentence-case label and the t3.codes primary button. */
+[data-nf="suggestions"] {
+  font-size: 0.875rem;
+  text-transform: none;
+}
+[data-blume-not-found] [data-nf-home] {
+  border-radius: 8px;
+  background: oklch(0.571 0.21 264);
+  color: #fff;
+  font-weight: 600;
+}
+[data-blume-not-found] [data-nf-home]:hover {
+  background: oklch(0.62 0.2 264);
+  opacity: 1;
+}
+
+/* Footer: copyright left, links right, like t3.codes. */
+@media (max-width: 63.99rem) {
+  /* Lines up with the article's 1.5rem gutter. */
+  [data-blume-footer] {
+    padding-inline: 1.5rem;
+  }
+}
+[data-blume-footer] > div {
+  display: flex;
+  justify-content: space-between;
+}
+[data-blume-footer] > div > p {
+  order: -1;
+}

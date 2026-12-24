@@ -5,8 +5,16 @@ import {
   type RemoteEnvironmentAuthError,
 } from "@t3tools/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
+import { AuthAccessTokenResult, AuthSessionState } from "@t3tools/contracts/auth";
+import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
 import {
   EnvironmentAuthInvalidError,
+  EnvironmentInternalError,
+  EnvironmentOperationForbiddenError,
+  EnvironmentRequestInvalidError,
+} from "@t3tools/contracts/environmentHttp";
+import {
   DesktopDiscoveredSshHostSchema,
   DesktopSshBearerBootstrapInputSchema,
   DesktopSshBearerRequestInputSchema,
@@ -16,21 +24,16 @@ import {
   DesktopSshHttpBaseUrlInputSchema,
   DesktopSshPasswordPromptCancelledType,
   DesktopSshPasswordPromptResolutionInputSchema,
-  ExecutionEnvironmentDescriptor,
-  EnvironmentInternalError,
-  EnvironmentOperationForbiddenError,
-  EnvironmentRequestInvalidError,
-  EnvironmentScopeRequiredError,
-  AuthAccessTokenResult,
-  AuthSessionState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { SshHttpBridgeError } from "@t3tools/ssh/errors";
 import { resolveLoopbackSshHttpBaseUrl } from "@t3tools/ssh/tunnel";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Electron from "electron";
 
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import * as SshOnboardingClaims from "../SshOnboardingClaims.ts";
 import * as DesktopSshEnvironment from "../../ssh/DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "../../ssh/DesktopSshPasswordPrompts.ts";
 
@@ -132,12 +135,25 @@ export const ensureSshEnvironment = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.ENSURE_SSH_ENVIRONMENT_CHANNEL,
   payload: DesktopSshEnvironmentEnsureInputSchema,
   result: DesktopSshEnvironmentEnsureResultSchema,
-  handler: Effect.fn("desktop.ipc.sshEnvironment.ensureEnvironment")(function* ({
-    target,
-    options,
-  }) {
+  handler: Effect.fn("desktop.ipc.sshEnvironment.ensureEnvironment")(function* (
+    { target, options },
+    event,
+  ) {
     const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
+    const renderer = event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
+    const document =
+      options?.claimTunnel === true && renderer !== undefined
+        ? SshOnboardingClaims.watchDocument(renderer)
+        : undefined;
     return yield* sshEnvironment.ensureEnvironment(target, options).pipe(
+      Effect.tap((bootstrap) => {
+        const token = bootstrap.tunnelClaim;
+        if (token === undefined) return Effect.void;
+        const finish = (retain: boolean) => sshEnvironment.finishTunnelClaim(token, retain);
+        return renderer === undefined || document === undefined
+          ? finish(false)
+          : SshOnboardingClaims.track(renderer, document, token, finish);
+      }),
       Effect.catchIf(DesktopSshEnvironment.isDesktopSshPasswordPromptCancellation, (error) =>
         Effect.succeed({
           type: DesktopSshPasswordPromptCancelledType,
@@ -145,6 +161,16 @@ export const ensureSshEnvironment = DesktopIpc.makeIpcMethod({
         }),
       ),
     );
+  }),
+});
+
+export const releaseSshTunnelClaim = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.RELEASE_SSH_TUNNEL_CLAIM_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.sshEnvironment.releaseTunnelClaim")(function* (claim, event) {
+    const renderer = event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
+    if (renderer !== undefined) yield* SshOnboardingClaims.finish(renderer, claim);
   }),
 });
 

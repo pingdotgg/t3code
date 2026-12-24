@@ -12,11 +12,14 @@ interface WorktreeRepositoryChoices {
   readonly choices: ReadonlyArray<WorktreeRepositoryChoice> | null;
   /** Whether a worktree thread has a repository to work in besides the project folder. */
   readonly tracksGitRepositories: boolean;
+  /** Reads the folders again; a repository gets its first commit outside the app. */
+  readonly refresh: () => void;
 }
 
 const NO_TRACKED_FOLDERS: WorktreeRepositoryChoices = Object.freeze({
   choices: Object.freeze([]),
   tracksGitRepositories: false,
+  refresh: () => {},
 });
 
 /**
@@ -42,11 +45,16 @@ export function useWorktreeRepositoryChoices(
   if (folders.data === null) {
     // Unknown, whether loading or unreadable: the server decides, so a worktree send it cannot
     // serve fails there and never runs in the original checkouts.
-    return { choices: null, tracksGitRepositories: true };
+    return { choices: null, tracksGitRepositories: true, refresh: folders.refresh };
   }
   const choices = worktreeRepositoryChoices({
     folders: folders.data.folders,
     projectRoot: project.workspaceRoot,
   });
-  return { choices, tracksGitRepositories: choices.length > 0 };
+  return {
+    choices,
+    // A repository with no commit yet is no choice, but the worktree is still the server's to plan.
+    tracksGitRepositories: folders.data.folders.some((folder) => folder.state === "git"),
+    refresh: folders.refresh,
+  };
 }

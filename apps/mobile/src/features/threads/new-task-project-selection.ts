@@ -5,7 +5,10 @@ import {
   isRepositoryRootProject,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -65,15 +68,15 @@ export function filterProjectScopes(
   scopes: ReadonlyArray<HomeProjectScope>,
   searchText: string,
 ): ReadonlyArray<HomeProjectScope> {
-  const query = searchText.trim().toLowerCase();
+  const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
+  const query = fold(searchText.trim());
   if (!query) return scopes;
   return scopes.filter(
     (scope) =>
-      scope.title.toLowerCase().includes(query) ||
+      fold(scope.title).includes(query) ||
       scope.projects.some(
         (project) =>
-          project.title.toLowerCase().includes(query) ||
-          project.workspaceRoot.toLowerCase().includes(query),
+          fold(project.title).includes(query) || fold(project.workspaceRoot).includes(query),
       ),
   );
 }
@@ -105,6 +108,11 @@ export function resolveNewTaskScratchOption(input: {
   return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
 }
 
+/** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */
+export function workspaceFolderName(workspaceRoot: string): string | null {
+  return /^(?:[a-zA-Z]:)?[/\\]*$/.test(workspaceRoot) ? null : fileBasename(workspaceRoot);
+}
+
 export function resolveEnvironmentProjectMatch(
   projectsOnTarget: ReadonlyArray<EnvironmentProject>,
   selectedProject: EnvironmentProject | null,
@@ -112,8 +120,9 @@ export function resolveEnvironmentProjectMatch(
   const repositoryKey = selectedProject?.repositoryIdentity
     ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
     : null;
-  // Use || null: placeholder workspaceRoot can be empty, which supplies no useful basename.
-  const workspaceBasename = selectedProject?.workspaceRoot.split("/").at(-1) || null;
+  const workspaceBasename = selectedProject
+    ? workspaceFolderName(selectedProject.workspaceRoot)
+    : null;
   // Use weaker signals only when identity is unknown; different known repositories never match by basename or title.
   const isKnownMismatch = (project: EnvironmentProject) => {
     const projectKey = project.repositoryIdentity
@@ -134,7 +143,7 @@ export function resolveEnvironmentProjectMatch(
       ? projectsOnTarget.find(
           (project) =>
             !isKnownMismatch(project) &&
-            project.workspaceRoot.split("/").at(-1) === workspaceBasename,
+            workspaceFolderName(project.workspaceRoot) === workspaceBasename,
         )
       : undefined) ??
     (selectedProject !== null
@@ -220,6 +229,20 @@ export function newTaskFilteredProject(
   return project && { environmentId: project.environmentId, projectId: project.id };
 }
 
+/** The thread list's environment filter as the list reads it: a removed or disabled host's reads as all. */
+export function newTaskListEnvironmentId(
+  environmentId: EnvironmentId | null | undefined,
+  environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly isEnabled: boolean;
+  }>,
+) {
+  return (
+    environments.find((env) => env.environmentId === environmentId && env.isEnabled)
+      ?.environmentId ?? null
+  );
+}
+
 export function newTaskDestination(options: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly requestId: string;
@@ -227,6 +250,8 @@ export function newTaskDestination(options: {
   readonly currentProject: ProjectRef | undefined;
   readonly filteredProject: ProjectRef | undefined;
   readonly lastProject: ProjectRef | undefined;
+  /** Moves the pick off a machine that cannot run a thread. */
+  readonly onReadyMachine: (project: EnvironmentProject) => EnvironmentProject;
 }) {
   const find = (ref: ProjectRef | undefined) =>
     ref &&
@@ -235,12 +260,13 @@ export function newTaskDestination(options: {
     );
   // A remembered project that was archived since opens the picker; the current one still wins.
   const last = find(options.lastProject);
-  const project =
+  const picked =
     options.useLastProject === false
       ? undefined
       : (find(options.currentProject) ??
         find(options.filteredProject) ??
         (last?.archivedAt == null ? last : undefined));
+  const project = picked && options.onReadyMachine(picked);
   return project
     ? {
         draft: {

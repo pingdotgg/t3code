@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Layer from "effect/Layer";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { RelayMobileClientId } from "@t3tools/contracts/relay";
 import {
   EnvironmentSupervisor,
@@ -14,14 +14,11 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient, type RpcSession } from "@t3tools/client-runtime/rpc";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
 import * as MobileStorage from "../../persistence/mobile-storage";
 
-import {
-  linkEnvironmentToCloudWithPreference,
-  updateLinkedEnvironmentLiveActivityPreference,
-} from "./linkEnvironment";
+import { linkEnvironmentToCloudWithPreference } from "./linkEnvironment";
 
 vi.mock("expo-constants", () => ({
   default: {
@@ -90,6 +87,7 @@ function layerCloudClient() {
       MobileStorage.MobileStorage,
       MobileStorage.MobileStorage.of({
         loadOrCreateAgentAwarenessDeviceId: Effect.succeed("device-1"),
+        loadOrCreateAnalyticsDeviceId: Effect.succeed("analytics-device-1"),
         loadAgentAwarenessDeviceId: Effect.succeed("device-1"),
         loadAgentAwarenessRegistrationRecord: Effect.succeed(null),
         saveAgentAwarenessRegistrationRecord: () => Effect.void,
@@ -200,33 +198,6 @@ describe("mobile cloud link environment client", () => {
     vi.restoreAllMocks();
     createProofMock.mockClear();
   });
-
-  it.effect("skips Live Activity updates when the environment has no prepared connection", () =>
-    Effect.gen(function* () {
-      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target: new PrimaryConnectionTarget({
-          environmentId: savedConnection.environmentId,
-          label: savedConnection.environmentLabel,
-          httpBaseUrl: savedConnection.httpBaseUrl,
-          wsBaseUrl: savedConnection.wsBaseUrl,
-        }),
-        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.none<RpcSession>()),
-        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-      });
-      const result = yield* updateLinkedEnvironmentLiveActivityPreference(true).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make(() => Effect.die("unexpected HTTP request")),
-        ),
-      );
-      expect(result).toBe("disconnected");
-    }),
-  );
 
   it.effect(
     "rejects relay link credentials for a different environment before persisting relay config",

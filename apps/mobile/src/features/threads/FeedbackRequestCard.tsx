@@ -1,5 +1,5 @@
 import { T, msg, useMessages, useGT } from "gt-react-native";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import {
   feedbackCardPreview,
   feedbackConversationHint,
@@ -14,11 +14,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  AgentFeedbackPreview,
-  EnvironmentId,
-  OrchestrationV2ProjectedTurnItem,
-} from "@t3tools/contracts";
+import type { AgentFeedbackPreview } from "@t3tools/contracts/agentFeedback";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
@@ -107,7 +105,7 @@ function PendingFeedbackRequest(props: {
       setSubmitting(false);
     });
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
-    pipe(
+    Function.pipe(
       squashAtomCommandFailure(result),
       (failure) => feedbackRequestFailureMessage(failure, m),
       setError,
@@ -135,7 +133,7 @@ function PendingFeedbackRequest(props: {
             </Text>
           </View>
           <ThemedSwitch
-            accessibilityLabel={gt("Include the conversation")}
+            accessibilityLabel={gt`Include the conversation`}
             disabled={submitting || !canAnswer}
             onValueChange={setIncludeConversation}
             value={includeConversation}
@@ -153,14 +151,14 @@ function PendingFeedbackRequest(props: {
         </Text>
       ) : null}
       <Button
-        label={gt("Send")}
+        label={gt`Send`}
         tone="primary"
         fullWidth
         disabled={submitting || !canAnswer}
         onPress={() => void send("send")}
       />
       <Button
-        label={gt("Don't send")}
+        label={gt`Don't send`}
         tone="text"
         disabled={submitting || !canAnswer}
         onPress={() => void send("decline")}
@@ -192,7 +190,7 @@ function FeedbackPreview({ preview }: { readonly preview: AgentFeedbackPreview }
             onPress={() => setOutlineOpen((value) => !value)}
           >
             <Text className="font-sans text-xs text-foreground-muted">
-              {feedbackTraceSummary(preview.trace, m)} · {outlineOpen ? gt("Hide") : gt("Show")}
+              {feedbackTraceSummary(preview.trace, m)} · {outlineOpen ? gt`Hide` : gt`Show`}
             </Text>
           </Pressable>
           {outlineOpen

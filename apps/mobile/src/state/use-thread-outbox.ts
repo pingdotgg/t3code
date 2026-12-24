@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, MessageId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "./atom-registry";
 import { environmentShell } from "./shell";
@@ -69,6 +69,11 @@ export const queuedThreadKeysAtom = Atom.make((get): ReadonlySet<string> => {
   }
   return keys;
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:queued-thread-keys"));
+
+/** Read at the moment of an action, for a check a render's value would have gone stale for. */
+export function threadHasQueuedMessages(threadKey: string): boolean {
+  return appAtomRegistry.get(queuedThreadKeysAtom).has(threadKey);
+}
 
 export function useQueuedThreadKeys(): ReadonlySet<string> {
   return useAtomValue(queuedThreadKeysAtom);

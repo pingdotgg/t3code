@@ -139,6 +139,12 @@ export * as ResponseIdTracker from "./ResponseIdTracker.ts"
 
 /**
  * @stability unstable
+ * @since 4.1.6
+ */
+export * as Skill from "./Skill.ts"
+
+/**
+ * @stability unstable
  * @since 4.0.0
  */
 export * as Telemetry from "./Telemetry.ts"
@@ -160,6 +166,12 @@ export * as Tool from "./Tool.ts"
  * @since 4.0.0
  */
 export * as Toolkit from "./Toolkit.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.5
+ */
+export * as TranscriptionModel from "./TranscriptionModel.ts"
 
 /**
  * @stability unstable

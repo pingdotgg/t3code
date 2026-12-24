@@ -23,9 +23,9 @@ const COPY = {
 } as const;
 
 const STATE_LABEL = {
-  open: msg("Open", { $context: "issue or pull request state" }),
-  closed: msg("Closed", { $context: "issue or pull request state" }),
-  merged: msg("Merged", { $context: "issue or pull request state" }),
+  open: msg({ context: "issue or pull request state" })`Open`,
+  closed: msg({ context: "issue or pull request state" })`Closed`,
+  merged: msg({ context: "issue or pull request state" })`Merged`,
 };
 
 function CompletionRow({ completion }: { readonly completion: PullRequestCompletion }) {
@@ -89,7 +89,7 @@ export function PullRequestCompletionSuggestions({
             <Pressable
               key={completion.token}
               accessibilityRole="button"
-              accessibilityLabel={gt("Insert {token}", { token: completion.token })}
+              accessibilityLabel={gt`Insert ${{ token: completion.token }}`}
               onPress={() => completions.select(completion)}
               className="flex-row items-center gap-2.5 border-border px-3.5 py-2.5 active:opacity-60"
               style={{

@@ -2,7 +2,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { SourceControlProviderError, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  SourceControlProviderError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import { CURSOR_ORIGIN_WEB_BASE_URL } from "../shared/definition.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -221,12 +224,37 @@ export const make = Effect.gen(function* () {
 
     getRepositoryCloneUrls: Effect.fn("OriginSourceControlProvider.getRepositoryCloneUrls")(
       function* (input) {
+        const repositoryName = OriginCli.parseOriginRepository(input.repository);
+        if (repositoryName === null) {
+          const detail = "Specify an Origin repository as owner/name or a Cursor Origin URL.";
+          return yield* new OriginCli.OriginCliError({
+            operation: "getRepositoryCloneUrls",
+            cwd: input.cwd,
+            reason: "failed",
+            detail,
+            userFacingDetail: detail,
+          });
+        }
         const repository = yield* getRepository(
           input.cwd,
-          input.repository,
+          repositoryName,
           "getRepositoryCloneUrls",
+        ).pipe(
+          Effect.mapError((error) =>
+            error.reason === "not-found"
+              ? new OriginCli.OriginCliError({
+                  ...error,
+                  userFacingDetail: SourceControlProvider.repositoryNotFoundDetail(repositoryName),
+                })
+              : error.httpStatus === 403
+                ? new OriginCli.OriginCliError({
+                    ...error,
+                    userFacingDetail: `Your Cursor account does not have access to ${SourceControlProvider.transportSafeSourceControlErrorValue(repositoryName)} on Origin. Ask the repository owner for access and try again.`,
+                  })
+                : error,
+          ),
         );
-        return cloneUrls(repository, input.repository);
+        return cloneUrls(repository, repositoryName);
       },
       (effect, input) =>
         effect.pipe(

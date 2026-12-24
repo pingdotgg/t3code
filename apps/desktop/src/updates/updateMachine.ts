@@ -3,7 +3,7 @@ import type {
   DesktopUpdateChannel,
   DesktopUpdateReleaseNote,
   DesktopUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 
 function nextStatusAfterDownloadFailure(
   currentState: DesktopUpdateState,
@@ -206,6 +206,22 @@ export function reduceDesktopUpdateStateOnDownloadComplete(
     message: null,
     errorContext: null,
     canRetry: true,
+  };
+}
+
+export function reduceDesktopUpdateStateOnDownloadLost(
+  state: DesktopUpdateState,
+): DesktopUpdateState {
+  if (state.downloadedVersion === null) return state;
+  return {
+    ...withoutTrackMismatch(state),
+    status: "available",
+    availableVersion: state.downloadedVersion,
+    downloadedVersion: null,
+    downloadPercent: null,
+    message: null,
+    errorContext: null,
+    canRetry: false,
   };
 }
 

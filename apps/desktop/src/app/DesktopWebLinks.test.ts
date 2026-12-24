@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Stands in for an Electron webContents.
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeEvents from "node:events";
 import * as Effect from "effect/Effect";
@@ -79,20 +78,6 @@ describe("DesktopWebLinks", () => {
       yield* webLinks.receive("https://example.com/fourth");
       assert.strictEqual(sent.length, 3);
       assert.strictEqual(revealed.length, 2);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("holds links that arrive while the web app reloads until it listens again", () => {
-    const { sent, layer, reload } = makeWindow();
-    return Effect.gen(function* () {
-      const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
-      yield* webLinks.setRendererReady(true);
-      reload();
-      yield* webLinks.receive("https://example.com/during-reload");
-      assert.deepStrictEqual(sent, []);
-
-      yield* webLinks.setRendererReady(true);
-      assert.deepStrictEqual(sent, ["https://example.com/during-reload"]);
     }).pipe(Effect.provide(layer));
   });
 

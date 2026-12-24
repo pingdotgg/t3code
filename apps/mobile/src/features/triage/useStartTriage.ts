@@ -1,14 +1,13 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
-import { useGT } from "gt-react-native";
-import { m } from "../../i18n/messages";
+import { useMessages, useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { projectEnvironment } from "../../state/projects";
@@ -28,6 +27,7 @@ const CLI_COMMAND = "npx t3 triage";
  * clones the matching source, then a No project draft opens with the prompt.
  */
 export function useStartTriage() {
+  const m = useMessages();
   const navigation = useNavigation();
   const gt = useGT();
   const selectDetail = useSelectWorkspaceDetail();
@@ -36,23 +36,17 @@ export function useStartTriage() {
 
   const fail = (message: string) =>
     Dialog.alert(
-      gt("Could not start triage"),
-      gt("{message} Run {command} in a terminal on that machine instead.", {
-        message,
-        command: CLI_COMMAND,
-      }),
+      gt`Could not start triage`,
+      gt`${{ message }} Run ${{ command: CLI_COMMAND }} in a terminal on that machine instead.`,
       [
         {
-          text: gt("Copy command"),
+          text: gt`Copy command`,
           onPress: () =>
             void Clipboard.setStringAsync(CLI_COMMAND).catch(() =>
-              Dialog.alert(
-                gt("Could not copy"),
-                gt("Type {command} instead.", { command: CLI_COMMAND }),
-              ),
+              Dialog.alert(gt`Could not copy`, gt`Type ${{ command: CLI_COMMAND }} instead.`),
             ),
         },
-        { text: gt("OK"), style: "cancel" },
+        { text: gt`OK`, style: "cancel" },
       ],
     );
   const errorMessage = (error: unknown, fallback: string) =>
@@ -76,10 +70,10 @@ export function useStartTriage() {
     const scratch = await openScratch({ environmentId, input: {} });
     if (scratch._tag === "Failure") {
       if (!isAtomCommandInterrupted(scratch)) {
-        pipe(
+        Function.pipe(
           squashAtomCommandFailure(scratch),
           (failure) =>
-            errorMessage(failure, gt("This machine cannot start threads without a project.")),
+            errorMessage(failure, gt`This machine cannot start threads without a project.`),
           fail,
         );
       }
@@ -88,9 +82,9 @@ export function useStartTriage() {
     const prepared = await prepare(environmentId);
     if (prepared._tag === "Failure") {
       if (!isAtomCommandInterrupted(prepared)) {
-        pipe(
+        Function.pipe(
           squashAtomCommandFailure(prepared),
-          (failure) => errorMessage(failure, gt("The server could not prepare it.")),
+          (failure) => errorMessage(failure, gt`The server could not prepare it.`),
           fail,
         );
       }
@@ -99,7 +93,7 @@ export function useStartTriage() {
     try {
       await waitForComposerDraftsLoaded();
     } catch {
-      fail(gt("Drafts could not be loaded."));
+      fail(gt`Drafts could not be loaded.`);
       return;
     }
     if (routeChanged()) return;
@@ -114,7 +108,7 @@ export function useStartTriage() {
         draft: {
           environmentId,
           projectId: scratch.value.id,
-          title: gt("Triage", { $context: "draft thread title" }),
+          title: gt({ context: "draft thread title" })`Triage`,
           draftId,
         },
       },

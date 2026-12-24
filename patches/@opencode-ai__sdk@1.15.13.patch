@@ -1,0 +1,49 @@
+diff --git a/dist/v2/gen/core/serverSentEvents.gen.js b/dist/v2/gen/core/serverSentEvents.gen.js
+index 9684cb4f19593266b94f78e933f5039dc362c5a9..aa36438ab3aa3adcaa8bd285dd04a1ef631770be 100644
+--- a/dist/v2/gen/core/serverSentEvents.gen.js
++++ b/dist/v2/gen/core/serverSentEvents.gen.js
+@@ -37,7 +37,10 @@ export const createSseClient = ({ onRequest, onSseError, onSseEvent, responseTra
+                 if (!response.body)
+                     throw new Error("No body in SSE response");
+                 const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+-                let buffer = "";
++                // Only newly read text is scanned for an event boundary, so one large event costs O(n)
++                // instead of rescanning and resplitting the whole buffer on every chunk.
++                let parts = [];
++                let pendingCR = false;
+                 const abortHandler = () => {
+                     try {
+                         reader.cancel();
+@@ -50,13 +53,27 @@ export const createSseClient = ({ onRequest, onSseError, onSseEvent, responseTra
+                 try {
+                     while (true) {
+                         const { done, value } = await reader.read();
+-                        if (done)
++                        if (done && !pendingCR)
+                             break;
+-                        buffer += value;
++                        // A CR ending a chunk may be the first half of a CRLF; at the end of the stream it is
++                        // a line ending of its own.
++                        let text = done ? "\r" : pendingCR ? "\r" + value : value;
++                        pendingCR = !done && text.endsWith("\r");
++                        if (pendingCR)
++                            text = text.slice(0, -1);
+                         // Normalize line endings: CRLF -> LF, then CR -> LF
+-                        buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+-                        const chunks = buffer.split("\n\n");
+-                        buffer = chunks.pop() ?? "";
++                        text = text.replace(/\r\n?/g, "\n");
++                        if (!text)
++                            continue;
++                        const previous = parts.length ? parts[parts.length - 1] : "";
++                        const boundary = text.includes("\n\n") ||
++                            (previous.endsWith("\n") && text.startsWith("\n"));
++                        parts.push(text);
++                        if (!boundary)
++                            continue;
++                        const chunks = parts.join("").split("\n\n");
++                        const rest = chunks.pop() ?? "";
++                        parts = rest ? [rest] : [];
+                         for (const chunk of chunks) {
+                             const lines = chunk.split("\n");
+                             const dataLines = [];

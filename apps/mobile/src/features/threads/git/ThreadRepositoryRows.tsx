@@ -16,14 +16,11 @@ import {
   type ThreadRepositorySection,
   type ThreadRepositorySections,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import {
-  AuthFilesystemReadScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type TaskFolder,
-} from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { memo, useState } from "react";
 
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -50,17 +47,15 @@ function repositoryRowDescription(
   if (summary === null) return error ?? resolve(msg("Checking status"));
   if (!summary.isRepository) return resolve(msg("Not a Git repository"));
   const branch = summary.branch ?? resolve(msg("Detached HEAD"));
-  if (summary.changedFiles === 0) return resolve(msg("{branch} · Clean", { branch }));
+  if (summary.changedFiles === 0) return resolve(msg`${{ branch }} · Clean`);
   return resolve(
-    msg(
-      "{branch} · {count, plural, one {{count} file} other {{count} files}} · +{insertions} −{deletions}",
+    msg`${{ branch }} · ${plural(
+      { count: summary.changedFiles },
       {
-        branch,
-        count: summary.changedFiles,
-        insertions: formatDiffCount(summary.insertions),
-        deletions: formatDiffCount(summary.deletions),
+        one: part`${{ count: summary.changedFiles }} file`,
+        other: part`${{ count: summary.changedFiles }} files`,
       },
-    ),
+    )} · +${{ insertions: formatDiffCount(summary.insertions) }} −${{ deletions: formatDiffCount(summary.deletions) }}`,
   );
 }
 
@@ -111,7 +106,7 @@ function OtherRepositoryRows(props: {
   if (folders.data === null) {
     return (
       <Text textRole="footnote" className="px-4 py-3 text-foreground-muted">
-        {folders.error ?? gt("Loading repositories…")}
+        {folders.error ?? gt`Loading repositories…`}
       </Text>
     );
   }
@@ -200,7 +195,7 @@ export function ThreadRepositoryRows(props: {
       if (isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
-        gt("Could not add {name}", { name: repository.name }),
+        gt`Could not add ${{ name: repository.name }}`,
         error instanceof Error ? error.message : String(error),
       );
       return;
@@ -218,12 +213,12 @@ export function ThreadRepositoryRows(props: {
     (showAll && sections.visible.length > THREAD_REPOSITORY_SECTIONS_VISIBLE);
 
   return (
-    <ListSection title={gt("Repositories")}>
+    <ListSection title={gt`Repositories`}>
       {explainsEmpty ? (
         <Text textRole="footnote" className="px-4 py-3 text-foreground-muted">
           {taskFolder === null
-            ? gt("Repositories appear here once this thread changes them.")
-            : gt("This thread has no repository worktrees yet.")}
+            ? gt`Repositories appear here once this thread changes them.`
+            : gt`This thread has no repository worktrees yet.`}
         </Text>
       ) : null}
       {sections.visible.map((section) => (
@@ -237,9 +232,7 @@ export function ThreadRepositoryRows(props: {
       {foldable ? (
         <ListRow
           icon={showAll ? "chevron.up" : "chevron.down"}
-          label={
-            showAll ? gt("Show fewer") : gt("Show {count} more", { count: sections.hidden.length })
-          }
+          label={showAll ? gt`Show fewer` : gt`Show ${{ count: sections.hidden.length }} more`}
           onPress={() => setShowAll((current) => !current)}
         />
       ) : null}
@@ -248,15 +241,15 @@ export function ThreadRepositoryRows(props: {
           icon="folder.badge.plus"
           label={
             addingName === null
-              ? gt("Other repositories…")
-              : gt("Adding a worktree of {name}…", { name: addingName })
+              ? gt`Other repositories…`
+              : gt`Adding a worktree of ${{ name: addingName }}…`
           }
           description={
             isPickerOpen || addingName !== null
               ? undefined
               : taskFolder === null
-                ? gt("Add a tracked repository to this thread")
-                : gt("Add a worktree of a tracked repository")
+                ? gt`Add a tracked repository to this thread`
+                : gt`Add a worktree of a tracked repository`
           }
           disabled={addingName !== null}
           onPress={() => setIsPickerOpen((current) => !current)}

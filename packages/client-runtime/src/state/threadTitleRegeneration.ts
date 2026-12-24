@@ -1,11 +1,9 @@
-import type {
-  CommandId,
-  OrchestrationV2ShellSnapshot,
-  ThreadId,
-  ThreadTitleRegenerationOutcome,
-} from "@t3tools/contracts";
+import type { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadTitleRegenerationOutcome } from "@t3tools/contracts/threadTitle";
 import * as Effect from "effect/Effect";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 export interface TitleRegenerationRequest {
   readonly threadId: ThreadId;
@@ -16,6 +14,7 @@ export interface TitleRegenerationRequest {
 export interface TitleRegenerationSources {
   readonly snapshot: Atom.Atom<OrchestrationV2ShellSnapshot | null>;
   readonly disconnected: Atom.Atom<boolean>;
+  readonly historyInvalidated: Atom.Atom<boolean>;
 }
 
 function settledOutcome(
@@ -49,7 +48,9 @@ export function waitForTitleRegenerationOutcome(
       unsubscribes = [];
     };
     const check = () => {
-      let outcome = settledOutcome(registry.get(sources.snapshot), request);
+      let outcome = registry.get(sources.historyInvalidated)
+        ? null
+        : settledOutcome(registry.get(sources.snapshot), request);
       if (outcome === undefined && registry.get(sources.disconnected)) outcome = null;
       if (outcome === undefined) return;
       release();
@@ -58,6 +59,7 @@ export function waitForTitleRegenerationOutcome(
     unsubscribes = [
       registry.subscribe(sources.snapshot, check),
       registry.subscribe(sources.disconnected, check),
+      registry.subscribe(sources.historyInvalidated, check),
     ];
     check();
     return Effect.sync(release);

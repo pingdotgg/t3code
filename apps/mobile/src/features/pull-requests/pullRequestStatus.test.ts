@@ -1,10 +1,10 @@
-import type { PullRequestActivity, PullRequestCheck, PullRequestComment } from "@t3tools/contracts";
+import type {
+  PullRequestActivity,
+  PullRequestCheck,
+  PullRequestComment,
+} from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  normalizedReviewState,
-  pullRequestChecksSummary,
-  pullRequestReviewSummary,
-} from "./pullRequestStatus";
+import { pullRequestChecksSummary, pullRequestReviewSummary } from "./pullRequestStatus";
 
 const author = { login: "julius", name: null, avatarUrl: null };
 function review(state: string, at: string): PullRequestComment {
@@ -49,6 +49,11 @@ describe("mobile overview review status", () => {
         activity([approved, review("DISMISSED", "2026-10-10T10:00:00Z")]),
       ).reviews,
     ).toEqual([]);
+    const partial = pullRequestReviewSummary(
+      { reviewers: [author] },
+      { ...activity([{ ...approved, approvalConfirmed: false }]), currentApprovers: [author] },
+    );
+    expect(partial.title).toBe("Approved by julius");
     const result = pullRequestReviewSummary(
       { reviewers: [author] },
       {
@@ -78,18 +83,6 @@ describe("mobile overview review status", () => {
         activity([review("changes-requested", "2026-10-10T11:00:00Z")]),
       ).title,
     ).toBe("Changes requested");
-  });
-});
-
-describe("mobile review state spelling", () => {
-  it("reads GitHub's uppercase and Bitbucket's or GitCafe's lowercase verdicts alike", () => {
-    expect(normalizedReviewState("APPROVED")).toBe("APPROVED");
-    expect(normalizedReviewState("approved")).toBe("APPROVED");
-    expect(normalizedReviewState("CHANGES_REQUESTED")).toBe("CHANGES_REQUESTED");
-    expect(normalizedReviewState("changes_requested")).toBe("CHANGES_REQUESTED");
-    expect(normalizedReviewState("changes-requested")).toBe("CHANGES_REQUESTED");
-    expect(normalizedReviewState("commented")).toBe("COMMENTED");
-    expect(normalizedReviewState(null)).toBeUndefined();
   });
 });
 

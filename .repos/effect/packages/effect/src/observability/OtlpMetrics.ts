@@ -396,6 +396,8 @@ export const make: (options: {
     headers: options.headers,
     compression: options.compression,
     maxBatchSize: "disabled",
+    // Each snapshot builds on the last one committed, so they go out one at a time.
+    concurrency: 1,
     exportEmpty: true,
     exportInterval: options.exportInterval ?? Duration.seconds(10),
     body: snapshot,
@@ -433,6 +435,12 @@ export const layer = (options: {
  * Creates an OTLP metrics layer from OpenTelemetry configuration.
  *
  * **Details**
+ *
+ * Metrics are exported only when an endpoint is set, through
+ * `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT`, and
+ * `OTEL_METRICS_EXPORTER` includes `otlp`. Unlike the OpenTelemetry SDK
+ * specification, `OTEL_METRICS_EXPORTER` has no default, so leaving it unset
+ * disables metrics.
  *
  * Compression accepts "gzip" or "none".
  * `OTEL_EXPORTER_OTLP_METRICS_COMPRESSION` takes precedence over
