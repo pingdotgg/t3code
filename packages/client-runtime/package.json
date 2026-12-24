@@ -286,7 +286,8 @@
     "./composer-editor/selection": "./src/composerEditor/selection.ts",
     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
     "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts",
-    "./state/scoped-server-settings": "./src/state/scopedServerSettings.ts"
+    "./state/scoped-server-settings": "./src/state/scopedServerSettings.ts",
+    "./mobile-settings-search": "./src/mobileSettingsSearch.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

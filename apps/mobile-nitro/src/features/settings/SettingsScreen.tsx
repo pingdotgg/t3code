@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
+import { startSettingsJump } from "@t3tools/client-runtime/mobile-settings-search";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -26,6 +27,7 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { GroupedRow, GroupedSection, SidebarList } from "../../ui/Grouped.tsx";
 import { rem } from "../../ui/typography.ts";
@@ -36,7 +38,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
-import { filterSettingsSections } from "./settingsSearch.ts";
+import { searchSettings } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
@@ -658,8 +660,8 @@ export function SettingsScreen() {
       m,
     ],
   );
-  const sections = useMemo(
-    () => (query.trim() === "" ? allSections : filterSettingsSections(allSections, query, m)),
+  const { sections, settings } = useMemo(
+    () => searchSettings<SettingsListRow, SettingsListSection>(allSections, query, m),
     [allSections, query, m],
   );
 
@@ -679,7 +681,7 @@ export function SettingsScreen() {
         paddingHorizontal={inSidebar ? rem(1.25) : 16}
         background={inSidebar ? theme.drawer : theme.screen}
       >
-        {sections.length === 0 ? (
+        {sections.length === 0 && settings.length === 0 ? (
           <Text
             key="empty"
             fontSize={15}
@@ -725,6 +727,35 @@ export function SettingsScreen() {
               })}
             </GroupedSection>
           ))
+        )}
+        {settings.length === 0 ? null : (
+          <GroupedSection
+            key="settings"
+            title={m(msg({ context: "single settings found by the search" })`Settings`)}
+          >
+            {settings.map(({ title, row }) => {
+              const { open } = row;
+              const disabled = row.disabled === true || open === undefined;
+              return (
+                <GroupedRow
+                  key={`${row.id}:${title}`}
+                  icon={row.icon}
+                  title={title}
+                  subtitle={row.title}
+                  disabled={disabled}
+                  chevron
+                  {...(disabled
+                    ? {}
+                    : {
+                        onPress: () => {
+                          startSettingsJump(appAtomRegistry, title);
+                          open(navigation, splitRole);
+                        },
+                      })}
+                />
+              );
+            })}
+          </GroupedSection>
         )}
       </ScrollPage>
     </View>

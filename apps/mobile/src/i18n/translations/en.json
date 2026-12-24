@@ -7604,5 +7604,6 @@
   "0e59aa604cecfd47": [["shown"], " of ", ["total"], " shown"],
   "7cd30e259a6d0e7a": [["count", "plural", { "one": ["Disable ", ["count"], " model?"], "other": ["Disable all ", ["count"], " models?"] }]],
   "806253588c3c3610": ["They leave the model picker on ", ["environment"], ". Which ones you had hidden before isn't kept."],
-  "88a0640fe7a05a52": "These models apply to the whole environment. Select All projects to change them."
+  "88a0640fe7a05a52": "These models apply to the whole environment. Select All projects to change them.",
+  "f8a27a694d6bb429": "Settings"
 }

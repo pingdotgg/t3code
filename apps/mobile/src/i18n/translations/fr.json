@@ -8116,5 +8116,6 @@
   "0e59aa604cecfd47": [["shown"], " sur ", ["total"], " affichés"],
   "7cd30e259a6d0e7a": [["count", "plural", { "one": ["Désactiver ", ["count"], " modèle ?"], "other": ["Désactiver les ", ["count"], " modèles ?"] }]],
   "806253588c3c3610": ["Ils disparaissent du sélecteur de modèles sur ", ["environment"], ". Ceux que vous aviez déjà masqués ne sont pas mémorisés."],
-  "88a0640fe7a05a52": "Ces modèles s’appliquent à tout l’environnement. Sélectionnez Tous les projets pour les modifier."
+  "88a0640fe7a05a52": "Ces modèles s’appliquent à tout l’environnement. Sélectionnez Tous les projets pour les modifier.",
+  "f8a27a694d6bb429": "Paramètres"
 }

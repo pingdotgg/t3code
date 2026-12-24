@@ -8256,5 +8256,6 @@
   "0e59aa604cecfd47": [["shown"], " von ", ["total"], " angezeigt"],
   "7cd30e259a6d0e7a": [["count", "plural", { "one": [["count"], " Modell deaktivieren?"], "other": ["Alle ", ["count"], " Modelle deaktivieren?"] }]],
   "806253588c3c3610": ["Sie verschwinden aus der Modellauswahl auf ", ["environment"], ". Welche du vorher ausgeblendet hattest, wird nicht gespeichert."],
-  "88a0640fe7a05a52": "Diese Modelle gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern."
+  "88a0640fe7a05a52": "Diese Modelle gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "f8a27a694d6bb429": "Einstellungen"
 }

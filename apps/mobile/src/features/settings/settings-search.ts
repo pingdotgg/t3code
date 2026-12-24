@@ -1,5 +1,8 @@
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
-import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
+import {
+  type MobileSettingsPage,
+  searchMobileSettings,
+} from "@t3tools/client-runtime/mobile-settings-search";
 import { mSource, msg, type Msg } from "gt-react-native";
 
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
@@ -283,41 +286,38 @@ export interface SettingsSearchRow {
   readonly terms?: readonly (string | Msg)[];
 }
 
-export interface SettingsSearchSection<Row extends SettingsSearchRow> {
-  readonly title?: string;
-  readonly rows: readonly Row[];
-}
+const PAGES: Partial<Record<string, MobileSettingsPage>> = {
+  SettingsNotifications: "notifications",
+  SettingsOrganization: "general",
+  SettingsAppearance: "appearance",
+  SettingsThreadRows: "thread-rows",
+  SettingsFollowUp: "chat",
+  SettingsKeyboard: "keyboard",
+  SettingsVoice: "voice",
+  SettingsThreads: "threads",
+  SettingsEnvironmentSourceControl: "source-control",
+  SettingsWorktrees: "worktrees",
+  SettingsEnvironmentMaintenance: "maintenance",
+  SettingsLabs: "labs",
+  SettingsAbout: "about",
+} satisfies Partial<Record<SettingsPageTarget, MobileSettingsPage>>;
 
-/**
- * Keeps the rows whose label, section, or page contents match `query`, in list order, and drops
- * sections left empty. Matching is the command palette's, so both searches agree.
- */
-export function filterSettingsSections<
+export const searchSettings = <
   Row extends SettingsSearchRow,
-  Section extends SettingsSearchSection<Row>,
->(sections: readonly Section[], query: string, resolve: MessageResolver = mSource): Section[] {
-  const normalizedQuery = foldSearchQuery(query);
-  const rows = sections.flatMap((section) =>
-    section.rows.map((row) => ({ row, section: section.title })),
+  Section extends { readonly title?: string; readonly rows: readonly Row[] },
+>(
+  sections: readonly Section[],
+  query: string,
+  resolve: MessageResolver = mSource,
+) =>
+  searchMobileSettings<Row, Section>(
+    sections,
+    (row) => ({
+      title: row.label,
+      page: PAGES[row.id],
+      terms: [...(termsById.get(row.id) ?? []), ...(row.terms ?? [])],
+    }),
+    query,
+    "react-native",
+    resolve,
   );
-  const matched = normalizedQuery
-    ? new Set(
-        rankSearchItems(rows, ({ row, section }, options) =>
-          scoreSearchTerms(
-            normalizedQuery,
-            [
-              row.label,
-              ...(section ? [section] : []),
-              ...(termsById.get(row.id) ?? []).map((term) => resolve(term)),
-              ...(row.terms ?? []).map((term) => resolve(term)),
-            ],
-            options,
-          ),
-        ).map(({ item }) => item.row),
-      )
-    : null;
-  return sections.flatMap((section) => {
-    const kept = matched ? section.rows.filter((row) => matched.has(row)) : section.rows;
-    return kept.length ? [{ ...section, rows: kept }] : [];
-  });
-}

@@ -59,7 +59,7 @@ import {
 } from "../threads/thread-list-items";
 import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { SettingsSection } from "./components/SettingsSection";
+import { SettingsJumpTarget, SettingsSection } from "./components/SettingsSection";
 import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
@@ -469,8 +469,8 @@ export function SettingsThreadRowsRouteScreen() {
             onChooseForm={(token) => setFormKey(token.key)}
           />
         </SettingsSection>
-        <View className="gap-2">
-          <Text textRole="footnote" className="px-2 font-t3-medium text-foreground-muted">
+        <SettingsJumpTarget>
+          <Text textRole="footnote" className="px-2 pb-2 font-t3-medium text-foreground-muted">
             {gt`Row height`}
           </Text>
           <View className="flex-row gap-2.5">
@@ -489,7 +489,7 @@ export function SettingsThreadRowsRouteScreen() {
               onPress={() => setSameHeight(true)}
             />
           </View>
-        </View>
+        </SettingsJumpTarget>
         <View className="rounded-full bg-grouped-card">
           <Button
             label={gt`Reset to default`}

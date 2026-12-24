@@ -8060,5 +8060,6 @@
   "0e59aa604cecfd47": [["shown"], " de ", ["total"], " visíveis"],
   "7cd30e259a6d0e7a": [["count", "plural", { "one": ["Desativar ", ["count"], " modelo?"], "other": ["Desativar todos os ", ["count"], " modelos?"] }]],
   "806253588c3c3610": ["Eles saem do seletor de modelos em ", ["environment"], ". Quais estavam ocultos antes não fica registrado."],
-  "88a0640fe7a05a52": "Estes modelos se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los."
+  "88a0640fe7a05a52": "Estes modelos se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
+  "f8a27a694d6bb429": "Configurações"
 }
