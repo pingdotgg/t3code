@@ -36,6 +36,8 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
+import { ProjectAccountSection } from "./components/SourceControlAccounts";
+import { VersionControlSection } from "./components/VersionControlSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -545,6 +547,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 )}
                 {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
+                {projectSelected ? (
+                  <ProjectAccountSection
+                    targets={targets}
+                    disabled={!canWriteSettings || managed("sourceControlHosts") !== undefined}
+                  />
+                ) : (
+                  <VersionControlSection environments={selectedTargets} />
+                )}
                 <SettingsSection title={gt`Pull requests`}>
                   <SettingsSwitchRow
                     icon={PullRequestGlyph.merged}

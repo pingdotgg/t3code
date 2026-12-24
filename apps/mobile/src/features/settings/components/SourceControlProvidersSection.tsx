@@ -33,7 +33,7 @@ import type { SettingsTarget } from "../settings-environment-filter";
 import { SettingsProviderRow } from "./SettingsProviderRow";
 import { SettingsSection } from "./SettingsSection";
 
-const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0], m: M) => {
+export const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0], m: M) => {
   const error = squashAtomCommandFailure(result);
   return error instanceof Error ? error.message : m(msg("The settings could not be saved."));
 };

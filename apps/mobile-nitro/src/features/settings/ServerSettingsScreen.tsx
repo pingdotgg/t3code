@@ -61,6 +61,8 @@ import {
   type ScopedMobileSettingsTarget,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
+import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
+import { VersionControlSection } from "./VersionControlSection.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
@@ -890,6 +892,14 @@ export function ServerSettingsScreen() {
             {!projectSelected && firstTarget !== null ? (
               <SourceControlSections target={firstTarget} canWrite={canWrite} />
             ) : null}
+            {projectSelected ? (
+              <ProjectAccountSection
+                targets={targets}
+                disabled={!canWrite || managed("sourceControlHosts") !== undefined}
+              />
+            ) : (
+              <VersionControlSection environments={selectedTargets} />
+            )}
             <GroupedSection title={m(msg("Pull requests"))}>
               {toggle(
                 "removeAgentCreditsOnMerge",

@@ -510,6 +510,9 @@ function settingsSections(input: {
           disabled: noServer,
           terms: [
             "git",
+            "jj jujutsu",
+            msg("Version control"),
+            msg("Accounts"),
             msg({ context: "settings search keyword" })`pull requests`,
             msg({ context: "settings search keyword" })`agent credits`,
             msg({ context: "settings search keyword" })`default branch`,
