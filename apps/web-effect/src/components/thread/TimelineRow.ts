@@ -793,9 +793,10 @@ function copyButton(
     );
 }
 
-// apps/web ACTIONS_REVEAL_CLASS_NAME: row actions show on hover, focus or touch.
+// apps/web ACTIONS_REVEAL_CLASS_NAME: row actions show on hover, focus or touch, and while one's
+// tooltip is open: hovering its portaled popup ends the row's hover.
 const ACTIONS_REVEAL =
-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
+  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 has-[[data-popup-open]]:opacity-100";
 const hoverActions = `flex ${ACTIONS_REVEAL}`;
 
 // apps/web's SNAP_SHOT_ATTACHMENT_FRAME_CLASS: a capture beside the message's words.
