@@ -323,7 +323,7 @@ export class GitLabCli extends Context.Service<
     readonly execute: (input: {
       readonly cwd: string;
       readonly host?: string | undefined;
-      /** A host named in the arguments instead of through `host`. See `ENVIRONMENT_TOKEN_VARIABLES`. */
+      /** The host named by the caller, which may differ from the resolved glab login host. */
       readonly callerNamedHost?: string | undefined;
       readonly args: ReadonlyArray<string>;
       readonly timeoutMs?: number;
@@ -623,12 +623,8 @@ export const make = Effect.gen(function* () {
       );
   });
 
-  // glab keeps credentials under the login host even when api_host points elsewhere.
-  const resolveHostUncached = Effect.fn("GitLabCli.resolveHost")(function* ({
-    cwd,
-    host,
-    remoteUrl,
-  }: HostLookup) {
+  // Cache misses share the public resolveHost span.
+  const resolveHostUncached = Effect.fnUntraced(function* ({ cwd, host, remoteUrl }: HostLookup) {
     const remoteUrls =
       remoteUrl === null
         ? yield* git.remotes(cwd).pipe(
@@ -638,10 +634,10 @@ export const make = Effect.gen(function* () {
                 .toSorted((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
                 .map((remote) => remote.url),
             ),
-            Effect.orElseSucceed(() => [] as string[]),
+            Effect.orElseSucceed(() => null),
           )
         : [remoteUrl];
-    const remoteHosts = remoteUrls.flatMap((url) => gitLabRemoteHost(url) ?? []);
+    const remoteHosts = (remoteUrls ?? []).flatMap((url) => gitLabRemoteHost(url) ?? []);
     const fallbackHost =
       remoteHosts.find((candidate) => candidate.toLowerCase() === host.toLowerCase()) ?? host;
     // A remote whose login host is the one requested outranks another remote's api_host alias.
@@ -650,29 +646,38 @@ export const make = Effect.gen(function* () {
       ...remoteHosts,
       fallbackHost,
     ]);
-    let settled = true;
-    for (const cliHost of candidates) {
-      const result = yield* run(
+    const getConfig = (cliHost: string, key: "api_host" | "api_protocol") =>
+      run(
         {
           cwd,
-          args: ["config", "get", "api_host", "--host", cliHost],
+          args: ["config", "get", key, "--host", cliHost],
           maxOutputBytes: 4_096,
           timeoutMs: 3_000,
         },
         (error) =>
           GitLabCliCommandError.fromVcsError({ operation: "execute", command: "glab", cwd }, error),
-      ).pipe(Effect.option);
-      if (Option.isNone(result)) {
+      ).pipe(
+        Effect.map(({ stdout }) => stdout.trim()),
+        Effect.orElseSucceed(() => null),
+      );
+    let settled = remoteUrls !== null;
+    for (const cliHost of candidates) {
+      const configured = yield* getConfig(cliHost, "api_host");
+      if (configured === null) {
         settled = false;
         continue;
       }
-      const apiHost = gitLabApiHost(result.value.stdout);
+      let apiHost = gitLabApiHost(configured);
+      // Only a bare authority on port 80 or 443 needs a second glab lookup.
+      const httpHost = gitLabApiHost(configured, "http");
+      if (apiHost !== httpHost) {
+        const protocol = yield* getConfig(cliHost, "api_protocol");
+        if (protocol === "http") apiHost = httpHost;
+        else if (protocol !== "https") settled = false;
+      }
       const webHost = apiHost ?? cliHost.toLowerCase();
       if (cliHost.toLowerCase() === host.toLowerCase() || webHost === host.toLowerCase()) {
-        return {
-          route: { cliHost, webHost },
-          settled: settled || cliHost.toLowerCase() !== host.toLowerCase(),
-        };
+        return { route: { cliHost, webHost }, settled };
       }
     }
     return { route: { cliHost: fallbackHost, webHost: host.toLowerCase() }, settled };
@@ -682,11 +687,14 @@ export const make = Effect.gen(function* () {
     timeToLive: (exit) =>
       Exit.isSuccess(exit) && exit.value.settled ? Duration.minutes(1) : Duration.zero,
   });
-  const resolveHost: GitLabCli["Service"]["resolveHost"] = (input) =>
-    Cache.get(
-      hosts,
-      new HostLookup({ cwd: input.cwd, host: input.host, remoteUrl: input.remoteUrl ?? null }),
-    ).pipe(Effect.map(({ route }) => route));
+  const resolveHost: GitLabCli["Service"]["resolveHost"] = Effect.fn("GitLabCli.resolveHost")(
+    function (input) {
+      return Cache.get(
+        hosts,
+        new HostLookup({ cwd: input.cwd, host: input.host, remoteUrl: input.remoteUrl ?? null }),
+      ).pipe(Effect.map(({ route }) => route));
+    },
+  );
 
   const execute: GitLabCli["Service"]["execute"] = Effect.fn("GitLabCli.execute")(
     function* (input) {
@@ -886,12 +894,8 @@ export const make = Effect.gen(function* () {
       const { host, projectPath } = parseRepositoryLookup(input.repository);
       return execute({
         cwd: input.cwd,
-        ...(host === null ? {} : { callerNamedHost: host }),
-        args: [
-          "api",
-          ...(host === null ? [] : ["--hostname", host]),
-          `projects/${encodeURIComponent(projectPath)}`,
-        ],
+        ...(host === null ? {} : { host, callerNamedHost: host }),
+        args: ["api", `projects/${encodeURIComponent(projectPath)}`],
       }).pipe(
         Effect.mapError((error) => {
           if (

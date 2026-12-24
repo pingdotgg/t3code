@@ -36,8 +36,8 @@ const splitCliHost = "GitLab-SSH.example.test";
 const splitMrPath = "/team/repo/-/merge_requests/42";
 
 const makeSplitHostCli = (
-  configFor: (host: string, attempt: number) => string | null,
-  remotes = [`git@${splitCliHost}:team/repo.git`],
+  configFor: (host: string, attempt: number, key: string) => string | null,
+  remotes = TestSourceControlHost.gitRemotes([`git@${splitCliHost}:team/repo.git`]),
 ) =>
   Effect.gen(function* () {
     const configHosts: string[] = [];
@@ -45,11 +45,33 @@ const makeSplitHostCli = (
     const glab = yield* GitLabCli.make.pipe(
       Effect.provide(
         TestSourceControlHost.layer({
-          git: { remotes: TestSourceControlHost.gitRemotes(remotes) },
+          git: { remotes },
           process: {
             run: (input) => {
+              if (input.command === "git") {
+                return Effect.succeed(
+                  processOutput(`origin\tgit@${splitCliHost}:team/repo.git (fetch)\n`),
+                );
+              }
               if (input.args[0] !== "config") {
                 runs.push(input);
+                if (input.args[1] === "projects/7") {
+                  return Effect.succeed(
+                    processOutput('{"id":7,"path_with_namespace":"alice/repo"}'),
+                  );
+                }
+                if (input.args[1] === "projects/team%2Frepo") {
+                  return Effect.succeed(
+                    processOutput(
+                      JSON.stringify({
+                        path_with_namespace: "team/repo",
+                        web_url: `https://${splitWebHost}/team/repo`,
+                        http_url_to_repo: `https://${splitWebHost}/team/repo.git`,
+                        ssh_url_to_repo: `git@${splitCliHost}:team/repo.git`,
+                      }),
+                    ),
+                  );
+                }
                 return Effect.succeed(
                   processOutput(
                     JSON.stringify({
@@ -66,7 +88,7 @@ const makeSplitHostCli = (
               }
               const host = input.args[4] ?? "";
               configHosts.push(host);
-              const stdout = configFor(host, configHosts.length);
+              const stdout = configFor(host, configHosts.length, input.args[2] ?? "");
               return stdout === null
                 ? Effect.fail(
                     new VcsProcessExitError({
@@ -95,10 +117,69 @@ it.effect("opens a merge request on a split host through the glab login host", (
     const reference = `https://${splitWebHost}${splitMrPath}`;
     const result = yield* glab.getMergeRequest({ cwd: "/repo", reference });
     assert.strictEqual(result.url, reference);
+    assert.strictEqual(result.headRepositoryNameWithOwner, "alice/repo");
     assert.strictEqual(runs[0]?.env?.GITLAB_HOST, splitCliHost);
     assert.strictEqual(runs[0]?.args.at(-1), `https://${splitCliHost}${splitMrPath}`);
     assert.deepStrictEqual(runs[1]?.args, ["api", "projects/7"]);
     assert.strictEqual(runs[1]?.env?.GITLAB_HOST, splitCliHost);
+  }),
+);
+
+it.effect("uses the mapped login for a repository URL without forwarding the default token", () =>
+  Effect.gen(function* () {
+    const { glab, runs } = yield* makeSplitHostCli(() => splitWebHost).pipe(
+      Effect.provideService(HostProcess.Environment, {
+        GITLAB_HOST: splitCliHost,
+        GITLAB_TOKEN: "default-host-token",
+      }),
+    );
+    const repository = `https://${splitWebHost}/team/repo`;
+    const result = yield* glab.getRepositoryCloneUrls({ cwd: "/repo", repository });
+    assert.strictEqual(result.url, repository);
+    assert.strictEqual(result.sshUrl, `git@${splitCliHost}:team/repo.git`);
+    assert.strictEqual(runs[0]?.env?.GITLAB_HOST, splitCliHost);
+    assert.strictEqual(runs[0]?.env?.GITLAB_TOKEN, "");
+  }),
+);
+
+it.effect("retries remote discovery after a transient Git failure", () =>
+  Effect.gen(function* () {
+    const remotes = vi
+      .fn(TestSourceControlHost.gitRemotes([`git@${splitCliHost}:team/repo.git`]))
+      .mockReturnValueOnce(
+        Effect.fail(
+          new VcsProcessExitError({
+            operation: "remotes",
+            command: "git",
+            cwd: "/repo",
+            exitCode: 1,
+            detail: "Remotes unavailable.",
+            failureKind: "command-failed",
+          }),
+        ),
+      );
+    const { glab } = yield* makeSplitHostCli(
+      (host) => (host === splitCliHost ? splitWebHost : ""),
+      remotes,
+    );
+    const input = { cwd: "/repo", host: splitWebHost };
+    assert.strictEqual((yield* glab.resolveHost(input)).cliHost, splitWebHost);
+    assert.strictEqual((yield* glab.resolveHost(input)).cliHost, splitCliHost);
+  }),
+);
+
+it.effect("retries the primary login after temporarily using a second matching remote", () =>
+  Effect.gen(function* () {
+    const { glab } = yield* makeSplitHostCli(
+      (_, attempt) => (attempt === 1 ? null : splitWebHost),
+      TestSourceControlHost.gitRemotes([
+        `git@${splitCliHost}:team/repo.git`,
+        "https://GitLab.Backup.Test:08443/team/repo.git",
+      ]),
+    );
+    const input = { cwd: "/repo", host: splitWebHost };
+    assert.strictEqual((yield* glab.resolveHost(input)).cliHost, "GitLab.Backup.Test:8443");
+    assert.strictEqual((yield* glab.resolveHost(input)).cliHost, splitCliHost);
   }),
 );
 
@@ -109,6 +190,30 @@ it.effect.each([
     requested: splitWebHost,
     expected: [splitCliHost, splitCliHost],
     lookups: 1,
+  },
+  {
+    name: "keeps port 443 on an HTTP API host",
+    api: "gitlab.example.test:443",
+    protocol: "http",
+    requested: "gitlab.example.test:443",
+    expected: [splitCliHost, splitCliHost],
+    lookups: 2,
+  },
+  {
+    name: "drops port 80 on an HTTP API host",
+    api: "gitlab.example.test:80",
+    protocol: "http",
+    requested: "gitlab.example.test",
+    expected: [splitCliHost, splitCliHost],
+    lookups: 2,
+  },
+  {
+    name: "drops port 443 on an HTTPS API host",
+    api: "gitlab.example.test:443",
+    protocol: "https",
+    requested: "gitlab.example.test",
+    expected: [splitCliHost, splitCliHost],
+    lookups: 2,
   },
   {
     name: "keeps a requested login host over another remote's api_host alias",
@@ -143,9 +248,12 @@ it.effect.each([
 ])("$name", ({ api, requested, expected, lookups, ...scenario }) =>
   Effect.gen(function* () {
     const { glab, configHosts, runs } = yield* makeSplitHostCli(
-      (host, attempt) =>
-        "failFirst" in scenario && attempt === 1 ? null : host === splitCliHost ? `${api}\n` : "",
-      "remotes" in scenario ? scenario.remotes : undefined,
+      (host, attempt, key) => {
+        if ("failFirst" in scenario && attempt === 1) return null;
+        if (key === "api_protocol" && "protocol" in scenario) return scenario.protocol;
+        return host === splitCliHost ? `${api}\n` : "";
+      },
+      "remotes" in scenario ? TestSourceControlHost.gitRemotes(scenario.remotes) : undefined,
     );
     yield* glab.execute({ cwd: "/repo", host: requested, args: ["api", "user"] });
     yield* glab.execute({ cwd: "/repo", host: requested, args: ["api", "user"] });
@@ -413,12 +521,18 @@ layer("GitLabCli.layer", (it) => {
     { repository: "group/project", args: ["api", "projects/group%2Fproject"], env: {} },
     {
       repository: "https://gitlab.example.com:8443/group/sub/project.git",
-      args: ["api", "--hostname", "gitlab.example.com:8443", "projects/group%2Fsub%2Fproject"],
+      args: ["api", "projects/group%2Fsub%2Fproject"],
       // The environment token is the default host's login, not this host's.
-      env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
+      env: {
+        GITLAB_HOST: "gitlab.example.com:8443",
+        GITLAB_TOKEN: "",
+        GITLAB_ACCESS_TOKEN: "",
+        OAUTH_TOKEN: "",
+      },
     },
   ])("looks up $repository by its project path", ({ repository, args, env }) =>
     Effect.gen(function* () {
+      if ("GITLAB_HOST" in env) mockedRun.mockReturnValueOnce(Effect.succeed(processOutput("")));
       mockedRun.mockReturnValueOnce(
         Effect.succeed(
           processOutput(
