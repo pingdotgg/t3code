@@ -60,6 +60,7 @@ import {
   EraserIcon,
   GitForkIcon,
   MessageSquareIcon,
+  type LucideIcon,
 } from "lucide-react";
 
 import { Spinner } from "../ui/spinner";
@@ -273,6 +274,7 @@ function SubagentAvatar({
   anyInstanceBadge,
   status,
   plain,
+  icon: Icon = BotIcon,
 }: {
   driver?: ProviderDriverKind | undefined;
   displayName?: string | undefined;
@@ -282,6 +284,7 @@ function SubagentAvatar({
   anyInstanceBadge: boolean;
   status?: OrchestrationV2TurnItem["status"] | undefined;
   plain?: boolean | undefined;
+  icon?: LucideIcon | undefined;
 }) {
   return (
     <span
@@ -309,7 +312,7 @@ function SubagentAvatar({
           indicatorBackground={plain ? "var(--background)" : "var(--card)"}
         />
       ) : (
-        <BotIcon className={plain ? "size-4 text-icon-muted" : "size-3.5 text-muted-foreground"} />
+        <Icon className={plain ? "size-4 text-icon-muted" : "size-3.5 text-muted-foreground"} />
       )}
       {status ? (
         <span
@@ -339,6 +342,8 @@ export function EnvironmentSubagentAvatar({
   remote?: OrchestrationV2RemoteTaskChild | undefined;
   status?: OrchestrationV2TurnItem["status"] | undefined;
   plain?: boolean | undefined;
+  /** Shown instead of the provider's logo. */
+  icon?: LucideIcon | undefined;
 }) {
   const providerEnvironmentId = remote?.environmentId ?? environmentId;
   const providersAtom = providersIgnoringCheckedAtAtom(providerEnvironmentId);
@@ -377,7 +382,9 @@ export function EnvironmentSubagentAvatar({
   return (
     <SubagentAvatar
       {...props}
-      driver={providerDriver ?? (remote === undefined ? driver : undefined)}
+      driver={
+        props.icon ? undefined : (providerDriver ?? (remote === undefined ? driver : undefined))
+      }
       displayName={displayName}
       iconUrl={iconUrl}
       accentColor={accentColor}

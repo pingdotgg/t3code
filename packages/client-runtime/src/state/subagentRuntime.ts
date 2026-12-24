@@ -174,6 +174,24 @@ export interface SubagentWorkflowGroup {
   readonly unphasedMembers: ReadonlyArray<RuntimeSubagent>;
 }
 
+/** What a workflow's own row counts: its running phase, or the whole run when no phase is running. */
+export function workflowProgress(group: SubagentWorkflowGroup): {
+  readonly phaseTitle: string | null;
+  readonly settledCount: number;
+  readonly agentCount: number;
+} {
+  const phase = isActiveSubagentStatus(group.workflow.status)
+    ? group.phases.find((candidate) => candidate.state === "running")
+    : undefined;
+  const members =
+    phase?.members ?? group.phases.flatMap(({ members }) => members).concat(group.unphasedMembers);
+  return {
+    phaseTitle: phase?.title ?? null,
+    settledCount: members.filter((member) => isTerminalSubagentStatus(member.status)).length,
+    agentCount: members.length,
+  };
+}
+
 function workflowUsage(source: {
   readonly totalTokens?: number | undefined;
   readonly toolCalls?: number | undefined;
