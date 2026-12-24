@@ -267,7 +267,7 @@ const inFlight = new Set<MessageId>();
  */
 type DeliveredChat = Pick<
   QueuedNewChat,
-  "environmentId" | "threadId" | "messageId" | "text" | "createdAt" | "failure"
+  "environmentId" | "threadId" | "messageId" | "text" | "context" | "createdAt" | "failure"
 > & {
   readonly attachments: QueuedNewChat["attachments"] | ReadonlyArray<ChatAttachment>;
 };
@@ -312,12 +312,15 @@ function pruneDelivered() {
   }
 }
 
-function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
+function finish(
+  chat: QueuedNewChat,
+  { attachments, context }: Pick<DeliveredChat, "attachments" | "context"> = chat,
+) {
   releaseSavedModelPick(chat, chat.modelSelection);
   const { environmentId, threadId, messageId, text, createdAt } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
     ...appAtomRegistry.get(deliveredChatsAtom),
-    { environmentId, threadId, messageId, text, createdAt, attachments },
+    { environmentId, threadId, messageId, text, context, createdAt, attachments },
   ]);
   stopPruningDelivered ??= appAtomRegistry.subscribe(
     environmentThreadShells.threadShellsAtom,
@@ -418,7 +421,7 @@ async function deliver(chat: QueuedNewChat) {
     );
     if (signal.aborted) return;
     if (result._tag === "Success") {
-      await finish(chat, uploaded.references);
+      await finish(chat, { attachments: uploaded.references, context });
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));

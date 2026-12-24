@@ -251,6 +251,8 @@ import {
   insertInlineContextReference,
   inlineContextReferenceReplacement,
   leadingBoundary,
+  caretAfterReferenceInsertion,
+  voiceReferenceInsertion,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   attachmentContextRecord,
@@ -398,6 +400,7 @@ import { useComposerImageGroups } from "./useComposerImageGroups";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 import { useComposerContextImport } from "./useComposerContextImport";
 import {
+  type ComposerInsertionRange,
   type LocalFilePathFallbackEntry,
   useComposerAttachmentIntake,
 } from "./useComposerAttachmentIntake";
@@ -2407,9 +2410,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
-    attachAudio: async (wav) => {
+    attachAudio: async (wav, draft) => {
       const file = recordingFile(wav);
-      const { staged } = await stageComposerAttachments([file]);
+      const { start, end } = voiceReferenceInsertion(draft, promptRef.current);
+      const { staged } = await stageComposerAttachments([file], {
+        selection: { start, end, keepsCaret: true },
+      });
       if (!staged) throw new Error(gt`Could not finish voice recording.`);
       saveVoiceRecording(file);
     },
@@ -3707,7 +3713,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const insertAttachmentReferences = (
     references: ReadonlyArray<ComposerContextReference>,
-    selection?: { start: number; end: number },
+    selection?: ComposerInsertionRange,
     pendingInsertion?: ComposerAttachmentInsertion,
     focus = true,
   ): boolean => {
@@ -3725,6 +3731,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           const edit = inlineContextReferenceReplacement(promptRef.current, selection, references);
           return applyPromptReplacementStable(edit.start, edit.end, edit.text, {
             focusEditorAfterReplace: focus,
+            ...(selection.keepsCaret
+              ? {
+                  expandedCursorAfterReplace: caretAfterReferenceInsertion(
+                    readLiveComposerSelection().start,
+                    edit,
+                  ),
+                }
+              : {}),
           });
         }
         const text = references.map(formatInlineContextReference).join(" ");

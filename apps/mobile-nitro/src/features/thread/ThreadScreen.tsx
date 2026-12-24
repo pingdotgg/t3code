@@ -54,7 +54,10 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
+import {
+  resolveUserMessageGrouping,
+  withoutVoiceReferences,
+} from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -361,7 +364,12 @@ function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"
     message: {
       id: pending.messageId,
       role: "user",
-      text: recordings.length > 0 || pending.text.trim() ? pending.text : files.join(", "),
+      text:
+        recordings.length > 0
+          ? withoutVoiceReferences(pending.text, pending.context, recordings)
+          : pending.text.trim()
+            ? pending.text
+            : files.join(", "),
       attachments: recordings.filter((file) => "type" in file),
       runId: null,
       streaming: false,

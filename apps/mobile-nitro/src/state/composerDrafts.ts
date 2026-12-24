@@ -185,16 +185,6 @@ function load() {
   return loading;
 }
 
-/** The records a saved draft can hold; those its text names go before those kept for undo. */
-function recordsToSave({ text, records }: ComposerDraft): ReadonlyArray<ComposerContextRecord> {
-  if (records.length <= COMPOSER_CONTEXT_MAX_RECORDS) return records;
-  const named = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
-  return [
-    ...records.filter((record) => named.has(record.contextId)),
-    ...records.filter((record) => !named.has(record.contextId)),
-  ].slice(0, COMPOSER_CONTEXT_MAX_RECORDS);
-}
-
 /** A thread's attachments end with the app, so a saved chip whose file is gone goes too. */
 function withoutLostAttachments(draft: ComposerDraft): ComposerDraft {
   const kept = new Set(draft.newChatPicks?.attachments.map((attachment) => attachment.id));
@@ -239,7 +229,7 @@ function save() {
                       ? {
                           context: {
                             version: 1 as const,
-                            records: recordsToSave(draft),
+                            records: draft.records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
                           },
                         }
                       : {}),
@@ -328,18 +318,9 @@ export function setComposerDraftText(key: string, text: string): void {
  * message can carry. A record already attached is replaced, so a renamed thread sends its new title.
  */
 export function addComposerDraftRecord(key: string, record: ComposerContextRecord): boolean {
-  const { records, text } = readComposerDraft(key);
+  const { records } = readComposerDraft(key);
   const attached = records.some((existing) => existing.contextId === record.contextId);
-  // Records of deleted chips stay for undo and do not count.
-  if (records.length >= COMPOSER_CONTEXT_MAX_RECORDS) {
-    const named = composerDraftContext(key, text);
-    if (
-      named.length >= COMPOSER_CONTEXT_MAX_RECORDS &&
-      !named.some((existing) => existing.contextId === record.contextId)
-    ) {
-      return false;
-    }
-  }
+  if (!attached && records.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
   update(key, (draft) => ({
     ...draft,
     records: attached

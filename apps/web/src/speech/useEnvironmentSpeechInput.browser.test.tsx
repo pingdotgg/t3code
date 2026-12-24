@@ -732,6 +732,26 @@ it("keeps a raw recording when the transcription connection changes", async () =
   }
 });
 
+it("attaches a raw recording with the draft it started from, not the one typed since", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    mocks.draft = "first ";
+    await using _screen = await render(<Probe acceptsAudio />);
+    await act(() => mocks.voice.start());
+    mocks.draft = "first second";
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(16)));
+    await act(() => mocks.voice.stop());
+    expect(mocks.committed).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ text: "first ", selection: { start: 6, end: 6 } }),
+    );
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
 it("does not re-render the recording editor for microphone levels", async () => {
   setup({ destination: THREAD_ENV });
   await using _screen = await render(<Probe />);

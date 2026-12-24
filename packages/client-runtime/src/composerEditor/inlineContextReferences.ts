@@ -220,3 +220,12 @@ export function voiceReferenceInsertion(
   const at = collectInlineContextIds(prompt).includes(probe.contextId) ? start : text.length;
   return { text, start: at, end: at };
 }
+
+/** Where a caret at `caret` goes once `edit` is applied: it stays with the text around it. */
+export function caretAfterReferenceInsertion(
+  caret: number,
+  edit: ReturnType<typeof inlineContextReferenceReplacement>,
+): number {
+  if (caret < edit.start) return caret;
+  return edit.start + edit.text.length + Math.max(0, caret - edit.end);
+}

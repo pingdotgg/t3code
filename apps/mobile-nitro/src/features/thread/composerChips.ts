@@ -150,6 +150,8 @@ function sizeDetail(
 export interface ComposerChipInputs {
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  /** Records of the queued message being edited, whose own attachments stay on the edit. */
+  readonly queuedRecords?: ReadonlyArray<ComposerContextRecord> | undefined;
   /** The provider's user-invocable skills by name, to their display label. */
   readonly skillLabels: ReadonlyMap<string, string>;
   /** `model:` mention sources the composer can run, to their label. */
@@ -171,6 +173,7 @@ export function composerChips(input: ComposerChipInputs): {
   readonly chips: ReadonlyArray<ComposerChip>;
   readonly inlineTokens: ReadonlyArray<ComposerInlineToken>;
   readonly models: ReadonlyArray<ComposerModelMentionOccurrence>;
+  readonly references: ReturnType<typeof collectComposerContextReferences>;
 } {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
@@ -236,7 +239,8 @@ export function composerChips(input: ComposerChipInputs): {
         : chip(token, fileDisplayName(token.value), PRESENTATIONS.mention, "", token.value),
     ),
     ...references.map((reference) => {
-      const record = input.records.find((entry) => entry.contextId === reference.contextId);
+      const names = (entry: ComposerContextRecord) => entry.contextId === reference.contextId;
+      const record = input.records.find(names) ?? input.queuedRecords?.find(names);
       const known = knownRecord(record);
       return chip(
         reference,
@@ -270,5 +274,5 @@ export function composerChips(input: ComposerChipInputs): {
     ),
     ...secrets.map((secret) => chip(secret, secret.name, PRESENTATIONS.secret)),
   ].sort((left, right) => left.start - right.start);
-  return { chips, inlineTokens, models };
+  return { chips, inlineTokens, models, references };
 }

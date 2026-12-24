@@ -8,9 +8,16 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
+} from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -31,6 +38,8 @@ import {
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
 import {
+  addComposerDraftRecord,
+  clearComposerDraft,
   composerDraftContext,
   readComposerDraft,
   setComposerDraftText,
@@ -430,7 +439,7 @@ it("keeps a recording at its captured caret and its audio with its chip", async 
   };
   const edit = (text: string) => {
     setComposerDraftText(key, text);
-    syncDraftRecordings(key, environmentId);
+    syncDraftRecordings(key, environmentId, collectComposerContextReferences(text));
   };
   // Typed on after the recording started; the text selected then stays.
   setComposerDraftText(key, "first second third");
@@ -462,4 +471,16 @@ it("keeps a recording at its captured caret and its audio with its chip", async 
   expect(removeCacheFiles).not.toHaveBeenCalled();
   clearDraftAttachments(key, environmentId);
   expect(removeCacheFiles).toHaveBeenCalledWith(second.path);
+
+  // Records of cut chips count too, so pasting one back cannot make a message the server refuses.
+  clearComposerDraft(key);
+  setComposerDraftText(key, "full");
+  for (let index = 0; index < COMPOSER_CONTEXT_MAX_RECORDS; index += 1) {
+    const threadId = ThreadId.make(`mentioned-${index}`);
+    addComposerDraftRecord(key, threadContextRecord({ environmentId, threadId }, "Mentioned"));
+  }
+  const unlinked = await record("full", 4);
+  expect(readDraftAttachments(key)).toEqual([unlinked]);
+  expect(readComposerDraft(key).text).toBe("full");
+  expect(readComposerDraft(key).records).toHaveLength(COMPOSER_CONTEXT_MAX_RECORDS);
 });

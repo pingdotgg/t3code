@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadTitleTextFromPrompt } from "@t3tools/client-runtime/operations";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
-import { uploadedComposerContext } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  caretAfterReferenceInsertion,
+  uploadedComposerContext,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   formatComposerModelMention,
   type ComposerModelMentionOccurrence,
@@ -741,13 +744,12 @@ export const Composer = memo(function Composer(props: {
   const locale = useFormattingLocale();
   const inlineTokens = useRef<ReadonlyArray<ComposerInlineToken>>([]);
   const modelTokens = useRef<ReadonlyArray<ComposerModelMentionOccurrence>>([]);
+  const references = useRef<ReturnType<typeof composerChips>["references"]>([]);
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,
-      // A queued message's own attachments keep their records on the edit.
-      records: queuedEdit?.context
-        ? [...readComposerDraft(draftKey).records, ...queuedEdit.context.records]
-        : readComposerDraft(draftKey).records,
+      records: readComposerDraft(draftKey).records,
+      queuedRecords: queuedEdit?.context?.records,
       skillLabels,
       modelLabels,
       theme,
@@ -758,6 +760,7 @@ export const Composer = memo(function Composer(props: {
     });
     inlineTokens.current = result.inlineTokens;
     modelTokens.current = result.models;
+    references.current = result.references;
     return result.chips;
   };
   const chipInputsKey = useMemo(
@@ -789,9 +792,10 @@ export const Composer = memo(function Composer(props: {
     track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
     setComposerDraftText(draftKey, text);
-    syncDraftRecordings(draftKey, environmentId);
     if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
-    editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
+    const chips = chipsFor(text);
+    syncDraftRecordings(draftKey, environmentId, references.current);
+    editor.current?.setDocument({ text, selectionStart, selectionEnd }, chips);
   };
   // A send can end after this composer closed, or while it shows another draft, such as a queued
   // message being edited. Then the text goes where the draft is now.
@@ -1017,11 +1021,7 @@ export const Composer = memo(function Composer(props: {
                 const loader = draftLoaders.get(composerKey);
                 if (loader?.draftKey !== key) return;
                 const caret = loader.selection.current?.start ?? edit.end;
-                // A caret moved past the insertion stays with the text being typed there.
-                loader.replace(
-                  text,
-                  edit.text.length + (caret > edit.end ? caret - edit.end : 0) + edit.start,
-                );
+                loader.replace(text, caretAfterReferenceInsertion(caret, edit));
               },
             });
           }
@@ -2131,9 +2131,10 @@ export const Composer = memo(function Composer(props: {
                   draftRef.current = state.text;
                   setDraft(state.text);
                   setComposerDraftText(draftKey, state.text);
-                  syncDraftRecordings(draftKey, environmentId);
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd });
-                  editor.current?.setChips(state.text, chipsFor(state.text));
+                  const chips = chipsFor(state.text);
+                  syncDraftRecordings(draftKey, environmentId, references.current);
+                  editor.current?.setChips(state.text, chips);
                   offerToSecurePastedKeys(previous, state.text);
                 }}
                 onSelectionChange={(state) =>

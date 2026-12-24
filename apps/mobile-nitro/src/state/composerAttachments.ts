@@ -46,13 +46,8 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
-import {
-  COMPOSER_CONTEXT_MAX_RECORDS,
-  ComposerContextId,
-  type FileContextRecord,
-} from "@t3tools/contracts/composerContext";
+import { ComposerContextId, type FileContextRecord } from "@t3tools/contracts/composerContext";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -440,23 +435,30 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
   discardAttachmentFiles(attachments.filter((attachment) => attachment.id === id));
 }
 
-/** Keeps the draft's recordings to those its text names, so a deleted chip's audio is not sent. */
-export function syncDraftRecordings(key: string, environmentId: EnvironmentId): void {
-  const { records, text } = readComposerDraft(key);
-  const recordings = records.flatMap((record) =>
+/**
+ * Keeps the draft's recordings to those its text names, so a deleted chip's audio is not sent.
+ * Runs on every keystroke: `references` are the ones the chips were just drawn from.
+ */
+export function syncDraftRecordings(
+  key: string,
+  environmentId: EnvironmentId,
+  references: ReadonlyArray<{ readonly contextId: string }>,
+): void {
+  const attachments = readDraftAttachments(key);
+  const detached = detachedRecordings.get(key)?.attachments ?? EMPTY;
+  if (detached.length === 0 && attachments.every((file) => voiceMessageDuration(file) === null))
+    return;
+  const recordings = readComposerDraft(key).records.flatMap((record) =>
     record.kind === "file" && "attachmentId" in record && voiceMessageDuration(record) !== null
       ? [record]
       : [],
   );
-  if (recordings.length === 0) return;
-  const named = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
+  const named = new Set(references.map((reference) => reference.contextId));
   const unnamedIds = new Set<string>();
   const namedIds = new Set<string>();
   for (const record of recordings) {
     (named.has(record.contextId) ? namedIds : unnamedIds).add(record.attachmentId);
   }
-  const attachments = readDraftAttachments(key);
-  const detached = detachedRecordings.get(key)?.attachments ?? EMPTY;
   const dropped = attachments.filter(({ id }) => unnamedIds.has(id));
   const restored = detached.filter(({ id }) => namedIds.has(id));
   if (dropped.length === 0 && restored.length === 0) return;
@@ -718,13 +720,9 @@ export async function addVoiceRecording(input: {
     sizeBytes: attachment.sizeBytes,
   };
   if (!addComposerDraftRecord(input.key, record)) {
-    await t3Platform().removeCacheFiles(attachment.path);
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      message: mNow(
-        msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
-      ),
-    });
+    // A draft full of context still takes the recording, as an attachment without a chip.
+    setDraft(input.key, input.environmentId, [...existing, attachment]);
+    return;
   }
   const { text } = readComposerDraft(input.key);
   const edit = inlineContextReferenceReplacement(text, voiceReferenceInsertion(input.draft, text), [
