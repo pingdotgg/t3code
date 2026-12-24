@@ -859,9 +859,10 @@ describe("DesktopUpdates", () => {
             yield* nextPublishedState(() =>
               harness.emit("update-downloaded", { version: "1.2.4" }),
             );
-            const installing = yield* updates.install.pipe(Effect.forkChild);
+            const installing = yield* updates.installPrepared("1.2.4").pipe(Effect.forkChild);
             yield* Deferred.await(prompted);
             yield* flushCallbacks;
+            assert.deepEqual(harness.authorizationTimeouts, [undefined]);
             assert.equal(backendStops, 0);
             assert.deepEqual(harness.installSteps, []);
             assert.isFalse(yield* Ref.get(desktopState.quitting));

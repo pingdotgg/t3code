@@ -30,6 +30,8 @@ const { logInfo, logError } = DesktopObservability.makeComponentLogger("desktop-
 
 const ACTION_RETRY_DELAY = Duration.millis(250);
 const PREPARED_UPDATE_TTL = Duration.minutes(5);
+// Shorter than the server's DESKTOP_INSTALL_TIMEOUT, so the remote client is told why it failed.
+const INSTALL_AUTHORIZATION_TIMEOUT = Duration.seconds(90);
 
 interface PreparedUpdate {
   readonly requestId: string;
@@ -545,7 +547,9 @@ export const listen: Effect.Effect<
         }
         return;
       }
-      const result = yield* updates.installPrepared(claim.prepared.downloadedVersion);
+      const result = yield* updates.installPrepared(claim.prepared.downloadedVersion, {
+        authorizationTimeout: INSTALL_AUTHORIZATION_TIMEOUT,
+      });
       if (
         !result.accepted &&
         result.state.downloadedVersion === claim.prepared.downloadedVersion &&

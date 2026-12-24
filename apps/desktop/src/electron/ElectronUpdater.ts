@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -58,8 +59,6 @@ interface DebUpdaterInternals {
 }
 
 const DEB_INSTALL_AUTHORIZED = "t3-install-authorized";
-// Shorter than the server's DESKTOP_INSTALL_TIMEOUT, so a remote client is told why it failed.
-const DEB_INSTALL_AUTHORIZATION_TIMEOUT = "90 seconds";
 
 interface PendingDebInstall {
   readonly child: NodeChildProcess.ChildProcess;
@@ -240,13 +239,12 @@ export class ElectronUpdater extends Context.Service<
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
     /**
      * Asks for any OS permission the install needs. The approval lasts until the scope closes, and
-     * nothing is installed before `quitAndInstall`. Call it while the backends still run.
+     * nothing is installed before `quitAndInstall`. Call it while the backends still run. Without
+     * a timeout it waits for as long as the prompt stays open.
      */
-    readonly authorizeInstall: Effect.Effect<
-      void,
-      ElectronUpdaterInstallAuthorizationError,
-      Scope.Scope
-    >;
+    readonly authorizeInstall: (options: {
+      readonly timeout: Duration.Input | undefined;
+    }) => Effect.Effect<void, ElectronUpdaterInstallAuthorizationError, Scope.Scope>;
     readonly prepareInstall: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
@@ -323,7 +321,11 @@ const prepareInstall = (() => {
   );
 })();
 
-const authorizeInstall = Effect.fn("ElectronUpdater.authorizeInstall")(function* () {
+const authorizeInstall = Effect.fn("ElectronUpdater.authorizeInstall")(function* ({
+  timeout,
+}: {
+  readonly timeout: Duration.Input | undefined;
+}) {
   if (!(autoUpdater instanceof DebUpdater)) return;
   const updater = autoUpdater as unknown as DebUpdaterInternals;
   const failure = (cause: unknown) =>
@@ -342,7 +344,7 @@ const authorizeInstall = Effect.fn("ElectronUpdater.authorizeInstall")(function*
   );
   yield* Effect.tryPromise({ try: () => pending.authorized, catch: failure }).pipe(
     Effect.timeoutOrElse({
-      duration: DEB_INSTALL_AUTHORIZATION_TIMEOUT,
+      duration: timeout ?? "Infinity",
       orElse: () => Effect.fail(failure(new Error("Timed out waiting for the password prompt."))),
     }),
     // Dismisses the prompt. Once approved the command runs as root and cannot be signalled.
@@ -435,7 +437,7 @@ export const make = ElectronUpdater.of({
       return settled;
     });
   }),
-  authorizeInstall: authorizeInstall(),
+  authorizeInstall,
   prepareInstall: prepareInstall(),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,

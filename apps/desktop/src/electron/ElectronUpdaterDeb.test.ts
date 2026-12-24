@@ -115,7 +115,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         );
 
         const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
-        yield* electronUpdater.authorizeInstall;
+        yield* electronUpdater.authorizeInstall({ timeout: undefined });
         assert.isFalse(yield* fileSystem.exists(startedPath));
         yield* electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
         yield* Deferred.await(quit);
@@ -128,7 +128,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
     );
 
-    it.effect.each(["dismissed", "unanswered", "abandoned"] as const)(
+    it.effect.each(["dismissed", "unanswered", "approved late but abandoned"] as const)(
       "installs nothing when the password prompt is %s",
       (outcome) =>
         Effect.gen(function* () {
@@ -142,7 +142,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
             dismissed: `touch '${file("prompted")}'\nexit 126`,
             // Survives the signal, as a prompt approved at the last moment would.
             unanswered: `trap "touch '${file("signalled")}'" TERM\nexec 3<>'${file("approve")}'\ntouch '${file("prompted")}'\nuntil read -r _ <&3; do :; done`,
-            abandoned: "",
+            "approved late but abandoned": `exec 3<>'${file("approve")}'\ntouch '${file("prompted")}'\nread -r _ <&3`,
           }[outcome];
           const tools = {
             pkexec: `shift\nmkfifo '${file("approve")}'\n${answer}\n"$@"\ntouch '${file("exited")}'`,
@@ -175,9 +175,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
             });
 
           const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
-          const authorize = Effect.scoped(electronUpdater.authorizeInstall);
-          if (outcome === "abandoned") {
-            yield* authorize;
+          const authorize = Effect.scoped(
+            electronUpdater.authorizeInstall({
+              timeout: outcome === "unanswered" ? "90 seconds" : undefined,
+            }),
+          );
+          if (outcome === "approved late but abandoned") {
+            const approved = yield* authorize.pipe(Effect.forkChild);
+            yield* waitForFile("prompted");
+            yield* TestClock.adjust("1 hour");
+            yield* fileSystem.writeFileString(file("approve"), "\n");
+            yield* Fiber.join(approved);
           } else {
             const refused = yield* authorize.pipe(Effect.flip, Effect.forkChild);
             yield* waitForFile("prompted");

@@ -246,8 +246,10 @@ export class DesktopUpdates extends Context.Service<
     ) => Effect.Effect<DesktopUpdateCheckResult>;
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
+    /** `authorizationTimeout` is for callers that may have nobody at this computer. */
     readonly installPrepared: (
       expectedVersion: string,
+      options?: { readonly authorizationTimeout?: Duration.Input },
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
@@ -1072,7 +1074,10 @@ export const make = Effect.gen(function* () {
   });
 
   let preparingInstall: { error: Option.Option<unknown> } | undefined;
-  const installDownloadedUpdate = (expectedVersion?: string) =>
+  const installDownloadedUpdate = (
+    expectedVersion: string | undefined,
+    authorizationTimeout: Duration.Input | undefined,
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const admission = yield* admitAfterCheck(
@@ -1113,7 +1118,7 @@ export const make = Effect.gen(function* () {
 
         return yield* Effect.gen(function* () {
           // Nobody may be at this computer to answer a password prompt, so keep serving until then.
-          yield* electronUpdater.authorizeInstall;
+          yield* electronUpdater.authorizeInstall({ timeout: authorizationTimeout });
           yield* Ref.set(desktopState.quitting, true);
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
@@ -1227,6 +1232,7 @@ export const make = Effect.gen(function* () {
 
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
+    authorizationTimeout?: Duration.Input,
   ) {
     if (yield* Ref.get(desktopState.quitting)) {
       return {
@@ -1285,7 +1291,10 @@ export const make = Effect.gen(function* () {
         };
       }
     }
-    const result = yield* installDownloadedUpdate(expectedVersion ?? retainedVersion ?? undefined);
+    const result = yield* installDownloadedUpdate(
+      expectedVersion ?? retainedVersion ?? undefined,
+      authorizationTimeout,
+    );
     return {
       accepted: result.accepted,
       completed: result.completed,
@@ -1804,9 +1813,11 @@ export const make = Effect.gen(function* () {
     install: installWithExpectedVersion().pipe(
       Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
     ),
-    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
-      return installWithExpectedVersion(expectedVersion);
-    }),
+    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(
+      function (expectedVersion, options) {
+        return installWithExpectedVersion(expectedVersion, options?.authorizationTimeout);
+      },
+    ),
   });
 });
 
