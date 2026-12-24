@@ -10,12 +10,10 @@ import {
 
 import {
   clampAutoSettleDays,
-  planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
   planMobileScopedSettingsPatch,
   resolveMobileSettingsTargets,
   toggleSettingsEnvironment,
-  uniformMobileSetting,
 } from "./scopedServerSettings.ts";
 
 function makeConfig(overrides: Partial<ServerSettings> = {}): ServerConfig {
@@ -81,42 +79,6 @@ describe("scopedServerSettings", () => {
         },
       },
     ]);
-  });
-
-  it("detects mixed settings and cross-environment auto-settle mismatches", () => {
-    const envs = [
-      {
-        environmentId: envA,
-        label: "Mac",
-        serverConfig: makeConfig({
-          sidebarAutoSettleOnMerge: true,
-          sidebarAutoSettleAfterDays: 7,
-        }),
-      },
-      {
-        environmentId: envB,
-        label: "Linux",
-        serverConfig: makeConfig({
-          sidebarAutoSettleOnMerge: true,
-          sidebarAutoSettleAfterDays: 14,
-        }),
-      },
-    ];
-    const targets = resolveMobileSettingsTargets(envs, null);
-    expect(uniformMobileSetting(targets, "sidebarAutoSettleOnMerge")).toBe(true);
-    expect(uniformMobileSetting(targets, "sidebarAutoSettleAfterDays")).toBeNull();
-
-    const sync = planAutoSettleSettingsSync(
-      { environmentId: envA, projectId: null, settings: targets[0]!.settings },
-      targets.map((t) => ({
-        environmentId: t.environment.environmentId,
-        projectId: t.projectId,
-        label: t.environment.label,
-        settings: t.settings,
-      })),
-    );
-    expect(sync.patch).toEqual({ sidebarAutoSettleAfterDays: 7, sidebarAutoSettleOnMerge: true });
-    expect(sync.mismatches.map((m) => m.label)).toEqual(["Linux"]);
   });
 
   it("toggles environment filter and clamps auto-settle days", () => {

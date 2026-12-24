@@ -1,6 +1,5 @@
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
-import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
 import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -195,7 +194,7 @@ export function ScopedToggleRow(props: {
    * the section's footer.
    */
   readonly description?: string;
-  readonly state: ScopedSwitch<MatrixEnvironment>;
+  readonly state: ScopedSwitch;
   /**
    * `state` already has the new value. The row keeps its look, ignores taps, and swaps its icon for
    * a spinner when this takes long.
@@ -645,6 +644,8 @@ export function ValueRow(props: {
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
   readonly disabled?: boolean;
+  /** Lines the label up with the rows above that have an icon. */
+  readonly indented?: boolean;
 }) {
   const theme = useTheme();
   const disabled = props.disabled === true;
@@ -655,7 +656,7 @@ export function ValueRow(props: {
         alignItems: "center",
         gap: 12,
         minHeight: 52,
-        paddingLeft: 18,
+        paddingLeft: props.indented === true ? 54 : 18,
         paddingRight: 18,
       }}
       style={{ opacity: disabled ? 0.5 : 1 }}
