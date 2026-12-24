@@ -72,9 +72,20 @@ vp run --filter <package> test   # every package that has tests, one at a time
 vp run --filter t3 build      # the server and web client the release will build
 ```
 
-The `t3` (`apps/server`) tests take the longest, 40 minutes or more: start them first, in the background, and do the rest while they run.
+The `t3` (`apps/server`) tests take the longest. They run one file at a time, 40 minutes in all, so run them as four parts at once, which takes about 13 minutes and fails the same tests. Do the rest first: the four parts use every CPU.
 
-The sandbox has 16 GiB. At the default concurrency, typecheck and a whole-workspace `vp run -r test` get tasks killed for memory, which reads like a failure and is not one. Hence the limit and the one package at a time.
+```sh
+cd /work/t3code/apps/server
+for i in 1 2 3 4; do
+  mkdir -p /tmp/t3-part-$i
+  TMPDIR=/tmp/t3-part-$i vp test run --shard=$i/4 > /tmp/t3-part-$i.log 2>&1 &
+done; wait
+grep -hE 'FAIL|Test Files' /tmp/t3-part-*.log
+```
+
+Run a file that failed once more by itself before you treat it as a failure.
+
+The sandbox has 4 CPUs and 16 GiB. At the default concurrency, typecheck and a whole-workspace `vp run -r test` get tasks killed for memory, which reads like a failure and is not one. Hence the limit and the one package at a time.
 
 A failure the merge caused is yours to fix, in the merge commit or a commit after it. Two kinds are not yours, and neither holds up a release:
 
@@ -112,10 +123,10 @@ End with a short report as your final message: the upstream range merged (or tha
 
 ## Operating it
 
-- **Where:** the profile `s3code-upstream-sync` on the control plane (`sbx profile settings s3code-upstream-sync`). Its `[schedule]` makes a sandbox named `s3code-upstream-sync-MMDDHHMM` at 06:00, 14:00 and 22:00 UTC, as `alex`; `[start] command` starts a thread in the sandbox's T3 server that follows this runbook (`t3 thread start … --wait`), and its final message becomes the run's report; `[sandbox] image` holds the toolchain (build tools, libsecret, Vite+). It uses the `s3code` profile's GitHub token (`github.secret = "sbx-github-s3code"`) and has no AWS role.
+- **Where:** the profile `s3code-upstream-sync` on the control plane (`sbx profile settings s3code-upstream-sync`). Its `[schedule]` makes a sandbox named `s3code-upstream-sync-MMDDHHMM` at 06:00, 14:00 and 22:00 UTC, as `alex`; `[start] command` starts a thread in the sandbox's T3 server that follows this runbook (`t3 thread start … --wait`), and its final message becomes the run's report; `[sandbox] image` holds the toolchain (build tools, libsecret, Vite+). It runs on AWS Nitro with 4 CPUs and 16 GiB, and starts from a baked image that has the repository with its full history (`image.prebuilt`). It uses the `s3code` profile's GitHub token (`github.secret = "sbx-github-s3code"`) and has no AWS role.
 - **See it:** `sbx ls --tag schedule=s3code-upstream-sync` for the runs, `sbx runs ls` and `sbx runs show RUN` for each run's report and log, `sbx wake --due -p s3code-upstream-sync --json` for what the schedule did last.
 - **A failed run:** its sandbox stays asleep until the next failure replaces it. `sbx restore NAME` wakes it to look at what it left; `sbx rm NAME` when done.
 - **Pause it:** `sbx profile set s3code-upstream-sync schedule.cron ""`. Set it back to `"0 6,14,22 * * *"` to resume.
 - **Watch it:** the run's thread is in S3 Code under the sandbox's environment, `s3code-upstream-sync-MMDDHHMM`, titled `Upstream sync <date> UTC`.
 - **Run it now:** set `schedule.cron` to a minute a few minutes ahead (`sbx profile set s3code-upstream-sync schedule.cron "25 18 * * *"`), then set it back once the sandbox is made. That runs it exactly as the schedule does. Only the schedule's wakes run the sync: a sandbox woken by hand (`sbx up`, or opening a run's environment in S3 Code) does not start another run.
-- **Change the toolchain:** `sbx profile set s3code-upstream-sync sandbox.image '[...]'` (Dockerfile commands); the next run builds the image anew.
+- **Change the toolchain:** `sbx profile set s3code-upstream-sync sandbox.image '[...]'` (Dockerfile commands); then bake again: `sbx image bake -p s3code-upstream-sync`, and set the id it prints as `image.prebuilt`.
