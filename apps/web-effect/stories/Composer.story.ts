@@ -937,6 +937,30 @@ it.effect(
     }).pipe(Effect.provide(playComposer())),
 );
 
+it.effect(
+  "Mod+Enter on a draft started during the turn sends it as the follow-up and stays, as apps/web (#64115)",
+  () =>
+    Effect.gen(function* () {
+      const running = { ...threadComposerProps, isRunning: true };
+      const play = yield* HtmlPlay.make(HostedComposer, running);
+      yield* play.mounted(MountPromptEditor, edited("Ship it"));
+      play.root.setProps({ ...running, isRunning: false });
+      yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toExist();
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { meta: true, code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship it"));
+      assert.deepStrictEqual(
+        (yield* sentMessages).map((message) => message.text),
+        ["Ship it"],
+      );
+      assert.deepStrictEqual(
+        play.root.emitted.filter(
+          (event) => event._tag === "SentPrompt" || event._tag === "RequestedNextThread",
+        ),
+        [ComposerEvents.SentPrompt()],
+      );
+    }).pipe(Effect.provide(playComposer())),
+);
+
 it.effect("a recalled prompt brings back the threads it linked, which go with the send", () => {
   const linked = threadContextRecord(
     { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") },
