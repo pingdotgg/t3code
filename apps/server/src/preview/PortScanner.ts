@@ -119,9 +119,13 @@ export interface AgentCommandStopWatcher {
 const PORT_DISCOVERY_ENV = "T3CODE_PORT_DISCOVERY";
 
 const POLL_INTERVAL = Duration.seconds(3);
-const LSOF_TIMEOUT_MS = 5_000;
-// Node raises RLIMIT_NOFILE to the hard limit and children inherit it; macOS lsof closes every fd
-// up to that limit, so each run would make up to ~2M failed close() calls that auditd logs.
+const LISTENER_PROBE_TIMEOUT_MS = 5_000;
+// On macOS inspecting inherited descriptors with lsof can truncate an agent's stdio
+// while its child redirects them. Read the kernel's TCP listen queues instead.
+const MAC_LISTENER_PROBE = {
+  command: "/usr/sbin/netstat",
+  args: ["-Lanv", "-p", "tcp"],
+} as const;
 const LSOF_PROBE = {
   command: "/bin/sh",
   args: [
@@ -298,11 +302,14 @@ const projectWebProbeSnapshot = (
   return [...visibleByServer.values()].toSorted((left, right) => left.port - right.port);
 };
 
-const parseLsofOutput = (
-  raw: string,
-  owners: ReadonlyMap<number, ServerOwner> = new Map(),
-): ReadonlyArray<DiscoveredLocalServer> => {
-  const seen = new Map<string, DiscoveredLocalServer>();
+interface TcpListener {
+  readonly port: number;
+  readonly pid: number | null;
+  readonly processName?: string | null;
+}
+
+const parseLsofOutput = (raw: string): ReadonlyArray<TcpListener> => {
+  const listeners: Array<TcpListener> = [];
   let pid: number | null = null;
   let processName: string | null = null;
 
@@ -321,28 +328,28 @@ const parseLsofOutput = (
       continue;
     }
     if (tag === "n") {
-      const portMatch = parsePortFromLsofName(value);
-      if (portMatch == null) continue;
-      const url = `http://localhost:${portMatch}`;
-      const key = `localhost:${portMatch}`;
-      const owner = pid === null ? undefined : owners.get(pid);
-      const existing = seen.get(key);
-      if (existing) {
-        if (owner === undefined) seen.set(key, { ...existing, ...UNOWNED });
-        continue;
-      }
-      seen.set(key, {
-        host: "localhost",
-        port: portMatch,
-        url,
-        processName,
-        pid,
-        ...(owner ?? UNOWNED),
-      });
+      const port = parsePortFromLsofName(value);
+      if (port !== null) listeners.push({ port, pid, processName });
     }
   }
+  return listeners;
+};
 
-  return Array.from(seen.values()).toSorted((a, b) => a.port - b.port);
+const parseMacListeners = (raw: string): ReadonlyArray<TcpListener> => {
+  const listeners: Array<TcpListener> = [];
+  for (const line of raw.split("\n")) {
+    const [, host, portText, details] =
+      /^\s*\d+\/\d+\/\d+\s+(\S+)\.(\d+)(?:\s+(.*))?$/.exec(line) ?? [];
+    if (!host || (host !== "::" && !LSOF_LOCAL_HOST_TOKENS.has(host))) continue;
+    const port = Number(portText);
+    if (port <= 0 || port >= 65536) continue;
+    // After byte counts and buffer sizes comes name:pid (just pid on older macOS).
+    // Keep unknown owners so a shared port can't be attributed to just one app.
+    const [, name, pidText] = /^(?:\d+\s+){4}(?:(.+):)?(-?\d+)(?:\s|$)/.exec(details ?? "") ?? [];
+    const pid = Number(pidText);
+    listeners.push({ port, pid: pid > 0 ? pid : null, processName: name?.trim() || null });
+  }
+  return listeners;
 };
 
 const parsePortFromLsofName = (name: string): number | null => {
@@ -369,12 +376,12 @@ const parseTasklistProcessName = (raw: string, pid: number): string | null => {
   return null;
 };
 
-const discoveredWindowsListeners = (
-  listeners: ReadonlyArray<WindowsTcpListeners.WindowsTcpListener>,
+const discoveredListeners = (
+  listeners: ReadonlyArray<TcpListener>,
   owners: ReadonlyMap<number, ServerOwner>,
 ): ReadonlyArray<DiscoveredLocalServer> => {
   const seen = new Map<number, DiscoveredLocalServer>();
-  for (const { port, pid } of listeners) {
+  for (const { port, pid, processName } of listeners) {
     const owner = pid === null ? undefined : owners.get(pid);
     const existing = seen.get(port);
     if (existing) {
@@ -385,7 +392,7 @@ const discoveredWindowsListeners = (
       host: "localhost",
       port,
       url: `http://localhost:${port}`,
-      processName: null,
+      processName: processName ?? null,
       pid,
       ...(owner ?? UNOWNED),
     });
@@ -420,25 +427,6 @@ const parseProcNetTcp = (
     listeners.push({ port, inode });
   }
   return listeners;
-};
-
-/** Processes holding a loopback or wildcard listener in `lsof -F pcn` output. */
-const lsofProcessIds = (raw: string): ReadonlyArray<number> => {
-  const pids = new Set<number>();
-  let pid: number | null = null;
-  for (const line of raw.split("\n")) {
-    if (line.startsWith("p")) {
-      const parsed = Number.parseInt(line.slice(1), 10);
-      pid = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-    } else if (
-      line.startsWith("n") &&
-      pid !== null &&
-      parsePortFromLsofName(line.slice(1)) !== null
-    ) {
-      pids.add(pid);
-    }
-  }
-  return [...pids];
 };
 
 const AGENT_THREAD_ASSIGNMENT = new RegExp(`(?:^|\\s)${AGENT_THREAD_ENV}=(\\S+)`);
@@ -718,7 +706,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   });
   const webProbeCacheRef = yield* Ref.make<ReadonlyMap<string, WebProbeCacheEntry>>(new Map());
   const scanSemaphore = yield* Semaphore.make(1);
-  const lsofSemaphore = yield* Semaphore.make(1);
+  const listenerProbeSemaphore = yield* Semaphore.make(1);
   const lsofMissingRef = yield* Ref.make(false);
   const windowsProcessNamesRef = yield* Ref.make<
     ReadonlyMap<number, { readonly name: string | null; readonly expiresAtMillis: number }>
@@ -1311,7 +1299,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   });
 
   const recoverProcessProbeFailure =
-    (probe: "lsof" | "windows-listeners") => (error: ProcessRunner.ProcessRunError) =>
+    (probe: "lsof" | "netstat" | "windows-listeners") => (error: ProcessRunner.ProcessRunError) =>
       Effect.logDebug("preview port process probe failed; probing configured URLs only", {
         cause: error,
         probe,
@@ -1338,39 +1326,40 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   ) {
     const fromProc = yield* scanProcListeners(resolveOwners);
     if (fromProc !== null) return fromProc;
-    const recoverLsofProbeFailure = recoverProcessProbeFailure("lsof");
+    const mac = hostPlatform === "darwin";
+    const recover = recoverProcessProbeFailure(mac ? "netstat" : "lsof");
     if (yield* Ref.get(lsofMissingRef)) return emptyUnixScanResult();
-    const lsofResult = yield* processRunner
+    const result = yield* processRunner
       .run({
-        ...LSOF_PROBE,
-        pollSemaphore: lsofSemaphore,
-        timeout: Duration.millis(LSOF_TIMEOUT_MS),
+        ...(mac ? MAC_LISTENER_PROBE : LSOF_PROBE),
+        pollSemaphore: listenerProbeSemaphore,
+        timeout: Duration.millis(LISTENER_PROBE_TIMEOUT_MS),
         // Partial output could hide another app's listener on an owned port.
         maxOutputBytes: 1024 * 1024,
       })
       .pipe(
-        Effect.flatMap((result) =>
-          result.code === SHELL_COMMAND_NOT_FOUND
-            ? Ref.set(lsofMissingRef, true).pipe(Effect.as(null))
-            : resolveOwners(lsofProcessIds(result.stdout)).pipe(
-                Effect.map((owners) => ({
-                  listeners: parseLsofOutput(result.stdout, owners),
-                  owners,
-                })),
-              ),
-        ),
         Effect.catchTags({
           ProcessSpawnError: (error) =>
-            (isCommandNotFound(error) ? Ref.set(lsofMissingRef, true) : Effect.void).pipe(
-              Effect.andThen(recoverLsofProbeFailure(error)),
+            (!mac && isCommandNotFound(error) ? Ref.set(lsofMissingRef, true) : Effect.void).pipe(
+              Effect.andThen(recover(error)),
             ),
-          ProcessStdinError: recoverLsofProbeFailure,
-          ProcessOutputLimitError: recoverLsofProbeFailure,
-          ProcessReadError: recoverLsofProbeFailure,
-          ProcessTimeoutError: recoverLsofProbeFailure,
+          ProcessStdinError: recover,
+          ProcessOutputLimitError: recover,
+          ProcessReadError: recover,
+          ProcessTimeoutError: recover,
         }),
       );
-    if (lsofResult !== null) return lsofResult;
+    if (result !== null) {
+      if (mac && result.code !== 0) return emptyUnixScanResult();
+      if (result.code !== SHELL_COMMAND_NOT_FOUND) {
+        const rows = mac ? parseMacListeners(result.stdout) : parseLsofOutput(result.stdout);
+        const owners = yield* resolveOwners([
+          ...new Set(rows.flatMap(({ pid }) => (pid === null ? [] : [pid]))),
+        ]);
+        return { listeners: discoveredListeners(rows, owners), owners };
+      }
+      yield* Ref.set(lsofMissingRef, true);
+    }
     // A missing lsof makes a bounded, partial /proc owner walk the only available discovery.
     const withoutLsof = (yield* Ref.get(lsofMissingRef))
       ? yield* scanProcListeners(resolveOwners)
@@ -1405,7 +1394,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         "netstat.exe",
       ).pipe(
         Effect.map((snapshot) =>
-          snapshot === null ? null : discoveredWindowsListeners(snapshot, terminalOwners),
+          snapshot === null ? null : discoveredListeners(snapshot, terminalOwners),
         ),
         Effect.catchTags({
           ProcessSpawnError: recoverWindowsProbeFailure,

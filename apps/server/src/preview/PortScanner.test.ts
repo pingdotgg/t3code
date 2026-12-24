@@ -59,8 +59,20 @@ const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (inpu
     }),
   );
 
-const isLsofProbe = (input: ProcessRunner.ProcessRunInput): boolean =>
-  input.command === "/bin/sh" && input.args[2] === "lsof";
+const isListenerProbe = (input: ProcessRunner.ProcessRunInput): boolean =>
+  input.command === "/usr/sbin/netstat" ||
+  (input.command === "/bin/sh" && input.args[2] === "lsof");
+
+const listenerRow = (
+  platform: NodeJS.Platform,
+  pid: number,
+  name: string,
+  port: number,
+  host = "127.0.0.1",
+): string =>
+  platform === "darwin"
+    ? `0/0/128 ${host}.${port} 0 0 131072 131072 ${name}:${pid} 00000 00000002\n`
+    : `p${pid}\nc${name}\nn${host === "::1" ? "[::1]" : host}:${port}\n`;
 
 const lsofNotInstalled = Effect.succeed<ProcessRunner.ProcessRunOutput>({
   stdout: "",
@@ -516,7 +528,6 @@ effectIt.effect.each([
   { mode: "ipv6-denied", fallback: true },
   { mode: "ipv6-absent", fallback: false },
   { mode: "empty", fallback: false },
-  { mode: "darwin", fallback: true },
 ] as const)("uses lsof only if Linux /proc is unusable: $mode", ({ mode, fallback }) => {
   let lsofSpawns = 0;
   let procWalks = 0;
@@ -575,7 +586,7 @@ effectIt.effect.each([
             return Effect.succeed(processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`));
           },
         }),
-        Layer.succeed(HostProcess.Platform, mode === "darwin" ? "darwin" : "linux"),
+        Layer.succeed(HostProcess.Platform, "linux"),
         FetchHttpClient.layer,
       ),
     ),
@@ -592,6 +603,41 @@ effectIt.effect.each([
       expect(procWalks).toBe(4);
     }
     expect(lsofSpawns).toBe(fallback ? 1 : 0);
+  }).pipe(Effect.provide(layer));
+});
+
+effectIt.effect("discovers macOS listeners without inspecting agents' inherited stdio", () => {
+  const layer = layerScanner.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) => {
+            expect(input.command).toBe("/usr/sbin/netstat");
+            expect(input.args).toEqual(["-Lanv", "-p", "tcp"]);
+            return Effect.succeed(
+              processOutput(
+                "Current listen queue sizes (qlen/incqlen/maxqlen)\nListen       Local Address\n" +
+                  "0/0/128   ::1.43123    0   0  131072  131072   Code Helper:1234  00000 00000002\n" +
+                  "0/0/128   *.43124      0   0  131072  131072   1235  0 00000 00000002\n" +
+                  "0/0/128   192.0.2.1.43125  0 0 131072 131072 node:1234 00000 00000002\n" +
+                  "0/0/128   127.0.0.1.43126  0 0 131072 131072 node:1234 00000 00000002\n" +
+                  "0/0/128   ::1.43126        0 0 131072 131072 -\n",
+              ),
+            );
+          },
+        }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const scanner = yield* ownedScanner([1234, 1235]);
+    expect(yield* scanner.scan()).toMatchObject([
+      { port: 43123, pid: 1234, processName: "Code Helper" },
+      { port: 43124, pid: 1235, processName: null },
+    ]);
   }).pipe(Effect.provide(layer));
 });
 
@@ -706,7 +752,7 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
   const missing = FileSystem.makeNoop({});
   const layer = layerProbeFailure(
     (input) =>
-      isLsofProbe(input)
+      isListenerProbe(input)
         ? lsofNotInstalled
         : Effect.succeed(processOutput("4242 1 4300\n5000 1 5300\n")),
     () => Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
@@ -757,13 +803,14 @@ effectIt.effect.each(["linux", "darwin"] as const)(
     const agentPort = 43_124;
     const otherPort = 43_125;
     // The agent CLI has the thread in its environment too; its own port is not a server.
-    const agentListener = `p4242\ncnode\nn127.0.0.1:${agentPort}\np4300\ncagy\nn127.0.0.1:43126\n`;
-    const otherListener = `p5000\ncpostgres\nn127.0.0.1:${otherPort}\n`;
-    let lsofStdout = otherListener;
-    let lsofFails = false;
-    let exitDuringLsof: (() => void) | undefined;
+    const agentListener =
+      listenerRow(platform, 4242, "node", agentPort) + listenerRow(platform, 4300, "agy", 43126);
+    const otherListener = listenerRow(platform, 5000, "postgres", otherPort);
+    let probeStdout = otherListener;
+    let probeFails = false;
+    let exitDuringProbe: (() => void) | undefined;
     let environmentFails = false;
-    let lsofCalls = 0;
+    let probeCalls = 0;
     let environmentReads = 0;
     const requests: string[] = [];
     const missing = FileSystem.makeNoop({});
@@ -791,10 +838,10 @@ effectIt.effect.each(["linux", "darwin"] as const)(
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (isLsofProbe(input)) {
-                lsofCalls += 1;
-                exitDuringLsof?.();
-                return lsofFails
+              if (isListenerProbe(input)) {
+                probeCalls += 1;
+                exitDuringProbe?.();
+                return probeFails
                   ? Effect.fail(
                       new ProcessRunner.ProcessTimeoutError({
                         command: input.command,
@@ -803,7 +850,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
                         timeoutMs: 5_000,
                       }),
                     )
-                  : Effect.succeed(processOutput(lsofStdout));
+                  : Effect.succeed(processOutput(probeStdout));
               }
               if (input.args[0] === "-A") {
                 return Effect.succeed(processOutput(`4242 4300 4242\n4300 ${process.pid} 4300\n`));
@@ -848,15 +895,15 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       // Startup reads listeners once. With none marked, later scans stay idle.
       expect(yield* scanner.scan()).toEqual([]);
       expect(yield* scanner.scan()).toEqual([]);
-      expect(lsofCalls).toBe(1);
+      expect(probeCalls).toBe(1);
 
       // The agent exits before any client looks, and the first read fails; its server is still
       // found.
-      lsofStdout = `${agentListener}${otherListener}`;
+      probeStdout = `${agentListener}${otherListener}`;
       scanner.trackAgent()();
-      lsofFails = true;
+      probeFails = true;
       expect(yield* scanner.scan()).toEqual([]);
-      lsofFails = false;
+      probeFails = false;
       if (platform === "darwin") {
         environmentFails = true;
         expect(yield* scanner.scan()).toEqual([]);
@@ -875,17 +922,17 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       expect(signal).toHaveBeenCalledExactlyOnceWith(4242, "SIGTERM");
       expect(environmentReads).toBe(3);
 
-      lsofStdout = otherListener;
+      probeStdout = otherListener;
       expect(yield* scanner.scan()).toEqual([]);
-      const lsofCallsAfterExit = lsofCalls;
+      const probeCallsAfterExit = probeCalls;
       expect(yield* scanner.scan()).toEqual([]);
-      expect(lsofCalls).toBe(lsofCallsAfterExit);
+      expect(probeCalls).toBe(probeCallsAfterExit);
 
-      // The agent leaves a server after lsof takes its snapshot but before it returns.
-      exitDuringLsof = scanner.trackAgent();
+      // The agent leaves a server after the probe takes its snapshot but before it returns.
+      exitDuringProbe = scanner.trackAgent();
       expect(yield* scanner.scan()).toEqual([]);
-      exitDuringLsof = undefined;
-      lsofStdout = agentListener;
+      exitDuringProbe = undefined;
+      probeStdout = agentListener;
       expect(yield* scanner.scan()).toMatchObject([
         { port: agentPort, agent: { threadId: "thread-agent" } },
       ]);
@@ -924,9 +971,11 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             run: (input) =>
               Effect.succeed(
                 processOutput(
-                  isLsofProbe(input)
-                    ? "p4500\ncpython3\nn[::1]:52749\nn127.0.0.1:52750\n" +
-                        "p4600\ncpython\nn[::1]:52756\nn127.0.0.1:52757\n"
+                  isListenerProbe(input)
+                    ? listenerRow(platform, 4500, "python3", 52749, "::1") +
+                        listenerRow(platform, 4500, "python3", 52750) +
+                        listenerRow(platform, 4600, "python", 52756, "::1") +
+                        listenerRow(platform, 4600, "python", 52757)
                     : input.args.includes("-E")
                       ? `4500 4300 4300 python3 colab-mcp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
                         `4600 4400 4300 python colab-mcp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n`
@@ -1043,10 +1092,10 @@ effectIt.effect.each(
                   ),
                 );
               }
-              if (isLsofProbe(input)) {
+              if (isListenerProbe(input)) {
                 return Effect.succeed(
                   processOutput(
-                    listeners.map((pid) => `p${pid}\ncnode\nn127.0.0.1:${pid}\n`).join(""),
+                    listeners.map((pid) => listenerRow(platform, pid, "node", pid)).join(""),
                   ),
                 );
               }
@@ -1179,8 +1228,8 @@ effectIt.effect(
           layerNoProc,
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (isLsofProbe(input)) {
-                return Effect.succeed(processOutput(`p4242\ncnode\nn127.0.0.1:${port}\n`));
+              if (isListenerProbe(input)) {
+                return Effect.succeed(processOutput(listenerRow("darwin", 4242, "node", port)));
               }
               if (input.args[0] === "-A") {
                 return Effect.succeed(
@@ -1343,14 +1392,14 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                   ),
                 );
               }
-              if (isLsofProbe(input)) {
+              if (isListenerProbe(input)) {
                 return Effect.succeed(
                   processOutput(
-                    "p4242\ncnode\nn127.0.0.1:43130\n" +
-                      "p4243\ncnode\nn[::1]:43130\n" +
-                      "p4500\ncnginx\nn*:43130\n" +
-                      "p4300\ncclaude\nn127.0.0.1:43131\n" +
-                      "p4400\ncvite\nn127.0.0.1:43132\n",
+                    listenerRow(platform, 4242, "node", 43130) +
+                      listenerRow(platform, 4243, "node", 43130, "::1") +
+                      listenerRow(platform, 4500, "nginx", 43130, "*") +
+                      listenerRow(platform, 4300, "claude", 43131) +
+                      listenerRow(platform, 4400, "vite", 43132),
                   ),
                 );
               }
@@ -1419,8 +1468,8 @@ effectIt.effect("finds an agent's macOS server whose process.title hides its env
         layerNoProc,
         Layer.succeed(ProcessRunner.ProcessRunner, {
           run: (input) => {
-            if (isLsofProbe(input)) {
-              return Effect.succeed(processOutput("p4600\ncnode\nn127.0.0.1:47101\n"));
+            if (isListenerProbe(input)) {
+              return Effect.succeed(processOutput(listenerRow("darwin", 4600, "node", 47101)));
             }
             const pidsAt = input.args.indexOf("-p");
             const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",").map(Number);
@@ -1474,8 +1523,8 @@ effectIt.effect("finds a renamed macOS server that was reparented to launchd", (
           run: (input) =>
             Effect.succeed(
               processOutput(
-                isLsofProbe(input)
-                  ? "p4600\ncnode\nn127.0.0.1:47101\n"
+                isListenerProbe(input)
+                  ? listenerRow("darwin", 4600, "node", 47101)
                   : "4600 1 4400 next-server  \n",
               ),
             ),
@@ -1504,7 +1553,7 @@ effectIt.effect("finds a renamed macOS server that was reparented to launchd", (
   );
 });
 
-effectIt.effect("an lsof that survives SIGKILL does not hold agent server checks", () => {
+effectIt.effect("a listener probe that survives SIGKILL does not hold agent server checks", () => {
   // macOS `U` state: the killed child never reports exit, so the spawner's release never ends.
   const spawner = ChildProcessSpawner.make(() =>
     Effect.acquireRelease(
