@@ -699,6 +699,73 @@ describe("Antigravity tool results", () => {
     }
   });
 
+  it("keeps the diff of a completed edit or write whose file is over the text limit", () => {
+    const path = "/workspace/big.ts";
+    const lines = Array.from({ length: 900 }, (_, i) => `const line${i + 1} = ${i + 1};`);
+    lines[200] = "const target = 10;";
+    const oldText = `${lines.join("\n")}\n`;
+    const newText = oldText.replace("const target = 10;", "const target = 100;");
+    // The frames agy 1.5 and 1.6 send: an announcement without content, then the whole file.
+    const rawInput = {
+      Path: path,
+      Target: "const target = 10;",
+      Replacement: "const target = 100;",
+    };
+    const completedWith = (content: ReadonlyArray<EffectAcpSchema.ToolCallContent>) => {
+      let toolCall = normalizeAntigravityToolCall(
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "edit-1",
+            status: "in_progress",
+            kind: "edit",
+            title: "File big.ts",
+            locations: [{ path }],
+            rawInput,
+          },
+        }).toolCall,
+      );
+      const updates: ReadonlyArray<EffectAcpSchema.ToolCallUpdate> = [
+        {
+          toolCallId: "edit-1",
+          status: "completed",
+          kind: "edit",
+          rawInput,
+          rawOutput: {},
+          content,
+        },
+        // A later update without content, with enough text to use up the shared text budget.
+        { toolCallId: "edit-1", rawOutput: Array.from({ length: 9 }, () => "x".repeat(8_000)) },
+      ];
+      for (const update of updates) {
+        const next = parseToolUpdate({
+          sessionId: "session-1",
+          update: { sessionUpdate: "tool_call_update", ...update },
+        }).toolCall;
+        toolCall = normalizeAntigravityToolCall(mergeToolCallState(toolCall, next));
+      }
+      return toolCall;
+    };
+    const quoted = JSON.stringify(`b/${path}`);
+    const edited = completedWith([{ type: "diff", path, oldText, newText }]);
+    expect(edited.data.content).toMatchObject([{ changes: [{ operation: "modify", path }] }]);
+    expect(acpToolCallDiffPatch(edited.data.content)).toContain(
+      `+++ ${quoted}\n@@ -198,7 +198,7 @@\n const line198 = 198;\n const line199 = 199;\n const line200 = 200;\n-const target = 10;\n+const target = 100;\n`,
+    );
+    const created = completedWith([{ type: "diff", path, newText }]);
+    expect(created.data.content).toMatchObject([{ changes: [{ operation: "add", path }] }]);
+    expect(acpToolCallDiffPatch(created.data.content)).toContain(
+      `--- /dev/null\n+++ ${quoted}\n@@ -0,0 +1,900 @@\n+const line1 = 1;\n`,
+    );
+    // A change too large for a patch stays without one, as before.
+    const rewritten = completedWith([
+      { type: "diff", path, oldText, newText: oldText.replaceAll("const", "let").repeat(2) },
+    ]);
+    expect(rewritten.data.content).toMatchObject([{ path, patch: { format: "omitted" } }]);
+    expect(acpToolCallDiffPatch(rewritten.data.content)).toBeUndefined();
+  });
+
   it.each([{ command: "pwd", cwd: "/one" }])(
     "handles native command input aliases: %j",
     (rawInput) => {

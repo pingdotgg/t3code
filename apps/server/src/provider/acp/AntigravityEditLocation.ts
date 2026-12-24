@@ -224,3 +224,111 @@ export function antigravityEditPatch(input: {
     .join("\n");
   return patch || undefined;
 }
+
+const WHOLE_FILE_CONTEXT = 3;
+// Past this many changed lines the search is abandoned and the changed span shown as one block.
+const WHOLE_FILE_DIFF_BUDGET = 100;
+const SCAN_CHUNK = 4096;
+const linesOf = (text: string) => (text === "" ? [] : text.split(/(?<=\n)/));
+const patchLines = (sign: string, lines: ReadonlyArray<string>) =>
+  lines.flatMap((line) =>
+    line.endsWith("\n")
+      ? [sign + line.slice(0, -1)]
+      : [sign + line, "\\ No newline at end of file"],
+  );
+
+/** One hunk that replaces everything between the lines the two texts share at each end. */
+function blockHunk(before: string, after: string): StructuredPatchHunk {
+  const oldLines = linesOf(before);
+  const newLines = linesOf(after);
+  const shared = Math.min(oldLines.length, newLines.length);
+  let head = 0;
+  while (head < shared && oldLines[head] === newLines[head]) head++;
+  let tail = 0;
+  while (
+    tail < shared - head &&
+    oldLines[oldLines.length - 1 - tail] === newLines[newLines.length - 1 - tail]
+  )
+    tail++;
+  return {
+    oldStart: 1,
+    oldLines: oldLines.length,
+    newStart: 1,
+    newLines: newLines.length,
+    lines: [
+      ...patchLines(" ", oldLines.slice(0, head)),
+      ...patchLines("-", oldLines.slice(head, oldLines.length - tail)),
+      ...patchLines("+", newLines.slice(head, newLines.length - tail)),
+      ...patchLines(" ", oldLines.slice(oldLines.length - tail)),
+    ],
+  };
+}
+
+/**
+ * The hunks between a file's whole text before and after an edit or write. Only the lines from
+ * the first difference to the last are diffed, so the work follows the size of the edit; the
+ * rest of the file costs one comparison pass. Undefined when the texts are equal or the hunks
+ * would not fit `limit`.
+ */
+export function antigravityWholeFileHunks(input: {
+  /** Absent for a new file; an empty string is an existing empty file. */
+  readonly oldText: string | null | undefined;
+  readonly newText: string;
+  readonly limit: number;
+}): string | undefined {
+  const { newText, limit } = input;
+  const created = typeof input.oldText !== "string";
+  const oldText = input.oldText ?? "";
+  const shared = Math.min(oldText.length, newText.length);
+  // Equal chunks compare natively; only the chunk holding a difference is walked.
+  let prefix = 0;
+  while (
+    prefix + SCAN_CHUNK <= shared &&
+    oldText.slice(prefix, prefix + SCAN_CHUNK) === newText.slice(prefix, prefix + SCAN_CHUNK)
+  )
+    prefix += SCAN_CHUNK;
+  while (prefix < shared && oldText.charCodeAt(prefix) === newText.charCodeAt(prefix)) prefix++;
+  let suffix = 0;
+  while (
+    suffix + SCAN_CHUNK <= shared - prefix &&
+    oldText.slice(oldText.length - suffix - SCAN_CHUNK, oldText.length - suffix) ===
+      newText.slice(newText.length - suffix - SCAN_CHUNK, newText.length - suffix)
+  )
+    suffix += SCAN_CHUNK;
+  while (
+    suffix < shared - prefix &&
+    oldText.charCodeAt(oldText.length - 1 - suffix) ===
+      newText.charCodeAt(newText.length - 1 - suffix)
+  )
+    suffix++;
+  // Widen the changed span to whole lines plus context; both ends lie in text the two share.
+  let start = prefix === 0 ? 0 : oldText.lastIndexOf("\n", prefix - 1) + 1;
+  for (let line = 0; line < WHOLE_FILE_CONTEXT && start > 0; line++)
+    start = start < 2 ? 0 : oldText.lastIndexOf("\n", start - 2) + 1;
+  let end = oldText.length - suffix;
+  for (let line = 0; line <= WHOLE_FILE_CONTEXT && end < oldText.length; line++) {
+    const lineBreak = oldText.indexOf("\n", end);
+    end = lineBreak === -1 ? oldText.length : lineBreak + 1;
+  }
+  const before = oldText.slice(start, end);
+  const after = newText.slice(start, newText.length - (oldText.length - end));
+  // A span this large is not searched: its patch would not fit.
+  if (before.length + after.length > limit * 2) return undefined;
+  const hunks = structuredPatch("", "", before, after, undefined, undefined, {
+    context: WHOLE_FILE_CONTEXT,
+    maxEditLength: created ? Number.POSITIVE_INFINITY : WHOLE_FILE_DIFF_BUDGET,
+  })?.hunks ?? [blockHunk(before, after)];
+  if (hunks.length === 0) return undefined;
+  let skipped = 0;
+  for (let at = oldText.indexOf("\n"); at !== -1 && at < start; at = oldText.indexOf("\n", at + 1))
+    skipped++;
+  const patch = hunks
+    .map((hunk) => {
+      // A side without lines is numbered from the line before it.
+      const oldStart = hunk.oldStart + skipped - (hunk.oldLines === 0 ? 1 : 0);
+      const newStart = hunk.newStart + skipped - (hunk.newLines === 0 ? 1 : 0);
+      return `@@ -${oldStart},${hunk.oldLines} +${newStart},${hunk.newLines} @@\n${hunk.lines.join("\n")}\n`;
+    })
+    .join("");
+  return patch.length > limit ? undefined : patch;
+}

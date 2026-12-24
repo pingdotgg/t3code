@@ -35,12 +35,15 @@ import {
 import {
   ANTIGRAVITY_EDIT_DIFF_OMITTED,
   antigravityEditPatch,
+  antigravityWholeFileHunks,
   isAntigravitySnippetPatch,
   readAntigravityPreEditFile,
 } from "./AntigravityEditLocation.ts";
 
 const TOOL_TEXT_LIMIT = 8_000;
 const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";
+// Patches of one tool call share this, apart from the budget for its other text.
+const TOOL_PATCH_LIMIT = 32 * 1024;
 const COMMAND_LINE_TRUNCATED = "\n\n[Command truncated]";
 const QUESTION_LABEL_LIMIT = 512;
 
@@ -517,6 +520,7 @@ interface ToolPayloadBudget {
   nodes: number;
   text: number;
   images: number;
+  patch: number;
 }
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -574,6 +578,21 @@ function sanitizeToolValue(
       entries.push([key, entry]);
       continue;
     }
+    // A patch cut to its tail would misplace its hunks, so one that fits is kept whole.
+    if (
+      value.type === "diff" &&
+      key === "patch" &&
+      Predicate.isObject(entry) &&
+      typeof entry.text === "string" &&
+      entry.text.length <= budget.patch &&
+      !entry.text.startsWith(TOOL_TEXT_TRUNCATED)
+    ) {
+      const { text, ...rest } = entry;
+      budget.patch -= text.length;
+      const fields = sanitizeToolValue(rest, budget, depth + 1);
+      entries.push([key, { ...(Predicate.isObject(fields) ? fields : {}), text }]);
+      continue;
+    }
     if (
       (value.type === "image" && (key === "data" || key === "blob")) ||
       (key === "blob" &&
@@ -593,7 +612,7 @@ function sanitizeToolValue(
 export function sanitizeAntigravityToolPayload(payload: unknown): unknown {
   return sanitizeToolValue(
     payload,
-    { nodes: 512, text: 64_000, images: MAX_TOOL_OUTPUT_IMAGES },
+    { nodes: 512, text: 64_000, images: MAX_TOOL_OUTPUT_IMAGES, patch: TOOL_PATCH_LIMIT },
     0,
   );
 }
@@ -808,13 +827,48 @@ export function normalizeAntigravitySessionUpdate(
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
     return notification;
   }
-  const contentBudget = { nodes: 512, text: 32_000, images: MAX_TOOL_OUTPUT_IMAGES };
+  const contentBudget = {
+    nodes: 512,
+    text: 32_000,
+    images: MAX_TOOL_OUTPUT_IMAGES,
+    patch: TOOL_PATCH_LIMIT,
+  };
   const content = update.content?.flatMap((entry) => {
     const decoded = Option.getOrUndefined(
       decodeToolCallContent(sanitizeToolValue(entry, contentBudget, 0)),
     );
     // ACP v1 subagent `session` content has no compat shape; drop it as before v1.35.
-    const kept = decoded === undefined || decoded.type === "session" ? [] : [decoded];
+    let kept: ReadonlyArray<EffectAcpSchema.ToolCallContent> =
+      decoded === undefined || decoded.type === "session" ? [] : [decoded];
+    // The limits keep only the tail of a long text, which no later step can diff. Build the
+    // hunks here from the whole texts and send them on as a patch, the diff shape that needs
+    // neither text.
+    if (
+      entry.type === "diff" &&
+      "path" in entry &&
+      decoded?.type === "diff" &&
+      "path" in decoded &&
+      decoded.path === entry.path &&
+      (decoded.newText !== entry.newText || decoded.oldText !== entry.oldText)
+    ) {
+      const text = antigravityWholeFileHunks({
+        oldText: entry.oldText,
+        newText: entry.newText,
+        limit: contentBudget.patch,
+      });
+      if (text !== undefined) {
+        contentBudget.patch -= text.length;
+        kept = [
+          {
+            type: "diff",
+            changes: [
+              { operation: typeof entry.oldText === "string" ? "modify" : "add", path: entry.path },
+            ],
+            patch: { format: "git_patch", text },
+          },
+        ];
+      }
+    }
     // The size limits may drop an entry or cut its path; what is left is not the whole change.
     return namesSamePaths({ content: [entry] }, { content: kept })
       ? kept

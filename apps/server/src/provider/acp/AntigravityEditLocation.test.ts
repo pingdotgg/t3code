@@ -1,6 +1,11 @@
+import { applyPatch } from "diff";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ANTIGRAVITY_EDIT_DIFF_OMITTED, antigravityEditPatch } from "./AntigravityEditLocation.ts";
+import {
+  ANTIGRAVITY_EDIT_DIFF_OMITTED,
+  antigravityEditPatch,
+  antigravityWholeFileHunks,
+} from "./AntigravityEditLocation.ts";
 
 const path = "/workspace/app.ts";
 const file = Array.from({ length: 20 }, (_, i) =>
@@ -143,5 +148,67 @@ describe("antigravityEditPatch", () => {
     expect(antigravityEditPatch({ path, rawInput: { ReplacementChunks: [chunk(1)] } })).toMatch(
       /^@@ -1,300 \+1,300 @@/m,
     );
+  });
+});
+
+describe("antigravityWholeFileHunks", () => {
+  const limit = 32 * 1024;
+  const numbered = (count: number, tag = "line") =>
+    Array.from({ length: count }, (_, i) => `${tag} ${i + 1}`);
+
+  it("places a one-line edit at its line whatever the size of the file around it", () => {
+    for (const size of [19_569, 1_048_575, 1_048_576, 4_000_000]) {
+      const lines = numbered(400);
+      lines[200] = "const target = 10;";
+      const head = `${lines.join("\n")}\n`;
+      const oldText = head + "x".repeat(size - head.length);
+      expect(
+        antigravityWholeFileHunks({
+          oldText,
+          newText: oldText.replace("const target = 10;", "const target = 100;"),
+          limit,
+        }),
+      ).toBe(
+        "@@ -198,7 +198,7 @@\n line 198\n line 199\n line 200\n-const target = 10;\n+const target = 100;\n line 202\n line 203\n line 204\n",
+      );
+    }
+  });
+
+  it.each<readonly [string, string | undefined, string]>([
+    ["the first line", "a\nb\nc\n", "A\nb\nc\n"],
+    ["the last line, without a final line break", "a\nb\nc", "a\nb\nC"],
+    ["a final line break added", "a\nb", "a\nb\n"],
+    ["a final line break removed", "a\nb\n", "a\nb"],
+    ["one of two equal lines removed", "a\na\nb\n", "a\nb\n"],
+    ["a line appended", "a\nb\n", "a\nb\nc\n"],
+    ["everything removed", "a\nb\n", ""],
+    ["an empty file filled", "", "a\nb\n"],
+    ["CRLF line endings", "a\r\nb\r\nc\r\n", "a\r\nB\r\nc\r\n"],
+    [
+      "two edits far apart",
+      numbered(900).join("\n"),
+      numbered(900).join("\n").replace("line 5\n", "five\n").replace("line 880\n", ""),
+    ],
+    [
+      "more changed lines than the search allows",
+      numbered(300, "old").join("\n"),
+      `${numbered(280, "new").join("\n")}\n`,
+    ],
+    ["a new file", undefined, `${numbered(1_200).join("\n")}\n`],
+  ])("gives hunks that turn the old text into the new one: %s", (_, oldText, newText) => {
+    const hunks = antigravityWholeFileHunks({ oldText, newText, limit });
+    expect(applyPatch(oldText ?? "", `--- a\n+++ b\n${hunks}`)).toBe(newText);
+  });
+
+  it("gives nothing for equal texts or hunks over the limit", () => {
+    expect(antigravityWholeFileHunks({ oldText: "a\n", newText: "a\n", limit })).toBeUndefined();
+    const rewrite = {
+      oldText: numbered(3_000, "old").join("\n"),
+      newText: numbered(3_000, "new").join("\n"),
+    };
+    expect(antigravityWholeFileHunks({ ...rewrite, limit })).toBeUndefined();
+    expect(
+      antigravityWholeFileHunks({ oldText: undefined, newText: "x".repeat(limit), limit }),
+    ).toBeUndefined();
   });
 });
