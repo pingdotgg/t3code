@@ -11,6 +11,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { threadDeletionCascadeIds } from "@t3tools/client-runtime/state/thread-relationships";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
@@ -646,18 +647,10 @@ export function useThreadActions() {
         : null;
     const entries =
       family?._tag === "Success" ? [...knownThreads, ...family.value.threads] : knownThreads;
-    const removedIds = new Set<ThreadId>(deletedIds);
-    const visited = new Set<ThreadId>([threadRef.threadId, ...removedIds]);
-    // Mirror Orchestrator.liveDeletionCascadeIds: side chats and subagents cascade.
-    for (const parentId of visited) {
-      for (const { id, lineage } of entries) {
-        if (lineage.parentThreadId !== parentId) continue;
-        if (lineage.sideChat === true || lineage.relationshipToParent === "subagent") {
-          visited.add(id);
-          removedIds.add(id);
-        }
-      }
-    }
+    const removedIds = new Set<ThreadId>([
+      ...(deletedIds ?? []),
+      ...threadDeletionCascadeIds([threadRef.threadId, ...(deletedIds ?? [])], entries),
+    ]);
     const survivingThreads = knownThreads.filter(
       (entry) => entry.id === threadRef.threadId || !removedIds.has(entry.id),
     );

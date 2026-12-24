@@ -5,17 +5,22 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
 
 import { translatableMessage } from "../errors/translatable.ts";
-import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
+import { EnvironmentRpcUnavailableError, isLostTransportCause, request } from "../rpc/client.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import { type EnvironmentShellState, shellCommandHistoryInvalidated } from "./environmentShells.ts";
 
@@ -29,6 +34,7 @@ import {
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
+  type DeleteThreadInput,
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
@@ -80,6 +86,7 @@ import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentNotRegisteredError, EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
+import { threadDeletionCascadeIds } from "./threadRelationships.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
@@ -181,6 +188,45 @@ export function createThreadEnvironmentAtoms<R, E>(
     });
   });
 
+  const readDeletionCascadeIds = Effect.fn("ThreadCommands.readDeletionCascadeIds")(
+    function* (threadId: ThreadId) {
+      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const session = yield* SubscriptionRef.get(supervisor.session);
+      if (Option.isNone(session)) return new Set<ThreadId>();
+      const config = yield* session.value.initialConfig;
+      if (config.shellThreadFamilies !== true) return new Set<ThreadId>();
+      const family = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+        threadId,
+        compactShell: true,
+        compactIds: true,
+      });
+      return threadDeletionCascadeIds([threadId], family.threads);
+    },
+    // A failed read must not stop the delete.
+    Effect.timeout("5 seconds"),
+    Effect.orElseSucceed(() => new Set<ThreadId>()),
+    Effect.catchDefect(() => Effect.succeed(new Set<ThreadId>())),
+  );
+
+  // The thread's own delete event reaches only a view that is still open, so remove the copy here.
+  const deleteThreadAndSavedCopy = Effect.fn("ThreadCommands.deleteThreadAndSavedCopy")(function* (
+    input: DeleteThreadInput,
+  ) {
+    // The server may keep the thread, and one it does delete has no conversation to clear.
+    if (input.onlyIfUnused === true) return yield* deleteThread(input);
+    const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const threads = yield* EnvironmentThreads.EnvironmentThreads;
+    // The shell leaves idle subagents out, and the server no longer lists them after the delete.
+    const cascadeIds = yield* readDeletionCascadeIds(input.threadId);
+    const result = yield* deleteThread(input);
+    yield* Effect.forEach(
+      [input.threadId, ...cascadeIds],
+      (threadId) => threads.discardSaved({ environmentId: target.environmentId, threadId }),
+      { discard: true },
+    );
+    return result;
+  });
+
   // Runs whether or not the server accepted the interrupt, so a stale cached item still
   // settles when Stop had nothing to interrupt; the interrupt's own failure still surfaces.
   // The repair is detached: its lookups must not hold the thread's serial command key, and
@@ -265,7 +311,7 @@ export function createThreadEnvironmentAtoms<R, E>(
   const sent = {
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
 
-    delete: threadCommand("delete", deleteThread),
+    delete: threadCommand("delete", deleteThreadAndSavedCopy),
     closeGuestShare: threadCommand("close-guest-share", closeGuestShare),
     resolveGuestMessage: threadCommand("resolve-guest-message", resolveGuestMessage),
     archive: threadCommand("archive", archiveThread),

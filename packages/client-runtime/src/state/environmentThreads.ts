@@ -246,6 +246,8 @@ interface ThreadResumeSnapshot {
 export interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
+  /** This client deleted the thread, so a view that has not seen the event yet must not save it. */
+  discarded?: boolean;
 }
 
 function matchesThreadSnapshot(
@@ -399,7 +401,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ? undefined
       : candidate;
   const owner = {};
-  if (resumeCache) resumeCache.owner = owner;
+  if (resumeCache) {
+    resumeCache.owner = owner;
+    resumeCache.discarded = false;
+  }
   const loaded =
     retained === undefined
       ? yield* cache.loadThread(environmentId, threadId).pipe(
@@ -484,7 +489,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           (resumedFromMemory && onlyOpenStatsChanged(committed.state, items))),
     };
     if (resumeCache?.owner === owner) {
-      resumeCache.snapshot = (yield* isEnvironmentRegistered) ? committed : undefined;
+      const registered = yield* isEnvironmentRegistered;
+      resumeCache.snapshot = registered && !resumeCache.discarded ? committed : undefined;
     }
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
@@ -501,7 +507,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   ) {
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (!(yield* isEnvironmentRegistered)) return;
-    if (committed.state.status === "deleted") return;
+    if (committed.state.status === "deleted" || resumeCache?.discarded === true) return;
     if (
       committed.persisted &&
       matchesThreadSnapshot(
@@ -528,7 +534,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               return;
             committed = { ...committed, persisted: true };
             if (resumeCache?.owner === owner) {
-              resumeCache.snapshot = registered ? committed : undefined;
+              resumeCache.snapshot = registered && !resumeCache.discarded ? committed : undefined;
             }
           }),
         ),
@@ -697,6 +703,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         sequence,
       };
     });
+    // The deleted status blocks saves from here, and an import can still restore the thread.
+    if (resumeCache?.owner === owner) resumeCache.discarded = false;
     yield* remember();
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     yield* cache.removeThread(environmentId, threadId).pipe(
@@ -1998,6 +2006,11 @@ export class EnvironmentThreads extends Context.Service<
      * without a sequence check when it leaves. Failures are logged.
      */
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
+    /**
+     * Removes the saved copy of a thread the server has deleted, and keeps an open view or a
+     * running background load from saving it again. Failures are logged.
+     */
+    readonly discardSaved: (ref: ScopedThreadRef) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
 
@@ -2134,6 +2147,21 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.catch((error) =>
             Effect.logWarning("Could not save the thread's latest page.").pipe(
+              Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
+            ),
+          ),
+        );
+    }),
+    discardSaved: Effect.fn("EnvironmentThreads.discardSaved")(function* (ref) {
+      // The entry outlives this call by the idle TTL, which keeps `saveLatestPage` away too.
+      const resume = yield* Effect.scoped(RcMap.get(resumes, threadKey(ref)));
+      resume.discarded = true;
+      resume.snapshot = undefined;
+      yield* cache
+        .removeThread(ref.environmentId, ref.threadId)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not remove the cached thread.").pipe(
               Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
             ),
           ),

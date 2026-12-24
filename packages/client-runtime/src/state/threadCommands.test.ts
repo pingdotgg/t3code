@@ -119,7 +119,9 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     reply: Deferred.Deferred<{ sequence: number }, Error>;
   }>();
   const reconciled = yield* Queue.unbounded<ThreadId>();
+  const discarded: ThreadId[] = [];
   const liveSession = Option.some({
+    initialConfig: Effect.succeed({ shellThreadFamilies: options?.family !== undefined }),
     client: {
       [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
         Effect.gen(function* () {
@@ -216,6 +218,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
               changes: () => Stream.die("unused"),
               loadEarlier: () => options?.loadEarlier?.() ?? Effect.die("unused"),
               saveLatestPage: () => Effect.void,
+              discardSaved: ({ threadId }) => Effect.sync(() => void discarded.push(threadId)),
               reconcilePendingWork: ({ threadId }) =>
                 options?.reconcilePendingWork?.(threadId) ?? Queue.offer(reconciled, threadId),
             }),
@@ -245,9 +248,51 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     store,
     requests,
     reconciled,
+    discarded,
     connection,
     connectionFollowed,
   };
+});
+
+describe("deleting a thread", () => {
+  it.effect("clears the saved copies of the side chats and subagents that go with it", () =>
+    Effect.gen(function* () {
+      const root = SNAPSHOT.threads[0]!;
+      const child = (
+        id: string,
+        parentThreadId: ThreadId,
+        lineage: Partial<typeof root.lineage>,
+      ) => ({
+        ...root,
+        id: ThreadId.make(id),
+        lineage: { ...root.lineage, parentThreadId, ...lineage },
+      });
+      const h = yield* makeHarness({
+        family: () =>
+          Effect.succeed({
+            snapshotSequence: 1,
+            threads: [
+              root,
+              child("nested", ThreadId.make("side-chat"), { relationshipToParent: "subagent" }),
+              child("side-chat", THREAD_ID, { relationshipToParent: "fork", sideChat: true }),
+              child("fork", THREAD_ID, { relationshipToParent: "fork" }),
+            ],
+          }),
+      });
+      const deleting = yield* Effect.forkChild(
+        h.commands.delete.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID },
+        }),
+        { startImmediately: true },
+      );
+      const { reply } = yield* Queue.take(h.requests);
+      expect(h.discarded).toEqual([]);
+      yield* Deferred.succeed(reply, { sequence: 2 });
+      yield* Fiber.join(deleting);
+      expect(h.discarded).toEqual([THREAD_ID, "side-chat", "nested"]);
+    }),
+  );
 });
 
 describe("history loading", () => {

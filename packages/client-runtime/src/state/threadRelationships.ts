@@ -35,6 +35,28 @@ export interface ThreadRelationshipWalkRow {
   readonly edge: ThreadRelationshipEdge;
 }
 
+/**
+ * The threads the server deletes along with `rootIds`, without the roots: their side chats and
+ * subagents, nested ones too. Mirrors `Orchestrator.liveDeletionCascadeIds`.
+ */
+export function threadDeletionCascadeIds(
+  rootIds: Iterable<ThreadId>,
+  threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id" | "lineage">>,
+): ReadonlySet<ThreadId> {
+  const visited = new Set(rootIds);
+  const cascadeIds = new Set<ThreadId>();
+  for (const parentId of visited) {
+    for (const { id, lineage } of threads) {
+      if (lineage.parentThreadId !== parentId || visited.has(id)) continue;
+      if (lineage.sideChat === true || lineage.relationshipToParent === "subagent") {
+        visited.add(id);
+        cascadeIds.add(id);
+      }
+    }
+  }
+  return cascadeIds;
+}
+
 export function resolveMergeBackTargetThreadId(
   projection: Pick<ThreadStructure, "thread"> | null,
 ): ThreadId | null {
