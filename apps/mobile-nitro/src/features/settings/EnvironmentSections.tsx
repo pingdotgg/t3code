@@ -95,7 +95,7 @@ export function ShareAddressesRow(props: { readonly environmentId: EnvironmentId
         title={m(msg("Share this machine's addresses"))}
         description={m(
           msg(
-            "T3 Connect stores this machine's LAN and Tailscale addresses, so a newly signed-in device can find it without a tunnel. Only your account can see them.",
+            "While this machine has no tunnel, T3 Connect stores its LAN and Tailscale addresses, so a newly signed-in device can find it. Only your account can see them.",
           ),
         )}
         value={config.settings.shareConnectAddresses}

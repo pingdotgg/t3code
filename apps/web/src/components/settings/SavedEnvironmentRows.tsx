@@ -755,6 +755,7 @@ function T3ConnectTunnelRow({
       {active && confirmingOff ? (
         <div className="pb-3">
           <TunnelOffConfirmation
+            environmentId={environmentId}
             machine={machineLabel}
             pending={pending}
             onCancel={() => setConfirmingOff(false)}
@@ -1042,7 +1043,7 @@ function ConfiguredCloudLinkRow({
       cloudLinkState.data?.directAccess !== undefined ? (
         <SettingsRow
           title={setting("share-connect-addresses").title}
-          description={gt`T3 Connect stores this machine's LAN and Tailscale addresses, so a newly signed-in device can find it without a tunnel. Only your account can see them.`}
+          description={gt`While this machine has no tunnel, T3 Connect stores its LAN and Tailscale addresses, so a newly signed-in device can find it. Only your account can see them.`}
           managed={connectDenial}
           control={
             <CloudLinkSwitch

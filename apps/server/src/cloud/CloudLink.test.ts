@@ -81,6 +81,8 @@ const makeEndpointRuntimeLayer = (appliedConfigs: Array<unknown>) =>
           return { status: "disabled" };
         }),
       inspectConnector: Effect.succeed(null),
+      prepareConnector: Effect.succeed(null),
+      awaitConnected: () => Effect.succeed(true),
       readinessChanged: Stream.never,
       recoveryRequests: Stream.never,
       requestRecovery: () => Effect.void,

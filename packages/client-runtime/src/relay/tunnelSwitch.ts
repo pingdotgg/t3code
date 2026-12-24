@@ -44,12 +44,13 @@ function environmentRefusal(cause: unknown): { readonly message: string } | null
     : null;
 }
 
-// The machine waits on Cloudflare, and its first tunnel may download cloudflared.
-const TURN_ON_TIMEOUT_MS = 120_000;
+// The machine waits on Cloudflare twice, and its first tunnel may download cloudflared.
+const TURN_ON_TIMEOUT_MS = 180_000;
 
 /** Asks the machine itself, so this device must be connected to it. */
 const turnOnEnvironmentTunnel = Effect.fn("clientRuntime.relay.turnOnEnvironmentTunnel")(function* (
   environmentId: EnvironmentId,
+  insteadOf: EnvironmentId | undefined,
 ) {
   const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
   return yield* environments
@@ -60,7 +61,8 @@ const turnOnEnvironmentTunnel = Effect.fn("clientRuntime.relay.turnOnEnvironment
         method: "POST",
         url: (urls) => urls.tunnel(),
         timeoutMs: TURN_ON_TIMEOUT_MS,
-        request: ({ client, headers }) => client.tunnel({ headers, payload: { enabled: true } }),
+        request: ({ client, headers }) =>
+          client.tunnel({ headers, payload: { enabled: true, insteadOf } }),
       }),
     )
     .pipe(
@@ -82,7 +84,7 @@ export interface ConnectTunnelSwitchInput {
   readonly accountId: string;
   readonly environmentId: EnvironmentId;
   readonly enabled: boolean;
-  /** A machine whose tunnel is turned off first, to make room for this one. */
+  /** A machine whose tunnel is turned off to make room, once this one is connected. */
   readonly insteadOf?: EnvironmentId;
 }
 
@@ -100,6 +102,7 @@ export const switchConnectTunnel = Effect.fn("clientRuntime.relay.switchConnectT
   | Effect.Services<ReturnType<typeof turnOnEnvironmentTunnel>>
   | Effect.Services<ReturnType<typeof turnOffManagedRelayTunnel>>
 > {
+  const { insteadOf } = input;
   const turnOff = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
     if (yield* turnOffManagedRelayTunnel(registry, { accountId: input.accountId, environmentId })) {
       return;
@@ -116,9 +119,9 @@ export const switchConnectTunnel = Effect.fn("clientRuntime.relay.switchConnectT
     yield* turnOff(input.environmentId);
     return { _tag: "Switched" };
   }
-  if (input.insteadOf !== undefined) yield* turnOff(input.insteadOf);
-  const { tunnelLimitReached } = yield* turnOnEnvironmentTunnel(input.environmentId);
-  return tunnelLimitReached === undefined
-    ? { _tag: "Switched" }
-    : { _tag: "LimitReached", limit: tunnelLimitReached };
+  const { tunnelLimitReached } = yield* turnOnEnvironmentTunnel(input.environmentId, insteadOf);
+  if (tunnelLimitReached !== undefined) return { _tag: "LimitReached", limit: tunnelLimitReached };
+  // Only now: its tunnel may be the only way back to that machine.
+  if (insteadOf !== undefined) yield* turnOff(insteadOf);
+  return { _tag: "Switched" };
 });

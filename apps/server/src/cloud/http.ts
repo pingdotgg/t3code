@@ -165,7 +165,7 @@ export const layer = HttpApiBuilder.group(
           yield* requireEnvironmentScope(AuthRelayWriteScope);
           // Publishing this machine needs more than changing its preferences does.
           if (payload.enabled) yield* requireEnvironmentScope(AuthRelayConfigureScope);
-          return yield* toHttpErrorOrUnavailable(cloudLink.setTunnel(payload.enabled));
+          return yield* toHttpErrorOrUnavailable(cloudLink.setTunnel(payload));
         }),
       )
       .handle("liveActivityPreference", ({ payload }) =>

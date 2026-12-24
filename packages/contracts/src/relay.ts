@@ -248,6 +248,11 @@ export type RelayPublishRoutesRequest = typeof RelayPublishRoutesRequest.Type;
 export const RelaySetTunnelRequest = Schema.Struct({
   cloudUserId: TrimmedNonEmptyString,
   enabled: Schema.Boolean,
+  /**
+   * A machine whose tunnel is turned off once this one works, so it does not count toward the
+   * limit now. Until then the account is one tunnel over.
+   */
+  insteadOf: Schema.optional(EnvironmentId),
   origin: RelayManagedEndpointOrigin,
   proof: TrimmedNonEmptyString,
 });

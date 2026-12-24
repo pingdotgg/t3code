@@ -91,8 +91,9 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   loopback. DPoP protects their credentials there, not the traffic. `t3 serve`
   warns when advertising a non-loopback HTTP address. The iOS app allows
   arbitrary loads so it can reach these addresses.
-- The relay stores a linked host's LAN and tailnet addresses and lists them to
-  the account that owns it. `shareConnectAddresses` turns that off.
+- The relay stores the LAN and tailnet addresses of a linked host without a
+  tunnel and lists them to the account that owns it. `shareConnectAddresses`
+  turns that off.
 - `access-control-allow-origin: *` on the environment API. Auth is a bearer
   header, so the wildcard grants nothing a caller without a token lacks.
 - Rendered Markdown loads remote images and media from the host its author

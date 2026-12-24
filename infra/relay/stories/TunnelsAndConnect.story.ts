@@ -323,9 +323,9 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
     () => {
       const alice = Story.User.ref("user_routes");
       const direct = { directAccessEnabled: true };
-      const [first, second, third, fourth] = ["one", "two", "three", "four"].map((name) =>
-        Story.Host.ref(`env-routes-${name}`),
-      ) as [Story.HostRef, Story.HostRef, Story.HostRef, Story.HostRef];
+      const machine = (name: string) => Story.Host.ref(`env-routes-${name}`);
+      const [first, second, third] = [machine("one"), machine("two"), machine("three")];
+      const [fourth, fifth] = [machine("four"), machine("five")];
       const oldHost = Story.Host.ref("env-routes-old");
       const activityOnly = Story.Host.ref("env-routes-activity");
       const tailnet = { kind: "tailnet", httpBaseUrl: "http://100.64.0.4:3773/" };
@@ -389,14 +389,21 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.User.connectDirectly(alice, fourth, { answeredBy: first }),
         Story.status(502),
 
-        // Freeing one machine's tunnel makes room for another.
+        // One machine's tunnel makes room for another, and keeps working until that one is up.
         Story.Host.setTunnel(fourth, true),
         Story.status(403, { maxTunnels: 3 }),
         Story.Cloudflare.setConnections(first, 2),
+        Story.Host.setTunnel(fourth, true, { insteadOf: first }),
+        Story.ok({ endpoint: { providerKind: "cloudflare_tunnel" } }),
+        Story.User.listEnvironments(alice, { version: 2 }),
+        listed(first.id, { tunnelActive: true }),
+        // Never giving it up buys one tunnel, not one per machine.
+        Story.User.link(alice, fifth, direct),
+        Story.ok({ tunnelLimitReached: 3 }),
+        Story.Host.setTunnel(fifth, true, { insteadOf: second }),
+        Story.status(403, { maxTunnels: 3 }),
         Story.User.turnOffTunnel(alice, first),
         Story.ok({ ok: true }),
-        Story.Host.setTunnel(fourth, true),
-        Story.ok({ endpoint: { providerKind: "cloudflare_tunnel" } }),
         Story.User.listEnvironments(alice, { version: 2 }),
         listed(fourth.id, { tunnelActive: true, routes: [tailnet] }),
         listed(first.id, { tunnelActive: false, endpoint: { providerKind: "manual" } }),

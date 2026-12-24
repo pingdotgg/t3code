@@ -225,6 +225,7 @@ function T3ConnectEnvironmentRow(props: {
       {confirmingTunnelOff && connectMachineAccess(environment) === "tunnel" ? (
         <div className="pt-3">
           <TunnelOffConfirmation
+            environmentId={environmentId}
             machine={environment.label}
             pending={pending}
             onCancel={() => setConfirmingTunnelOff(false)}

@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   connectMachineAccess,
   connectMachineNetworks,
+  tunnelOffMessage,
   tunnelsToFree,
 } from "@t3tools/client-runtime/relay";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -26,8 +27,10 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { relayEnvironmentDiscovery } from "../../state/relay";
+import { environmentSession } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { HostRequestsSection } from "./HostRequestsSection";
 import {
@@ -213,7 +216,12 @@ Trace ID: ${{ traceId }}`
   const confirmTunnelOff = (environment: RelayClientEnvironmentRecord) =>
     Dialog.confirm({
       title: gt`Turn off the tunnel for ${{ machine: environment.label }}?`,
-      message: gt`Your devices reach it over LAN or Tailscale only. Its webhooks, guest links and cloud MCP apps stop working until you turn the tunnel on again.`,
+      message: tunnelOffMessage(
+        appAtomRegistry.get(
+          environmentSession.preparedConnectionValueAtom(environment.environmentId),
+        ),
+        m,
+      ),
       confirmText: gt`Turn off tunnel`,
       onConfirm: () => void runTunnelSwitch(environment, false),
     });

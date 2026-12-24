@@ -98,6 +98,8 @@ const reachabilityLayer = (
           ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
             applyConfig: () => Effect.die("unused"),
             inspectConnector: Effect.succeed(options.connector ?? connected),
+            prepareConnector: Effect.succeed(null),
+            awaitConnected: () => Effect.succeed(true),
             readinessChanged: Stream.never,
             recoveryRequests: Stream.never,
             requestRecovery: () => Effect.void,

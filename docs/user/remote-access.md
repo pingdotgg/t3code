@@ -30,17 +30,17 @@ Run `t3 connect request status` to check progress or `t3 connect request cancel`
 
 An account can have up to 100 machines and 3 tunnels. A machine without a tunnel works like any other while your device is on the same network or Tailscale. A tunnel lets you reach it from anywhere.
 
-A new machine gets a tunnel while your account has one left. After that, machines join without one. To choose which machines have a tunnel, open your account menu → **T3 Connect** and use the **Tunnel** switches. If all your tunnels are in use, T3 Code asks which machine should give its tunnel up.
+A new machine gets a tunnel while your account has one left. After that, machines join without one. To choose which machines have a tunnel, open your account menu → **T3 Connect** and use the **Tunnel** switches. If all your tunnels are in use, T3 Code asks which machine should give its tunnel up. That machine keeps its tunnel until the new one is connected.
 
 - To turn a tunnel on, your device has to be connected to that machine, because only the machine can start it. If you are away, sign in to the machine another way (such as SSH) and run `t3 connect tunnel on`.
 - You can turn a tunnel off from any device. The machine keeps the same address if you turn it on again.
 - Webhooks, guest links and cloud MCP apps need a tunnel. They stop working while it is off.
 - `app.t3.codes` can only reach a machine through its tunnel or [Tailscale HTTPS](#tailscale-https).
-- A tunnel is freed a few minutes after its machine goes offline, and taken again when it comes back.
+- A machine that stays offline gives its tunnel back after an hour or two, and takes one again when it comes back if one is left.
 
 To link a machine without a tunnel from the start, run `t3 connect link --no-tunnel`.
 
-T3 Connect stores each machine's LAN and Tailscale addresses so a newly signed-in device can find it. Only your account can see them. To stop sharing them, turn off **Share this machine's addresses** in **Settings → Sharing & access** on that machine, or on its environment page in the mobile app. New devices then need its tunnel, or a route you add yourself.
+While a machine has no tunnel, T3 Connect stores its LAN and Tailscale addresses so a newly signed-in device can find it. It stores none for machines with a tunnel. Only your account can see them. To stop sharing them, turn off **Share this machine's addresses** in **Settings → Sharing & access** on that machine, or on its environment page in the mobile app. New devices then need a tunnel, or a route you add yourself.
 
 ### Name your environments
 
@@ -160,7 +160,7 @@ Manage pairing links and active client sessions in **Settings → Sharing & acce
 
 The page covers every environment at once. It lists each client once, with when it last connected to each environment, followed by the pairing links still open. Pick one environment at the top on web and desktop, or in the filter on mobile, to see only that one; on web and desktop this also shows what belongs to that computer, such as network access and its MCP address.
 
-The switches below, such as **Require approval** and the managed tunnel, change every environment shown that allows it. A switch is off and says "Mixed" while environments differ; turning it on turns it on everywhere. Most phones can turn a tunnel off but not on again, so the app asks first.
+The switches below, such as **Require approval** and **T3 Connect**, change every environment shown that allows it. A switch is off and says "Mixed" while environments differ; turning it on turns it on everywhere. Most phones can turn T3 Connect off but not on again, so the app asks first.
 
 Open a device to revoke it on every environment shown that lists it and that you can manage. **Sign out all other clients** signs out every client except this one, ends unused pairing links, and breaks the links other machines have to these environments. The app names any environment where a client may still have access, so you can try again there. Clients that only look alike stay separate sessions, because T3 Code can't tell whether they are the same device. If a device you revoke is also listed as a separate client, revoke that one too.
 

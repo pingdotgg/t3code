@@ -928,7 +928,11 @@ export const Host = {
       }),
     ),
 
-  setTunnel: (host: Runner.HostRef, enabled: boolean): Runner.StoryStep =>
+  setTunnel: (
+    host: Runner.HostRef,
+    enabled: boolean,
+    options?: { readonly insteadOf?: Runner.HostRef },
+  ): Runner.StoryStep =>
     step("host", `${host.id} turns its tunnel ${enabled ? "on" : "off"}`, (state) =>
       Effect.gen(function* () {
         const linked = state.getLinkedHost(host);
@@ -946,7 +950,13 @@ export const Host = {
             authorization: `Bearer ${linked.environmentCredential}`,
             "content-type": "application/json",
           },
-          body: encodeJson({ cloudUserId, enabled, origin, proof }),
+          body: encodeJson({
+            cloudUserId,
+            enabled,
+            origin,
+            proof,
+            insteadOf: options?.insteadOf?.id,
+          }),
         });
       }),
     ),

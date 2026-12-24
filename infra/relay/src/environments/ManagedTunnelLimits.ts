@@ -73,12 +73,14 @@ const withdrawnLink = (since: typeof allocation.updatedAt) =>
 export const countedAllocations = (input: {
   readonly userId: string;
   readonly environmentId: string;
+  readonly insteadOf?: string | undefined;
   readonly pendingCutoff: string;
   readonly environment: typeof eq;
 }) =>
   and(
     eq(allocation.userId, input.userId),
     input.environment(allocation.environmentId, input.environmentId),
+    input.insteadOf === undefined ? undefined : ne(allocation.environmentId, input.insteadOf),
     or(
       // Reserved but not yet holding a tunnel. Release writes updatedAt = tunnelReleasedAt and
       // a relink reserves before rewriting its link, so only a newer reservation counts here.
@@ -101,9 +103,17 @@ export const countedAllocations = (input: {
 export class ManagedTunnelLimits extends Context.Service<
   ManagedTunnelLimits,
   {
-    /** Runs `reserve` only while the user is under their limit, serialized per user in one transaction. */
+    /**
+     * Runs `reserve` only while the user is under their limit, serialized per user in one
+     * transaction. `insteadOf` is not counted: it gives its tunnel up afterwards. A caller that
+     * never does stays one tunnel over at most, since that tunnel counts for every later reserve.
+     */
     readonly withCapacity: <A, E, R>(
-      input: { readonly userId: string; readonly environmentId: string },
+      input: {
+        readonly userId: string;
+        readonly environmentId: string;
+        readonly insteadOf?: string | undefined;
+      },
       reserve: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ManagedTunnelLimitExceeded | ManagedTunnelLimitPersistenceError, R>;
     /** The user's manual cap, which replaces the default and any T3 Chat plan cap. */
@@ -149,7 +159,11 @@ const make = Effect.gen(function* () {
       return yield* loadOverride(input.userId);
     }),
     withCapacity: Effect.fn("relay.managed_tunnel_limits.with_capacity")(function* <A, E, R>(
-      input: { readonly userId: string; readonly environmentId: string },
+      input: {
+        readonly userId: string;
+        readonly environmentId: string;
+        readonly insteadOf?: string | undefined;
+      },
       reserve: Effect.Effect<A, E, R>,
     ): Effect.fn.Return<A, E | ManagedTunnelLimitExceeded | ManagedTunnelLimitPersistenceError, R> {
       const checkAndReserve = Effect.gen(function* () {

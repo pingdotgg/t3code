@@ -323,8 +323,8 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         const proofs = state.dpopSigner.proofs
           .slice(proofStart)
           .filter((p) => p.url.endsWith("/oauth/token"));
-        // The host answers T3 Connect's grant itself, so nothing crossed its tunnel.
-        expect(state.relay.bootstrapCredentials).toHaveLength(bootstrapStart);
+        const credentials = state.relay.bootstrapCredentials.slice(bootstrapStart);
+        expect(credentials).toHaveLength(1);
         expect(proofs).toMatchObject([{ method: "POST", url }]);
         const exchange = requests.findIndex((r) => r.pathname === "/oauth/token");
         expect(requests[exchange]).toMatchObject({
@@ -332,14 +332,10 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           url,
           headers: { dpop: proofs[0]!.proof },
         });
-        expect(new URLSearchParams(requests[exchange]!.body ?? "").get("subject_token")).toMatch(
-          /^host-bootstrap-/u,
+        expect(new URLSearchParams(requests[exchange]!.body ?? "").get("subject_token")).toBe(
+          credentials[0],
         );
         expect(requests[exchange - 1]).toMatchObject({
-          method: "POST",
-          url: `${lanEndpoint.httpBaseUrl}/api/t3-connect/mint-credential`,
-        });
-        expect(requests[exchange - 2]).toMatchObject({
           method: "GET",
           url: `${lanEndpoint.httpBaseUrl}/.well-known/t3/environment`,
           cache: "no-store",
@@ -395,9 +391,9 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     ),
   );
 
-  it.effect("drops a token whose issuer T3 Connect does not recognize", () =>
+  it.effect("does not sign in where T3 Connect does not recognize who answered", () =>
     learnedLan("learned-lan-impostor")(
-      Story.Relay.linkHost(lanBox),
+      Story.Relay.linkHost(lanBox, { withoutTunnel: true }),
       Story.do("another host signs the answer", (state) => {
         state.relay.environments.get(lanBox.environmentId)!.rejectGrantAnswer = true;
       }),
@@ -407,7 +403,8 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         directEndpoint: lanEndpoint,
         expectFailure: { failureCause: "invalid_response" },
       }),
-      Auth.expectCounts(lanBox, { wsTicketFetchesDelta: 0 }),
+      // The credential is never spent on the impostor.
+      Auth.expectCounts(lanBox, { tokenExchangesDelta: 0, wsTicketFetchesDelta: 0 }),
       Auth.expectDpopCache(lanBox, { relayAbsent: true }),
     ),
   );
@@ -488,11 +485,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
   it.effect("renews a live socket at the learned LAN address before expiry", () =>
     learnedLan("learned-lan-live-renewal")(
       ...connectLan(),
-      ...expectLanMint(
-        Story.advance("60 seconds"),
-        // Joins the renewal already in flight and waits for it.
-        Auth.authorize(lanBox, { mode: "dpop", directEndpoint: lanEndpoint }),
-      ),
+      ...expectLanMint(Story.advance("60 seconds")),
       Auth.expectCounts(lanBox, { relayConnectsDelta: 1, tokenExchangesDelta: 1, socketsDelta: 0 }),
     ),
   );

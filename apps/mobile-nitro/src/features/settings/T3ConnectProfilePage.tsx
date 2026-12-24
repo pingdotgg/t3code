@@ -7,6 +7,7 @@ import {
   hostRequestObservedLabel,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
+  tunnelOffMessage,
   tunnelsToFree,
   verifiedHostRequestCode,
   type HostRequestDecision,
@@ -43,6 +44,7 @@ import {
 } from "../../state/cloud.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentSession } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -412,10 +414,11 @@ Trace ID: ${{ traceId }}`)
     }
     const confirmed = await confirmAlert({
       title: mNow(msg`Turn off the tunnel for ${{ machine }}?`),
-      message: mNow(
-        msg(
-          "Your devices reach it over LAN or Tailscale only. Its webhooks, guest links and cloud MCP apps stop working until you turn the tunnel on again.",
+      message: tunnelOffMessage(
+        appAtomRegistry.get(
+          environmentSession.preparedConnectionValueAtom(environment.environmentId),
         ),
+        mNow,
       ),
       confirmTitle: mNow(msg("Turn off tunnel")),
     });

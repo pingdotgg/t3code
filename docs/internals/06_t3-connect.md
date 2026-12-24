@@ -26,16 +26,17 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   one-time bootstrap credential bound to the client's DPoP key. The client redeems it directly with
   the environment for an [environment session](./04_environment-auth.md). The relay never sees session
   tokens, and a bootstrap credential is useless without the client's proof key.
-- **The client can carry the mint request.** The relay reaches a host only through its tunnel, so
-  for a direct route it hands the client the same signed request (a connect grant) to deliver
-  itself. The host cannot tell the difference and needs no tunnel. The relay then checks the host's
-  signed answer, because mobile clients have no fast Ed25519, and the client drops the token if
-  that check fails. This proves who issued the token, not who is on the wire: plain HTTP on a LAN
-  stays open to an active attacker.
-- **Clients learn addresses from the account.** Hosts report their LAN and tailnet addresses to
-  the relay, which lists them only to the owner and forgets them on unlink. They are private
-  network details, so keep them out of logs and spans, and never have the relay fetch one. A
-  connected host's own report always wins over the list.
+- **The client carries the mint request where no tunnel can.** The relay reaches a host only
+  through its tunnel. When there is none, or it does not answer, the relay hands a client on a
+  direct route the same signed request (a connect grant) to deliver itself. The host cannot tell
+  the difference. The relay then checks the host's signed answer, because mobile clients have no
+  fast Ed25519, and only after that does the client spend the credential. This proves who issued
+  the credential, not who is on the wire: plain HTTP on a LAN stays open to an active attacker.
+- **Clients learn addresses from the account.** A host without a tunnel reports its LAN and tailnet
+  addresses to the relay, which lists them only to the owner and forgets them on unlink. A host
+  with a tunnel reports none: a new device connects through the tunnel and gets them from the host.
+  They are private network details, so keep them out of logs and spans, and never have the relay
+  fetch one. A connected host's own report always wins over the list.
 - **Mutual authentication.** The environment accepts only bounded, replay-guarded relay proofs for
   its own identity, linked user, and operation; the relay verifies signed environment responses
   bound to the request nonce and client proof key so nothing behind the tunnel can impersonate the
@@ -128,8 +129,18 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   API, reached by a connected client, or its CLI. Turning off is a relay call that works from any
   device. The host learns of it when its connector drops and it asks to recover, so recovery
   answers "off", never 401: a host takes 401 to mean its link was removed.
+- Moving a tunnel from one machine to another turns the old one off last, once the new one is
+  connected. The old tunnel can be the only way back to its machine, and a new one can fail to
+  start. The account is one tunnel over its limit meanwhile, and at most one if the client never
+  finishes.
+- A host that learns its link was removed stops listening on private networks, and a restart does
+  not link it again even where the CLI asked for a link. It asks the relay once at startup, because
+  a wrong clock can look like a removed link.
 - Hosts older than direct access become unreachable without a tunnel, so the relay refuses to turn
-  theirs off. The v1 environment list leaves out machines without a tunnel, because the clients
+  theirs off. Hosts and clients also work with a relay older than direct access, so it can be rolled
+  back: the relay says in its link challenge whether it takes the `direct_access` scope, and
+  clients fall back to the v1 list. Only machines without a tunnel stay unreachable. The v1
+  environment list leaves out machines without a tunnel, because the clients
   that read it save every machine listed and could never connect.
 
 - CLI authorization, desired exposure, and a running connector have separate lifetimes: linking can

@@ -16,6 +16,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
@@ -32,18 +33,20 @@ import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
+export interface FailedRuntimeStatus {
+  readonly status: "failed";
+  readonly providerKind: RelayManagedEndpointRuntimeConfig["providerKind"];
+  readonly failure: "unsupported-platform" | "not-installed" | "spawn-failed";
+  readonly reason: string;
+  readonly tunnelId?: string;
+  readonly tunnelName?: string;
+}
+
 export type CloudManagedEndpointRuntimeStatus =
   | {
       readonly status: "disabled";
     }
-  | {
-      readonly status: "failed";
-      readonly providerKind: RelayManagedEndpointRuntimeConfig["providerKind"];
-      readonly failure: "unsupported-platform" | "not-installed" | "spawn-failed";
-      readonly reason: string;
-      readonly tunnelId?: string;
-      readonly tunnelName?: string;
-    }
+  | FailedRuntimeStatus
   | {
       readonly status: "running";
       readonly providerKind: "cloudflare_tunnel";
@@ -83,6 +86,10 @@ export class CloudManagedEndpointRuntime extends Context.Service<
     readonly applyConfig: (
       config: RelayManagedEndpointRuntimeConfig | null,
     ) => Effect.Effect<CloudManagedEndpointRuntimeStatus>;
+    /** Installs cloudflared if this machine has none. Returns why no tunnel can run here, or null. */
+    readonly prepareConnector: Effect.Effect<FailedRuntimeStatus | null>;
+    /** Whether the running connector reaches Cloudflare within `timeout`. */
+    readonly awaitConnected: (timeout: Duration.Input) => Effect.Effect<boolean>;
     /** `null` when no connector is running. */
     readonly inspectConnector: Effect.Effect<ConnectorFacts | null>;
     /** Emits when a connector registers a connection or its readiness changes. */
@@ -254,6 +261,18 @@ function runtimeConfigKey(config: RelayManagedEndpointRuntimeConfig): string {
     tunnelName: config.tunnelName ?? null,
   });
 }
+
+const missingRelayClient = (
+  executable: Exclude<RelayClient.RelayClientStatus, { readonly status: "available" }>,
+): FailedRuntimeStatus => ({
+  status: "failed",
+  providerKind: "cloudflare_tunnel",
+  failure: executable.status === "unsupported" ? "unsupported-platform" : "not-installed",
+  reason:
+    executable.status === "unsupported"
+      ? `Relay client is unsupported on ${executable.platform}-${executable.arch}.`
+      : "The relay client is not installed.",
+});
 
 const stopConnector = (connector: ActiveConnector | null) =>
   connector
@@ -1073,13 +1092,7 @@ export const make = Effect.gen(function* () {
     }
     if (executable.status !== "available") {
       return {
-        status: "failed",
-        providerKind: "cloudflare_tunnel",
-        failure: executable.status === "unsupported" ? "unsupported-platform" : "not-installed",
-        reason:
-          executable.status === "unsupported"
-            ? `Relay client is unsupported on ${executable.platform}-${executable.arch}.`
-            : "The relay client is not installed.",
+        ...missingRelayClient(executable),
         ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
         ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
       } satisfies CloudManagedEndpointRuntimeStatus;
@@ -1318,8 +1331,36 @@ export const make = Effect.gen(function* () {
     } satisfies ConnectorFacts;
   });
 
+  const prepareConnector = Effect.gen(function* () {
+    const found = yield* relayClient.resolve;
+    if (found.status === "available") return null;
+    if (found.status === "unsupported") return missingRelayClient(found);
+    return yield* relayClient.install.pipe(
+      Effect.as(null),
+      Effect.catchTags({
+        RelayClientInstallError: (error) =>
+          Effect.succeed({ ...missingRelayClient(found), reason: error.message }),
+      }),
+    );
+  }).pipe(Effect.withSpan("CloudManagedEndpointRuntime.prepareConnector"));
+
+  // Reads the active connector each time: switching transport replaces it.
+  const connected = Ref.get(activeRef).pipe(
+    Effect.flatMap((active) =>
+      active === null ? Effect.succeed(false) : Deferred.isDone(active.registered),
+    ),
+  );
+
   const runtime = CloudManagedEndpointRuntime.of({
     applyConfig,
+    prepareConnector,
+    awaitConnected: Effect.fn("CloudManagedEndpointRuntime.awaitConnected")((timeout) =>
+      connected.pipe(
+        Effect.repeat({ until: (value) => value, schedule: Schedule.spaced("500 millis") }),
+        Effect.timeoutOption(timeout),
+        Effect.map(Option.isSome),
+      ),
+    ),
     inspectConnector,
     readinessChanged: Stream.fromQueue(readinessChanges),
     recoveryRequests: Stream.fromQueue(recoveryRequests).pipe(

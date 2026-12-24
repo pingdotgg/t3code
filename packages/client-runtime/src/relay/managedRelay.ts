@@ -987,13 +987,27 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     relayUrl,
     listEnvironments: Effect.fnUntraced(
       function* (input) {
-        return yield* client.client
-          .listEnvironmentsV2({ headers: bearerHeaders(input.clerkToken) })
-          .pipe(
-            Effect.map((response) => response.environments),
-            Effect.mapError(relayRequestError("list relay-managed environments")),
-            timeoutRelayRequest("Relay environment listing"),
-          );
+        const request = { headers: bearerHeaders(input.clerkToken) };
+        return yield* client.client.listEnvironmentsV2(request).pipe(
+          Effect.map((response) => response.environments),
+          // A relay from before machines could go without a tunnel, such as one rolled back.
+          Effect.catchIf(
+            (cause) => HttpClientError.isHttpClientError(cause) && cause.response?.status === 404,
+            () =>
+              client.client.listEnvironments(request).pipe(
+                Effect.map((response) =>
+                  response.environments.map((environment) => ({
+                    ...environment,
+                    directAccess: false,
+                    tunnelActive: environment.endpoint.providerKind === "cloudflare_tunnel",
+                    routes: [],
+                  })),
+                ),
+              ),
+          ),
+          Effect.mapError(relayRequestError("list relay-managed environments")),
+          timeoutRelayRequest("Relay environment listing"),
+        );
       },
       Effect.withSpan("clientRuntime.managedRelay.listEnvironments"),
       withRelayClientTracing,

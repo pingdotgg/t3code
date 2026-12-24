@@ -258,7 +258,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 <SettingsSwitchRow
                   icon="wifi"
                   label={gt`Share this machine's addresses`}
-                  subtitle={gt`T3 Connect stores this machine's LAN and Tailscale addresses, so a newly signed-in device can find it without a tunnel. Only your account can see them.`}
+                  subtitle={gt`While this machine has no tunnel, T3 Connect stores its LAN and Tailscale addresses, so a newly signed-in device can find it. Only your account can see them.`}
                   value={config.settings.shareConnectAddresses}
                   disabled={!canWriteAccess || pending !== null}
                   onValueChange={(shareConnectAddresses) =>

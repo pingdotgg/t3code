@@ -232,6 +232,8 @@ const layerConnect = (
     Layer.succeed(ManagedEndpointRuntime.CloudManagedEndpointRuntime, {
       applyConfig: () => Effect.die("unused"),
       inspectConnector: Effect.succeed(null),
+      prepareConnector: Effect.succeed(null),
+      awaitConnected: () => Effect.succeed(true),
       readinessChanged: Stream.empty,
       recoveryRequests: Stream.empty,
       requestRecovery: () => Effect.void,

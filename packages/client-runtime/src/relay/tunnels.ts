@@ -4,8 +4,11 @@ import {
   type RelayT3ChatLinkResponse,
   T3CHAT_PLAN_TUNNEL_LIMITS,
 } from "@t3tools/contracts/relay";
+import * as Option from "effect/Option";
+import { type M, msg } from "gt-i18n";
 
 import type { ConnectionRoute } from "../connection/catalog.ts";
+import type { PreparedConnection } from "../connection/model.ts";
 import type { RelayEnvironmentDiscoveryState } from "./discovery.ts";
 
 /**
@@ -29,6 +32,31 @@ export function isRouteWithoutTunnel(
   if (route.target._tag !== "RelayConnectionTarget") return false;
   const machine = discovery.environments.get(route.target.environmentId)?.environment;
   return machine !== undefined && connectMachineAccess(machine) === "direct";
+}
+
+/** What turning a machine's tunnel off costs, and more when `connection`, this device's own, uses it. */
+export function tunnelOffMessage(
+  connection: Option.Option<Pick<PreparedConnection, "target">>,
+  resolve: M,
+): string {
+  const throughTunnel =
+    Option.isSome(connection) && connection.value.target._tag === "RelayConnectionTarget";
+  return [
+    resolve(
+      msg(
+        "Your devices reach it over LAN or Tailscale only. Its webhooks, guest links and cloud MCP apps stop working until you turn the tunnel on again.",
+      ),
+    ),
+    ...(throughTunnel
+      ? [
+          resolve(
+            msg(
+              "This device is connected through the tunnel, so it loses its connection unless it can reach the machine directly.",
+            ),
+          ),
+        ]
+      : []),
+  ].join(" ");
 }
 
 /** "LAN" and "Tailscale", each once, for the addresses the machine reported. */

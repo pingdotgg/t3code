@@ -1,15 +1,17 @@
-import type { ManagedTunnelUpgrade } from "@t3tools/client-runtime/relay";
+import { useAtomValue } from "@effect/atom-react";
+import { type ManagedTunnelUpgrade, tunnelOffMessage } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type RelayClientEnvironmentRecord,
   T3CHAT_PLAN_TUNNEL_LIMITS,
 } from "@t3tools/contracts/relay";
 import { TriangleAlertIcon } from "lucide-react";
-import { mSource, msg, T, useGT } from "gt-react";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
+import { environmentSession } from "../../state/session";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
@@ -126,21 +128,25 @@ function TunnelPanel({
 }
 
 export function TunnelOffConfirmation({
+  environmentId,
   machine,
   pending,
   onCancel,
   onConfirm,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly machine: string;
   readonly pending: boolean;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const connection = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
   return (
     <TunnelPanel
       title={gt`Turn off the tunnel for ${{ machine }}?`}
-      description={gt`Your devices reach it over LAN or Tailscale only. Its webhooks, guest links and cloud MCP apps stop working until you turn the tunnel on again.`}
+      description={tunnelOffMessage(connection, m)}
     >
       <Button size="sm" variant="ghost" disabled={pending} onClick={onCancel}>
         <T>Cancel</T>

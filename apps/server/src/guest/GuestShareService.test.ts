@@ -92,6 +92,8 @@ const layerConnect = (getHostname: Effect.Effect<string | null>) =>
         protocol: "http2",
         connectedOrConfiguredAt: Effect.succeed(0),
       })),
+      prepareConnector: Effect.succeed(null),
+      awaitConnected: () => Effect.succeed(true),
       readinessChanged: Stream.empty,
       recoveryRequests: Stream.empty,
       requestRecovery: () => Effect.void,

@@ -73,6 +73,7 @@ import {
 import {
   DpopFailureReason,
   AuthSessionId,
+  EnvironmentId,
   ForwardCompatibleOptional,
   ThreadId,
   TrimmedNonEmptyString,
@@ -523,6 +524,16 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
   linkableHere: Schema.optional(Schema.Boolean),
 });
 export type EnvironmentCloudLinkStateResult = typeof EnvironmentCloudLinkStateResult.Type;
+
+export const EnvironmentCloudTunnelRequest = Schema.Struct({
+  enabled: Schema.Boolean,
+  /**
+   * The machine giving up its tunnel for this one. The caller turns that off after this succeeds,
+   * which here means the new tunnel is connected.
+   */
+  insteadOf: Schema.optional(EnvironmentId),
+});
+export type EnvironmentCloudTunnelRequest = typeof EnvironmentCloudTunnelRequest.Type;
 
 export const EnvironmentCloudTunnelResult = Schema.Struct({
   linkState: EnvironmentCloudLinkStateResult,
@@ -1178,7 +1189,7 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
   .add(
     HttpApiEndpoint.post("tunnel", "/api/connect/tunnel", {
       headers: OptionalBearerHeaders,
-      payload: Schema.Struct({ enabled: Schema.Boolean }),
+      payload: EnvironmentCloudTunnelRequest,
       success: EnvironmentCloudTunnelResult,
       error: [...EnvironmentHttpCloudErrors, EnvironmentCloudEndpointUnavailableError],
     }).middleware(EnvironmentAuthenticatedAuth),

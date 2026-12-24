@@ -147,6 +147,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
       readonly respond?: () => Response;
       readonly address?: HttpServer.HttpServer["Service"]["address"];
       readonly forgetAwarenessLink?: Effect.Effect<void>;
+      readonly missingConnector?: () => ManagedEndpointRuntime.FailedRuntimeStatus | null;
+      readonly connects?: boolean;
       readonly settings?: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0];
       readonly wrapStore?: (
         store: ServerSecretStore.ServerSecretStore["Service"],
@@ -157,6 +159,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     const { values } = memory;
     const store = options.wrapStore?.(memory.store) ?? memory.store;
     const applyConfigCalls: Array<unknown> = [];
+    const accessWanted: Array<boolean> = [];
     const requests: Array<HttpClientRequest.HttpClientRequest> = [];
     const run = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
       const layerSecrets = Layer.effect(
@@ -205,8 +208,12 @@ describe("releaseManagedTunnelOnShutdown", () => {
           restartConnector: () => Effect.succeed(false),
           tunnelConnected: Stream.empty,
           accessWanted: Stream.empty,
-          setAccessWanted: () => Effect.void,
+          setAccessWanted: (wanted) => Effect.sync(() => void accessWanted.push(wanted)),
           inspectConnector: Effect.succeed(null),
+          prepareConnector: Effect.suspend(() =>
+            Effect.succeed(options.missingConnector?.() ?? null),
+          ),
+          awaitConnected: () => Effect.succeed(options.connects ?? true),
           readinessChanged: Stream.empty,
           withLinkStateLock: (effect) => effect,
         }),
@@ -263,7 +270,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       );
       return effect.pipe(Effect.provide(layerCloudLink), Effect.scoped);
     };
-    return { store, values, applyConfigCalls, requests, run };
+    return { store, values, applyConfigCalls, requests, run, accessWanted };
   }
 
   it.effect.each([{ direction: "ahead", skewSeconds: 600 }])(
@@ -832,6 +839,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
+  const sentJson = (body: HttpClientRequest.HttpClientRequest["body"]) =>
+    body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(body.body)) : null;
   const manualEndpoint = {
     httpBaseUrl: "https://environment.example.test/",
     wsBaseUrl: "wss://environment.example.test/ws",
@@ -884,7 +893,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
 
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
-      expect(yield* link.setTunnel(true)).toMatchObject({
+      expect(yield* link.setTunnel({ enabled: true })).toMatchObject({
         tunnelLimitReached: 3,
         linkState: { linked: true, directAccess: true, managedTunnelActive: false },
       });
@@ -895,7 +904,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
           endpoint: { ...manualEndpoint, providerKind: "cloudflare_tunnel" },
           endpointRuntime,
         });
-      expect(yield* link.setTunnel(true)).toMatchObject({
+      expect(yield* link.setTunnel({ enabled: true })).toMatchObject({
         linkState: { managedTunnelActive: true },
       });
       expect(applyConfigCalls).toEqual([endpointRuntime]);
@@ -911,14 +920,11 @@ describe("releaseManagedTunnelOnShutdown", () => {
     ({ shared, routes }) => {
       const address = { kind: "lan", httpBaseUrl: "http://192.168.1.4:3773/" };
       let respond = () => Response.json({ ok: true });
-      const { values, requests, run } = makeReleaseHarness(
+      const { values, requests, accessWanted, run } = makeReleaseHarness(
         [...linkSecrets, [CLOUD_DIRECT_ACCESS, "true"]],
         { respond: () => respond(), settings: { shareConnectAddresses: shared } },
       );
-      const sent = () =>
-        requests.map(({ body }) =>
-          body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(body.body)) : null,
-        );
+      const sent = () => requests.map(({ body }) => sentJson(body));
 
       return Effect.gen(function* () {
         const link = yield* CloudLink.CloudLink;
@@ -947,9 +953,89 @@ describe("releaseManagedTunnelOnShutdown", () => {
         yield* link.publishRoutes([address]);
         expect(requests).toHaveLength(3);
         expect(values.has(CLOUD_LINK_REVOKED)).toBe(true);
+        // Removed from the account, so its devices no longer get in directly either.
+        expect(accessWanted).toEqual([false]);
+        expect(yield* link.resumeDirectAccess()).toBe(false);
       }).pipe(run);
     },
   );
+
+  it.effect("keeps its addresses to itself while it has a tunnel", () => {
+    const { requests, run } = makeReleaseHarness([...linkSecrets, tunnelSecret]);
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      yield* link.publishRoutes([{ kind: "lan", httpBaseUrl: "http://192.168.1.4:3773/" }]);
+      expect(requests.map(({ body }) => sentJson(body))).toEqual([{ routes: [] }]);
+    }).pipe(run);
+  });
+
+  it.effect.each([
+    { name: "installs nothing", missing: true, connects: true, sent: [] },
+    { name: "never connects", missing: false, connects: false, sent: [true, false] },
+  ])("changes no tunnel when a swap $name", ({ missing, connects, sent }) => {
+    const { values, requests, run } = makeReleaseHarness(
+      [...linkSecrets, [CLOUD_DIRECT_ACCESS, "true"], [CLOUD_CLI_DESIRED_LINK_SECRET, "direct"]],
+      {
+        connects,
+        missingConnector: () =>
+          missing
+            ? {
+                status: "failed",
+                providerKind: "cloudflare_tunnel",
+                failure: "not-installed",
+                reason: "offline",
+              }
+            : null,
+        respond: () =>
+          requests.length === 1
+            ? Response.json({
+                endpoint: { ...manualEndpoint, providerKind: "cloudflare_tunnel" },
+                endpointRuntime: tunnelConfig,
+              })
+            : Response.json({ endpoint: manualEndpoint, endpointRuntime: null }),
+      },
+    );
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const insteadOf = EnvironmentId.make("env_other");
+      const error = yield* Effect.flip(link.setTunnel({ enabled: true, insteadOf }));
+      expect(error._tag).toBe("CloudLinkEndpointUnavailableError");
+      expect(requests.map(({ body }) => sentJson(body)?.enabled)).toEqual(sent);
+      expect(yield* link.linkState()).toMatchObject({
+        directAccess: true,
+        managedTunnelActive: false,
+      });
+      expect(new TextDecoder().decode(values.get(CLOUD_CLI_DESIRED_LINK_SECRET))).toBe("direct");
+    }).pipe(run);
+  });
+
+  it.effect.each([
+    { name: "stays removed from the account", ok: false, status: "revoked", wanted: false },
+    {
+      name: "comes back when it was marked by mistake",
+      ok: true,
+      status: "tunnel_off",
+      wanted: true,
+    },
+  ])("a machine without a tunnel $name after a restart", ({ ok, status, wanted }) => {
+    const { run } = makeReleaseHarness(
+      [
+        ...linkSecrets,
+        [CLOUD_DIRECT_ACCESS, "true"],
+        [CLOUD_CLI_DESIRED_LINK_SECRET, "direct"],
+        [CLOUD_LINK_REVOKED, "true"],
+      ],
+      { respond: () => Response.json({ ok }) },
+    );
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.resumeDirectAccess()).toBe(false);
+      // Startup links again only on "not_linked".
+      const registration = yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773");
+      expect(registration.status).toBe(status);
+      expect(yield* link.resumeDirectAccess()).toBe(wanted);
+    }).pipe(run);
+  });
 
   it.effect("does not let devices in for a link that only publishes activity", () => {
     const { run } = makeReleaseHarness([

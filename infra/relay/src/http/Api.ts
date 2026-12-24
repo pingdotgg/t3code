@@ -1536,6 +1536,7 @@ const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunn
     readonly environmentId: string;
     readonly environmentPublicKey: string;
     readonly origin: RelayManagedEndpointOrigin;
+    readonly insteadOf?: string | undefined;
   }) {
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
@@ -1549,10 +1550,16 @@ const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunn
       return yield* new HttpApiError.Unauthorized({});
     }
     const key = { userId: input.userId, environmentId: input.environmentId };
+    // A machine that needs its tunnel cannot give it up, so it keeps counting.
+    const replaced =
+      input.insteadOf === undefined
+        ? null
+        : yield* links.getForUser({ userId: input.userId, environmentId: input.insteadOf });
     const provisioned = yield* managedEndpointProvider.provision({
       ...key,
       origin: input.origin,
       reuseReadyTunnel: true,
+      insteadOf: replaced?.directAccess === true ? input.insteadOf : undefined,
     });
     if (!(yield* links.setTunnel({ ...key, endpoint: provisioned.endpoint }))) {
       // Unlinked meanwhile, so nothing would ever use this tunnel.
@@ -1833,6 +1840,7 @@ export const layerServerApi = HttpApiBuilder.group(
                 ...key,
                 environmentPublicKey: principal.environmentPublicKey,
                 origin: payload.origin,
+                insteadOf: payload.insteadOf,
               });
             }
             const links = yield* EnvironmentLinks.EnvironmentLinks;
