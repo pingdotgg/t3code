@@ -135,6 +135,8 @@ export async function updateServers(
     /** The newest release on `version`'s channel, or null when it is current. */
     readonly findUpdate: (version: string) => Promise<string | null>;
     readonly confirm: (servers: ReadonlyArray<ServerUpdatePlanEntry>) => Promise<boolean>;
+    /** The version it runs by now: another client may have updated it since the plan was made. */
+    readonly runningVersion: (environmentId: EnvironmentId) => string | undefined;
     /** Resolves the failure to show, or null once updated. */
     readonly update: (server: ServerUpdatePlanEntry) => Promise<string | null>;
     readonly errorText: (error: unknown) => string;
@@ -164,9 +166,12 @@ export async function updateServers(
   );
   if (plan.length === 0) return { updated: 0, issues };
   if (!(await steps.confirm(plan))) return null;
-  const failures = await Promise.all(plan.map((server) => steps.update(server)));
+  const due = plan.filter(
+    (server) => steps.runningVersion(server.environmentId) !== server.targetVersion,
+  );
+  const failures = await Promise.all(due.map((server) => steps.update(server)));
   failures.forEach((reason, index) => {
-    if (reason !== null) issues.push({ label: plan[index]!.label, reason });
+    if (reason !== null) issues.push({ label: due[index]!.label, reason });
   });
   return { updated: failures.filter((reason) => reason === null).length, issues };
 }
