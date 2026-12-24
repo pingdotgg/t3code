@@ -417,12 +417,14 @@ export const AntigravityDriver: ProviderDriver<
     const currentCatalog = modelCatalog.current(DRIVER);
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const settings = { ...config, enabled } satisfies AntigravitySettings;
+    const instanceEnvironment = yield* mergeProviderInstanceEnvironment(environment, {});
     const auth: AntigravityAuthConfig = {
       authMethod: settings.authMethod,
       // The instance registry has already read a referenced key from its secret provider.
       apiKey: settingsSecretLiteral(settings.apiKey),
       gcpProject: settings.gcpProject,
       gcpLocation: settings.gcpLocation,
+      applicationCredentials: instanceEnvironment.GOOGLE_APPLICATION_CREDENTIALS,
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* withVendorCliInstallPath(

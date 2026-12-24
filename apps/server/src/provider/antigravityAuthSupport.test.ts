@@ -107,7 +107,11 @@ describe("Antigravity process environment", () => {
   });
 
   it("passes only the configured method's credential and keeps the GCP pair out of the environment", () => {
-    const baseEnv = { PATH: "/usr/bin", GOOGLE_API_KEY: "ambient-key" };
+    const baseEnv = {
+      PATH: "/usr/bin",
+      GOOGLE_API_KEY: "ambient-key",
+      GOOGLE_APPLICATION_CREDENTIALS: "/ambient.json",
+    };
     const spawnFor = (auth: AntigravityAuthConfig) =>
       buildAntigravityAcpSpawnInput({
         installation: { executablePath: "/usr/bin/agy" },
@@ -135,6 +139,14 @@ describe("Antigravity process environment", () => {
     });
     expect(vertexKey.GOOGLE_API_KEY).toBe("vertex-secret");
     expect(vertexKey.GEMINI_API_KEY).toBeUndefined();
+
+    const vertexDefaultCredentials = spawnFor({
+      authMethod: "agent-platform",
+      apiKey: "",
+      gcpProject: "proj",
+      gcpLocation: "us-central1",
+    });
+    expect(vertexDefaultCredentials.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
 
     const business = spawnFor({
       authMethod: "oauth-business",
