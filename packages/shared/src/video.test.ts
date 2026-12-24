@@ -3,6 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { videoMimeType } from "./video.ts";
 
 describe("videoMimeType", () => {
+  it("distinguishes Go module files from Windows MPEG recordings", () => {
+    expect(
+      videoMimeType({ name: "src\\GO.MOD", mimeType: "VIDEO/MPEG; charset=utf-8" }),
+    ).toBeNull();
+    expect(videoMimeType({ name: "cargo.mod", mimeType: "video/mpeg" })).toBe("video/mpeg");
+  });
+
   it("recognizes a saved video with a generic picker MIME type", () => {
     expect(videoMimeType({ name: "Recording.MOV", mimeType: "application/octet-stream" })).toBe(
       "video/quicktime",
