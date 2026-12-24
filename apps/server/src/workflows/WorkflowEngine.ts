@@ -43,6 +43,7 @@ import {
   isMissedFixedTimeRun,
   nextScheduledRunAt,
   rezonedFixedTimeSlot,
+  slotSavedAhead,
 } from "../scheduledTasks/Schedule.ts";
 import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
@@ -453,6 +454,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     ),
   );
   const unrepresentableSchedules = new Set<string>();
+  let schedulesSweptAt: DateTime.DateTime | undefined;
   /** Start what each schedule is due for, once, however long ago that was. */
   const fireSchedules = Effect.gen(function* () {
     const now = yield* localNow;
@@ -465,6 +467,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         let nextAfter: DateTime.DateTime = now;
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
+          const corrected =
+            schedulesSweptAt === undefined
+              ? null
+              : slotSavedAhead(trigger.schedule, dueAt, schedulesSweptAt, now);
+          if (corrected !== null) {
+            yield* store.triggerSet(id, DateTime.formatIso(corrected));
+            continue;
+          }
           const rezoned = rezonedFixedTimeSlot(trigger.schedule, dueAt, now);
           if (rezoned !== null) {
             // A crash can leave a time saved whose run has started: its new time is that same run.
@@ -517,6 +527,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         yield* store.triggerSet(id, nextAt.toISOString());
       }
     }
+    schedulesSweptAt = now;
   }).pipe(Effect.withSpan("Workflows.fireSchedules"));
 
   // Trackers and hosts count requests, and nothing here is in that much of a hurry.

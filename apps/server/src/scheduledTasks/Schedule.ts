@@ -130,6 +130,23 @@ export function isMissedFixedTimeRun(
 }
 
 /**
+ * Where a slot belongs when the clock that saved it at `savedAt` turned out to be ahead of
+ * `now`. Null when the slot stands.
+ */
+export function slotSavedAhead(
+  schedule: ScheduledTaskSchedule,
+  slot: DateTime.DateTime,
+  savedAt: DateTime.DateTime,
+  now: DateTime.DateTime,
+): DateTime.DateTime | null {
+  const aheadMs = DateTime.toEpochMillis(savedAt) - DateTime.toEpochMillis(now);
+  // After a small step back, the next fixed time can be the one that just ran.
+  if (aheadMs <= (schedule.type === "fixed_time" ? MISSED_FIXED_TIME_GRACE_MS : 0)) return null;
+  const next = nextScheduledRunAt(schedule, now);
+  return next !== null && DateTime.toEpochMillis(next) < DateTime.toEpochMillis(slot) ? next : null;
+}
+
+/**
  * The fixed-time slot that `now` is no more than the grace period past, if any. A server
  * back after missing one slot can still be on time for a later one.
  */
