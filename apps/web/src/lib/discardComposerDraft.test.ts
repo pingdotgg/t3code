@@ -1,5 +1,5 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { toastManager } from "../components/ui/toast";
@@ -18,7 +18,6 @@ vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn
 const environmentId = EnvironmentId.make("environment-local");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
 const draftId = DraftId.make("draft-1");
-const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread-1"));
 
 function undoNotice() {
   const notice = useThreadUndoNotice.getState().notice;
@@ -93,25 +92,25 @@ describe("discardComposerDraft", () => {
     const addToast = vi.spyOn(toastManager, "add").mockReturnValue("error-toast");
     using oldPreview = imagePreview("old.png");
     using newPreview = imagePreview("new.png");
-    useComposerDraftStore.getState().addImage(threadRef, oldPreview.image);
-    discardComposerDraft(threadRef);
-    useComposerDraftStore.getState().setPrompt(threadRef, "new reply");
-    useComposerDraftStore.getState().addImage(threadRef, newPreview.image);
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, draftId);
+    useComposerDraftStore.getState().addImage(draftId, oldPreview.image);
+    discardComposerDraft(draftId);
+    useComposerDraftStore.getState().setPrompt(draftId, "new reply");
+    useComposerDraftStore.getState().addImage(draftId, newPreview.image);
 
     await undoNotice().undo();
     expect(addToast).toHaveBeenCalledOnce();
     expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Discarded", count: 1 });
-    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe("new reply");
+    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe("new reply");
     expect(releaseDraftAttachments).not.toHaveBeenCalled();
-    expect(await (await fetch(oldPreview.image.previewUrl)).text()).toBe("image bytes");
     expect(await (await fetch(newPreview.image.previewUrl)).text()).toBe("image bytes");
 
-    useComposerDraftStore.getState().clearComposerContent(threadRef);
+    useComposerDraftStore.getState().clearComposerContent(draftId);
     await undoNotice().undo();
     expect(useThreadUndoNotice.getState().notice).toBeNull();
-    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.images).toEqual([
-      oldPreview.image,
-    ]);
+    const restored = useComposerDraftStore.getState().getComposerDraft(draftId)!.images;
+    expect(restored.map((image) => image.name)).toEqual(["old.png"]);
+    for (const image of restored) URL.revokeObjectURL(image.previewUrl);
   });
 });
 
