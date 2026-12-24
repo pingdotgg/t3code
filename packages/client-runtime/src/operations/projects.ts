@@ -358,8 +358,10 @@ export function rememberNewProjectParent(
   newProjectsRoot: string | null,
 ): Record<string, string> {
   const { [environmentId]: _previous, ...others } = parents;
+  // Not trimmed: a folder name can end in a space.
+  const withoutSeparator = (path: string) => path.replace(/[\\/]+$/, "");
   return newProjectsRoot !== null &&
-    ensureBrowseDirectoryPath(parentDirectory) === ensureBrowseDirectoryPath(newProjectsRoot)
+    withoutSeparator(parentDirectory) === withoutSeparator(newProjectsRoot)
     ? others
     : { ...others, [environmentId]: parentDirectory };
 }

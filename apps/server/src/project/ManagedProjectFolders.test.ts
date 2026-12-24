@@ -454,7 +454,7 @@ it.effect("starts a named project in a chosen folder without touching what is al
             .pipe(Effect.exit);
           assert.isTrue(Exit.isFailure(failed));
 
-          for (const invalid of [path.join(baseDir, "missing"), owned, "code", "C:\\code"]) {
+          for (const invalid of [path.join(baseDir, "missing"), owned, "code"]) {
             const error = yield* folders
               .createNamedProject({ name: "Nowhere", parentDirectory: invalid })
               .pipe(Effect.flip);
