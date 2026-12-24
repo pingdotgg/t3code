@@ -277,7 +277,7 @@ function ServerBetaSection(props: {
         icon={props.icon}
         label={props.label}
         state={{ ...state, disabled: disabled || state.disabled }}
-        pending={null}
+        saving={false}
         onChange={change}
       />
       {value === false ? null : props.children}

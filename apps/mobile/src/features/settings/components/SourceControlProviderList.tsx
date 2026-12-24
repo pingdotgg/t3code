@@ -185,8 +185,8 @@ function OfferSwitch(props: {
       icon="folder.badge.plus"
       label={gt`Offer for projects`}
       description={gt`When you add or publish one`}
-      state={state}
-      pending={pending}
+      state={pending === null ? state : { ...state, value: pending.on, mixed: false, note: null }}
+      saving={pending?.busy === true}
       onChange={(on) => void save(state.writes(on), on)}
     />
   );

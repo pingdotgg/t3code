@@ -328,7 +328,7 @@ function ServerBetaSection(
       <ScopedToggleRow
         title={props.label}
         state={{ ...state, disabled: disabled || state.disabled }}
-        pending={null}
+        saving={false}
         onChange={(next) => void change(next)}
       />
       {value === false ? null : props.children}
