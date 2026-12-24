@@ -1,3 +1,4 @@
+import { EMPTY_PROJECT_ACTION_INPUT } from "@t3tools/client-runtime/project-actions";
 import { act, render, type Screen } from "../../test/render";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectScript } from "@t3tools/contracts/project";
@@ -12,11 +13,7 @@ vi.mock(import("~/state/session"), async (original) => ({
   useEnvironmentScope: () => true,
 }));
 
-import {
-  EMPTY_PROJECT_SCRIPT_INPUT,
-  ProjectScriptEditorDialog,
-  type ProjectScriptEditorRequest,
-} from "./projectScriptEditor";
+import { ProjectScriptEditorDialog, type ProjectScriptEditorRequest } from "./projectScriptEditor";
 
 const onSubmit = vi.fn<Parameters<typeof ProjectScriptEditorDialog>[0]["onSubmit"]>();
 const onClose = vi.fn();
@@ -46,7 +43,7 @@ describe("project action editor keybinding capture", () => {
   it("captures modified shortcuts, clears on bare Backspace/Delete, ignores IME composition, and lets bare Escape close", async () => {
     setup();
     await using screen = await render(null);
-    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
+    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_ACTION_INPUT });
     await expect.element(page.getByRole("dialog")).toBeVisible();
 
     const field = page.getByLabelText("Keybinding");
@@ -113,7 +110,7 @@ describe("project action editor icon picker", () => {
   it("marks only the selected icon as pressed", async () => {
     setup();
     await using screen = await render(null);
-    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
+    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_ACTION_INPUT });
     const trigger = page.getByRole("button", { name: "Choose icon" });
 
     await trigger.click();
@@ -141,7 +138,7 @@ describe("project action editor delete", () => {
     await using screen = await render(null);
     await open(screen, {
       scriptId: "test",
-      initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name: "Test", command: "bun test" },
+      initial: { ...EMPTY_PROJECT_ACTION_INPUT, name: "Test", command: "bun test" },
     });
     await expect.element(page.getByRole("dialog")).toBeVisible();
     const nameField = page.getByLabelText("Name");
@@ -159,7 +156,7 @@ describe("project action editor removed elsewhere", () => {
     await using screen = await render(null);
     const request: ProjectScriptEditorRequest = {
       scriptId: "build",
-      initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name: "Build", command: "bun run build" },
+      initial: { ...EMPTY_PROJECT_ACTION_INPUT, name: "Build", command: "bun run build" },
     };
     const show = (scripts: ProjectScript[]) =>
       screen.rerender(

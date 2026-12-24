@@ -13343,5 +13343,7 @@
   "b89a51bc3293ddf9": "Löschen",
   "18c38d0acecbeb81": "T3 Connect kann Anfragen bis zu 24 Stunden zurückhalten, solange diese Umgebung offline ist.",
   "6f931c9ab8fa5f6e": "Leere Platzhalter",
-  "e861546c2df47d46": "Grund"
+  "e861546c2df47d46": "Grund",
+  "175993820f6c905c": "Läuft, wenn ein Worktree erstellt wird",
+  "dc4df3b83a0432c8": "Läuft, wenn ein Thread erledigt ist"
 }

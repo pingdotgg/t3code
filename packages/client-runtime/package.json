@@ -326,7 +326,8 @@
     "./speech-preferences": "./src/speechPreferences.ts",
     "./workflow-history-setting": "./src/workflowHistorySetting.ts",
     "./scheduled-task-schedule": "./src/scheduledTaskSchedule.ts",
-    "./scheduled-task-deliveries": "./src/scheduledTaskDeliveries.ts"
+    "./scheduled-task-deliveries": "./src/scheduledTaskDeliveries.ts",
+    "./project-actions": "./src/projectActions.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

@@ -150,6 +150,7 @@ export type SettingsLinkScreen =
         | "McpServerVariable"
         | "ThemeEditor"
         | "Project"
+        | "ProjectAction"
         | "ProjectIcon"
         | "ProjectIconFile"
         | "LicenseDetail"

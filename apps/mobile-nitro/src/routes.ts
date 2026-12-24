@@ -451,6 +451,8 @@ export type SettingsRoutes = {
   ScheduledTaskThread: undefined;
   Projects: undefined;
   Project: { readonly groupKey: string };
+  /** `rowKey` names a saved action; null adds one. */
+  ProjectAction: { readonly groupKey: string; readonly rowKey: string | null };
   ProjectIcon: { readonly groupKey: string };
   ProjectIconFile: { readonly groupKey: string };
   About: undefined;

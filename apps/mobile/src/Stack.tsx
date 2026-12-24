@@ -180,6 +180,7 @@ import {
   SettingsProjectIconFileRouteScreen,
   SettingsProjectIconRouteScreen,
 } from "./features/settings/SettingsProjectIconRouteScreen";
+import { SettingsProjectActionRouteScreen } from "./features/settings/SettingsProjectActionRouteScreen";
 import { SettingsProjectModelRouteScreen } from "./features/settings/SettingsProjectModelRouteScreen";
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
@@ -251,6 +252,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsOrganization: msg("General"),
   SettingsLanguage: msg("Language"),
   SettingsProjectOverview: msg("Projects"),
+  SettingsProjectAction: msg("Action"),
   SettingsProjectIcon: msg("Project icon"),
   SettingsProjectIconFile: msg("Image file"),
   SettingsKeyboard: msg("Keyboard"),
@@ -477,6 +479,10 @@ const SETTINGS_SCREENS = {
   SettingsLanguage: createNativeStackScreen({
     screen: SettingsLanguageRouteScreen,
     linking: "settings/language",
+    options: settingsPage(),
+  }),
+  SettingsProjectAction: createNativeStackScreen({
+    screen: SettingsProjectActionRouteScreen,
     options: settingsPage(),
   }),
   SettingsProjectIcon: createNativeStackScreen({

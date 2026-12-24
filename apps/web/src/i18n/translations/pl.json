@@ -13882,5 +13882,7 @@
   "b89a51bc3293ddf9": "Usuń",
   "18c38d0acecbeb81": "T3 Connect może przechować żądania do 24 godzin, gdy to środowisko jest offline.",
   "6f931c9ab8fa5f6e": "Puste symbole zastępcze",
-  "e861546c2df47d46": "Powód"
+  "e861546c2df47d46": "Powód",
+  "175993820f6c905c": "Uruchamia się przy tworzeniu worktree",
+  "dc4df3b83a0432c8": "Uruchamia się, gdy wątek zostanie dokończony"
 }

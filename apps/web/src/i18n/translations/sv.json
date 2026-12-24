@@ -12829,5 +12829,7 @@
   "b89a51bc3293ddf9": "Ta bort",
   "18c38d0acecbeb81": "T3 Connect kan hålla förfrågningar i upp till 24 timmar medan den här miljön är offline.",
   "6f931c9ab8fa5f6e": "Tomma platshållare",
-  "e861546c2df47d46": "Orsak"
+  "e861546c2df47d46": "Orsak",
+  "175993820f6c905c": "Körs när en worktree skapas",
+  "dc4df3b83a0432c8": "Körs när en tråd markeras som klar"
 }
