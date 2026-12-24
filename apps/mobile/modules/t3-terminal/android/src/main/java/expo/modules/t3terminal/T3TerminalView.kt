@@ -63,6 +63,9 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
       onCapture(mapOf("text" to text))
     }
   private var terminalHandle = 0L
+
+  // Set by scrolling up, so input at the prompt never waits on the native terminal.
+  private var mayShowHistory = false
   private var fedBuffer = ""
   private var streamedOutput: TerminalOutputBuffer? = null
   private var cols = 0
@@ -187,6 +190,7 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     terminalCanvas.onRequestKeyboard = { requestKeyboardFocus() }
     terminalCanvas.onScrollRows = { delta ->
       if (terminalHandle != 0L) {
+        if (delta < 0) mayShowHistory = true
         GhosttyBridge.nativeScroll(terminalHandle, delta)
         renderSnapshot()
       }
@@ -486,12 +490,15 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
   }
 
   fun scrollToBottom() {
-    if (terminalHandle != 0L && GhosttyBridge.nativeScrollToBottom(terminalHandle)) renderSnapshot()
+    if (!mayShowHistory || terminalHandle == 0L) return
+    if (!GhosttyBridge.nativeScrollToBottom(terminalHandle)) return
+    mayShowHistory = false
+    renderSnapshot()
   }
 
   private fun sendUserInput(data: String) {
-    scrollToBottom()
     onInput(mapOf("data" to data))
+    scrollToBottom()
   }
 
   private fun emitResponse(response: ByteArray) {

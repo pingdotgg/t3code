@@ -443,7 +443,12 @@ function ThreadTerminal(props: {
   const pasteText = (readText: () => Promise<string>) =>
     pasteSession.paste({
       readText,
-      write: writeInput,
+      write: async (data, phase) => {
+        if (!(await writeInput(data, phase))) return false;
+        // An empty or failed clipboard read sends nothing, so it leaves the scroll position alone.
+        if (phase === undefined || phase === "start") surface.current?.scrollToBottom();
+        return true;
+      },
       onReadError: (cause) => {
         console.error(
           `Failed to read the clipboard for a paste into terminal ${terminalId}.`,
@@ -527,7 +532,6 @@ function ThreadTerminal(props: {
     // Input from the bar bypasses the native field, so a syllable it holds must not be recomposed.
     surface.current?.resetInput();
     if (key === "paste") {
-      surface.current?.scrollToBottom();
       setPendingModifier(null);
       void pasteText(readClipboard);
       return;
@@ -547,8 +551,8 @@ function ThreadTerminal(props: {
       });
       return;
     }
-    surface.current?.scrollToBottom();
     writeModifiedInput(action.data);
+    surface.current?.scrollToBottom();
   };
 
   const showsSurface =

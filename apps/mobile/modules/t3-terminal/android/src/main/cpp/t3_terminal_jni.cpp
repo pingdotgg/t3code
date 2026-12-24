@@ -273,16 +273,16 @@ Java_expo_modules_t3terminal_GhosttyBridge_nativeScroll(JNIEnv*, jclass, jlong h
   ghostty_terminal_scroll_viewport(session->terminal, scroll);
 }
 
-// Returns whether the viewport moved, so typing at the prompt does not redraw.
+// Returns false on the alternate screen: the primary screen behind it keeps its scroll position.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_expo_modules_t3terminal_GhosttyBridge_nativeScrollToBottom(JNIEnv*, jclass, jlong handle) {
   auto* session = FromHandle(handle);
   if (session == nullptr) return JNI_FALSE;
   std::lock_guard<std::mutex> lock(session->mutex);
-  bool active = false;
-  if (ghostty_terminal_get(session->terminal, GHOSTTY_TERMINAL_DATA_VIEWPORT_ACTIVE, &active) ==
+  GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+  if (ghostty_terminal_get(session->terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen) ==
           GHOSTTY_SUCCESS &&
-      active) {
+      screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE) {
     return JNI_FALSE;
   }
   GhosttyTerminalScrollViewport scroll{};

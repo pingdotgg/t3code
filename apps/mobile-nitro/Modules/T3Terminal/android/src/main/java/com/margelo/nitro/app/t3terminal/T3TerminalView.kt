@@ -96,6 +96,9 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   var onAccessoryAction: ((String) -> Unit)? = null
 
   private var terminalHandle = 0L
+
+  // Set by scrolling up, so input at the prompt never waits on the native terminal.
+  private var mayShowHistory = false
   private var streamedOutput: TerminalOutputBuffer? = null
   private var cols = 0
   private var rows = 0
@@ -236,6 +239,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     terminalCanvas.onPasteText = { text -> if (!readOnly) sendPaste(text) }
     terminalCanvas.onScrollRows = { delta ->
       if (terminalHandle != 0L) {
+        if (delta < 0) mayShowHistory = true
         GhosttyBridge.nativeScroll(terminalHandle, delta)
         renderSnapshot()
       }
@@ -674,17 +678,20 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   }
 
   fun scrollToBottom() {
-    if (terminalHandle != 0L && GhosttyBridge.nativeScrollToBottom(terminalHandle)) renderSnapshot()
+    if (!mayShowHistory || terminalHandle == 0L) return
+    if (!GhosttyBridge.nativeScrollToBottom(terminalHandle)) return
+    mayShowHistory = false
+    renderSnapshot()
   }
 
   private fun sendUserInput(data: String) {
-    scrollToBottom()
     onInput?.invoke(data)
+    scrollToBottom()
   }
 
   private fun sendPaste(text: String) {
-    scrollToBottom()
     onPaste?.invoke(text)
+    scrollToBottom()
   }
 
   private fun emitResponse(response: ByteArray) {
