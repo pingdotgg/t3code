@@ -41,10 +41,10 @@ import {
   useEnvironmentScope,
 } from "../../../state/server.ts";
 import { workspaceConnections } from "../../../state/threadList.ts";
+import { useThreadShellOrDetail } from "../../../state/threadShellOrDetail.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
-  environmentThreadShells,
   projectAtomOrNone,
   threadEnvironment,
 } from "../../../state/threads.ts";
@@ -81,22 +81,22 @@ const statusRevalidation = createVcsStatusRevalidationAtomFamily({
 /** apps/mobile's selected-thread git state: the checkout, its live status and running action. */
 export function useThreadGit(threadRef: ScopedThreadRef) {
   const m = useMessages();
-  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const thread = useThreadShellOrDetail(threadRef);
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
-  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
-  const worktreePath = detailWorktreePath ?? shell?.worktreePath ?? null;
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
+  const worktreePath = detailWorktreePath ?? thread?.worktreePath ?? null;
   const workspaceRoot = project?.workspaceRoot || null;
   const cwd = worktreePath ?? workspaceRoot;
   const target: ThreadGitTarget | null =
-    cwd === null || workspaceRoot === null || shell === null
+    cwd === null || workspaceRoot === null || thread === null
       ? null
       : {
           ...threadRef,
           cwd,
           workspaceRoot,
           worktreePath,
-          branch: shell.branch,
-          projectId: shell.projectId,
+          branch: thread.branch,
+          projectId: thread.projectId,
         };
   const statusAtom =
     cwd === null
@@ -121,7 +121,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   return {
     target,
-    shell,
+    thread,
     status,
     statusError,
     refreshStatusQuery,

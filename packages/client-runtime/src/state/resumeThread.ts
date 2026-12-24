@@ -22,6 +22,8 @@ export async function resumeThread<E>(input: {
     readonly runtimeMode: RuntimeMode;
     readonly interactionMode: ProviderInteractionMode;
   };
+  /** The server refuses to continue an archived thread, so its saved modes stay. */
+  readonly archived: boolean;
   readonly resumableRunId: RunId | null;
   readonly queueHeld: boolean;
   readonly runtimeMode: RuntimeMode;
@@ -39,14 +41,14 @@ export async function resumeThread<E>(input: {
   // The server holds the queue behind a stopped or usage-limited run until that run is continued.
   if (input.resumableRunId !== null) {
     // A turn on an existing thread runs with the thread's saved modes, not the turn's.
-    if (runtimeMode !== thread.runtimeMode) {
+    if (!input.archived && runtimeMode !== thread.runtimeMode) {
       const saved = await input.setRuntimeMode({
         environmentId,
         input: { threadId: thread.id, runtimeMode, createdAt },
       });
       if (saved._tag === "Failure") return saved;
     }
-    if (interactionMode !== thread.interactionMode) {
+    if (!input.archived && interactionMode !== thread.interactionMode) {
       const saved = await input.setInteractionMode({
         environmentId,
         input: { threadId: thread.id, interactionMode, createdAt },

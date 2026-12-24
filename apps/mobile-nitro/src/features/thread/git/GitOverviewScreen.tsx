@@ -138,7 +138,8 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: resolveCheckoutBranch(status, git.shell?.branch ?? null) ?? m(msg("Detached HEAD")),
+          text:
+            resolveCheckoutBranch(status, git.thread?.branch ?? null) ?? m(msg("Detached HEAD")),
           subtitle: git.operationLabel ?? statusSummary(status, m),
         }}
         actions={{

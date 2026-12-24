@@ -5,7 +5,6 @@ import {
   resolveLinkPullRequestInput,
 } from "@t3tools/client-runtime/pull-request-link-input";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -24,7 +23,6 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import * as Atom from "effect/reactivity/Atom";
 import { msg, select } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -37,8 +35,8 @@ import { useReconciledThreadPullRequests } from "../../state/pullRequestObservat
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
+import { useThreadShellOrDetail } from "../../state/threadShellOrDetail.ts";
 import {
-  environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
   threadEnvironment,
@@ -136,14 +134,6 @@ function LinkedPullRequestRow(props: {
   );
 }
 
-const selectProjectAndLinks = (structure: ThreadStructure | null) =>
-  structure && {
-    projectId: structure.thread.projectId,
-    pullRequests: structure.thread.pullRequests,
-  };
-
-const LISTED_THREAD_ATOM = Atom.make<ReturnType<typeof selectProjectAndLinks>>(null);
-
 /** apps/mobile's ThreadPullRequestsSheet: the thread's linked pull requests, open ones first. */
 export function ThreadPullRequestsScreen() {
   const theme = useTheme();
@@ -154,15 +144,9 @@ export function ThreadPullRequestsScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
-  // The lists leave an archived thread out, so its links come from the loaded conversation.
-  const unlistedThread = useAtomValue(
-    thread === null
-      ? environmentThreadDetails.structureValueAtom(threadRef, selectProjectAndLinks)
-      : LISTED_THREAD_ATOM,
-  );
-  const linkedThread = thread ?? unlistedThread;
-  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, linkedThread?.projectId));
+  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const thread = useThreadShellOrDetail(threadRef);
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
   const capabilities = useAtomValue(
     environmentServerConfigsAtom,
     (configs) => configs.get(threadRef.environmentId)?.environment.capabilities,
@@ -170,13 +154,13 @@ export function ThreadPullRequestsScreen() {
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const canEdit = canOperate && capabilities !== undefined;
   const canWatch = canOperate && capabilities?.threadPullRequestWatch === true;
-  const canStartWatch = canWatch && thread !== null && canStartThreadPullRequestWatch(thread);
+  const canStartWatch = canWatch && shell !== null && canStartThreadPullRequestWatch(shell);
   const terminology = sourceControlClients.get(project?.repositoryIdentity?.provider).changeRequest;
   const term = changeRequestTermKind(terminology.singular);
 
   const pullRequests = useReconciledThreadPullRequests(
     threadRef.environmentId,
-    linkedThread?.pullRequests,
+    thread?.pullRequests,
   );
   const lines = openFirstPullRequestListLines(capabilities === undefined ? [] : pullRequests);
   const openCount = lines.filter((line) => isOpenLink(line.link)).length;
@@ -287,16 +271,16 @@ export function ThreadPullRequestsScreen() {
     if (id === "copy") copyText(link.url);
     else if (id === "browser") openUrl(link.url);
     else if (id === "unlink") setLinked(link, false);
-    else if (id === "watch" && thread !== null)
+    else if (id === "watch")
       void report(
         mNow(msg("Couldn't change watching")),
         runAtomCommand(
           appAtomRegistry,
           threadEnvironment.watchPullRequest,
           {
-            environmentId: thread.environmentId,
+            environmentId: threadRef.environmentId,
             input: {
-              threadId: thread.id,
+              threadId: threadRef.threadId,
               host: link.host,
               repository: link.repository,
               number: link.number,
@@ -309,10 +293,10 @@ export function ThreadPullRequestsScreen() {
   };
 
   const open = (link: ThreadPullRequestLink) => {
-    if (linkedThread === null) return;
+    if (thread === null) return;
     navigation.push("PullRequest", {
       environmentId: threadRef.environmentId,
-      projectId: linkedThread.projectId,
+      projectId: thread.projectId,
       fromLinkedList: true,
       host: link.host,
       repository: link.repository,

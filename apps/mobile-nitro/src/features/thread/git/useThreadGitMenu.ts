@@ -144,17 +144,15 @@ export function useThreadGitMenu(input: {
   const { threadRef, projection, navigation } = input;
   const m = useMessages();
   const git = useThreadGit(threadRef);
-  const { status, target, shell } = git;
-  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
+  const { status, target, thread } = git;
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
   const supportsPullRequestLinks = useAtomValue(
     environmentServerConfigsAtom,
     (configs) => configs.get(threadRef.environmentId) !== undefined,
   );
-  // The lists leave an archived thread out, so its links come from the loaded conversation.
-  const linkedThread = shell ?? projection?.thread;
   const reconciledPullRequests = useReconciledThreadPullRequests(
     threadRef.environmentId,
-    linkedThread?.pullRequests,
+    thread?.pullRequests,
   );
   const busy = git.operationLabel !== null;
   const isRepo = status?.isRepo ?? true;
@@ -236,7 +234,7 @@ export function useThreadGitMenu(input: {
   };
 
   const branchLabel =
-    resolveCheckoutBranch(status, shell?.branch ?? null) ?? m(msg("Detached HEAD"));
+    resolveCheckoutBranch(status, thread?.branch ?? null) ?? m(msg("Detached HEAD"));
   const statusPrUrl = status?.pr?.state === "open" ? status.pr.url : null;
   const linkedPrPlan = selectInlineLinkedPullRequests(
     supportsPullRequestLinks ? reconciledPullRequests : [],
@@ -265,10 +263,10 @@ export function useThreadGitMenu(input: {
                 MAX_LINKED_PR_SUBTITLE_LENGTH,
               ),
         onPress: () => {
-          if (linkedThread === undefined) return;
+          if (thread === null) return;
           navigation.push("PullRequest", {
             environmentId: threadRef.environmentId,
-            projectId: linkedThread.projectId,
+            projectId: thread.projectId,
             host: link.host,
             repository: link.repository,
             number: link.number,
@@ -303,12 +301,12 @@ export function useThreadGitMenu(input: {
   const items: MenuItem[] = [
     ...(repositoriesOnly
       ? // A worktree thread of such a folder still has a branch: its repositories are on it.
-        shell?.branch == null
+        thread?.branch == null
         ? []
         : [
             {
               id: "git-status",
-              title: compactBranchLabel(shell.branch),
+              title: compactBranchLabel(thread.branch),
               icon: "point.topleft.down.curvedto.point.bottomright.up",
               disabled: true,
               subtitle: m(msg("Repository worktrees")),
