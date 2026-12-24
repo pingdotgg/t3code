@@ -85,7 +85,7 @@ export interface SourcesTarget {
   readonly sources: ProjectSettingSources;
 }
 
-export const sourcesTargetKey = ({
+const sourcesTargetKey = ({
   environment,
   projectId,
 }: Pick<SourcesTarget, "environment" | "projectId">) =>
