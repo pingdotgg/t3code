@@ -2000,13 +2000,16 @@ export const layer = Layer.effect(
         const nowMs = yield* Clock.currentTimeMillis;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
         const zone = DateTime.zoneToString(now.zone);
-        if ((yield* Ref.get(slotsZone)) !== zone) {
+        const previousZone = yield* Ref.get(slotsZone);
+        if (previousZone !== zone) {
           yield* rezoneSlots(now).pipe(
             Effect.mapError((cause) =>
               taskError("Could not move schedule tasks to the new time zone.", { cause }),
             ),
           );
           yield* Ref.set(slotsZone, zone);
+          // Lists carry the zone's name, also when no slot moved.
+          if (previousZone !== null) yield* notifyChanged;
         }
         if (yield* dueTasks.isIdle(nowMs)) return;
         const readVersion = yield* dueTasks.version;
