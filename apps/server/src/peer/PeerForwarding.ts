@@ -207,6 +207,14 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(toolName === "t3_project_create" && args.parentDirectory !== undefined
+        ? {
+            requires: {
+              argument: "parentDirectory",
+              capability: "newProjectParentDirectory" as const,
+            },
+          }
+        : {}),
       success: success as Schema.Decoder<A>,
     });
   });

@@ -177,7 +177,6 @@ import {
   ensureBrowseDirectoryPath,
   findProjectByPath,
   getBrowseDirectoryPath,
-  getBrowseLeafPathSegment,
   hasTrailingPathSeparator,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
@@ -2567,6 +2566,18 @@ function OpenCommandPaletteDialog(props: {
     closeProjectView();
   };
 
+  const pickNewProjectParent = (environmentId: EnvironmentId, parentDirectory: string) => {
+    setNewProjectParents((parents) =>
+      rememberNewProjectParent(
+        parents,
+        environmentId,
+        parentDirectory,
+        newProjectsRootFor(environmentId),
+      ),
+    );
+    popView();
+  };
+
   const submitBrowseFolder = async (
     rawCwd: string,
     closeProjectView?: () => void,
@@ -2574,11 +2585,7 @@ function OpenCommandPaletteDialog(props: {
   ) => {
     if (!browseEnvironmentId) return;
     if (newProjectFolderPick !== null) {
-      const { environmentId } = newProjectFolderPick;
-      setNewProjectParents((parents) =>
-        rememberNewProjectParent(parents, environmentId, rawCwd, newProjectsRootFor(environmentId)),
-      );
-      popView();
+      pickNewProjectParent(newProjectFolderPick.environmentId, rawCwd);
       return;
     }
     if (workspaceFolder !== null) {
@@ -2655,7 +2662,7 @@ function OpenCommandPaletteDialog(props: {
   );
   const newProjectName = query.trim();
   const canSetNewProjectParent =
-    browseEnvironment?.serverConfig?.newProjectParentDirectory === true &&
+    browseEnvironment?.serverConfig?.environment.capabilities.newProjectParentDirectory === true &&
     browseAccess.canReadFiles;
   const newProjectParentDirectory =
     newProjectFlow !== null && canSetNewProjectParent
@@ -2963,17 +2970,9 @@ function OpenCommandPaletteDialog(props: {
     );
   };
 
-  // The default folder counts before the first project creates it, so a pick can return to it.
-  const typedDefaultProjectsRoot =
-    newProjectFolderPick !== null &&
-    browseResult &&
-    `${ensureBrowseDirectoryPath(browseResult.parentPath)}${getBrowseLeafPathSegment(query)}` ===
-      newProjectsRootFor(newProjectFolderPick.environmentId)
-      ? newProjectsRootFor(newProjectFolderPick.environmentId)
-      : null;
-  const existingBrowsePath =
-    (hasTrailingPathSeparator(query) ? browseResult?.parentPath : exactBrowseEntry?.fullPath) ??
-    typedDefaultProjectsRoot;
+  const existingBrowsePath = hasTrailingPathSeparator(query)
+    ? browseResult?.parentPath
+    : exactBrowseEntry?.fullPath;
   const resolvedAddProjectPath = existingBrowsePath ?? query.trim();
 
   const canBrowseUp = !relativePathNeedsActiveProject && browsePath.canBrowseUp;
@@ -2993,6 +2992,33 @@ function OpenCommandPaletteDialog(props: {
   const cloneDestinationBrowseGroups = browseGroups.map((group) =>
     group.value === "directories" ? { ...group, label: gt`Select where to clone` } : group,
   );
+
+  const defaultProjectsRoot =
+    newProjectFolderPick !== null && newProjectFolderPick.environmentId in newProjectParents
+      ? newProjectsRootFor(newProjectFolderPick.environmentId)
+      : null;
+  const defaultFolderGroup: CommandPaletteView["groups"][number] | null =
+    newProjectFolderPick === null || defaultProjectsRoot === null
+      ? null
+      : {
+          value: "default-folder",
+          label: "",
+          items: [
+            {
+              kind: "action",
+              // Highlighted like a folder: Enter runs it only while it is highlighted.
+              value: "browse:default",
+              searchTerms: [],
+              title: gt`Use default`,
+              description: defaultProjectsRoot,
+              icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+              keepOpen: true,
+              run: async () => {
+                pickNewProjectParent(newProjectFolderPick.environmentId, defaultProjectsRoot);
+              },
+            },
+          ],
+        };
 
   const newProjectsRoot = newProjectFlow
     ? (newProjectParentDirectory ?? newProjectsRootFor(newProjectFlow.environmentId))
@@ -3176,7 +3202,10 @@ function OpenCommandPaletteDialog(props: {
   } else if (addProjectCloneFlow?.step === "confirm") {
     displayedGroups = relativePathNeedsActiveProject ? [] : cloneDestinationBrowseGroups;
   } else if (isBrowsing || choosesFolder) {
-    displayedGroups = isBrowsing && !relativePathNeedsActiveProject ? browseGroups : [];
+    displayedGroups =
+      isBrowsing && !relativePathNeedsActiveProject
+        ? [...(defaultFolderGroup ? [defaultFolderGroup] : []), ...browseGroups]
+        : [];
   }
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
@@ -3218,7 +3247,7 @@ function OpenCommandPaletteDialog(props: {
     !relativePathNeedsActiveProject &&
     canCreateProject &&
     (workspaceFolder === null || (!workspaceFolderPending && query.trim().length > 0)) &&
-    (newProjectFolderPick === null || existingBrowsePath !== null) &&
+    (newProjectFolderPick === null || existingBrowsePath !== undefined) &&
     (!isCloneDestinationStep || canCloneProject) &&
     canCreateProjectInEnvironment(browseEnvironment?.connection.phase);
   const willCreateProjectPath =

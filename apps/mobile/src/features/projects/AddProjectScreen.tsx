@@ -498,7 +498,7 @@ function useEnvironmentOptions(
         machine: resolveEnvironmentMachineKind(config ?? null),
         baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
         newProjectsRoot: config?.newProjectsRoot ?? null,
-        canSetNewProjectParent: config?.newProjectParentDirectory === true,
+        canSetNewProjectParent: config?.environment.capabilities.newProjectParentDirectory === true,
         connectionState: runtime?.connectionState ?? "available",
         connectionError: runtime?.connectionError ?? null,
         ...(runtime?.i18nConnectionError === undefined
@@ -1126,7 +1126,11 @@ function FolderBrowser(props: {
   }) => Promise<boolean>;
   readonly pinnedDirectoryName?: string;
   readonly cloning?: boolean;
+  /** Adds a "Use default" row for this folder. */
+  readonly defaultPath?: string | null;
+  readonly onUseDefault?: (path: string) => void;
 }) {
+  const { defaultPath } = props;
   const messages = useMessages();
   const browsePath = getFilesystemBrowsePath(props.pathInput, props.environment.platform);
   const browseInput =
@@ -1183,6 +1187,23 @@ function FolderBrowser(props: {
         <ErrorBanner message={browseState.error} />
       )}
       <ListSection>
+        {defaultPath ? (
+          <ListRow
+            title={gt`Use default`}
+            subtitle={defaultPath}
+            icon={
+              <SymbolView
+                name="folder"
+                size={Platform.OS === "android" ? 24 : 17}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+            }
+            isFirst
+            right={null}
+            onPress={() => props.onUseDefault?.(defaultPath)}
+          />
+        ) : null}
         {fileAccess.isPending || (browseState.isPending && browseState.data === null) ? (
           <View className="items-center py-5">
             <AppActivityIndicator colorClassName="accent-icon-muted" />
@@ -1199,7 +1220,7 @@ function FolderBrowser(props: {
                 type="monochrome"
               />
             }
-            isFirst
+            isFirst={!defaultPath}
             right={null}
             onPress={() => {
               if (browsePath.parentPath) {
@@ -1222,7 +1243,7 @@ function FolderBrowser(props: {
                 type="monochrome"
               />
             }
-            isFirst={index === 0 && !browsePath.canBrowseUp}
+            isFirst={index === 0 && !browsePath.canBrowseUp && !defaultPath}
             right={null}
             onPress={() => {
               void props.navigateToBrowsePath({
@@ -1589,6 +1610,23 @@ export function AddProjectLocalFolderScreen(props: {
   const gt = useGT();
   const m = useMessages();
 
+  const pickNewProjectParent = (
+    { environmentId, newProjectsRoot }: EnvironmentOption,
+    parentDirectory: string,
+  ) => {
+    void savePreferences({
+      transform: (current) => ({
+        newProjectParents: rememberNewProjectParent(
+          current.newProjectParents ?? {},
+          environmentId,
+          parentDirectory,
+          newProjectsRoot,
+        ),
+      }),
+    });
+    navigation.goBack();
+  };
+
   const submitPath = async () => {
     if (!environment || !canCreateProject || isBrowseNavigating || isSubmitting) return;
     if (workspace && !canCreateProjectInEnvironment(environment.connectionState)) return;
@@ -1608,33 +1646,16 @@ export function AddProjectLocalFolderScreen(props: {
 
     setIsSubmitting(true);
     if (newProjectParent !== null) {
-      let parentDirectory = await resolveHomePath(resolved.path);
-      // The first project there creates the default folder, so it may not exist to browse yet.
-      if (parentDirectory !== environment.newProjectsRoot) {
-        const folder = await loadBrowsePath({
-          environmentId: environment.environmentId,
-          input: { partialPath: ensureBrowseDirectoryPath(resolved.path) },
-        });
-        if (AsyncResult.isFailure(folder)) {
-          setIsSubmitting(false);
-          setError(errorMessage(Cause.squash(folder.cause), m));
-          return;
-        }
-        parentDirectory = folder.value.parentPath;
-      }
-      setIsSubmitting(false);
-      if (!navigation.isFocused()) return;
-      void savePreferences({
-        transform: (current) => ({
-          newProjectParents: rememberNewProjectParent(
-            current.newProjectParents ?? {},
-            environment.environmentId,
-            parentDirectory,
-            environment.newProjectsRoot,
-          ),
-        }),
+      const folder = await loadBrowsePath({
+        environmentId: environment.environmentId,
+        input: { partialPath: ensureBrowseDirectoryPath(resolved.path) },
       });
-      navigation.goBack();
+      setIsSubmitting(false);
+      if (AsyncResult.isFailure(folder)) {
+        setError(errorMessage(Cause.squash(folder.cause), m));
+      } else if (navigation.isFocused()) {
+        pickNewProjectParent(environment, folder.value.parentPath);
+      }
       return;
     }
     if (workspace !== undefined) {
@@ -1709,6 +1730,12 @@ export function AddProjectLocalFolderScreen(props: {
             navigateToBrowsePath={navigateToBrowsePath}
             pathInput={pathInput}
             setPathInput={setPathInput}
+            {...(newProjectParent
+              ? {
+                  defaultPath: environment.newProjectsRoot,
+                  onUseDefault: (path: string) => pickNewProjectParent(environment, path),
+                }
+              : {})}
           />
         </>
       ) : (

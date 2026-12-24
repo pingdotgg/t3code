@@ -77,7 +77,8 @@ export const addProjectEnvironmentsAtom = Atom.make((get) => {
           platform: platformFromOs(config?.environment.platform.os),
           baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
           newProjectsRoot: config?.newProjectsRoot ?? null,
-          canSetNewProjectParent: config?.newProjectParentDirectory === true,
+          canSetNewProjectParent:
+            config?.environment.capabilities.newProjectParentDirectory === true,
           connectionState: environment.connectionState,
           status: canCreateProjectInEnvironment(environment.connectionState)
             ? null

@@ -427,10 +427,13 @@ function FolderBrowser(props: {
   readonly onNavigate: (path: string) => void;
   /** A clone's folder name: browsing keeps it on the end of the path. */
   readonly pinnedDirectoryName?: string;
+  /** Adds a "Use default" row for this folder. */
+  readonly defaultPath?: string | null;
+  readonly onUseDefault?: (path: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { environment } = props;
+  const { environment, defaultPath } = props;
   const access = useFilesystemReadAccess(environment.environmentId);
   const browsePath = getFilesystemBrowsePath(props.path, environment.platform);
   const pinned = props.pinnedDirectoryName ?? "";
@@ -475,6 +478,16 @@ function FolderBrowser(props: {
   };
   return (
     <GroupedSection title={m(msg("Browse folders"))}>
+      {defaultPath ? (
+        <GroupedRow
+          key="default"
+          icon="folder"
+          iconColor={theme.iconMuted}
+          title={m(msg("Use default"))}
+          subtitle={defaultPath}
+          onPress={() => props.onUseDefault?.(defaultPath)}
+        />
+      ) : null}
       {!access.canReadFiles && !access.isPending ? (
         <Text
           key="no-access"
@@ -543,6 +556,21 @@ function LocalFolderScreen(props: {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const pickNewProjectParent = (
+    { environmentId, newProjectsRoot }: AddProjectEnvironment,
+    parentDirectory: string,
+  ) => {
+    void savePreferences({
+      newProjectParents: rememberNewProjectParent(
+        readPreferences().newProjectParents,
+        environmentId,
+        parentDirectory,
+        newProjectsRoot,
+      ),
+    });
+    navigation.goBack();
+  };
+
   const submit = async () => {
     if (environment === null || !canCreate || submitting) return;
     if (workspace !== undefined && !canCreateProjectInEnvironment(environment.connectionState)) {
@@ -574,35 +602,20 @@ function LocalFolderScreen(props: {
     }
     setSubmitting(true);
     if (newProjectParent !== undefined) {
-      let parentDirectory = await resolveHomePath(resolved.path);
-      // The first project there creates the default folder, so it may not exist to browse yet.
-      if (parentDirectory !== environment.newProjectsRoot) {
-        const folder = await executeAtomQuery(
-          appAtomRegistry,
-          filesystemEnvironment.browse({
-            environmentId: environment.environmentId,
-            input: { partialPath: ensureBrowseDirectoryPath(resolved.path) },
-          }),
-          { reportFailure: false },
-        );
-        if (folder._tag === "Failure") {
-          setSubmitting(false);
-          setError(formatQueryError(folder.cause));
-          return;
-        }
-        parentDirectory = folder.value.parentPath;
-      }
+      const folder = await executeAtomQuery(
+        appAtomRegistry,
+        filesystemEnvironment.browse({
+          environmentId: environment.environmentId,
+          input: { partialPath: ensureBrowseDirectoryPath(resolved.path) },
+        }),
+        { reportFailure: false },
+      );
       setSubmitting(false);
-      if (!navigation.isFocused()) return;
-      void savePreferences({
-        newProjectParents: rememberNewProjectParent(
-          readPreferences().newProjectParents,
-          environment.environmentId,
-          parentDirectory,
-          environment.newProjectsRoot,
-        ),
-      });
-      navigation.goBack();
+      if (folder._tag === "Failure") {
+        setError(formatQueryError(folder.cause));
+      } else if (navigation.isFocused()) {
+        pickNewProjectParent(environment, folder.value.parentPath);
+      }
       return;
     }
     if (workspace !== undefined) {
@@ -711,7 +724,18 @@ function LocalFolderScreen(props: {
         </View>
       )}
       {environment === null ? null : (
-        <FolderBrowser key="browser" environment={environment} path={path} onNavigate={browseTo} />
+        <FolderBrowser
+          key="browser"
+          environment={environment}
+          path={path}
+          onNavigate={browseTo}
+          {...(newProjectParent
+            ? {
+                defaultPath: environment.newProjectsRoot,
+                onUseDefault: (path: string) => pickNewProjectParent(environment, path),
+              }
+            : {})}
+        />
       )}
     </SettingsPage>
   );

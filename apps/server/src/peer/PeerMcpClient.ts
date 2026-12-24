@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { PeerLinkError } from "@t3tools/contracts/peerLink";
@@ -48,6 +49,11 @@ export class PeerMcpClient extends Context.Service<
       readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      /** An argument a peer without `capability` could drop: the call is refused before it leaves. */
+      readonly requires?: {
+        readonly argument: string;
+        readonly capability: keyof ExecutionEnvironmentCapabilities;
+      };
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
@@ -249,6 +255,17 @@ const make = Effect.gen(function* () {
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
       const resolved = yield* links.resolve(input.environmentId);
+      if (
+        input.requires !== undefined &&
+        resolved.capabilities[input.requires.capability] !== true
+      ) {
+        return Result.fail(
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `T3 Code on ${resolved.link.label} is too old for ${input.requires.argument}, so nothing ran there. Update it, or leave ${input.requires.argument} out.`,
+          }),
+        );
+      }
       const limitHeader = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
       };
