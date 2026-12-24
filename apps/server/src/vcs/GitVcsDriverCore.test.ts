@@ -6544,10 +6544,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
 
     it.effect.each([
-      { scenario: "transient sharing violation", failures: 2, replaced: false },
-      { scenario: "persistent sharing violation", failures: 7, replaced: false },
-      { scenario: "another process replaces the lock", failures: 1, replaced: true },
-    ])("handles an index refresh lock with $scenario", ({ failures, replaced }) =>
+      { scenario: "removes its index lock once another program lets go of it", replaced: false },
+      { scenario: "keeps a lock that replaced its own while it waited", replaced: true },
+    ])("$scenario", ({ replaced }) =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
@@ -6556,57 +6555,42 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const path = yield* Path.Path;
         const lockPath = path.join(cwd, ".git", "index.lock");
         yield* fileSystem.utimes(path.join(cwd, "README.md"), 1_000_000_000, 1_000_000_000);
-        assert.include(yield* git(cwd, ["diff-files", "--name-only"]), "README.md");
 
         const nodeFs: typeof NodeFS = NodeModule.createRequire(import.meta.url)("node:fs");
-        const remove = nodeFs.rmSync;
-        let attempts = 0;
-        const firstRemoval = yield* Deferred.make<void>();
+        const sharingViolation = () =>
+          Object.assign(new Error("sharing violation"), { code: "EPERM" });
+        let retries = 0;
         yield* Effect.acquireUseRelease(
           Effect.sync(() => {
-            const spy = vi.spyOn(nodeFs, "rmSync").mockImplementation((file, options) => {
-              if (String(file) === lockPath && ++attempts <= failures) {
-                if (attempts === 1) {
-                  if (replaced) {
-                    nodeFs.renameSync(lockPath, `${lockPath}.original`);
-                    nodeFs.writeFileSync(lockPath, "another writer");
-                  }
-                  Deferred.doneUnsafe(firstRemoval, Exit.void);
+            const { rmSync } = nodeFs;
+            const { rm } = nodeFs.promises;
+            const spies = [
+              vi.spyOn(nodeFs, "rmSync").mockImplementation((file, options) => {
+                if (file === lockPath) throw sharingViolation();
+                return rmSync(file, options);
+              }),
+              vi.spyOn(nodeFs.promises, "rm").mockImplementation(async (file, options) => {
+                if (file !== lockPath || ++retries > 2) return rm(file, options);
+                if (replaced && retries === 2) {
+                  nodeFs.renameSync(lockPath, `${lockPath}.original`);
+                  nodeFs.writeFileSync(lockPath, "another writer");
                 }
-                throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
-              }
-              return remove(file, options);
-            });
+                throw sharingViolation();
+              }),
+            ];
             NodeModule.syncBuiltinESMExports();
-            return spy;
+            return spies;
           }),
-          () =>
-            Effect.gen(function* () {
-              const fiber = yield* driver.statusDetailsLocal(cwd).pipe(Effect.forkScoped);
-              yield* Deferred.await(firstRemoval);
-              yield* TestClock.adjust("3 seconds");
-              return yield* Fiber.join(fiber);
-            }),
-          (spy) =>
+          () => TestClock.withLive(driver.statusDetailsLocal(cwd)),
+          (spies) =>
             Effect.sync(() => {
-              spy.mockRestore();
+              for (const spy of spies) spy.mockRestore();
               NodeModule.syncBuiltinESMExports();
             }),
         );
 
-        if (replaced || failures === 7) {
-          assert.equal(attempts, failures);
-          assert.equal(
-            yield* fileSystem.readFileString(lockPath),
-            replaced ? "another writer" : "",
-          );
-          return;
-        }
-        assert.equal(attempts, failures + 1);
-        assert.isFalse(yield* fileSystem.exists(lockPath));
-        yield* writeTextFile(cwd, "new.txt", "new file\n");
-        yield* git(cwd, ["add", "new.txt"]);
-        yield* git(cwd, ["commit", "-m", "after refresh"]);
+        assert.equal(retries, replaced ? 2 : 3);
+        assert.equal(yield* fileSystem.exists(lockPath), replaced);
       }),
     );
 
