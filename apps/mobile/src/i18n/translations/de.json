@@ -7380,6 +7380,7 @@
   "74676ac4a7cd9524": "Branch-Präfix",
   "a46fffaf5622b6f4": "Anweisungen für Branch-Namen",
   "689d91ae7834064f": "Je nach Umgebung verschieden",
+  "d94d4dd444c65354": "Je nach Checkout verschieden",
   "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " Projekt weicht ab"], "other": [["count"], " Projekte weichen ab"] }]],
   "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " hier gesetzt"] }]],
   "2f0a7c0d7e4c6fb3": [["count", "plural", { "other": ["In Projekten geändert: ", ["count"]] }]],

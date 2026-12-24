@@ -29,7 +29,10 @@ const target = (
   ...resolveProjectSettings(settings, projectId),
 });
 const groups = [
-  { label: "App", members: [{ project: { environmentId: mac, id: app } }] },
+  {
+    label: "App",
+    members: [{ project: { environmentId: mac, id: app, workspaceRoot: "/code/app" } }],
+  },
 ] as unknown as ReadonlyArray<ProjectGroup>;
 const settings: ServerSettings = {
   ...DEFAULT_SERVER_SETTINGS,
@@ -47,7 +50,7 @@ const streaming = (targets: ReadonlyArray<SourcesTarget>) =>
 it("lists the projects with their own value, and drops one without touching the rest", () => {
   const source = streaming([target(mac, settings)]);
   expect(source.note).toMatch(/ · 1 project differs$/);
-  expect(source.projects).toMatchObject([{ projectId: app, label: "App", environment: null }]);
+  expect(source.projects).toMatchObject([{ projectId: app, label: "App", place: null }]);
 
   const [write] = clearSettingsInProjects([target(mac, settings).environment], source.projects, [
     source.key,
@@ -140,11 +143,38 @@ it("restores a page's defaults without the managed settings or the projects' val
     null,
     mSource,
   )!;
-  expect(restore.writes.map(({ environmentId }) => environmentId)).toEqual([mac]);
-  const restored = applyServerSettingsPatch(customized, restore.writes[0]!.patch);
+  const writes = restore.plan([...targets, unchanged]);
+  expect(writes.map(({ environmentId }) => environmentId)).toEqual([mac]);
+  const restored = applyServerSettingsPatch(customized, writes[0]!.patch);
 
   expect(restored.enableAgentBrowserAccess).toBe(DEFAULT_SERVER_SETTINGS.enableAgentBrowserAccess);
   expect(restored.promptSuggestionsEnabled).toBe(customized.promptSuggestionsEnabled);
   expect(restored.projectSettingsOverrides).toEqual(settings.projectSettingsOverrides);
   expect(restore.question.message).toMatch(/ on mac\. Projects keep their own values\.$/);
+});
+
+it("tells several checkouts of a project on one environment apart by their folder", () => {
+  const second = ProjectId.make("second");
+  const checkouts = [
+    {
+      label: "App",
+      members: [
+        { project: { environmentId: mac, id: app, workspaceRoot: "/code/app" } },
+        { project: { environmentId: mac, id: second, workspaceRoot: "/code/app-next" } },
+      ],
+    },
+  ] as unknown as ReadonlyArray<ProjectGroup>;
+  const targets = [target(mac, settings, app), target(mac, settings, second)];
+  const streamingOf = (selected: ReadonlyArray<SourcesTarget>, projectSelected: boolean) =>
+    mobileSettingSources("threads", selected, projectSelected, checkouts, mSource).find(
+      ({ key }) => key === "responseStreamingMode",
+    )!;
+
+  expect(streamingOf(targets, true).places.map(({ label }) => label)).toEqual([
+    "mac · app",
+    "mac · app-next",
+  ]);
+  expect(streamingOf([target(mac, settings)], false).projects).toMatchObject([
+    { label: "App", place: "app" },
+  ]);
 });

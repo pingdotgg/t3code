@@ -7186,6 +7186,7 @@
   "74676ac4a7cd9524": "Prefixo do branch",
   "a46fffaf5622b6f4": "Instruções para nomes de branch",
   "689d91ae7834064f": "Varia por ambiente",
+  "d94d4dd444c65354": "Varia por checkout",
   "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " projeto difere"], "other": [["count"], " projetos diferem"] }]],
   "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " definidos aqui"] }]],
   "2f0a7c0d7e4c6fb3": [["count", "plural", { "other": ["Com exceções: ", ["count"]] }]],

@@ -7244,6 +7244,7 @@
   "74676ac4a7cd9524": "Préfixe de branche",
   "a46fffaf5622b6f4": "Instructions pour les noms de branche",
   "689d91ae7834064f": "Diffère selon l’environnement",
+  "d94d4dd444c65354": "Diffère selon le checkout",
   "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " projet diffère"], "other": [["count"], " projets diffèrent"] }]],
   "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " définis ici"] }]],
   "2f0a7c0d7e4c6fb3": [["count", "plural", { "other": ["Avec exceptions : ", ["count"]] }]],
