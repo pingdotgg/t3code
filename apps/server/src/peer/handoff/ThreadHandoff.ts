@@ -529,14 +529,16 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
+  /** The conversation the thread shows: with what a fork inherits, without what was rewound. */
   const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
     threads
-      .getThreadRecords(threadId, ["messages"], {
-        messageRoles: ["user", "assistant"],
-        recentMessageLimit: 2_000,
+      .getTimelinePage(threadId, {
+        view: "messages",
+        beforePosition: Number.POSITIVE_INFINITY,
+        limit: 2_000,
       })
       .pipe(
-        Effect.flatMap((records) =>
+        Effect.flatMap((page) =>
           DateTime.now.pipe(
             Effect.map((now) => {
               const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
@@ -549,19 +551,18 @@ const make = Effect.gen(function* () {
                 (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
                 0,
               );
-              for (const message of records.messages.toReversed()) {
+              for (const { item } of page.items.toReversed()) {
                 if (messages.length + chunks.length === 2_000) break;
                 if (
-                  message.streaming ||
-                  message.notification !== undefined ||
-                  message.delegatedCompletion !== undefined ||
-                  message.text.trim() === ""
+                  (item.type !== "user_message" && item.type !== "assistant_message") ||
+                  (item.type === "assistant_message" && item.streaming) ||
+                  item.text.trim() === ""
                 )
                   continue;
                 const imported = {
-                  role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                  text: message.text.slice(0, 200_000),
-                  createdAt: DateTime.formatIso(message.createdAt),
+                  role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
+                  text: item.text.slice(0, 200_000),
+                  createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
                 };
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
                 if (bytes > 4 * 1024 * 1024) break;
