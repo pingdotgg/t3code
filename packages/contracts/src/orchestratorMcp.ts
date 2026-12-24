@@ -931,6 +931,11 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
       Schema.Struct({ ...ThreadPullRequestKey.fields, watch: ThreadPullRequestWatch }),
     ).check(Schema.isMaxLength(200)),
   ),
+  /**
+   * Its agent asked for this there, in a turn that had not ended: done here once the turn that
+   * goes on ends, or at once when none does.
+   */
+  closeAfterTurn: Schema.optional(Schema.Literals(["archive", "settle"])),
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 

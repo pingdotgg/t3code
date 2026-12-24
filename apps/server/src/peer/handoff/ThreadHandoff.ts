@@ -198,6 +198,10 @@ const rewatchPrompt = (watched: ReadonlyArray<ThreadPullRequestLink>) =>
         ),
       ].join("\n");
 
+/** Has the agent ask again on a machine too old to take its request along. */
+const closeAgainPrompt = (action: "archive" | "settle") =>
+  `You asked to ${action} this thread once your turn ends. The request could not move with the thread, so call t3_thread_organize with action "${action}" for it again when your work is done.`;
+
 const WAKE_GRACE_MS = 10_000;
 /** How long a mid-turn move looks for a moment between two tool calls before it gives up. */
 const MID_TURN_WAIT = "2 minutes";
@@ -421,7 +425,9 @@ const make = Effect.gen(function* () {
         type: "message.dispatch",
         commandId: CommandId.make(`command:handoff:${threadId}:${failed.handoffId}:tell-agent`),
         threadId,
-        messageId: MessageId.make(`message:handoff-failed:${failed.handoffId}`),
+        messageId: MessageId.make(
+          `${ThreadManagement.FAILED_MOVE_MESSAGE_ID_PREFIX}${failed.handoffId}`,
+        ),
         text: stoppedTurn
           ? `This turn was stopped to move the thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here. Continue where you left off.`
           : `The user accepted moving this thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here.`,
@@ -1194,17 +1200,17 @@ const make = Effect.gen(function* () {
         ...(bundle === undefined ? {} : { bundle }),
       };
       // Only an agent's own request carries on there; a move of an idle thread stays idle,
-      // unless its watches could not move with it, so its agent starts them again.
-      const continuing = (rewatch: string) =>
+      // unless its watches or its close could not move with it, so its agent asks again.
+      const continuing = (reminder: string) =>
         handoff.idle === true
-          ? rewatch === ""
+          ? reminder === ""
             ? {}
-            : { continuationPrompt: rewatch }
+            : { continuationPrompt: reminder }
           : {
               continuationPrompt:
-                continuation.slice(0, 120_000 - lfsNotice.length - rewatch.length - 1) +
+                continuation.slice(0, 120_000 - lfsNotice.length - reminder.length - 1) +
                 lfsNotice +
-                (rewatch === "" ? "" : `\n${rewatch}`),
+                (reminder === "" ? "" : `\n${reminder}`),
             };
       const importWith = (
         args: typeof importArgs & {
@@ -1212,6 +1218,7 @@ const make = Effect.gen(function* () {
           readonly group?: ThreadGroup;
           readonly pullRequests?: ReadonlyArray<ImportedPullRequest>;
           readonly pullRequestWatches?: OrchestratorMcpThreadImportInput["pullRequestWatches"];
+          readonly closeAfterTurn?: OrchestratorMcpThreadImportInput["closeAfterTurn"];
         },
       ) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
@@ -1233,11 +1240,21 @@ const make = Effect.gen(function* () {
       );
       // An older machine there refuses arguments it does not know; the thread still moves without them.
       const placementProfile = yield* profileOf(thread.tags);
+      const closeAfterTurn = yield* threads
+        .closeRequested(threadId)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("thread-handoff.close-request-lost", { threadId, cause }).pipe(
+              Effect.as(undefined),
+            ),
+          ),
+        );
       const optional = {
         ...(group ? { group } : {}),
         ...(placementProfile === undefined ? {} : { placementProfile }),
         ...(pullRequests.length === 0 ? {} : { pullRequests }),
         ...(pullRequestWatches.length === 0 ? {} : { pullRequestWatches }),
+        ...(closeAfterTurn === undefined ? {} : { closeAfterTurn }),
       };
       const importOmitting = (
         omitted: ReadonlyArray<keyof typeof optional>,
@@ -1252,7 +1269,15 @@ const make = Effect.gen(function* () {
             ? watched
             : watched.filter((link) => !sent.includes(link)),
         );
-        return importWith({ ...importArgs, ...continuing(rewatch), ...kept }).pipe(
+        const reminder = [
+          rewatch,
+          closeAfterTurn === undefined || kept.closeAfterTurn !== undefined
+            ? ""
+            : closeAgainPrompt(closeAfterTurn),
+        ]
+          .filter((part) => part !== "")
+          .join("\n");
+        return importWith({ ...importArgs, ...continuing(reminder), ...kept }).pipe(
           Effect.catch((error) => {
             const refused = (Object.keys(kept) as Array<keyof typeof optional>).filter((key) =>
               refusesArgument(error, key),
