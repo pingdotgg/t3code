@@ -5,6 +5,7 @@ import {
   isLongSettingValue,
   type MobileSourcesPage,
   mobileSettingSources,
+  noteSavedSettings,
   type OverridingProject,
   resetSettingQuestion,
   resetSettingsWrites,
@@ -12,6 +13,7 @@ import {
   type SettingSource,
   settingSourcesSummary,
   withProjectFiles,
+  withSavedSettings,
 } from "@t3tools/client-runtime/state/mobile-setting-sources";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ServerSettings } from "@t3tools/contracts/settings";
@@ -84,7 +86,9 @@ function useSettingSources(page: MobileSourcesPage) {
       targets.every(({ environment }) => writable.has(environment.environmentId)),
     save: async (plan: WritePlan) => {
       setSaving(true);
-      await writeSettings(latest.current, plan(latest.current));
+      const current = latest.current;
+      const replies = await writeSettings(current, plan(withSavedSettings(current)));
+      noteSavedSettings(latest.current, replies);
       setSaving(false);
     },
   };
