@@ -283,6 +283,7 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
               ...wait,
               projectId: launched.projectId,
               timeoutMs: NOTICE_WAIT_MS,
+              throughRequests: true,
               untilDelegatedWorkSettled: true,
             })
             .pipe(

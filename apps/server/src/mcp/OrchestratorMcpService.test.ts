@@ -1860,6 +1860,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const returned = yield* Deferred.make<void>();
       const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
       const threadWaitBudgets = yield* Ref.make<ReadonlyArray<number | undefined>>([]);
+      const waitedThroughRequests = yield* Ref.make(false);
       const task = makeSubagent({
         id: taskId,
         threadId: parentThreadId,
@@ -1919,7 +1920,26 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             },
             { threadId: parentThreadId, timeoutMs: 50_000 },
           );
+          // They also read an early return as the end of the run.
+          assert.isTrue(yield* Ref.get(waitedThroughRequests));
+          // So does every installed `t3 thread --wait`, whose label is spelled out as it was released.
+          for (const [label, through] of [
+            ["Some agent", false],
+            ["t3 thread cli", true],
+          ] as const) {
+            yield* service.waitForThread(
+              {
+                ...scope,
+                thread: undefined,
+                client: { sessionId: label, label, access: "full-access", linked: false },
+              },
+              { threadId: parentThreadId, timeoutMs: scenario.budgetMs },
+            );
+            assert.equal(yield* Ref.get(waitedThroughRequests), through);
+          }
           assert.deepEqual(yield* Ref.get(threadWaitBudgets), [
+            scenario.budgetMs,
+            scenario.budgetMs,
             scenario.budgetMs,
             scenario.budgetMs,
           ]);
@@ -1959,6 +1979,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   ),
                 waitForThread: (input) =>
                   Ref.update(threadWaitBudgets, (budgets) => [...budgets, input.timeoutMs]).pipe(
+                    Effect.andThen(Ref.set(waitedThroughRequests, input.throughRequests === true)),
                     Effect.as({ threadId: parentThreadId, run: null, timedOut: true }),
                   ),
                 dispatch: (command) =>

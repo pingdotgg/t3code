@@ -1270,6 +1270,7 @@ export const layer = Layer.effect(
               ...thread,
               runId,
               timeoutMs: RUN_OUTCOME_WAIT_MS,
+              throughRequests: true,
               untilStarted: queued,
             })
             .pipe(Effect.map(({ run }) => run)),

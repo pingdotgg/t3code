@@ -11,6 +11,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -50,12 +51,14 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import {
   makeDynamicToolItem,
   makeMessage,
+  makeNode,
   makeProviderSession,
   makeProviderThread,
   makeRun,
   makeThread,
   makeTurnItem,
   messageUpdatedEvent,
+  nodeUpdatedEvent,
   providerThreadUpdatedEvent,
   runEvent,
   threadCreatedEvent,
@@ -947,6 +950,93 @@ it.effect(
       });
       expect((yield* waitUnscoped).resultRun?.id).toBe("wake-2");
     }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([
+  { label: "question", kind: "user_input" },
+  { label: "approval", kind: "command" },
+] as const)("waitForThread returns when a live $label blocks the run", ({ kind }) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:blocked"), now);
+    const nodeId = NodeId.make("node:blocked");
+    const run = makeRun(thread.id, RunId.make("blocked"), now, {
+      status: "running",
+      rootNodeId: nodeId,
+    });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("thread", thread),
+        runEvent("run", "run.created", run),
+        nodeUpdatedEvent("node", makeNode(thread.id, nodeId, now, { runId: run.id })),
+      ],
+    });
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        runId: run.id,
+        timeoutMs: 45_000,
+      })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("request"),
+          type: "runtime-request.updated",
+          threadId: thread.id,
+          runId: run.id,
+          nodeId,
+          occurredAt: now,
+          payload: {
+            id: RuntimeRequestId.make("request:blocked"),
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind,
+            status: "pending",
+            responseCapability: {
+              type: "live",
+              providerSessionId: ProviderSessionId.make("session:blocked"),
+            },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        },
+      ],
+    });
+    // The clock stays put, so only the request itself can end the wait.
+    expect(yield* Fiber.join(waiter)).toMatchObject({
+      timedOut: false,
+      run: { id: run.id, status: "running" },
+    });
+
+    const queued = makeRun(thread.id, RunId.make("behind-blocked"), now, {
+      status: "queued",
+      ordinal: 2,
+    });
+    yield* sink.write({ events: [runEvent("queued", "run.created", queued)] });
+    const requestId = RuntimeRequestId.make("request:blocked");
+    for (const runId of [run.id, queued.id]) {
+      const wait = { threadId: thread.id, projectId: thread.projectId, runId, timeoutMs: 1_000 };
+      // Already pending, so no clock has to move.
+      expect(yield* threads.waitForThread(wait)).toMatchObject({
+        timedOut: false,
+        run: { id: runId },
+        ...(kind === "user_input"
+          ? { pendingQuestionRequestIds: [requestId] }
+          : { pendingApproval: { requestId, kind, runId: run.id } }),
+      });
+      const through = yield* threads
+        .waitForThread({ ...wait, throughRequests: true })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust(1_000);
+      expect(yield* Fiber.join(through)).toMatchObject({ timedOut: true });
+    }
+  }).pipe(Effect.provide(makeLayer())),
 );
 
 // Every run here has ended; `older` sits below the child's newest run.

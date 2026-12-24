@@ -289,6 +289,8 @@ export interface EventSinkV2Shape {
     readonly threadId?: ThreadId;
     readonly afterSequence?: number;
     readonly eventType?: OrchestrationV2DomainEvent["type"];
+    /** Several of a thread's types over one subscription. Replay reads every type, so start it recent. */
+    readonly eventTypes?: ReadonlyArray<OrchestrationV2DomainEvent["type"]>;
     /** Ends at this sequence instead of following live events. */
     readonly throughSequence?: number;
     /** Bound RPC subscribers; internal workers must not drop their subscription under load. */
@@ -1599,6 +1601,7 @@ const layerBase: Layer.Layer<
       const matches = (stored: OrchestrationV2StoredEvent) =>
         (input?.threadId === undefined || stored.event.threadId === input.threadId) &&
         (input?.eventType === undefined || stored.event.type === input.eventType) &&
+        (input?.eventTypes === undefined || input.eventTypes.includes(stored.event.type)) &&
         (reactor === undefined || reactorEventStreamIncludes(reactor, stored));
       const replay = (throughSequence: number) =>
         catchUp({

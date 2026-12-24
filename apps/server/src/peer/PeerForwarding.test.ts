@@ -834,6 +834,8 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
         timedOut: false,
       });
       expect((yield* Ref.get(seen)).waits.map(({ timeoutMs }) => timeoutMs)).toEqual([45_000]);
+      // An agent's wait ends on a question or approval there too.
+      expect((yield* Ref.get(seen)).waits[0]).not.toHaveProperty("throughRequests");
 
       const send = (caller: string, clientRequestId: string) =>
         a.call(caller, "t3_thread_send", {

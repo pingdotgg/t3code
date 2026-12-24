@@ -487,6 +487,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         limited.client?.linked === true
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
           : undefined,
+      waitEndsOnRequest: request.headers[McpInvocationContext.WAIT_ENDS_ON_REQUEST_HEADER] === "1",
       linkedEnvironments: linksDisabled === undefined,
       agentFeedback,
       workflows,
