@@ -1,15 +1,17 @@
 import { resolveQueuedEditExit } from "@t3tools/client-runtime/queued-run-edit";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ChatAttachment,
   ChatFileAttachment,
   ChatImageAttachment,
+} from "@t3tools/contracts/chatAttachment";
+import type {
   ComposerContextId,
   ComposerContextRecord,
-  EnvironmentId,
-  ModelSelection,
   OrchestrationMessageContext,
   ResponseContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Equal from "effect/Equal";
 import {
   composerDraftHasUserContent,

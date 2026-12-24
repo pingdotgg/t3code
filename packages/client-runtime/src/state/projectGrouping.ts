@@ -1,12 +1,11 @@
 import { scopedProjectKey, scopeProjectRef } from "../environment/scoped.ts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   repositoryGroupingDisplayNameOf,
   repositoryGroupingKeyOf,
-  type EnvironmentId,
   type ScopedProjectRef,
-  type SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
-import type { ClientSettings } from "@t3tools/contracts/settings";
+} from "@t3tools/contracts/environment";
+import type { SidebarProjectGroupingMode, ClientSettings } from "@t3tools/contracts/settings";
 import { isUncPath } from "@t3tools/shared/path";
 
 import type { EnvironmentProject } from "./models.ts";
@@ -298,6 +297,28 @@ export function isSubfolderOfRepositoryGroup(
   );
 }
 
+/** Each checkout's name in a thread row: its group's, except a subfolder, which keeps its own title. */
+export function projectDisplayNamesByKey(
+  projects: ReadonlyArray<EnvironmentProject>,
+  groups: ReadonlyArray<Pick<ProjectGroup, "key" | "label" | "memberProjectRefs">>,
+): ReadonlyMap<string, string> {
+  const projectByKey = new Map(
+    projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
+  );
+  return new Map(
+    groups.flatMap((group) =>
+      group.memberProjectRefs.map((ref) => {
+        const key = `${ref.environmentId}:${ref.projectId}` as const;
+        const project = projectByKey.get(key);
+        return [
+          key,
+          project && isSubfolderOfRepositoryGroup(group.key, project) ? project.title : group.label,
+        ] as const;
+      }),
+    ),
+  );
+}
+
 function singleGroupRenameTitle(
   groupKey: string,
   members: ReadonlyArray<
@@ -328,6 +349,16 @@ export function deriveProjectGroupLabel(input: {
   if (renamedTitle !== null) {
     return renamedTitle;
   }
+  // A subfolder group is named for its folder, never for the repository around it.
+  if (
+    input.members.some(
+      ({ repositoryIdentity }) =>
+        repositoryIdentity != null &&
+        input.groupKey.startsWith(`${repositoryGroupingKeyOf(repositoryIdentity)}::`),
+    )
+  ) {
+    return input.representative.title;
+  }
   const sharedTitles = uniqueNonEmptyValues(input.members.map((member) => member.title));
   const sharedDisplayNames = uniqueNonEmptyValues(
     input.members.map((member) =>
@@ -355,7 +386,7 @@ export function deriveProjectGroupLabel(input: {
   }
 
   // A whole-repository group is named for the repository, not one member's folder:
-  // clones can disagree on its casing. A subfolder group keeps its own title.
+  // clones can disagree on its casing.
   const representativeIdentity = input.representative.repositoryIdentity;
   if (
     representativeIdentity &&
