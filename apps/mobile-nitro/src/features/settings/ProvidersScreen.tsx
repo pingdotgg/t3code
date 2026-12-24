@@ -47,7 +47,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -240,8 +240,10 @@ export function ProviderAccount(props: {
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
   const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
   const [cancelling, setCancelling] = useState(false);
   const [attemptError, setAttemptError] = useState<ProviderAuthError | null>(null);
+  const [linkErrorId, setLinkErrorId] = useState<string | null>(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
   const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
   const [values, setValues] = useState<{
@@ -307,10 +309,12 @@ export function ProviderAccount(props: {
   const setError = (message: string | null) =>
     setAttemptError(message === null ? null : { message, signedIn, from: state });
   const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
-    if (pending) return false;
+    if (pendingRef.current) return false;
+    pendingRef.current = true;
     setPending(true);
     setError(null);
     const result = await command();
+    pendingRef.current = false;
     setPending(false);
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
@@ -343,15 +347,10 @@ export function ProviderAccount(props: {
       }),
     ).then(clearFields);
   };
-  const openPage = async (page: string) => {
-    if (!(await t3Platform().openURL(page))) {
-      setError(m(msg("Could not open the sign-in page.")));
-    }
-  };
   const openSignInPage = async (page: string) => {
     const needsConsent = interaction?.type === "browser" && interaction.requiresConsent;
     if (needsConsent && !(await send({ type: "browser", action: "accept" }))) return;
-    await openPage(page);
+    setLinkErrorId((await t3Platform().openURL(page)) ? null : draftId);
   };
   const start = (methodId?: string) => {
     setRequestedMethod(methodId ?? null);
@@ -371,6 +370,9 @@ export function ProviderAccount(props: {
   const signInFailure = state?.phase === "failed" ? state.message : null;
   const failure =
     error ??
+    (linkErrorId === draftId && state?.phase === "waiting"
+      ? m(msg("Could not open the sign-in page."))
+      : null) ??
     authError ??
     installError ??
     (install?.kind === "offer" ? install.problem : null) ??
@@ -469,8 +471,10 @@ export function ProviderAccount(props: {
       return result;
     });
     if (!sent) return;
-    if (accepted) await openPage(page);
-    else setError(m(msg("The authentication request expired.")));
+    if (!accepted) setError(m(msg("The authentication request expired.")));
+    else if (!(await t3Platform().openURL(page))) {
+      setError(m(msg("Could not open the sign-in page.")));
+    }
   };
   const removableMethods = canRemoveMethod ? methods.filter(({ canRemove }) => canRemove) : [];
   const methodItems = (group: string): EllipsisMenuItem[] =>
@@ -563,6 +567,7 @@ export function ProviderAccount(props: {
       label={m(msg("Cancel"))}
       disabled={disabled}
       onPress={() => {
+        if (pendingRef.current) return;
         const flowId = state.flowId!;
         setCancelling(true);
         void run(() =>
@@ -653,7 +658,10 @@ export function ProviderAccount(props: {
           title={
             install?.kind === "offer"
               ? m(msg("Installation failed"))
-              : signInFailure === null || error !== null
+              : signInFailure === null ||
+                  error !== null ||
+                  // A refused sign-out: a failed sign-in keeps its flow id.
+                  (signedIn && state?.flowId === null)
                 ? m(msg("Something went wrong"))
                 : m(msg("Sign-in failed"))
           }

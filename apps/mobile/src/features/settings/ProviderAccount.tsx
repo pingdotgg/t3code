@@ -538,7 +538,10 @@ export function ProviderAccount({
           title={
             install?.kind === "offer"
               ? gt`Installation failed`
-              : signInFailure === null || error !== null
+              : signInFailure === null ||
+                  error !== null ||
+                  // A refused sign-out: a failed sign-in keeps its flow id.
+                  (signedIn && state?.flowId === null)
                 ? gt`Something went wrong`
                 : gt`Sign-in failed`
           }
