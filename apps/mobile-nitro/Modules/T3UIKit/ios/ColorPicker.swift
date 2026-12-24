@@ -32,6 +32,8 @@ final class ColorPickerPresenter: NSObject, UIColorPickerViewControllerDelegate,
     picker.supportsAlpha = false
     if let color { picker.selectedColor = color }
     picker.delegate = delegate
+    // As tall as SwiftUI's ColorPicker, so what is being colored stays visible above it.
+    picker.sheetPresentationController?.detents = [.custom { _ in 570 }, .large()]
     presenter.present(picker, animated: true)
     picker.presentationController?.delegate = delegate
   }
