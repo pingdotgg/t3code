@@ -707,6 +707,8 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   private let onSearchTextChanged: any Callback<(String), Void>
   private let onDismiss: any Callback<(), Void>
   private let onClosed: (SheetController) -> Void
+  /// Set once it's asked to close, so one still waiting to present never does.
+  private var isClosed = false
   /// The searchable picker: a rail and a list that scroll on their own, over pinned options.
   private let hasIndependentLists: Bool
 
@@ -791,10 +793,21 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     navigation.presentationController?.delegate = self
   }
 
+  /// UIKit drops a sheet presented while another is still leaving, so this waits for that.
   func present() {
-    topViewController()?.present(navigation, animated: true) { [weak self] in
+    guard !isClosed else { return }
+    guard let presenter = topViewController() else { return onClosed(self) }
+    if let coordinator = presenter.transitionCoordinator {
+      coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+        DispatchQueue.main.async { self?.present() }
+      }
+      return
+    }
+    presenter.present(navigation, animated: true) { [weak self] in
       self?.bindPrimaryScrollView()
     }
+    // One UIKit refused would otherwise count as open for good.
+    guard navigation.presentingViewController != nil else { return onClosed(self) }
     DispatchQueue.main.async { [weak self] in
       self?.bindPrimaryScrollView()
     }
@@ -836,8 +849,9 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   }
 
   func dismiss() {
+    isClosed = true
     // Asked of the presenter: a sheet with another on top would dismiss only that one.
-    let presenter = navigation.presentingViewController ?? navigation
+    guard let presenter = navigation.presentingViewController else { return onClosed(self) }
     presenter.dismiss(animated: true) { [self] in onClosed(self) }
   }
 

@@ -39,7 +39,6 @@ catalog:
   "@alchemy.run/drizzle": 2.0.0-beta.88
   "@alchemy.run/planetscale": 2.0.0-beta.88
   "@alchemy.run/test": 2.0.0-beta.88
-  "@clerk/backend": 3.39.0
   "@clerk/clerk-js": 6.50.4
   "@clerk/electron": 0.1.28
   "@clerk/electron-passkeys": 0.0.3
@@ -186,7 +185,15 @@ overrides:
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-linux-x64-musl": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-x64": "-"
-  "@clerk/backend": "catalog:"
+  # The SDK always launches the user's Copilot executable, so its bundled runtimes are unused.
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-darwin-arm64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-darwin-x64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-linux-arm64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-linux-x64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-linuxmusl-arm64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-linuxmusl-x64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-win32-arm64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-win32-x64": "-"
   "@clerk/clerk-js": "catalog:"
   "@clerk/clerk-js>@base-org/account": "-"
   "@clerk/clerk-js>@coinbase/wallet-sdk": "-"
@@ -352,6 +359,8 @@ patchedDependencies:
   # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
   nitro-ui-dev@0.6.1: patches/nitro-ui-dev@0.6.1.patch
   nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
+  # The SDK spawns the CLI itself. The hook reports that process, so an agent scope can hold and reap it.
+  "@microsoft/copilot-sdk@2.0.16": patches/@microsoft__copilot-sdk@2.0.16.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -427,7 +436,6 @@ minimumReleaseAgeExclude:
   - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.9.0"
   - "@voidzero-dev/vite-plus-win32-x64-msvc@1.9.0"
   - vite-plus@1.9.0
-  - "@clerk/backend@3.39.0"
   - "@clerk/clerk-js@6.50.4"
   - "@clerk/electron@0.1.28"
   - "@clerk/expo-native-components@1.1.3"

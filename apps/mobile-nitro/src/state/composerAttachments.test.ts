@@ -18,6 +18,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  addPastedImages,
   addPastedTextAttachment,
   clearDraftAttachments,
   draftImportsPending,
@@ -33,17 +34,28 @@ import {
   setNewChatTarget,
 } from "./composerDrafts.ts";
 
-const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
-  () => ({
-    registry: { current: undefined as unknown },
-    phaseAtoms: new Map<string, unknown>(),
-    configAtoms: new Map<string, unknown>(),
-    runAttachmentUploadCycle: vi.fn(),
-    uploadCacheFile: vi.fn(),
-  }),
-);
+const {
+  registry,
+  phaseAtoms,
+  configAtoms,
+  runAttachmentUploadCycle,
+  uploadCacheFile,
+  importAttachmentFiles,
+} = vi.hoisted(() => ({
+  registry: { current: undefined as unknown },
+  phaseAtoms: new Map<string, unknown>(),
+  configAtoms: new Map<string, unknown>(),
+  runAttachmentUploadCycle: vi.fn(),
+  uploadCacheFile: vi.fn(),
+  importAttachmentFiles: vi.fn(),
+}));
 
-vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("app-t3uikit", () => ({
+  T3UIKit: vi.fn(function () {
+    return { importAttachmentFiles };
+  }),
+}));
+vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
@@ -283,6 +295,45 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
     runtimeMode: "approval-required",
     attachments,
   });
+});
+
+it("attaches a document pasted on iOS under its original name, within the server's file cap", async () => {
+  const { environmentId } = environment("paste-file", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 10 } } },
+  });
+  const staged = "0F4C2A52-9A31-4F0E-8C55-1B2D3E4F5A6B";
+  const file = (name: string, sizeBytes: number) => ({
+    path: `composer-attachments/${name}`,
+    name: `${staged}-${name}`,
+    mimeType: "application/pdf",
+    sizeBytes,
+    kind: "file",
+    width: 0,
+    height: 0,
+    thumbnailPath: "",
+  });
+  importAttachmentFiles.mockResolvedValue({
+    attachments: [file("Q3 report 100%.pdf", 5), file("scan.pdf", 11)],
+    failedNames: [],
+  });
+  const onFailure = vi.fn();
+
+  await addPastedImages({
+    key: "paste-file-draft",
+    environmentId,
+    existingCount: 0,
+    fileURLs: [
+      `file:///tmp/t3-composer-paste/${staged}-Q3%20report%20100%25.pdf`,
+      `file:///tmp/t3-composer-paste/${staged}-scan.pdf`,
+    ],
+    providerFailed: false,
+    onFailure,
+  });
+
+  expect(readDraftAttachments("paste-file-draft")).toMatchObject([
+    { kind: "file", name: "Q3 report 100%.pdf", sizeBytes: 5 },
+  ]);
+  expect(onFailure).toHaveBeenCalledTimes(1);
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
