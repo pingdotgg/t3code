@@ -21,7 +21,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 const Html = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512_000));
 
 const HtmlPath = Schema.String.annotate({
-  description: "Absolute path to complete HTML.",
+  description: "Absolute path to a full HTML document, not a fragment.",
 });
 
 const PAGE_RULES = [
