@@ -10,6 +10,7 @@ import { msg } from "gt-i18n";
 import { useEffect } from "react";
 
 import { m as mNow } from "../i18n/messages.ts";
+import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
@@ -90,6 +91,10 @@ export function usePullRequestReviewDraft(
   // Retry the file read on reopen, never on the render that reports a failed read.
   useEffect(() => {
     void load();
+    // The system can suspend the app before a debounced save runs.
+    return onAppStateChange((phase) => {
+      if (phase !== "active") void flush();
+    });
   }, []);
   const key = pullRequestReviewKey(params, discussionId);
   // Typing in one draft must not redraw the screens that show another.
