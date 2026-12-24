@@ -69,6 +69,8 @@
   "795d518c8f085157": ["Install ", ["fj"], " 0.6 or later from ", ["fjUrl"], " and run ", ["fjLogin"], ", or install ", ["gt"], " 2.0 or later from ", ["gtUrl"], " and run ", ["gtLogin"], " for each Forgejo or Gitea server."],
   "b7670144df114730": ["Install the GitCafe CLI with ", ["install"], ", then run ", ["login"], ", save a token in Settings, or set ", ["variable"], " on the server."],
   "95195e5e89d4070e": ["Install the TanStack Source CLI with ", ["install"], ", then run ", ["login"], ", save a token in Settings, or set ", ["variable"], " on the server."],
+  "0f9e8fcbe84a6128": "Delete old tool calls?",
+  "5c93d42ca3a86e42": ["Tool calls and reasoning are permanently deleted on ", ["environments"], ": after 2 days for subagents and compacted context, 30 days for other threads."],
   "178bd873eaeb52d1": "On",
   "bb037186150844ec": "Off",
   "a279312cbf1d834e": "Waiting in the original thread",

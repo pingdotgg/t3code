@@ -1,7 +1,7 @@
 import { useAuth } from "@clerk/expo";
 import { useAtomValue } from "@effect/atom-react";
 import {
-  backgroundCompactionDescription,
+  deleteOldToolCallsConfirmation,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -14,7 +14,6 @@ import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { type ComponentProps, type ReactNode, useState } from "react";
-import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -68,33 +67,29 @@ export function SettingsLabsRouteScreen() {
           <Notice
             tone="warning"
             icon="exclamationmark.triangle"
-            title={gt`These are EXPERIMENTAL features.`}
+            title={gt`Experimental features`}
             message={gt`Things here can break, change and disappear at any point`}
             dismissLabel={gt`Dismiss`}
             onDismiss={() => void savePreferences({ labsWarningAccepted: true })}
           />
         )}
-        <View className="gap-3">
-          <SettingsSection title={gt`Sidebar`}>
-            <SettingsSwitchRow
-              icon="folder"
-              label={gt`Boring sidebar (group by project)`}
-              value={boringSidebarEnabled}
-              onValueChange={(value) => {
-                void savePreferences({ boringSidebarEnabled: value });
-              }}
-            />
-            <SettingsSwitchRow
-              icon="paintbrush"
-              label={gt`Group color background`}
-              value={preferences.value.sidebarThreadGroupTint === true}
-              onValueChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
-            />
-          </SettingsSection>
-          <Text className="px-2 text-sm text-foreground-muted">
-            {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
-          </Text>
-        </View>
+        <SettingsSection
+          title={gt`Sidebar`}
+          footer={gt`Groups threads into project folders. Pinned, Snoozed and Settled stay outside them.`}
+        >
+          <SettingsSwitchRow
+            icon="folder"
+            label={gt`Boring sidebar`}
+            value={boringSidebarEnabled}
+            onValueChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
+          />
+          <SettingsSwitchRow
+            icon="paintbrush"
+            label={gt`Group color background`}
+            value={preferences.value.sidebarThreadGroupTint === true}
+            onValueChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
+          />
+        </SettingsSection>
         <ServerBetas />
       </ScrollView>
     </SettingsScreen>
@@ -111,7 +106,6 @@ type ServerBeta =
 
 /** The betas the environments in the filter offer. They hold for every project of a server. */
 function ServerBetas() {
-  const m = useMessages();
   const gt = useGT();
   const { selectedTargets, selectedProjectKey } = useSettingsEnvironmentFilter();
   if (selectedTargets.length === 0 || selectedProjectKey !== null) {
@@ -130,11 +124,7 @@ function ServerBetas() {
         icon="square.grid.2x2"
         capability="threadGroups"
         setting="threadGroupsEnabled"
-        description={
-          Platform.OS === "ios"
-            ? gt`Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.`
-            : gt`Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.`
-        }
+        description={gt`Long-press a thread and pick Add to group under More. Forks join on their own.`}
       />
       {/* Clerk is only mounted when this build has T3 Connect. */}
       {hasCloudPublicConfig() ? <GuestLinksWithSignIn /> : <GuestLinks />}
@@ -142,7 +132,7 @@ function ServerBetas() {
         label={gt`Workflows`}
         icon="flowchart"
         setting="workflowsEnabled"
-        description={gt`Run multi-step workflows from files on the server. While off, runs wait until it is on again.`}
+        description={gt`Runs multi-step workflows from server files. While off, runs wait.`}
       >
         <SkippedRunsRow />
       </ServerBetaSection>
@@ -150,21 +140,22 @@ function ServerBetas() {
         label={gt`Background compaction`}
         icon="arrow.down.right.and.arrow.up.left"
         setting="backgroundCompactionEnabled"
-        description={m(backgroundCompactionDescription)}
+        description={gt`Shorter pauses when context is compacted. Some agents apply it after a restart.`}
       />
       <ServerBetaSection
         label={gt`Fast worktree checkout`}
         icon="bolt.circle"
         capability="fastWorktreeCheckout"
         setting="fastWorktreeCheckout"
-        description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
+        description={gt`On a Mac, clones new worktrees from a cached checkout. Off deletes the cache.`}
       />
       <ServerBetaSection
         label={gt`Delete old tool calls`}
         icon="trash"
         capability="deleteOldToolCalls"
         setting="deleteOldToolCalls"
-        description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
+        description={gt`Permanently deletes old tool calls and reasoning. Messages and answers stay.`}
+        confirmOn={deleteOldToolCallsConfirmation}
       />
     </>
   );
@@ -203,7 +194,7 @@ function GuestLinks() {
       icon="person.2"
       setting="guestSharingEnabled"
       deniedOn={denied}
-      description={gt`Share a thread with a guest who watches it live and sends messages you approve. Needs T3 Connect. Turning it off stops every guest link.`}
+      description={gt`Guests watch a thread live; you approve what they send. Off stops every guest link.`}
     />
   );
 }
@@ -252,15 +243,31 @@ function ServerBetaSection(props: {
   readonly description: string;
   /** Why it can't be turned on. Turning it off still works. */
   readonly deniedOn?: string | undefined;
+  /** Asked before turning it on, for a beta that deletes data. */
+  readonly confirmOn?: typeof deleteOldToolCallsConfirmation;
   readonly children?: ReactNode;
 }) {
-  const { setting } = props;
+  const { setting, confirmOn } = props;
+  const m = useMessages();
   const { targets, managed, disabled, write } = useServerBeta([setting], props.capability);
   if (targets.length === 0) return null;
   const value = uniformMobileSetting(targets, setting);
   const denied = value === true ? undefined : props.deniedOn;
   // Mixed and denied: the row reads on, so the only change it offers is off everywhere.
   const shown = value === null && denied !== undefined ? true : value;
+  const change = (next: boolean) => {
+    const apply = () => write({ [setting]: next });
+    if (!next || confirmOn === undefined) return apply();
+    const off = targets.filter((target) => target.settings[setting] !== true);
+    void Dialog.confirm({
+      ...confirmOn(
+        off.map((target) => target.environment.label),
+        m,
+      ),
+      destructive: true,
+      onConfirm: apply,
+    });
+  };
   return (
     <SettingsSection footer={managed ?? denied ?? props.description}>
       <SettingsSwitchRow
@@ -268,7 +275,7 @@ function ServerBetaSection(props: {
         label={props.label}
         value={shown}
         disabled={disabled || (denied !== undefined && value === false)}
-        onValueChange={(next) => write({ [setting]: next })}
+        onValueChange={change}
       />
       {value === false ? null : props.children}
     </SettingsSection>

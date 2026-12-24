@@ -69,6 +69,8 @@
   "795d518c8f085157": ["Installera ", ["fj"], " 0.6 eller senare från ", ["fjUrl"], " och kör ", ["fjLogin"], ", eller installera ", ["gt"], " 2.0 eller senare från ", ["gtUrl"], " och kör ", ["gtLogin"], " för varje Forgejo- eller Gitea-server."],
   "b7670144df114730": ["Installera GitCafe CLI med ", ["install"], " och kör sedan ", ["login"], ", spara en token i Inställningar eller ange ", ["variable"], " på servern."],
   "95195e5e89d4070e": ["Installera TanStack Source CLI med ", ["install"], " och kör sedan ", ["login"], ", spara en token i Inställningar eller ange ", ["variable"], " på servern."],
+  "0f9e8fcbe84a6128": "Radera gamla verktygsanrop?",
+  "5c93d42ca3a86e42": ["Verktygsanrop och resonemang raderas permanent på ", ["environments"], ": efter 2 dagar för subagenter och komprimerad kontext, 30 dagar för andra trådar."],
   "178bd873eaeb52d1": "På",
   "bb037186150844ec": "Av",
   "a279312cbf1d834e": "Väntar i den ursprungliga tråden",

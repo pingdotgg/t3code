@@ -75,6 +75,8 @@
   "795d518c8f085157": ["Installiere ", ["fj"], " 0.6 oder neuer von ", ["fjUrl"], " und führe ", ["fjLogin"], " aus, oder installiere ", ["gt"], " 2.0 oder neuer von ", ["gtUrl"], " und führe ", ["gtLogin"], " für jeden Forgejo- oder Gitea-Server aus."],
   "b7670144df114730": ["Installiere die GitCafe CLI mit ", ["install"], " und führe dann ", ["login"], " aus, speichere ein Token in den Einstellungen oder setze ", ["variable"], " auf dem Server."],
   "95195e5e89d4070e": ["Installiere die TanStack Source CLI mit ", ["install"], " und führe dann ", ["login"], " aus, speichere ein Token in den Einstellungen oder setze ", ["variable"], " auf dem Server."],
+  "0f9e8fcbe84a6128": "Alte Tool-Aufrufe löschen?",
+  "5c93d42ca3a86e42": ["Tool-Aufrufe und Denkschritte werden auf ", ["environments"], " dauerhaft gelöscht: nach 2 Tagen bei Subagenten und komprimiertem Kontext, nach 30 Tagen bei anderen Threads."],
   "178bd873eaeb52d1": "An",
   "bb037186150844ec": "Aus",
   "a279312cbf1d834e": "Wartet im ursprünglichen Thread",

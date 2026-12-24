@@ -266,3 +266,14 @@ export function sourceControlInstallHintText(hint: string, resolve: M = mSource)
   const known = INSTALL_HINTS.find((entry) => mSource(entry) === hint);
   return known === undefined ? hint : resolve(known);
 }
+
+/** Asked before servers start deleting old tool calls, which the short row can't fully describe. */
+export function deleteOldToolCallsConfirmation(environments: ReadonlyArray<string>, resolve: M) {
+  return {
+    title: resolve(msg("Delete old tool calls?")),
+    message: resolve(
+      msg`Tool calls and reasoning are permanently deleted on ${{ environments: environments.join(", ") }}: after 2 days for subagents and compacted context, 30 days for other threads.`,
+    ),
+    confirmText: resolve(msg("Turn on")),
+  };
+}

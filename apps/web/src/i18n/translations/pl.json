@@ -75,6 +75,8 @@
   "795d518c8f085157": ["Zainstaluj ", ["fj"], " 0.6 lub nowszy z ", ["fjUrl"], " i uruchom ", ["fjLogin"], ", albo zainstaluj ", ["gt"], " 2.0 lub nowszy z ", ["gtUrl"], " i uruchom ", ["gtLogin"], " dla każdego serwera Forgejo lub Gitea."],
   "b7670144df114730": ["Zainstaluj CLI GitCafe poleceniem ", ["install"], ", a następnie wykonaj ", ["login"], ", zapisz token w Ustawieniach albo ustaw ", ["variable"], " na serwerze."],
   "95195e5e89d4070e": ["Zainstaluj CLI TanStack Source poleceniem ", ["install"], ", a następnie wykonaj ", ["login"], ", zapisz token w Ustawieniach albo ustaw ", ["variable"], " na serwerze."],
+  "0f9e8fcbe84a6128": "Usunąć stare wywołania narzędzi?",
+  "5c93d42ca3a86e42": ["Wywołania narzędzi i rozumowanie są trwale usuwane na ", ["environments"], ": po 2 dniach dla subagentów i skompaktowanego kontekstu, po 30 dniach dla innych wątków."],
   "178bd873eaeb52d1": "Włączone",
   "bb037186150844ec": "Wyłączone",
   "a279312cbf1d834e": "Oczekiwanie w pierwotnym wątku",

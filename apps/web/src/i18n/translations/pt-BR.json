@@ -75,6 +75,8 @@
   "795d518c8f085157": ["Instale o ", ["fj"], " 0.6 ou posterior em ", ["fjUrl"], " e execute ", ["fjLogin"], ", ou instale o ", ["gt"], " 2.0 ou posterior em ", ["gtUrl"], " e execute ", ["gtLogin"], " para cada servidor Forgejo ou Gitea."],
   "b7670144df114730": ["Instale a CLI do GitCafe com ", ["install"], " e execute ", ["login"], ", salve um token nas Configurações ou defina ", ["variable"], " no servidor."],
   "95195e5e89d4070e": ["Instale a CLI do TanStack Source com ", ["install"], " e execute ", ["login"], ", salve um token nas Configurações ou defina ", ["variable"], " no servidor."],
+  "0f9e8fcbe84a6128": "Excluir chamadas de ferramenta antigas?",
+  "5c93d42ca3a86e42": ["Chamadas de ferramenta e raciocínio são excluídos para sempre em ", ["environments"], ": após 2 dias em subagentes e contexto compactado, 30 dias nas outras threads."],
   "178bd873eaeb52d1": "Ativado",
   "bb037186150844ec": "Desativado",
   "a279312cbf1d834e": "Aguardando na thread original",
