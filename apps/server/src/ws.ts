@@ -3707,7 +3707,9 @@ const layerWsRpc = (
                 location: "archive",
                 ...(input.familyOf === undefined ? {} : { familyOf: input.familyOf }),
               }),
-              listProjects: projectStore.listShells(),
+              // Every thread switch reads a family, so it skips the walk over all projects.
+              listProjects:
+                input.familyOf === undefined ? projectStore.listShells() : Effect.succeed([]),
               latestSequence: applicationEvents.latestApplicationSequence,
             });
             const enriched = yield* enrichProjectShells(projects);
