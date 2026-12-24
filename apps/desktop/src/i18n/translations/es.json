@@ -2,31 +2,17 @@
   "eb8939d7f18bd058": "T3 Code no pudo iniciarse",
   "eb7a98801da6a8d7": "Este directorio de T3 no está disponible",
   "a296e790f9a214aa": ["¿Cambiar a ", ["requestedApp"], "?"],
-  "0ce4afa127b42905": [
-    "Al cambiar, se cerrará ",
-    ["runningApp"],
-    ". Los comandos de los terminales locales se detendrán y los agentes en ejecución podrían interrumpirse."
-  ],
+  "0ce4afa127b42905": ["Al cambiar, se cerrará ", ["runningApp"], ". Los comandos de los terminales locales se detendrán y los agentes en ejecución podrían interrumpirse."],
   "ca6445ddae9080f7": ["Cambiar a ", ["requestedApp"]],
   "a1f25b9eb19f653d": ["No se puede cambiar a ", ["requestedApp"]],
   "e596d72661bcd5cc": "Comprueba que la aplicación siga instalada y que tengas permiso para abrirla.",
-  "bc6141a0927f0417": [
-    "Después de este mensaje, se cerrará ",
-    ["runningApp"],
-    ". Abre ",
-    ["requestedApp"],
-    " manualmente para continuar."
-  ],
+  "bc6141a0927f0417": ["Después de este mensaje, se cerrará ", ["runningApp"], ". Abre ", ["requestedApp"], " manualmente para continuar."],
   "64e0499bb84f2dbc": "Introduce la URL raíz de un servidor de desarrollo de T3 Code activo en este dispositivo, en tu LAN o en tu tailnet.",
   "be9c862bf6362cf6": "Introduce la ruta completa de una carpeta de compilación que contenga index.html.",
   "2fcf62b16083c240": "No se pudo guardar la preferencia de interfaz",
   "e65bbe9fcd576a10": "Aceptar",
   "0d4569fb5cff90e0": "Buscando una versión más reciente…",
-  "be924a534cb8ecc5": [
-    "La versión ",
-    ["version"],
-    " está disponible. Puede incluir una corrección."
-  ],
+  "be924a534cb8ecc5": ["La versión ", ["version"], " está disponible. Puede incluir una corrección."],
   "72dea87608e4858d": ["Actualizar a ", ["version"]],
   "6c20f0e321c37953": ["Descargando ", ["version"], "."],
   "c94fd55a1205c79a": ["Descargando ", ["version"], " (", ["percent"], " %)."],
@@ -38,13 +24,9 @@
   "2a1bb6d6e945a5e9": "Copiar detalles",
   "36376190a4b2e0fa": "Salir",
   "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
+  "7ac6c5e098aabe51": "Se agotó el tiempo de espera de wslpath mientras esperaba una respuesta de WSL.",
   "4b99117c06a10209": ["Versión ", ["version"], ". Registros: ", ["logDir"]],
-  "c7854618856ecd2f": [
-    "Versión ",
-    ["version"],
-    ". T3 Code lo vuelve a intentar en segundo plano. Registros: ",
-    ["logDir"]
-  ],
+  "c7854618856ecd2f": ["Versión ", ["version"], ". T3 Code lo vuelve a intentar en segundo plano. Registros: ", ["logDir"]],
   "4f12f349194f1c68": "El backend de WSL sigue sin estar disponible",
   "1f0546c43b56fda7": "T3 Code usará el backend de Windows en este inicio y volverá a intentar WSL la próxima vez que se abra la app.",
   "1d2cdba7f33a334f": "No se pudo iniciar el backend de WSL",
@@ -55,26 +37,8 @@
     ["flag"],
     "` a cada comando. Después vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "da633553704329ef": [
-    "El servicio en segundo plano de T3 Code está usando este directorio de T3 (PID ",
-    ["pid"],
-    ", puerto ",
-    ["port"],
-    ", versión ",
-    ["version"],
-    "). Detenlo con `",
-    ["command"],
-    "` y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
-  ],
-  "8d2a42527fff502b": [
-    "El servicio en segundo plano de T3 Code está usando este directorio de T3 (PID ",
-    ["pid"],
-    ", puerto ",
-    ["port"],
-    "). Detenlo con `",
-    ["command"],
-    "` y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
-  ],
+  "da633553704329ef": ["El servicio en segundo plano de T3 Code está usando este directorio de T3 (PID ", ["pid"], ", puerto ", ["port"], ", versión ", ["version"], "). Detenlo con `", ["command"], "` y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."],
+  "8d2a42527fff502b": ["El servicio en segundo plano de T3 Code está usando este directorio de T3 (PID ", ["pid"], ", puerto ", ["port"], "). Detenlo con `", ["command"], "` y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."],
   "57a607f86f2e172e": [
     "Otro servidor de T3 Code (por ejemplo, `t3 serve` o uno iniciado por SSH) está usando este directorio de T3 (PID ",
     ["pid"],
@@ -158,17 +122,7 @@
   "2a756fa33474e953": "Reiniciar",
   "ff98238d55935e08": "Error al buscar actualizaciones",
   "fd5639b545281ae6": "No se pudo buscar actualizaciones.",
-  "e370358afa225f8f": [
-    "Esta compilación ",
-    ["build"],
-    " no puede actualizarse por sí sola desde el canal ",
-    ["saved"],
-    ". Vuelve a poner el canal de actualizaciones en ",
-    ["build"],
-    " o usa Revisar junto a Canal de actualizaciones para reintentar el cambio a ",
-    ["saved"],
-    "."
-  ],
+  "e370358afa225f8f": ["Esta compilación ", ["build"], " no puede actualizarse por sí sola desde el canal ", ["saved"], ". Vuelve a poner el canal de actualizaciones en ", ["build"], " o usa Revisar junto a Canal de actualizaciones para reintentar el cambio a ", ["saved"], "."],
   "1f5f812f6dfbddce": "Se produjo un error desconocido. Vuelve a intentarlo más tarde.",
   "21f3082feec7a4a3": "Actualizaciones no disponibles",
   "f50c240922fc42a6": "Las actualizaciones automáticas no están disponibles ahora mismo.",

@@ -1,7 +1,9 @@
+import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
+import { TelemetrySettings } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import {
@@ -13,25 +15,23 @@ import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  type DesktopUpdateChannel,
+  AgentFeedbackMode,
   IDLE_COMPACTION_MODES,
-  type IdleCompactionMode,
   globalIdleCompaction,
-  ProviderDriverKind,
-  type ProviderInstanceId,
-  type SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
-import {
   DEFAULT_UNIFIED_SETTINGS,
-  type DiffLayout,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  type ResponseStreamingMode,
-  type QuitConfirmationMode,
   SidebarProjectSortOrder,
   ScreenReaderAnnouncements,
   ToolCallVisibility,
+  type IdleCompactionMode,
+  type SidebarProjectGroupingMode,
+  type DiffLayout,
+  type ResponseStreamingMode,
+  type QuitConfirmationMode,
 } from "@t3tools/contracts/settings";
 import {
   managedUpdatesDenial,
@@ -72,7 +72,6 @@ import {
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
-import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
@@ -526,6 +525,13 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.notificationMode !== DEFAULT_UNIFIED_SETTINGS.notificationMode
       ? [gt`Thread notifications`]
       : []),
+    ...(settings.notificationsOnlyWhenNeeded !==
+    DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded
+      ? [gt`Only when a thread needs you`]
+      : []),
+    ...(isElectron && !settings.hostRequestNotificationsEnabled
+      ? [gt`T3 Connect join requests`]
+      : []),
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt`In-app notifications`]
       : []),
@@ -598,6 +604,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget
       ? [gt`Open subagents and side chats in`]
+      : []),
+    ...(settings.fileLinkOpenTarget !== DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget
+      ? [gt`Open file links in`]
       : []),
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [gt`Tool calls in chat`]
@@ -725,7 +734,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
+      hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
+      notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
       sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth,
@@ -738,6 +749,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
+      fileLinkOpenTarget: DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
       openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
@@ -880,6 +892,20 @@ export function GeneralSettingsPanel() {
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
         <SettingsRow
+          {...setting("notifications-only-when-needed")}
+          description={<T>Approvals, questions and failures. Finished turns stay quiet.</T>}
+          control={
+            <Switch
+              checked={settings.notificationsOnlyWhenNeeded}
+              disabled={settings.notificationMode === "off"}
+              onCheckedChange={(checked) =>
+                updateSettings({ notificationsOnlyWhenNeeded: checked })
+              }
+              aria-label={gt`Only when a thread needs you`}
+            />
+          }
+        />
+        <SettingsRow
           {...setting("in-app-notifications")}
           description={
             <T>
@@ -895,6 +921,26 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        {isElectron ? (
+          <SettingsRow
+            {...setting("host-request-notifications")}
+            description={
+              <T>
+                Show a notification when a machine asks to join. Dismissing or rejecting a request
+                silences new notifications for 24 hours.
+              </T>
+            }
+            control={
+              <Switch
+                checked={settings.hostRequestNotificationsEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ hostRequestNotificationsEnabled: checked })
+                }
+                aria-label={gt`T3 Connect join requests`}
+              />
+            }
+          />
+        ) : null}
       </SettingsSection>
 
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
@@ -1276,6 +1322,10 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      <SettingsSection id="privacy" title={gt`Privacy & telemetry`}>
+        <TelemetrySettings />
+      </SettingsSection>
     </SettingsPageContainer>
   );
 }
@@ -1517,6 +1567,53 @@ export function ChatSettingsPanel() {
                 </SelectItem>
                 <SelectItem value="main">
                   <T>Main view</T>
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+      </SettingsSection>
+
+      <SettingsSection id="file-links" title={gt`File links`}>
+        <SettingsRow
+          {...setting("file-link-open-target")}
+          description={gt`Where a click on a file in the chat opens it. The dialog leaves the side panel as it is.`}
+          resetAction={
+            settings.fileLinkOpenTarget !== DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset where file links open to default`}
+                onClick={() =>
+                  updateSettings({
+                    fileLinkOpenTarget: DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.fileLinkOpenTarget}
+              onValueChange={(value) => {
+                if (value === "dialog" || value === "panel") {
+                  updateSettings({ fileLinkOpenTarget: value });
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-auto min-w-0"
+                aria-label={gt`Open file links in`}
+              >
+                <SelectValue>
+                  {settings.fileLinkOpenTarget === "dialog" ? gt`Dialog` : gt`Side panel`}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="dialog">
+                  <T>Dialog</T>
+                </SelectItem>
+                <SelectItem value="panel">
+                  <T>Side panel</T>
                 </SelectItem>
               </SelectPopup>
             </Select>
@@ -2042,7 +2139,7 @@ export function ThreadsSettingsPanel() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const navigate = useNavigate();
-  const { environment, connectedEnvironments, target, scope } = useSettingsScope();
+  const { environment, connectedEnvironments, target, scope, configPending } = useSettingsScope();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
@@ -2092,9 +2189,9 @@ export function ThreadsSettingsPanel() {
     DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
   );
   const textGenerationModelDisabledReason = useScopedModelDisabledReason(
+    "textGenerationModelSelection",
     settings,
     textGenerationModelInstanceEntries,
-    true,
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
@@ -2124,6 +2221,7 @@ export function ThreadsSettingsPanel() {
             <DraftInput
               size="sm"
               className="w-full sm:w-72"
+              dir="ltr"
               value={mixedAddProjectBaseDirectory ? "" : settings.addProjectBaseDirectory}
               onCommit={(next) => updateSettings({ addProjectBaseDirectory: next })}
               normalizeDraft={resolvePastedPath}
@@ -2325,7 +2423,11 @@ export function ThreadsSettingsPanel() {
           control={
             !hasServerTargets ? (
               <span className="text-sm text-muted-foreground">
-                <T>Connect an environment to choose its text generation model.</T>
+                {configPending ? (
+                  <T>Loading…</T>
+                ) : (
+                  <T>Connect an environment to choose its text generation model.</T>
+                )}
               </span>
             ) : !hasTextGenerationProvider ? (
               <span className="text-sm text-muted-foreground">
@@ -2473,12 +2575,84 @@ export function ThreadsSettingsPanel() {
   );
 }
 
+const AGENT_FEEDBACK_MODES = AgentFeedbackMode.literals;
+const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
+  off: msg("Off"),
+  "on-request": msg("When I ask"),
+  auto: msg("Automatic"),
+};
+const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
+  off: msg("Agents send no feedback to the T3 team."),
+  "on-request": msg(
+    "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
+  ),
+  auto: msg(
+    "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
+  ),
+};
+
+function AgentFeedbackRow() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const m = useMessages();
+  const mixed = useScopedSettingsMixed(["agentFeedback"]);
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.agentFeedback !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("agent-feedback")}
+      settingKeys={["agentFeedback"]}
+      description={
+        mixed
+          ? gt`The selected machines use different agent feedback modes.`
+          : m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode])
+      }
+      control={
+        <Select
+          value={mixed ? null : settings.agentFeedback.mode}
+          onValueChange={(mode) => {
+            if (mode !== null) updateSettings({ agentFeedback: { mode } });
+          }}
+        >
+          <div className="w-full sm:w-40">
+            <SelectTrigger size="sm" aria-label={gt`Agent feedback`}>
+              <SelectValue>
+                {(mode: AgentFeedbackMode | null) =>
+                  mode === null ? gt`Mixed` : m(AGENT_FEEDBACK_MODE_LABELS[mode])
+                }
+              </SelectValue>
+            </SelectTrigger>
+          </div>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {AGENT_FEEDBACK_MODES.map((mode) => (
+              <SelectItem key={mode} hideIndicator value={mode}>
+                {m(AGENT_FEEDBACK_MODE_LABELS[mode])}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
 export function MaintenanceSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const { scope, environment, connectedEnvironments } = useSettingsScope();
+  const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
   const hasServerTargets = connectedEnvironments.length > 0;
@@ -2521,7 +2695,7 @@ export function MaintenanceSettingsPanel() {
           settingKeys={["continueThreadsAfterServerUpdate"]}
           description={gt`Automatically resume interrupted threads after an update, crash, or machine restart on the selected environments.`}
           status={
-            !hasServerTargets
+            !configPending && !hasServerTargets
               ? gt`All selected connected environments must support restart continuation.`
               : undefined
           }
@@ -2590,6 +2764,7 @@ export function MaintenanceSettingsPanel() {
       <StorageCleanupSections />
 
       <SettingsSection id="diagnostics-section" title={gt`Diagnostics`}>
+        <AgentFeedbackRow />
         <SettingsRow
           {...setting("diagnostics")}
           description={
