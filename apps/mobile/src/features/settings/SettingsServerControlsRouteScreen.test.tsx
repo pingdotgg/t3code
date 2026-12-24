@@ -62,7 +62,10 @@ vi.mock("../../state/session", () => ({
         .filter((environmentId) => !mocks.readOnly.has(environmentId)),
     ),
 }));
-vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
+vi.mock("../../state/server", () => ({
+  serverEnvironment: { updateSettings: {}, settingsValueAtom: () => null },
+}));
+vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { get: () => null } }));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => mocks.updateSettings,
@@ -201,7 +204,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     mocks.updateSettings.mockReturnValueOnce(pending.promise);
     act(() => root.render(<SettingsWorktreesRouteScreen />));
 
-    act(() => mocks.branchNaming.onChange({ branchNamingMode: "custom" }));
+    await act(async () => mocks.branchNaming.onChange({ branchNamingMode: "custom" }));
     act(() => mocks.branchNaming.onChange({ branchNameInstructions: "Use issue IDs." }));
     expect(mocks.updateSettings).toHaveBeenCalledOnce();
 

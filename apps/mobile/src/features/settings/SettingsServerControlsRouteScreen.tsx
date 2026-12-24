@@ -279,12 +279,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planServerSettingsWrites(targets, projectSelected, patch);
-    if (writes.length === 0) return;
+    const plan = (current: typeof targets) =>
+      planServerSettingsWrites(current, projectSelected, patch);
+    if (plan(targets).length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).finally(() => {
+    void writeSettings(targets, plan).finally(() => {
       writeInFlight.current = false;
       setPendingTargets(null);
       setPendingWrites((count) => count - 1);
@@ -303,12 +304,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[props.page]);
-    if (writes.length === 0) return;
+    const plan = (current: typeof targets) =>
+      planMobileScopedSettingsClear(current, PAGE_PROJECT_KEYS[props.page]);
+    if (plan(targets).length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).finally(() => {
+    void writeSettings(targets, plan).finally(() => {
       writeInFlight.current = false;
       // Resending a draft over these pre-clear targets would undo the clear.
       queuedPatch.current = null;
@@ -527,7 +529,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                                 className="min-h-[48px] justify-center px-3 active:opacity-60 disabled:opacity-45"
                                 disabled={disabled}
                                 onPress={() =>
-                                  void writeSettings(targets, revokeToolApprovalWrites([entry]))
+                                  void writeSettings(targets, () =>
+                                    revokeToolApprovalWrites([entry]),
+                                  )
                                 }
                               >
                                 <Text className="text-sm font-t3-medium text-primary-text">{gt`Revoke`}</Text>
@@ -545,8 +549,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                             )
                           }
                           onPress={() =>
-                            void writeSettings(
-                              targets,
+                            void writeSettings(targets, () =>
                               revokeToolApprovalWrites(rememberedApprovals),
                             )
                           }
@@ -582,12 +585,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 />
                 <SettingsSection
                   title={gt`Merging`}
-                  footer={[
-                    gt`Human co-authors keep their credit.`,
-                    managed("pullRequestMergeMethod", "removeAgentCreditsOnMerge"),
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
+                  footer={managed("pullRequestMergeMethod", "removeAgentCreditsOnMerge")}
                 >
                   <SettingsSelectRow
                     icon={PullRequestGlyph.merged}
@@ -620,6 +618,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SettingsSwitchRow
                     icon="person.fill.xmark"
                     label={gt`Remove agent credits`}
+                    details={gt`Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.`}
                     value={uniform("removeAgentCreditsOnMerge")}
                     disabled={disabledFor("removeAgentCreditsOnMerge")}
                     onValueChange={(value) => write({ removeAgentCreditsOnMerge: value })}
@@ -640,21 +639,23 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onValueChange={(value) => write({ defaultAutoPull: value })}
                   />
                 </SettingsSection>
-                <SettingsSection
-                  title={gt`Clones`}
-                  footer={managedSubtitle(
-                    "ghqCloneLayout",
-                    gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
-                  )}
-                >
-                  <SettingsSwitchRow
-                    icon="folder"
-                    label={gt`Clone into host folders`}
-                    value={uniform("ghqCloneLayout")}
-                    disabled={disabledFor("ghqCloneLayout")}
-                    onValueChange={(value) => write({ ghqCloneLayout: value })}
-                  />
-                </SettingsSection>
+                {projectSelected ? null : (
+                  <SettingsSection
+                    title={gt`Clones`}
+                    footer={managedSubtitle(
+                      "ghqCloneLayout",
+                      gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
+                    )}
+                  >
+                    <SettingsSwitchRow
+                      icon="folder"
+                      label={gt`Clone into host folders`}
+                      value={uniform("ghqCloneLayout")}
+                      disabled={disabledFor("ghqCloneLayout")}
+                      onValueChange={(value) => write({ ghqCloneLayout: value })}
+                    />
+                  </SettingsSection>
+                )}
               </>
             ) : null}
 

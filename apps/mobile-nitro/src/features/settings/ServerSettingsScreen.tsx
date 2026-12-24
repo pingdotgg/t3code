@@ -503,18 +503,18 @@ export function ServerSettingsScreen() {
   const rememberedApprovals =
     page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   const executeWrites = (
-    writes: ReadonlyArray<{
+    plan: (current: typeof targets) => ReadonlyArray<{
       readonly environmentId: EnvironmentId;
       readonly patch: ServerSettingsPatch;
     }>,
     after?: () => void,
   ) => {
-    if (writes.length === 0) return;
+    if (plan(targets).length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
     setError(null);
-    void saveSettingsWrites(targets, writes)
+    void saveSettingsWrites(targets, plan)
       .then(setError)
       .finally(() => {
         writeInFlight.current = false;
@@ -541,8 +541,9 @@ export function ServerSettingsScreen() {
     ) {
       return;
     }
-    const writes = planServerSettingsWrites(targets, projectSelected, patch);
-    executeWrites(writes, () => {
+    const plan = (current: typeof targets) =>
+      planServerSettingsWrites(current, projectSelected, patch);
+    executeWrites(plan, () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
       if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
@@ -551,8 +552,9 @@ export function ServerSettingsScreen() {
 
   const clearProjectOverrides = () => {
     if (writeInFlight.current || !canWrite) return;
-    const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[page]);
-    executeWrites(writes, () => {
+    const plan = (current: typeof targets) =>
+      planMobileScopedSettingsClear(current, PAGE_PROJECT_KEYS[page]);
+    executeWrites(plan, () => {
       queuedPatch.current = null;
     });
   };
@@ -664,7 +666,13 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description?: string) => {
+  const toggle = (
+    key: BooleanSettingKey,
+    title: string,
+    description?: string,
+    /** What one line can't say, behind an info button. */
+    details?: string,
+  ) => {
     // Without a description, the section's footer says why the row is locked.
     const lockedReason = description === undefined ? undefined : managed(key);
     const envOnlyNote =
@@ -676,6 +684,7 @@ export function ServerSettingsScreen() {
       <ToggleRow
         title={title}
         {...descriptionOf(lockedReason ?? envOnlyNote)}
+        {...(details === undefined ? {} : { details })}
         value={uniform(key)}
         mixed={isMixed(key)}
         disabled={disabledFor(key)}
@@ -876,7 +885,7 @@ export function ServerSettingsScreen() {
                           disabled={
                             pending || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
                           }
-                          onPress={() => executeWrites(revokeToolApprovalWrites([entry]))}
+                          onPress={() => executeWrites(() => revokeToolApprovalWrites([entry]))}
                         />
                       }
                     />
@@ -893,7 +902,7 @@ export function ServerSettingsScreen() {
                     readEnvironmentScope(environmentId, AuthSettingsWriteScope),
                   )
                 }
-                onPress={() => executeWrites(revokeToolApprovalWrites(rememberedApprovals))}
+                onPress={() => executeWrites(() => revokeToolApprovalWrites(rememberedApprovals))}
               />
             ) : null}
           </GroupedSection>
@@ -913,12 +922,7 @@ export function ServerSettingsScreen() {
             />
             <GroupedSection
               title={m(msg("Merging"))}
-              footer={[
-                m(msg("Human co-authors keep their credit.")),
-                managed("pullRequestMergeMethod", "removeAgentCreditsOnMerge"),
-              ]
-                .filter(Boolean)
-                .join(" ")}
+              {...footerOf(managed("pullRequestMergeMethod", "removeAgentCreditsOnMerge"))}
             >
               <ValueRow
                 label={m(msg({ context: "how a pull request is merged" })`Method`)}
@@ -948,7 +952,16 @@ export function ServerSettingsScreen() {
                   />
                 }
               />
-              {toggle("removeAgentCreditsOnMerge", m(msg("Remove agent credits")))}
+              {toggle(
+                "removeAgentCreditsOnMerge",
+                m(msg("Remove agent credits")),
+                undefined,
+                m(
+                  msg(
+                    "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
+                  ),
+                ),
+              )}
             </GroupedSection>
             <GroupedSection
               title={m(msg("Default branch"))}
@@ -961,19 +974,21 @@ export function ServerSettingsScreen() {
             >
               {toggle("defaultAutoPull", m(msg("Automatically pull")))}
             </GroupedSection>
-            <GroupedSection
-              title={m(msg("Clones"))}
-              footer={[
-                m(
-                  msg`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
-                ),
-                managed("ghqCloneLayout"),
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              {toggle("ghqCloneLayout", m(msg("Clone into host folders")))}
-            </GroupedSection>
+            {projectSelected ? null : (
+              <GroupedSection
+                title={m(msg("Clones"))}
+                footer={[
+                  m(
+                    msg`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
+                  ),
+                  managed("ghqCloneLayout"),
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              >
+                {toggle("ghqCloneLayout", m(msg("Clone into host folders")))}
+              </GroupedSection>
+            )}
           </>
         ) : null}
 

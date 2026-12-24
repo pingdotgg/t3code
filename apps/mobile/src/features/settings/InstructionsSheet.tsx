@@ -24,7 +24,8 @@ export function InstructionsSheet(props: {
   const [text, setText] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(true);
-  const changed = text !== null && text !== saved;
+  // Against what is saved now: after a save that reached only some environments, they differ.
+  const changed = text !== null && text !== props.saved;
   const save = async () => {
     if (text === null) return;
     Keyboard.dismiss();

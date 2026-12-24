@@ -1,3 +1,5 @@
+import { replanScopedWrite } from "@t3tools/client-runtime/scoped-settings";
+import { createSettingsSaveQueue } from "@t3tools/client-runtime/settings-save-queue";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -12,24 +14,39 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
-/** Saves to each environment. Resolves to why the first one that failed did, or null. */
-export async function saveSettingsWrites(
-  targets: ReadonlyArray<ScopedMobileSettingsTarget>,
-  writes: ReadonlyArray<{
+const queueSave = createSettingsSaveQueue((environmentId) =>
+  appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+);
+
+/**
+ * Saves what `plan` makes of the targets, planned again from the newest settings when its turn
+ * comes, so it never undoes a save made just before. Resolves to why the first one that failed did,
+ * or null.
+ */
+export async function saveSettingsWrites<Target extends ScopedMobileSettingsTarget>(
+  targets: ReadonlyArray<Target>,
+  plan: (targets: ReadonlyArray<Target>) => ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly patch: ServerSettingsPatch;
   }>,
 ): Promise<string | null> {
+  const writes = plan(targets);
   const results = await Promise.all(
-    writes.map(async ({ environmentId, patch }) => ({
-      environmentId,
-      result: await runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        { environmentId, input: { patch } },
-        { reportFailure: false },
-      ),
-    })),
+    writes.map(async (write) => {
+      const { environmentId } = write;
+      const result = await queueSave(
+        environmentId,
+        (settings) => replanScopedWrite(targets, plan, write, settings),
+        (patch) =>
+          runAtomCommand(
+            appAtomRegistry,
+            serverEnvironment.updateSettings,
+            { environmentId, input: { patch } },
+            { reportFailure: false },
+          ),
+      );
+      return { environmentId, result };
+    }),
   );
   for (const { environmentId, result } of results) {
     if (result._tag !== "Failure") continue;

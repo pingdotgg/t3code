@@ -6,6 +6,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
+import { replanScopedWrite } from "@t3tools/client-runtime/scoped-settings";
+import { createSettingsSaveQueue } from "@t3tools/client-runtime/settings-save-queue";
+
+import { appAtomRegistry } from "../../state/atom-registry";
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -16,7 +20,15 @@ import {
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
 
-/** Saves to each environment. An alert names the ones that failed; a dropped save only reports back. */
+const queueSave = createSettingsSaveQueue((environmentId) =>
+  appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+);
+
+/**
+ * Saves what `plan` makes of the targets, planned again from the newest settings when its turn
+ * comes, so it never undoes a save made just before. An alert names the environments that failed; a
+ * dropped save only reports back.
+ */
 export function useSettingsWriter() {
   const gt = useGT();
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
@@ -26,18 +38,19 @@ export function useSettingsWriter() {
 
   return async (
     targets: readonly ScopedMobileSettingsTarget[],
-    writes: readonly {
+    plan: (targets: readonly ScopedMobileSettingsTarget[]) => readonly {
       readonly environmentId: EnvironmentId;
       readonly patch: ServerSettingsPatch;
     }[],
   ) => {
     let interrupted = false;
     const outcomes = await Promise.all(
-      writes.map(async (entry) => {
-        const result = await updateSettings({
-          environmentId: entry.environmentId,
-          input: { patch: entry.patch },
-        });
+      plan(targets).map(async (entry) => {
+        const result = await queueSave(
+          entry.environmentId,
+          (settings) => replanScopedWrite(targets, plan, entry, settings),
+          (patch) => updateSettings({ environmentId: entry.environmentId, input: { patch } }),
+        );
         if (result._tag !== "Failure") return null;
         if (isAtomCommandInterrupted(result)) {
           interrupted = true;
@@ -79,9 +92,8 @@ export function useScopedSettings() {
       );
       return false;
     }
-    const outcome = await writeSettings(
-      targets,
-      planMobileScopedSettingsPatch(targets, selectedProjectKey !== null, patch),
+    const outcome = await writeSettings(targets, (current) =>
+      planMobileScopedSettingsPatch(current, selectedProjectKey !== null, patch),
     );
     if (outcome === "interrupted") {
       Dialog.alert(gt`Could not save settings`, gt`The connection dropped before this finished.`);

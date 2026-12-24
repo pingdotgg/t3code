@@ -6,6 +6,7 @@ import {
   type SourceControlModelSetting,
 } from "@t3tools/client-runtime/source-control-writing";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import * as Equal from "effect/Equal";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -28,11 +29,16 @@ export function SettingsModelPickerRouteScreen({
   const { targets, save } = useScopedSettings();
   const target = targets[0];
   const config = useEnvironmentServerConfig(target?.environment.environmentId ?? null);
-  // Holds an option change until the environments report it.
-  const [picked, setPicked] = useState<ModelSelection | null>(null);
+  // Holds an option change until the environments report it, or anything else newer.
+  const [picked, setPicked] = useState<{
+    readonly selection: ModelSelection;
+    readonly over: ModelSelection | null;
+    readonly busy: boolean;
+  } | null>(null);
   if (!target) return <View className="flex-1 bg-sheet" />;
   const saved = scopedSettingsAreMixed(targets, [setting]) ? null : target.settings[setting];
-  const selection = picked ?? saved;
+  if (picked !== null && !picked.busy && !Equal.equals(picked.over, saved)) setPicked(null);
+  const selection = picked?.selection ?? saved;
 
   const models = buildModelOptions(
     config && {
@@ -57,10 +63,10 @@ export function SettingsModelPickerRouteScreen({
       );
       return;
     }
-    setPicked(next);
-    void save({ [setting]: next }).then((done) => {
-      if (!done) setPicked(null);
-    });
+    setPicked({ selection: next, over: saved, busy: true });
+    void save({ [setting]: next }).then((done) =>
+      setPicked((now) => (now?.selection !== next ? now : done ? { ...now, busy: false } : null)),
+    );
   };
   return (
     <ThreadSettingsPickerScreen
