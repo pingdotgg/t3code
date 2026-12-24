@@ -60,6 +60,7 @@ import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePrevie
 import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { resolveShortcutCommand, shortcutConflictKey } from "~/keybindings";
+import { normalizeModifierKey } from "~/shortcutModifierState";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -395,7 +396,10 @@ export function HtmlRenderDocument(props: {
   const tooLong = selection && selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const menuRef = useRef<HTMLDivElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
-  const pendingCite = useRef<ReturnType<typeof readHtmlRenderKeyDown>>(undefined);
+  const pendingCite = useRef<{
+    chord: NonNullable<ReturnType<typeof readHtmlRenderKeyDown>>;
+    held: KeybindingShortcut;
+  } | null>(null);
   const selectionAction = (action: ((text: string) => boolean) | undefined) =>
     action &&
     (() => {
@@ -550,7 +554,7 @@ export function HtmlRenderDocument(props: {
       if (isShortcut(key)) {
         // A page can report any key. Focus the toolbar so Enter cannot activate a button.
         if (resolveShortcutCommand(key, keybindings) === "chat.citeSelection") {
-          pendingCite.current = key;
+          pendingCite.current = { chord: key, held: { ...key, modKey: false } };
           menuRef.current?.focus({ preventScroll: true });
           return;
         }
@@ -636,25 +640,26 @@ export function HtmlRenderDocument(props: {
           }}
           citeButtonRef={citeButtonRef}
           onKeyUp={(event) => {
-            const key = pendingCite.current;
-            pendingCite.current = undefined;
+            const pending = pendingCite.current;
+            if (!pending || !event.isTrusted || event.target !== event.currentTarget) return;
+            // Only a trusted release in the toolbar can account for a missing modifier.
+            const modifier = normalizeModifierKey(event.key);
+            if (modifier && pending.held[modifier]) {
+              pendingCite.current = { ...pending, held: { ...pending.held, [modifier]: false } };
+              return;
+            }
+            pendingCite.current = null;
             if (
-              key &&
-              event.isTrusted &&
-              event.target === event.currentTarget &&
-              event.code === key.code &&
-              matchesKeybindingShortcutModifiers(
-                event,
-                { ...key, modKey: false },
-                navigator.platform,
-              ) &&
-              resolveShortcutCommand(event.nativeEvent, keybindings) === "chat.citeSelection"
+              event.code === pending.chord.code &&
+              matchesKeybindingShortcutModifiers(event, pending.held, navigator.platform) &&
+              resolveShortcutCommand({ ...pending.chord, key: event.key }, keybindings) ===
+                "chat.citeSelection"
             )
               citeButtonRef.current?.click();
           }}
           className="absolute w-max max-w-full"
           onBlur={(event) => {
-            pendingCite.current = undefined;
+            pendingCite.current = null;
             if (
               event.relatedTarget !== frameRef.current &&
               !event.currentTarget.contains(event.relatedTarget)

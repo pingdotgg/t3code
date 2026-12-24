@@ -110,6 +110,15 @@ describe("HtmlRenderDocument", () => {
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
     await expect.element(cite).not.toBeInTheDocument();
+
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    await userEvent.keyboard("{Control>}{Shift>}{u>}");
+    await expect.element(menu).toHaveFocus();
+    await userEvent.keyboard("{/Shift}{/Control}");
+    expect(onCite).toHaveBeenCalledTimes(2);
+    await userEvent.keyboard("{/u}");
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
   });
 
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
