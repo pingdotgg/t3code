@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useMessages, T, useGT, plural, part } from "gt-react-native";
+import { useMessages, T, useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
@@ -473,15 +473,14 @@ function ProjectOverviewContent(props: {
       </SettingsSection>
 
       {canOrganize ? (
-        <SettingsSection title={gt`Organize`}>
+        <SettingsSection
+          title={gt`Organize`}
+          footer={offline ? gt`Connect every machine with this project to change this.` : undefined}
+        >
           <SettingsSwitchRow
             icon="pin"
             label={gt({ context: "verb, keep the project at the top" })`Pin`}
-            subtitle={
-              offline
-                ? gt`Connect every machine with this project to change this.`
-                : gt`Pinned projects come first in project pickers.`
-            }
+            subtitle={gt`First in project pickers.`}
             value={props.group.pinned}
             disabled={isOrganizing || offline}
             onValueChange={(pinned) => void organize({ pinned })}
@@ -491,8 +490,8 @@ function ProjectOverviewContent(props: {
             label={props.group.archived ? gt`Unarchive project` : gt`Archive project`}
             description={
               props.group.archived
-                ? gt`Hidden from project pickers. Threads and files are kept.`
-                : gt`Hides the project from project pickers. Threads and files are kept.`
+                ? gt`Hidden from pickers. Nothing is deleted.`
+                : gt`Hides it from pickers. Nothing is deleted.`
             }
             disabled={isOrganizing || offline}
             onPress={() => void organize({ archived: !props.group.archived })}
@@ -539,18 +538,6 @@ function ProjectOverviewContent(props: {
               : props.members.length > 1
                 ? gt`Remove this project everywhere`
                 : gt`Remove project`
-          }
-          description={
-            props.hasOtherMembers
-              ? gt`Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.`
-              : props.members.length > 1
-                ? gt`${plural(
-                    { count: props.members.length },
-                    {
-                      other: part`Deletes all ${{ count: props.members.length }} checkout entries and their threads on every machine. Files on disk are not touched.`,
-                    },
-                  )}`
-                : gt`Deletes the project entry and its threads. Files on disk are not touched.`
           }
           tone="danger"
           disabled={!canRemoveGroup || isRemoving}
