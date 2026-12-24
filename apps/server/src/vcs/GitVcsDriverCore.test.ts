@@ -11267,14 +11267,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("pushes a no-upstream branch when its stale remote ref was deleted", () =>
+    it.effect("republishes a no-upstream branch that was deleted on the remote", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         const remote = yield* makeTmpDir("git-remote-");
         const { initialBranch } = yield* initRepoWithCommit(cwd);
         const driver = yield* GitVcsDriver.GitVcsDriver;
         yield* git(remote, ["init", "--bare"]);
-        yield* git(cwd, ["branch", "-M", "main"]);
         yield* git(cwd, ["remote", "add", "origin", remote]);
         yield* git(cwd, ["push", "-u", "origin", initialBranch]);
         yield* git(cwd, ["checkout", "--no-track", "-b", "feature/push"]);
