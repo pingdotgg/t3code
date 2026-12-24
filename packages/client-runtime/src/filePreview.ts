@@ -115,15 +115,15 @@ export async function readFilePreviewResponse(
   signal: AbortSignal,
   sizeBytes = 0,
 ) {
-  if (!response.ok) {
-    // A streamed error body holds the connection open until GC otherwise.
+  if (!response.ok || signal.aborted) {
+    // An unread body holds the connection open until GC otherwise.
     void response.body?.cancel().catch(() => undefined);
+    if (response.ok) throw translatableError(msg("Preview cancelled."));
     throw downloadError(
       response,
       translatableError(msg("The file could not be loaded. Reconnect and try again.")),
     );
   }
-  if (signal.aborted) throw translatableError(msg("Preview cancelled."));
   const limit = FILE_TEXT_PREVIEW_MAX_BYTES + 1;
   const reader = response.body?.getReader();
   if (!reader)
