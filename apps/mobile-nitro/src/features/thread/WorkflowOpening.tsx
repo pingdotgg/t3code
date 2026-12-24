@@ -6,13 +6,14 @@ import {
   workflowOpeningHeadline,
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { resolveMarkdownFontSizes } from "../../state/preferences.logic.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -91,6 +92,11 @@ function WorkflowOpeningBlock(props: {
   const theme = useTheme();
   const m = useMessages();
   const typography = useAppearanceTypography();
+  const { appearance } = typography;
+  const sizes = resolveMarkdownFontSizes(
+    appearance.baseFontSize,
+    appearance.isCodeFontSizeCustom ? appearance.codeFontSize : null,
+  );
   const { opening, coordinator } = props.value;
   const headline = workflowOpeningHeadline(opening, m);
   const [expanded, setExpanded] = useState(false);
@@ -141,8 +147,8 @@ function WorkflowOpeningBlock(props: {
         style={{ background: theme.codeBackground, cornerRadius: 8 }}
       >
         <Text
-          fontSize={12}
-          lineHeight={18}
+          fontSize={sizes.codeBlock}
+          lineHeight={sizes.codeBlockLineHeight}
           color={theme.foreground}
           {...(typography.monoFont === undefined ? {} : { font: typography.monoFont })}
         >
