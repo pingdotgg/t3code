@@ -830,6 +830,10 @@
     "./state/localUsageView": {
       "types": "./src/state/localUsageView.ts",
       "default": "./src/state/localUsageView.ts"
+    },
+    "./html-render-citation": {
+      "types": "./src/htmlRenderCitation.ts",
+      "default": "./src/htmlRenderCitation.ts"
     }
   },
   "scripts": {

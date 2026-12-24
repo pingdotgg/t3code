@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
-import { LanguagesIcon, QuoteIcon } from "lucide-react";
+import { LanguagesIcon } from "lucide-react";
 import {
   type ContextType,
   type MouseEvent,
@@ -30,11 +30,13 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  selectionClipRects,
   type SelectionPoint,
 } from "~/lib/selectionActions";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
 import { TranslateSelection } from "./ChatTranslation";
+import { AssistantSelectionMenu } from "./AssistantSelectionMenu";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
 type SelectionToolbarProps = {
@@ -181,26 +183,7 @@ function SelectionToolbar({
         if (!fragment.toString().trim()) continue;
         const lines = Array.from(fragment.getClientRects());
         if (!lines.some((line) => isSelectionRectVisible(line, [viewportRect]))) continue;
-        const clips: Pick<DOMRect, "left" | "right" | "top" | "bottom">[] = [viewportRect];
-        for (
-          let element = node.parentElement;
-          element && element !== viewport;
-          element = element.parentElement
-        ) {
-          const style = getComputedStyle(element);
-          const clipX = style.overflowX !== "visible";
-          const clipY = style.overflowY !== "visible";
-          if (!clipX && !clipY) continue;
-          const bounds = element.getBoundingClientRect();
-          const left = bounds.left + element.clientLeft;
-          const top = bounds.top + element.clientTop;
-          clips.push({
-            left: clipX ? left : -Infinity,
-            right: clipX ? left + element.clientWidth : Infinity,
-            top: clipY ? top : -Infinity,
-            bottom: clipY ? top + element.clientHeight : Infinity,
-          });
-        }
+        const clips = [viewportRect, ...selectionClipRects(node.parentElement, viewport)];
         visible = lines.some((line) => isSelectionRectVisible(line, clips));
       }
       if (!visible) {
@@ -269,37 +252,13 @@ function SelectionToolbar({
     return true;
   };
   return createPortal(
-    <div
+    <AssistantSelectionMenu
       ref={toolbarRef}
-      className="fixed z-50 flex flex-wrap gap-1"
-      onPointerDown={(event) => event.preventDefault()}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          dismiss();
-        }
-      }}
+      citeButtonRef={citeButtonRef}
+      tooLong={tooLong}
+      onCite={onCite && cite}
+      dismiss={dismiss}
     >
-      {onCite && (
-        <Button
-          ref={citeButtonRef}
-          type="button"
-          size="xs"
-          variant="glass"
-          disabled={tooLong}
-          data-assistant-cite-action={hiddenThread ? undefined : tooLong ? "disabled" : "enabled"}
-          aria-label={
-            tooLong ? gt("Selection is too long to cite") : gt("Cite selection in composer")
-          }
-          onClick={cite}
-        >
-          <QuoteIcon aria-hidden="true" className="size-3.5" />
-          {tooLong
-            ? gt("Shorten selection")
-            : gt("Cite", { $context: "verb, button that quotes the selected text" })}
-        </Button>
-      )}
       {translate && (
         <Button
           type="button"
@@ -315,7 +274,7 @@ function SelectionToolbar({
           {translate.google ? gt("Translate with Google") : gt("Translate")}
         </Button>
       )}
-    </div>,
+    </AssistantSelectionMenu>,
     document.body,
   );
 }

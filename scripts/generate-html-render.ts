@@ -35,7 +35,14 @@ export const generateHtmlRender = Effect.fn("generateHtmlRender")(function* (che
     try: () =>
       build({
         absWorkingDir: directory,
-        entryPoints: ["base.css", "bootstrap.js", "filePreviewScroll.js", "nativeOpenImage.js"],
+        entryPoints: [
+          "base.css",
+          "bootstrap.js",
+          "escape.js",
+          "filePreviewScroll.js",
+          "nativeOpenImage.js",
+          "selection.js",
+        ],
         outdir: "dist",
         write: false,
         bundle: true,

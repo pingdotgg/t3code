@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 export function HtmlRenderDialog(props: {
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly src: string;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef?: ScopedThreadRef | undefined;
@@ -25,7 +26,7 @@ export function HtmlRenderDialog(props: {
   const gt = useGT();
   const { title } = props.htmlRender;
   const [zoom, setZoom] = useState(1);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previewRef = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   // A callback ref, since the popup can mount after this component's first commit.
   const measureBox = (box: HTMLDivElement) => {
@@ -46,13 +47,12 @@ export function HtmlRenderDialog(props: {
         showCloseButton={false}
         bottomStickOnMobile={false}
         className="row-start-1"
-        initialFocus={closeButtonRef}
+        initialFocus={previewRef}
       >
         <DialogTitle className="sr-only">{gt("Expanded {title} preview", { title })}</DialogTitle>
         {/* 1144px is the widest the server measures a page; pages are written for the reply column and stretch badly beyond it. */}
         <div className="relative w-[min(92vw,1176px)]">
           <Button
-            ref={closeButtonRef}
             aria-label={gt("Close")}
             size="icon-xs"
             variant="media-close"
@@ -64,16 +64,20 @@ export function HtmlRenderDialog(props: {
           {/* Keep the measured width fixed when a page reflows just enough to toggle the scrollbar. */}
           <div className="max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70">
             <div ref={measureBox}>
-              <div style={{ zoom, height }}>
+              <div className="relative" style={{ zoom, height }}>
                 <HtmlRenderDocument
                   key={props.src}
+                  frameRef={previewRef}
                   src={props.src}
                   title={title}
                   threadRef={props.threadRef}
-                  className="block size-full"
+                  className="block size-full outline-none"
                   awaitingHeight={contentHeight === undefined}
                   onContentHeight={(height) => setContentHeight(height)}
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
+                  onCite={props.onCite}
+                  onSelectionHandled={props.onClose}
+                  onUnhandledEscape={props.onClose}
                 />
               </div>
             </div>

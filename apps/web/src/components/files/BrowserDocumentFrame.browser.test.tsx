@@ -1,16 +1,19 @@
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
+  HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_SELECTION_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, page } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 
+import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 import { PreviewPositionKey } from "./previewPosition";
 
@@ -29,6 +32,7 @@ vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
+    { key: "ctrl+shift+u", command: "chat.citeSelection" },
     { key: "mod+shift+]", command: "thread.next" },
     { key: "mod+f", command: "preview.find", when: "previewFocus" },
     { key: "mod+f", command: "chat.find", when: "!previewFocus" },
@@ -43,6 +47,149 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
+  it("offers the same selection toolbar for preview text as for replies", async () => {
+    const html = injectHtmlRenderBootstrap(
+      '<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span></body></html>',
+    );
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onCite = vi.fn(() => true);
+    await using screen = await render(
+      <div data-testid="scrollport" style={{ height: 300, overflowY: "auto" }}>
+        <div className="relative" style={{ height: 1500 }}>
+          <HtmlRenderDocument src={src} title="Chart" className="block size-full" onCite={onCite} />
+        </div>
+      </div>,
+    );
+    const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
+    await revenue.dblClick();
+    const cite = screen.getByRole("button", { name: "Cite selection in composer" });
+    await expect.element(cite).toBeVisible();
+    const menu = screen.getByRole("toolbar", { name: "Selection actions" });
+    expect(menu.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      screen.getByTestId("scrollport").element().getBoundingClientRect().bottom,
+    );
+    await revenue.click();
+    expect(onCite).not.toHaveBeenCalled();
+    await expect.element(menu).not.toBeInTheDocument();
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(cite).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onCite).toHaveBeenCalledWith("Revenue");
+    await expect.element(cite).not.toBeInTheDocument();
+
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await expect.element(menu).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+    expect(onCite).toHaveBeenCalledTimes(1);
+
+    await revenue.click();
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await expect.element(menu).toHaveFocus();
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
+    await expect.element(cite).not.toBeInTheDocument();
+
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    await userEvent.keyboard("{Control>}{Shift>}{u>}");
+    await expect.element(menu).toHaveFocus();
+    await userEvent.keyboard("{/Shift}{/Control}");
+    expect(onCite).toHaveBeenCalledTimes(2);
+    await userEvent.keyboard("{/u}");
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
+  });
+
+  it("offers the selection toolbar inside a popped-out panel", async () => {
+    const html = injectHtmlRenderBootstrap(
+      '<!doctype html><html><body style="margin:0"><span style="position:absolute;top:170px">Revenue</span></body></html>',
+    );
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const popout = document.createElement("iframe");
+    popout.title = "Pop-out";
+    popout.style.cssText = "width: 400px; height: 200px; border: 0;";
+    document.body.append(popout);
+    using _popout = { [Symbol.dispose]: () => popout.remove() };
+    const popoutDocument = popout.contentDocument!;
+    popoutDocument.head.append(
+      ...[...document.querySelectorAll("style, link[rel=stylesheet]")].map((sheet) =>
+        sheet.cloneNode(true),
+      ),
+    );
+    const onCite = vi.fn(() => true);
+    await using _screen = await render(
+      createPortal(
+        <PortalContainerProvider value={popoutDocument.body}>
+          <div style={{ position: "relative" }}>
+            <HtmlRenderDocument src={src} title="Chart" onCite={onCite} />
+          </div>
+        </PortalContainerProvider>,
+        popoutDocument.body,
+      ),
+    );
+    popoutDocument.querySelector("iframe")!.style.cssText = "width: 380px; height: 600px;";
+    const panel = page.frameLocator(page.getByTitle("Pop-out"));
+    await page.frameLocator(panel.getByTitle("Chart")).getByText("Revenue").dblClick();
+
+    const cite = panel.getByRole("button", { name: "Cite selection in composer" });
+    await expect.element(cite).toBeVisible();
+    expect(cite.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(200);
+    await cite.click();
+    expect(onCite).toHaveBeenCalledWith("Revenue");
+  });
+
+  it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
+    const reported = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", (event) => reported(event.data), {
+      signal: listener.signal,
+    });
+    const html =
+      injectHtmlRenderBootstrap(`<!doctype html><html><body><script>
+      parent.postMessage("Preview loaded", "*");
+      document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || document.body.dataset.escaped) return;
+        event.preventDefault();
+        document.body.dataset.escaped = "true";
+        parent.postMessage("Preview handled Escape", "*");
+      });
+    </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onClose = vi.fn();
+    await using _screen = await render(
+      <HtmlRenderDialog
+        src={src}
+        htmlRender={{ attachmentId: "report", title: "Report", height: 300 }}
+        onClose={onClose}
+      />,
+    );
+
+    const frame = page.getByRole("dialog").getByTitle("Report");
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview loaded"));
+    await expect.element(frame).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));
+    expect(onClose).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+
   it("reports the rounded-up height at each frame width and ignores other windows", async () => {
     using pageUrl = (() => {
       const page = injectHtmlRenderBootstrap(

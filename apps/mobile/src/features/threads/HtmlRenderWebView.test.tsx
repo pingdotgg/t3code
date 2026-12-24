@@ -16,7 +16,11 @@ type Children = { children?: ReactNode };
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: ({ children }: Children) => <div>{children}</div>,
-  Pressable: ({ children }: Children) => <div>{children}</div>,
+  Pressable: ({ children, onPress }: Children & { onPress?: () => void }) => (
+    <button type="button" onClick={onPress}>
+      {children}
+    </button>
+  ),
 }));
 vi.mock("react-native-webview", () => ({
   WebView: (props: {
@@ -36,6 +40,8 @@ vi.mock("../../components/ui/FilePreviewModal", () => ({
     return null;
   },
 }));
+vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 44 }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
@@ -103,5 +109,46 @@ it("opens a tapped render image in the image viewer with the page's other images
 
   const gallery = images.map((image) => ({ kind: "image", uri: image.src, name: image.name }));
   expect(harness.preview).toEqual({ ...gallery[1], gallery });
+  await act(async () => root.unmount());
+});
+
+it("quotes the text selected on a page", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const onCite = vi.fn(() => true);
+  await act(async () =>
+    root.render(
+      <HtmlRenderWebView
+        uri="https://assets.test/render.html"
+        title="Chart"
+        nested={false}
+        onCite={onCite}
+      />,
+    ),
+  );
+  const select = (text: string) =>
+    act(async () =>
+      harness.message?.({
+        nativeEvent: {
+          data: JSON.stringify({
+            jsonrpc: "2.0",
+            method: "t3/notifications/selection",
+            params: { text, left: 0, top: 10, bottom: 30 },
+          }),
+        },
+      }),
+    );
+
+  expect(host.querySelector("button")).toBeNull();
+  await select("Revenue");
+  await act(async () => host.querySelector("button")!.click());
+  expect(onCite).toHaveBeenCalledWith("Revenue");
+  expect(host.querySelector("button")).toBeNull();
+
+  await select("Costs");
+  expect(host.querySelector("button")).not.toBeNull();
+  await select("");
+  expect(host.querySelector("button")).toBeNull();
   await act(async () => root.unmount());
 });
