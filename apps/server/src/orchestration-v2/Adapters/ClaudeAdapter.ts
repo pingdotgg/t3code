@@ -224,7 +224,6 @@ import {
 } from "../../provider/Drivers/ClaudeChrome.ts";
 import {
   claudeSkillSteerText,
-  coversClaudeSkillMentions,
   hasClaudeSkillMention,
   planClaudeSkillDispatch,
   type ClaudeSkillTarget,
@@ -17650,6 +17649,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 detail: `Claude provider turn ${turnInput.providerTurnId} is not the active turn.`,
               });
             }
+            // Read again rather than from `runningTurnSkills`: a skill can become user-only mid-turn.
+            const skills = hasClaudeSkillMention(turnInput.message.text)
+              ? yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd)
+              : undefined;
+            if (skills && claudeSkillSteerText(turnInput.message.text, skills) === undefined) {
+              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver: CLAUDE_PROVIDER,
+                providerThreadId: turnInput.providerThread.id,
+                providerTurnId: turnInput.providerTurnId,
+              });
+            }
             // Claude echoes this uuid once it accepts the steer.
             const steerUuid = yield* random.uuidV4().pipe(
               Effect.filterOrFail(isClaudePromptUuid),
@@ -17697,23 +17707,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 )
               ).promptEffort,
             );
-            let steerText: string | undefined = promptText;
-            if (hasClaudeSkillMention(promptText)) {
-              const loaded = runningTurnSkills.get(turnInput.providerThread.id);
-              const skills =
-                loaded?.providerTurnId === turnInput.providerTurnId &&
-                coversClaudeSkillMentions(promptText, loaded.skills)
-                  ? loaded.skills
-                  : yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
-              steerText = claudeSkillSteerText(promptText, skills);
-            }
-            if (steerText === undefined) {
-              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                driver: CLAUDE_PROVIDER,
-                providerThreadId: turnInput.providerThread.id,
-                providerTurnId: turnInput.providerTurnId,
-              });
-            }
+            const steerText = (skills && claudeSkillSteerText(promptText, skills)) ?? promptText;
             const prompt = yield* makeClaudeUserMessageWithAttachments({
               text: steerText,
               attachments: turnInput.message.attachments,

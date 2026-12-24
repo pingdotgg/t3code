@@ -12,14 +12,6 @@ export function hasClaudeSkillMention(text: string): boolean {
   return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
 }
 
-/** False when `skills` lacks a mentioned name, such as a skill installed after it was loaded. */
-export function coversClaudeSkillMentions(
-  text: string,
-  skills: ReadonlyMap<string, ClaudeSkillTarget>,
-): boolean {
-  return text.matchAll(SKILL_MENTION_PATTERN).every((match) => skills.has(match[2] ?? ""));
-}
-
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
 
 export interface ClaudeSkillDispatch {

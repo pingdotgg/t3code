@@ -4283,18 +4283,17 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-steer-" });
-        for (const [name, userOnly] of [
-          ["full-send", false],
-          ["review", false],
-          ["deploy", true],
-        ] as const) {
+        const writeSkill = Effect.fnUntraced(function* (name: string, userOnly: boolean) {
           const dir = path.join(homePath, "skills", name);
           yield* fs.makeDirectory(dir, { recursive: true });
           yield* fs.writeFileString(
             path.join(dir, "SKILL.md"),
             `---\nname: ${name}\ndisable-model-invocation: ${userOnly}\n---\nShip $ARGUMENTS at !\`git rev-parse HEAD\`.\n`,
           );
-        }
+        });
+        yield* writeSkill("full-send", false);
+        yield* writeSkill("review", false);
+        yield* writeSkill("deploy", true);
         const h = yield* makeClaudeHarness({
           settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
           runtimePolicy: { cwd: homePath },
@@ -4335,8 +4334,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           { type: "text", text: "/deploy staging" },
         ]);
 
-        // Steers use the skills loaded at turn start instead of scanning the disk again.
-        yield* fs.remove(path.join(homePath, "skills", "full-send"), { recursive: true });
         yield* h.steerTurn(next, "$full-send");
         yield* h.steerTurn(next, "then fix it with $full-send . Ask it");
         yield* h.steerTurn(next, "also check $HOME/cache and $unknown-skill");
@@ -4352,6 +4349,13 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
             ["also check $HOME/cache and $unknown-skill", "next", undefined],
           ],
         );
+
+        // A skill that became user-only after the turn loaded its skills is declined too.
+        yield* writeSkill("full-send", true);
+        const offered = h.claude.offers().length;
+        const changed = yield* h.steerTurn(next, "$full-send staging").pipe(Effect.flip);
+        assert.equal(changed._tag, "ProviderAdapterSteerDeclinedError");
+        assert.lengthOf(h.claude.offers(), offered);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
