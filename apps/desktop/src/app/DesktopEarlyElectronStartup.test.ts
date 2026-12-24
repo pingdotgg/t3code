@@ -84,19 +84,25 @@ describe("DesktopEarlyElectronStartup", () => {
           ...brokenHyprland,
           readHyprctlVersionJson: hyprctlVersion(version),
         }),
-        "FontDataServiceLinux,WaylandWpColorManagerV1",
+        "FontDataServiceLinux,WebAssemblyTrapHandler,WaylandWpColorManagerV1",
       );
     });
 
-    it("disables the font data service on every Linux session, keeping the user's list", () => {
+    it("disables the font data service and WebAssembly trap handler on every Linux session, keeping the user's list", () => {
       const session = { ...brokenHyprland, env: {}, ozonePlatform: "x11" };
-      assert.equal(resolveLinuxDisableFeaturesSwitch(session), "FontDataServiceLinux");
       assert.equal(
-        resolveLinuxDisableFeaturesSwitch({ ...session, disableFeatures: "Foo" }),
-        "Foo,FontDataServiceLinux",
+        resolveLinuxDisableFeaturesSwitch(session),
+        "FontDataServiceLinux,WebAssemblyTrapHandler",
       );
       assert.equal(
-        resolveLinuxDisableFeaturesSwitch({ ...session, enableFeatures: "FontDataServiceLinux" }),
+        resolveLinuxDisableFeaturesSwitch({ ...session, disableFeatures: "Foo" }),
+        "Foo,FontDataServiceLinux,WebAssemblyTrapHandler",
+      );
+      assert.equal(
+        resolveLinuxDisableFeaturesSwitch({
+          ...session,
+          enableFeatures: "FontDataServiceLinux,WebAssemblyTrapHandler",
+        }),
         null,
       );
     });
@@ -110,7 +116,7 @@ describe("DesktopEarlyElectronStartup", () => {
     ])("detects Hyprland via $label", ({ env }) => {
       assert.equal(
         resolveLinuxDisableFeaturesSwitch({ ...brokenHyprland, env }),
-        "FontDataServiceLinux,WaylandWpColorManagerV1",
+        "FontDataServiceLinux,WebAssemblyTrapHandler,WaylandWpColorManagerV1",
       );
     });
 
@@ -140,8 +146,8 @@ describe("DesktopEarlyElectronStartup", () => {
           readHyprctlVersionJson: () => assert.fail("hyprctl should not run"),
         }),
         "disableFeatures" in overrides
-          ? `${overrides.disableFeatures},FontDataServiceLinux`
-          : "FontDataServiceLinux",
+          ? `${overrides.disableFeatures},FontDataServiceLinux,WebAssemblyTrapHandler`
+          : "FontDataServiceLinux,WebAssemblyTrapHandler",
       );
     });
   });
