@@ -2141,11 +2141,12 @@ it.effect("a delegated question reads neither the parent's nor the task's old re
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layer))));
 });
 
-it.effect("ending a wait on a delegated task does not read the parent's old messages", () =>
+it.effect("ending a wait on or stopping a subagent does not read old records", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const eventSink = yield* EventSink.EventSinkV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
     const sql = yield* SqlClient.SqlClient;
     const parentThreadId = ThreadId.make("thread:ended-wait-parent");
     yield* orchestrator.dispatch({
@@ -2193,6 +2194,31 @@ it.effect("ending a wait on a delegated task does not read the parent's old mess
       (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('obsolete-message', ${parentThreadId}, 'old-run', 'assistant', 0,
         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+    const childThreadId = (yield* projections.getThreadRecords(parentThreadId, ["subagents"]))
+      .subagents[0]!.childThreadId!;
+    const addOldRun = (threadId: ThreadId) =>
+      sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+        VALUES (${`old-run:${threadId}`}, ${threadId}, 0, 'codex', 'completed',
+          '1969-01-01T00:00:00.000Z', '1969-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+    const removeOldRuns = sql`DELETE FROM orchestration_v2_projection_runs
+      WHERE run_id LIKE 'old-run:%'`;
+    const stop = (id: string, subagentId: NodeId) =>
+      orchestrator
+        .dispatch({
+          type: "subagent.stop",
+          commandId: CommandId.make(id),
+          threadId: parentThreadId,
+          runId: parentRun.id,
+          subagentId,
+        })
+        .pipe(
+          Effect.map(({ storedEvents }) =>
+            storedEvents.flatMap(({ event }) =>
+              event.type === "subagent.updated" ? [event.payload.status] : [],
+            ),
+          ),
+        );
     const readTask = projections
       .getThreadRecords(parentThreadId, ["subagents"])
       .pipe(Effect.map(({ subagents }) => subagents[0]!));
@@ -2209,6 +2235,11 @@ it.effect("ending a wait on a delegated task does not read the parent's old mess
       });
     const running = yield* endWait("end-wait-running-task");
     assert.equal(running.completionWake, "always");
+    // The child started for this task, so stopping the child ends it.
+    yield* addOldRun(parentThreadId);
+    yield* addOldRun(childThreadId);
+    assert.deepEqual(yield* stop("stop-running-task", running.id), []);
+    yield* removeOldRuns;
     const now = yield* DateTime.now;
     yield* eventSink.write({
       events: [
@@ -2230,6 +2261,121 @@ it.effect("ending a wait on a delegated task does not read the parent's old mess
     });
     const finished = yield* endWait("end-wait-finished-task");
     assert.equal(finished.completionDelivery?.state, "claimed");
+    yield* addOldRun(parentThreadId);
+    yield* addOldRun(childThreadId);
+    assert.deepEqual(yield* stop("stop-finished-task", finished.id), ["completed"]);
+    yield* removeOldRuns;
+
+    // A follow-up's task is ended by its own run, until the child loses that run's binding.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("follow-up-ended-wait"),
+      threadId: childThreadId,
+      messageId: MessageId.make("message:ended-wait-follow-up"),
+      text: "One more thing",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const followUp = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs.find(
+      (run) => run.userMessageId === "message:ended-wait-follow-up",
+    )!;
+    yield* addOldRun(parentThreadId);
+    assert.deepEqual(yield* stop("stop-follow-up", followUp.delegatedTaskId!), []);
+    const { delegatedTaskId, ...unboundRun } = followUp;
+    const event = { threadId: parentThreadId, runId: parentRun.id, occurredAt: now };
+    yield* projections.apply({
+      ...event,
+      id: EventId.make("event:ended-wait-unbound"),
+      type: "run.updated",
+      threadId: childThreadId,
+      runId: followUp.id,
+      payload: unboundRun,
+    });
+    assert.deepEqual(yield* stop("stop-orphaned-follow-up", delegatedTaskId!), ["cancelled"]);
+
+    // A native stop goes to the latest turn of the provider thread its run used.
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const providerThreadId = ProviderThreadId.make("provider-thread:native-stop:1");
+    const sessionId = ProviderSessionId.make("session:native-stop");
+    yield* projections.apply({
+      ...event,
+      id: EventId.make("event:native-stop:run"),
+      type: "run.updated",
+      payload: { ...parentRun, providerThreadId },
+    });
+    for (const id of [providerThreadId, ProviderThreadId.make("provider-thread:native-stop:2")]) {
+      yield* projections.apply({
+        ...event,
+        id: EventId.make(`event:${id}`),
+        type: "provider-thread.updated",
+        payload: {
+          id,
+          driver,
+          providerInstanceId: instanceId,
+          providerSessionId: sessionId,
+          appThreadId: parentThreadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      for (const ordinal of id === providerThreadId ? [1, 2] : [3]) {
+        yield* projections.apply({
+          ...event,
+          id: EventId.make(`event:${id}:turn:${ordinal}`),
+          type: "provider-turn.updated",
+          payload: {
+            id: ProviderTurnId.make(`${id}:turn:${ordinal}`),
+            providerThreadId: id,
+            nodeId: parentRun.rootNodeId!,
+            runAttemptId: null,
+            nativeTurnRef: null,
+            ordinal,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+      }
+    }
+    yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json = '{"obsolete":true}'
+      WHERE provider_turn_id = ${`${providerThreadId}:turn:1`}`;
+    const nativeId = NodeId.make("node:native-stop");
+    yield* projections.apply({
+      ...event,
+      id: EventId.make("event:native-stop:subagent"),
+      type: "subagent.updated",
+      payload: {
+        ...running,
+        id: nativeId,
+        origin: "provider_native",
+        driver,
+        childThreadId: null,
+        nativeTaskRef: { driver, nativeId: "native-task", strength: "strong" },
+      },
+    });
+    assert.deepEqual(yield* stop("stop-native", nativeId), ["running"]);
+    assert.deepEqual(
+      (yield* outbox.listByCommandId(CommandId.make("stop-native"))).map(({ request }) => request),
+      [
+        {
+          type: "provider-turn.interrupt",
+          providerSessionId: sessionId,
+          providerThreadId,
+          providerTurnId: ProviderTurnId.make(`${providerThreadId}:turn:2`),
+          subagent: { id: nativeId, nativeTaskId: "native-task" },
+        },
+      ],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
