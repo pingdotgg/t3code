@@ -728,7 +728,8 @@ function sortedEnvironmentIds(threads: ReadonlyArray<EnvironmentThreadShell>) {
  */
 function layoutThreadGroupSection(input: {
   readonly groupIcons: ReturnType<typeof threadGroupIcons>;
-  readonly pinnedByGroup: ReturnType<typeof pinnedThreadsByGroup<EnvironmentThreadShell>>;
+  /** Every thread, also those the list hides. */
+  readonly allThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly loaded?: ReadonlyArray<EnvironmentThreadShell>;
   readonly section: ThreadListSection;
@@ -745,6 +746,8 @@ function layoutThreadGroupSection(input: {
   if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
   const loadedGroups =
     input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
+  // Only Unpin reaches threads outside the section.
+  const pinnedByGroup = pinnedThreadsByGroup(section === "pinned" ? input.allThreads : []);
   const outlines = threadGroupRows(threads, input.groupIcons);
   const shown: EnvironmentThreadShell[] = [];
   const collapsedIds = new Set<string>();
@@ -786,7 +789,7 @@ function layoutThreadGroupSection(input: {
               : null,
           environmentIds: sortedEnvironmentIds(members),
           pinEnvironmentIds: sortedEnvironmentIds(
-            threadGroupPinTargets({ section, groupId: group.id }, members, input.pinnedByGroup),
+            threadGroupPinTargets({ section, groupId: group.id }, members, pinnedByGroup),
           ),
           threadKeys: members.map((member) => `${member.environmentId}:${member.id}`),
         },
@@ -1417,7 +1420,6 @@ export function buildThreadListItems(input: {
   const items: ThreadListItem[] = [];
   const groupHeadings: ThreadListGroupHeadingPlacement[] = [];
   const groupIcons = threadGroupIcons(input.threads);
-  const pinnedByGroup = pinnedThreadsByGroup(input.threads);
   const push = (
     section: ThreadListSection,
     listed: ReadonlyArray<EnvironmentThreadShell>,
@@ -1431,7 +1433,7 @@ export function buildThreadListItems(input: {
         : layoutThreadGroupSection({
             threads: listed,
             groupIcons,
-            pinnedByGroup,
+            allThreads: input.threads,
             loaded,
             section,
             startIndex: items.length,
