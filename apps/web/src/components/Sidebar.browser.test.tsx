@@ -1717,6 +1717,12 @@ describe("sidebar thread hover card", () => {
       </SharedTooltipProvider>,
     );
 
+    // Keyboard focus lands on the row's button, so the card must describe that button.
+    const rowButton = screen.getByRole("button", { name: /^Thread 0/ });
+    await expect.element(rowButton).toBeInTheDocument();
+    rowButton.element().focus({ focusVisible: true });
+    await expect.element(rowButton).toHaveAccessibleDescription(new RegExp(machineName));
+
     await userEvent.hover(screen.getByText("Thread 0").first());
 
     const cardLine = () =>

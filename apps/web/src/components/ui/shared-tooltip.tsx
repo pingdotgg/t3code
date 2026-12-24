@@ -379,9 +379,12 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links the active trigger DOM element to the shared tooltip popup via aria-describedby
   useEffect(() => {
     if (!activeAnchor) return;
-    setAriaDescribedBy(activeAnchor, popupId, true);
+    // A sidebar row is not focusable itself: a screen reader hears the description on its button.
+    const described =
+      activeAnchor.querySelector<HTMLElement>("[data-sidebar-row-button]") ?? activeAnchor;
+    setAriaDescribedBy(described, popupId, true);
     return () => {
-      setAriaDescribedBy(activeAnchor, popupId, false);
+      setAriaDescribedBy(described, popupId, false);
       api.stopSafePolygon();
     };
   }, [activeAnchor, api, popupId]);
