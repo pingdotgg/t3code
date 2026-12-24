@@ -277,7 +277,7 @@ export function linksDrivePaths(fileLink: RegExp): boolean {
 export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
   if (fileLink.test(code)) return true;
   if (!/\s/.test(code) || inlineCodeFilePathCandidate(code) === null) return false;
-  if (missingFileRules.get(fileLink)?.missing.has(code)) return false;
+  if (missingFileRules.get(fileLink)?.missing.has(code.trim())) return false;
   return linksDrivePaths(fileLink) || !isWindowsDrivePath(code);
 }
 
