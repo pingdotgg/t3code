@@ -48,7 +48,6 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import {
   preferencesAtom,
@@ -71,7 +70,6 @@ import {
   removeVoiceModel,
   selectVoiceModel,
   setCloudVoiceKey,
-  unloadVoiceModel,
   voiceBenchmarksAtom,
   voiceConnectionAtom,
   voiceGrantAtom,
@@ -80,6 +78,7 @@ import {
 } from "../../state/voice.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -102,6 +101,14 @@ import {
   TextBlock,
   ToggleRow,
 } from "./controls.tsx";
+import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
+import {
+  SharedDictionarySection,
+  SpeechEngineSection,
+  VoiceCleanupSection,
+  VoiceRecognitionSection,
+  VoiceTextSection,
+} from "./VoiceRecognitionSections.tsx";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
@@ -283,73 +290,6 @@ function LocalModelMethodRow(props: {
         if (props.selected || !active) props.onOpenModels();
       }}
     />
-  );
-}
-
-/** Frees the environment's loaded model on demand; it stays installed and reloads on next use. */
-function ModelMemorySection(props: { readonly environmentId: EnvironmentId }) {
-  const m = useMessages();
-  const focused = useIsFocused();
-  const connection = useAtomValue(voiceConnectionAtom(props.environmentId));
-  const statusAtom = voiceStatusAtom(props.environmentId);
-  const statusResult = useAtomValue(statusAtom);
-  const status = AsyncResult.getOrElse(statusResult, () => null);
-  const refreshStatus = useAtomRefresh(statusAtom);
-  const models =
-    AsyncResult.getOrElse(useAtomValue(voiceModelsAtom(props.environmentId)), () => null)?.models ??
-    [];
-  const canManage = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
-  const [busy, setBusy] = useState(false);
-  const disabled = !canManage || busy || models.some(isDownloading);
-  const loadState = status?.supported ? status.modelLoadState : undefined;
-  const tracked = status?.supported === true && status.modelLoadState !== undefined;
-
-  // The environment changes model memory on its own (idle unload, dictation), so poll while
-  // shown, one request at a time: refreshing cancels a pending one.
-  useEffect(() => {
-    if (!tracked || disabled || !focused || statusResult.waiting) return;
-    const timer = setTimeout(refreshStatus, 1_000);
-    return () => clearTimeout(timer);
-  }, [tracked, disabled, focused, statusResult.waiting, refreshStatus]);
-
-  if (connection === null || !tracked) return null;
-
-  const unload = async () => {
-    if (disabled) return;
-    setBusy(true);
-    const result = await runAtomCommand(appAtomRegistry, unloadVoiceModel, connection);
-    setBusy(false);
-    if (result._tag === "Failure") {
-      const failure = squashAtomCommandFailure(result);
-      alert(
-        m(msg("Could not unload the model")),
-        failure instanceof Error
-          ? (errorDisplayMessage(failure) ?? failure.message)
-          : String(failure),
-      );
-    }
-    refreshStatus();
-  };
-
-  return (
-    <GroupedSection
-      title={m(msg("Model memory"))}
-      footer={
-        loadState === "busy"
-          ? m(msg("The speech engine is busy."))
-          : loadState === "unloaded"
-            ? m(msg("No speech model is loaded."))
-            : m(msg("The model reloads the next time you transcribe."))
-      }
-    >
-      <ActionRow
-        icon="brain"
-        title={m(msg("Unload now"))}
-        busy={busy}
-        disabled={disabled || loadState !== "loaded"}
-        onPress={() => void unload()}
-      />
-    </GroupedSection>
   );
 }
 
@@ -678,7 +618,7 @@ function EnvironmentMethodSections(props: {
           onOpenModels={props.onOpenModels}
         />
       </GroupedSection>
-      <ModelMemorySection environmentId={props.environmentId} />
+      <SpeechEngineSection environmentId={props.environmentId} />
       {props.cloudCapable ? (
         <GroupedSection title={m(msg("Cloud provider"))}>
           <GroupedRow
@@ -861,6 +801,8 @@ export function VoiceScreen() {
         </GroupedSection>
       ) : null}
 
+      <VoiceTextSection destination={destination} />
+
       <GroupedSection>
         <ToggleRow
           title={m(msg("Raw audio"))}
@@ -894,6 +836,7 @@ export function VoiceAdvancedScreen() {
   const [permission] = useState(readMicPermission);
   const [detectingMics, setDetectingMics] = useState(false);
   const entries = deviceMicrophoneOrder(preferences.microphones);
+  const environmentMenu = useSettingsEnvironmentMenu();
 
   const moveMicrophone = (key: string, steps: number) => {
     const current = [...deviceMicrophoneOrder(readPreferences().microphones)];
@@ -940,63 +883,77 @@ export function VoiceAdvancedScreen() {
       activeCloudDestination?.environmentId === grantEnvironmentId);
 
   return (
-    <SettingsPage lazy>
-      {grantEnvironment !== undefined && grantEnvironmentId !== null ? (
-        <EnvironmentMethodSections
-          environmentId={grantEnvironmentId}
-          label={grantEnvironment.entry.target.label}
-          cloudCapable={grantCloudCapable}
-          activeKind={grant?.destination.kind ?? null}
-          activeCloud={
-            activeCloudDestination?.environmentId === grantEnvironmentId
-              ? activeCloudDestination
-              : null
-          }
-          onSelectLocal={() => void saveVoiceDestination(grantEnvironmentId, m)}
-          onOpenModels={() => navigation.push("VoiceModels", { environmentId: grantEnvironmentId })}
-          onOpenCloud={() => navigation.push("CloudVoice", { environmentId: grantEnvironmentId })}
-        />
-      ) : presentations.length > 0 ? (
-        <Note>
-          {m(
+    <View layout={{ flex: 1 }}>
+      <NavigationBar
+        itemStyle="standard"
+        title={{ text: m(msg("Advanced")) }}
+        {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
+      />
+      <SettingsPage lazy>
+        {grantEnvironment !== undefined && grantEnvironmentId !== null ? (
+          <EnvironmentMethodSections
+            environmentId={grantEnvironmentId}
+            label={grantEnvironment.entry.target.label}
+            cloudCapable={grantCloudCapable}
+            activeKind={grant?.destination.kind ?? null}
+            activeCloud={
+              activeCloudDestination?.environmentId === grantEnvironmentId
+                ? activeCloudDestination
+                : null
+            }
+            onSelectLocal={() => void saveVoiceDestination(grantEnvironmentId, m)}
+            onOpenModels={() =>
+              navigation.push("VoiceModels", { environmentId: grantEnvironmentId })
+            }
+            onOpenCloud={() => navigation.push("CloudVoice", { environmentId: grantEnvironmentId })}
+          />
+        ) : presentations.length > 0 ? (
+          <Note>
+            {m(
+              msg(
+                "Choose an environment under Transcribe on to manage its models and cloud provider.",
+              ),
+            )}
+          </Note>
+        ) : null}
+
+        {/* A lazy page gives every child its gap, so an empty section must not be one. */}
+        {grant === null ? null : <VoiceRecognitionSection destination={grant.destination} />}
+        {preferences.speech.speechCleanup ? <VoiceCleanupSection /> : null}
+        {environmentMenu.noServerTargets ? null : <SharedDictionarySection />}
+
+        <GroupedSection
+          title={m(msg("Microphones"))}
+          footer={m(
             msg(
-              "Choose an environment under Transcribe on to manage its models and cloud provider.",
+              "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
             ),
           )}
-        </Note>
-      ) : null}
-
-      <GroupedSection
-        title={m(msg("Microphones"))}
-        footer={m(
-          msg(
-            "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
-          ),
-        )}
-      >
-        {entries.map((entry, index) => {
-          const key = microphoneEntryKey(entry);
-          return (
-            <MicrophoneOrderRow
-              key={key}
-              entry={entry}
-              position={index + 1}
-              count={entries.length}
-              onMove={(steps) => moveMicrophone(key, steps)}
-              onForget={isMicrophoneDevice(entry) ? () => forgetMicrophone(key) : undefined}
+        >
+          {entries.map((entry, index) => {
+            const key = microphoneEntryKey(entry);
+            return (
+              <MicrophoneOrderRow
+                key={key}
+                entry={entry}
+                position={index + 1}
+                count={entries.length}
+                onMove={(steps) => moveMicrophone(key, steps)}
+                onForget={isMicrophoneDevice(entry) ? () => forgetMicrophone(key) : undefined}
+              />
+            );
+          })}
+          {permission === "granted" ? (
+            <ActionRow
+              icon="arrow.clockwise"
+              title={m(msg("Detect connected microphones"))}
+              busy={detectingMics}
+              onPress={() => void detectMicrophones()}
             />
-          );
-        })}
-        {permission === "granted" ? (
-          <ActionRow
-            icon="arrow.clockwise"
-            title={m(msg("Detect connected microphones"))}
-            busy={detectingMics}
-            onPress={() => void detectMicrophones()}
-          />
-        ) : null}
-      </GroupedSection>
-    </SettingsPage>
+          ) : null}
+        </GroupedSection>
+      </SettingsPage>
+    </View>
   );
 }
 

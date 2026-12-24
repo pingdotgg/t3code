@@ -119,6 +119,8 @@ export type SettingsLinkScreen =
         | "AddProviderSignIn"
         | "SourceControlProvider"
         | "VoiceModels"
+        | "VoiceDictionary"
+        | "VoiceWord"
         | "CloudVoice"
         | "ScheduledTask"
         | "ScheduledTaskBranch"

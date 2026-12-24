@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./access-matrix": "./src/accessMatrix.ts",
+    "./model-availability": "./src/modelAvailability.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./list-format": "./src/listFormat.ts",
@@ -43,7 +44,9 @@
     "./workflows": "./src/workflows.ts",
     "./locales": "./src/locales.ts",
     "./model-search": "./src/modelSearch.ts",
+    "./speech-engine": "./src/speechEngine.ts",
     "./speech-model-search": "./src/speechModelSearch.ts",
+    "./speech-preferences": "./src/speechPreferences.ts",
     "./upload-progress": "./src/uploadProgress.ts",
     "./image-attachment-size": "./src/imageAttachmentSize.ts",
     "./diff-file-order": "./src/diffFileOrder.ts",

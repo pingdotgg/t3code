@@ -249,8 +249,9 @@ function RoundButton(props: {
   readonly filled: boolean;
   readonly large?: boolean;
   readonly enabled?: boolean;
-  /** A spinner in place of the icon; presses do nothing. */
+  /** A spinner in place of the icon; presses do nothing unless `pressableWhileBusy`. */
   readonly busy?: boolean;
+  readonly pressableWhileBusy?: boolean;
   readonly tone?: "danger";
   /** A native menu over the button, opened by a long press. */
   readonly menu?: React.ReactNode;
@@ -265,7 +266,7 @@ function RoundButton(props: {
   return (
     <Pressable
       onPress={() => {
-        if (enabled) props.onPress();
+        if (enabled || (busy && props.pressableWhileBusy)) props.onPress();
       }}
       // The menu over the button brings its own title.
       accessibilityTitle={props.menu ? undefined : props.title}
@@ -1002,6 +1003,7 @@ export const Composer = memo(function Composer(props: {
             })
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
+    context: { environmentId, projectId: picks.projectId },
     readDraft: () => {
       const loader = draftLoaders.get(composerKey);
       const live = loader?.editor.current?.readDocument();
@@ -1782,17 +1784,24 @@ export const Composer = memo(function Composer(props: {
         <RoundButton
           icon={phase === "recording" ? "stop.fill" : "mic"}
           title={
-            dictationBusy
-              ? m(msg("Preparing voice input"))
-              : phase === "recording"
-                ? m(msg("Stop voice input"))
-                : m(msg("Start dictation"))
+            phase === "post-processing"
+              ? m(msg("Skip cleanup"))
+              : dictationBusy
+                ? m(msg("Preparing voice input"))
+                : phase === "recording"
+                  ? m(msg("Stop voice input"))
+                  : m(msg("Start dictation"))
           }
-          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
+          onPress={
+            phase === "recording" || phase === "post-processing"
+              ? dictation.stop
+              : () => void startVoiceInput()
+          }
           filled={false}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}
+          {...(phase === "post-processing" ? { pressableWhileBusy: true } : {})}
         />
       ) : null}
       {dictating ? (

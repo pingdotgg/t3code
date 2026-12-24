@@ -15,6 +15,7 @@ import {
   VoiceTranscriptionError,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
+import { speechLocales } from "@t3tools/client-runtime/speech-preferences";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type {
   SpeechTranscriptionOptions,
@@ -123,19 +124,9 @@ export function createBrowserVoiceInputPlatform(input: {
         code: "unavailable",
         ...translatableMessage(msg("Could not start voice input")),
       });
-    const language = status.languages
-      ? effectiveSpeechLanguage(
-          {
-            languages: status.languages,
-            supportsLanguageDetection: status.supportsLanguageDetection ?? false,
-          },
-          recordingOptions.speechLanguage,
-        )
-      : "auto";
+    const locales = speechLocales(status, recordingOptions);
     const nativeStreaming = status.supportsStreaming && streamingEnabled;
-    const batchLocale =
-      status.supportsTranslation && recordingOptions.speechTranslateToEnglish ? "en" : language;
-    const batch = { locale: batchLocale, transcribe: transcribeRecording };
+    const batch = { locale: locales.written, transcribe: transcribeRecording };
     if (
       !canStream() ||
       (status.supportsStreaming ? !nativeStreaming : !status.supportsBufferedStreaming)
@@ -149,7 +140,7 @@ export function createBrowserVoiceInputPlatform(input: {
     const url = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(input.prepared), options);
     if (!canStream()) return batch;
     return {
-      locale: nativeStreaming ? language : batchLocale,
+      locale: nativeStreaming ? locales.heard : locales.written,
       transcribe: transcribeRecording,
       streaming: openSpeechStream({
         url,

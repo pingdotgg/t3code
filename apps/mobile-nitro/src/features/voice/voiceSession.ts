@@ -20,12 +20,21 @@ import { Platform } from "nitro-ui-core";
 import { useSyncExternalStore } from "react";
 
 import { translatableMessage } from "@t3tools/client-runtime/errors";
-import { useMessages } from "../../i18n/messages.ts";
+import { m, useMessages } from "../../i18n/messages.ts";
+import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import {
+  beginSpeechRecording,
+  cleanUpRecording,
+  dictationEnabledAtom,
+  getNativeVoice,
+  type VoiceDraftContext,
+  voiceRouteAtom,
+} from "../../state/voice.ts";
+import { alert } from "../../ui/uikit.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -41,6 +50,13 @@ const NOISE_FLOOR_DECIBELS = -60;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(LEVEL_COUNT).fill(0);
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
+
+function reportCleanupFailure(error: unknown): void {
+  const added = m(msg("The original transcript was added."));
+  const detail = isEnvironmentInternalError(error) ? error.detail : undefined;
+  alert(m(msg("Transcript cleanup failed")), detail ? `${detail} ${added}` : added);
+}
 
 export function deviceMicrophoneOrder(
   saved?: ReadonlyArray<MicrophoneEntry>,
@@ -130,6 +146,7 @@ export type VoiceInputTarget = {
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
   readonly recordingHandler: VoiceRecordingHandler | null;
+  readonly context: VoiceDraftContext;
 };
 
 export type VoiceInputSnapshot = {
@@ -225,8 +242,10 @@ class GlobalVoiceSession {
     return controller.start();
   }
 
+  /** Finishes recording, or keeps the transcript as it is while it is being cleaned up. */
   stop(): void {
     void this.controller?.stop();
+    this.controller?.skipPostProcessing();
   }
 
   /** Finish recording and hold the send until the audio or transcript reaches the draft. */
@@ -309,7 +328,10 @@ class GlobalVoiceSession {
       recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
+      postProcess: cleanUpRecording,
+      onPostProcessingError: reportCleanupFailure,
       getTranscriber: () => {
+        beginSpeechRecording(this.target?.context);
         const route = appAtomRegistry.get(voiceRouteAtom);
         if (route !== null) return route.transcriber;
         return isLocalAppleSpeechAvailable() ? appleTranscriber : null;

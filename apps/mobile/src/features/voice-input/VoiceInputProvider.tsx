@@ -1,4 +1,7 @@
-import { useMessages } from "gt-react-native";
+import { getMessages, msg, useMessages } from "gt-react-native";
+import * as Dialog from "../../components/ui/Dialog";
+import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
+import * as Schema from "effect/Schema";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
@@ -32,6 +35,8 @@ import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
+  beginSpeechRecording,
+  cleanUpRecording,
   cloudVoiceKeysAtom,
   voiceGrantAtom,
   voiceRouteAtom,
@@ -57,6 +62,15 @@ const VOICE_RECORDING_OPTIONS = {
   isMeteringEnabled: true,
   ...(Platform.OS === "ios" ? IOS_RECORDING_OPTIONS : ANDROID_RECORDING_OPTIONS),
 };
+
+const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
+
+async function reportCleanupFailure(error: unknown) {
+  const m = await getMessages();
+  const added = m(msg("The original transcript was added."));
+  const detail = isEnvironmentInternalError(error) ? error.detail : undefined;
+  Dialog.alert(m(msg("Transcript cleanup failed")), detail ? `${detail} ${added}` : added);
+}
 
 function keepScreenAwake(tag: string): () => void {
   const activation = activateKeepAwakeAsync(tag);
@@ -173,7 +187,10 @@ export const voiceInputAtom = Atom.make((get) => {
     recordingDurationMillis: () => recorder.getStatus()?.durationMillis,
     canStart: (rawAudio) =>
       rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
+    postProcess: cleanUpRecording,
+    onPostProcessingError: (error) => void reportCleanupFailure(error),
     getTranscriber: () => {
+      beginSpeechRecording(session.draftContext);
       const route = registry.get(voiceRouteAtom);
       if (route) return route.transcriber;
       const transcriber = registry.get(localVoiceTranscriberAtom);
@@ -261,7 +278,7 @@ export function useGlobalVoiceInput() {
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,
-    stop: () => session.controller.stop(),
+    stop: () => session.stop(),
     cancel: useCallback(() => {
       if (snapshot.state.phase === "error" && session.getSnapshot().state !== snapshot.state)
         return;

@@ -60,6 +60,7 @@ import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControl
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
+import { VoiceDictionaryScreen, VoiceWordScreen } from "./VoiceDictionaryScreens.tsx";
 import {
   CloudVoiceScreen,
   VoiceAdvancedScreen,
@@ -93,7 +94,6 @@ const StandardNavigationTabsScreen = standardSettings(NavigationTabsScreen);
 const StandardChatScreen = standardSettings(ChatScreen);
 const StandardKeyboardScreen = standardSettings(KeyboardScreen);
 const StandardVoiceScreen = standardSettings(VoiceScreen);
-const StandardVoiceAdvancedScreen = standardSettings(VoiceAdvancedScreen);
 const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
@@ -216,9 +216,19 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="VoiceAdvanced"
-        component={StandardVoiceAdvancedScreen}
+        component={VoiceAdvancedScreen}
         getId={() => "VoiceAdvanced"}
         options={{ title: m(msg("Advanced")) }}
+      />
+      <SettingsStack.Screen
+        name="VoiceDictionary"
+        component={VoiceDictionaryScreen}
+        options={{ title: m(msg({ context: "words dictation should know" })`Dictionary`) }}
+      />
+      <SettingsStack.Screen
+        name="VoiceWord"
+        component={VoiceWordScreen}
+        options={{ title: m(msg({ context: "words dictation should know" })`Dictionary`) }}
       />
       <SettingsStack.Screen
         name="VoiceModels"
