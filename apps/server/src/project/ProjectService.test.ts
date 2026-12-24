@@ -1108,3 +1108,23 @@ it.effect(
       assert.equal(yield* service.topologyRevision, 3);
     }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
+
+it.effect("No project does not track repositories cloned inside its threads' folders", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const scratchRoot = path.join(yield* fileSystem.realPath(config.baseDir), "scratch");
+    yield* fileSystem.makeDirectory(path.join(scratchRoot, "old-thread/repo/.git"), {
+      recursive: true,
+    });
+    const service = yield* ProjectService.make;
+    const created = yield* service.create({
+      commandId: CommandId.make("command:scratch:create"),
+      projectId: ProjectId.make("project:scratch"),
+      title: "No project",
+      workspaceRoot: scratchRoot,
+    });
+    assert.deepEqual(created.trackedFolders, []);
+  }).pipe(Effect.scoped, Effect.provide(layerProjectServiceDependencies)),
+);
