@@ -11233,7 +11233,6 @@
   "6122526b8479a6bd": "Actions not saved",
   "27eaed50af3b806b": "This connection cannot change environment settings.",
   "88e95224b094fc59": ["This model is unavailable on ", ["environment"], ". Select that environment to choose its model separately."],
-  "d0e044944aaf0bfb": "This model is unavailable on a selected environment. Select that environment to choose its model separately.",
   "b5550427288c7e1b": "This connection lacks permission to change these settings.",
   "1c87438d92076772": ["Could not save on ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Could not start shortcut recording.",
@@ -12459,5 +12458,10 @@
   "f20ee2c76af24213": "Enter the address.",
   "c020430e7b7833a0": "Enter an http:// or https:// URL without a user name or password.",
   "c1146da2a8d51049": "Enter the management key.",
-  "95b073613e3f05cc": "Untitled session"
+  "95b073613e3f05cc": "Untitled session",
+  "679d363a6d7ea46a": "Base folder",
+  "eff7084a512aa140": ["Add project starts in this folder. Leave empty to use ", ["path"], "."],
+  "f40146e8bbf3761e": "None",
+  "3eb70b43b74b6b09": "Custom",
+  "20a81e67862a0c7b": "Title instructions"
 }

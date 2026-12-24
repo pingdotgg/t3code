@@ -1,5 +1,6 @@
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
+import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type {
@@ -388,6 +389,8 @@ export type SettingsRoutes = {
   AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
+  /** A text setting's form; `draft` is unsaved text it opens with. */
+  TextSetting: { readonly setting: TextSettingKey; readonly draft?: string };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;

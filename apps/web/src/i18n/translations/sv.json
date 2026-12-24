@@ -11507,7 +11507,6 @@
   "6122526b8479a6bd": "Åtgärderna sparades inte",
   "27eaed50af3b806b": "Den här anslutningen kan inte ändra miljöinställningar.",
   "88e95224b094fc59": ["Modellen är inte tillgänglig på ", ["environment"], ". Välj den miljön för att välja dess modell separat."],
-  "d0e044944aaf0bfb": "Modellen är inte tillgänglig i en vald miljö. Välj den miljön för att välja dess modell separat.",
   "b5550427288c7e1b": "Den här anslutningen saknar behörighet att ändra de här inställningarna.",
   "1c87438d92076772": ["Kunde inte spara på ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Kunde inte starta inspelning av kortkommando.",
@@ -12733,5 +12732,10 @@
   "f20ee2c76af24213": "Ange adressen.",
   "c020430e7b7833a0": "Ange en http://- eller https://-URL utan användarnamn och lösenord.",
   "c1146da2a8d51049": "Ange hanteringsnyckeln.",
-  "95b073613e3f05cc": "Namnlös session"
+  "95b073613e3f05cc": "Namnlös session",
+  "679d363a6d7ea46a": "Basmapp",
+  "eff7084a512aa140": ["Lägg till projekt börjar i den här mappen. Lämna tomt för att använda ", ["path"], "."],
+  "f40146e8bbf3761e": "Inga",
+  "3eb70b43b74b6b09": "Anpassade",
+  "20a81e67862a0c7b": "Titelinstruktioner"
 }

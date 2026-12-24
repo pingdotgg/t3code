@@ -12446,7 +12446,6 @@
   "6122526b8479a6bd": "Akcje niezapisane",
   "27eaed50af3b806b": "To połączenie nie może zmieniać ustawień środowiska.",
   "88e95224b094fc59": ["Ten model jest niedostępny w ", ["environment"], ". Wybierz to środowisko, aby osobno wybrać jego model."],
-  "d0e044944aaf0bfb": "Ten model jest niedostępny w jednym z wybranych środowisk. Wybierz to środowisko, aby osobno wybrać jego model.",
   "b5550427288c7e1b": "To połączenie nie ma uprawnień do zmiany tych ustawień.",
   "1c87438d92076772": ["Nie udało się zapisać na ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Nie udało się rozpocząć nagrywania skrótu.",
@@ -13786,5 +13785,10 @@
   "f20ee2c76af24213": "Wpisz adres.",
   "c020430e7b7833a0": "Wpisz adres URL http:// lub https:// bez nazwy użytkownika i hasła.",
   "c1146da2a8d51049": "Wpisz klucz zarządzania.",
-  "95b073613e3f05cc": "Sesja bez tytułu"
+  "95b073613e3f05cc": "Sesja bez tytułu",
+  "679d363a6d7ea46a": "Folder bazowy",
+  "eff7084a512aa140": ["Dodawanie projektu zaczyna się w tym folderze. Zostaw puste, aby użyć ", ["path"], "."],
+  "f40146e8bbf3761e": "Brak",
+  "3eb70b43b74b6b09": "Własne",
+  "20a81e67862a0c7b": "Instrukcje tytułów"
 }

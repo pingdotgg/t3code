@@ -20,6 +20,7 @@ import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -161,6 +162,7 @@ export function AutoSettleSettingsRows(props: {
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
+      sidebarAutoSettleKeepPullRequests?: boolean;
     },
   ) => props.write(patch);
 
@@ -182,6 +184,16 @@ export function AutoSettleSettingsRows(props: {
   const disabledFor = (...keys: string[]) =>
     disabled || managedSettingReason(displayTargets, keys, m) !== undefined;
   const afterDays = referenceSettings.sidebarAutoSettleAfterDays;
+  // An older environment would settle these threads anyway.
+  const offersKeepPullRequests =
+    afterDays !== null &&
+    displayTargets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.threadAutoSettlementScope === true,
+    );
+  const keepsPullRequests = offersKeepPullRequests
+    ? uniformMobileSetting(displayTargets, "sidebarAutoSettleKeepPullRequests")
+    : null;
 
   return (
     <View className="gap-6">
@@ -205,7 +217,14 @@ export function AutoSettleSettingsRows(props: {
           />
         </SettingsSection>
       ) : null}
-      <SettingsSection title={gt`Auto-settle`}>
+      <SettingsSection
+        title={gt`Auto-settle`}
+        footer={
+          keepsPullRequests === true
+            ? gt`Threads with a pull request settle when it merges or closes.`
+            : undefined
+        }
+      >
         <SettingsSwitchRow
           icon="arrow.triangle.branch"
           label={gt`Auto-settle merged threads`}
@@ -234,6 +253,15 @@ export function AutoSettleSettingsRows(props: {
               onValueChange={(value) => writeToAll({ sidebarAutoSettleAfterDays: value })}
             />
           </View>
+        ) : null}
+        {offersKeepPullRequests ? (
+          <SettingsSwitchRow
+            icon={PullRequestGlyph.pullRequest}
+            label={gt`Keep threads with a PR`}
+            value={keepsPullRequests}
+            disabled={disabledFor("sidebarAutoSettleKeepPullRequests")}
+            onValueChange={(value) => writeToAll({ sidebarAutoSettleKeepPullRequests: value })}
+          />
         ) : null}
       </SettingsSection>
       {!props.pending && mismatches.length > 0 ? (

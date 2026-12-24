@@ -290,7 +290,9 @@
     "./mobile-settings-search": "./src/mobileSettingsSearch.ts",
     "./provider-update-all": "./src/providerUpdateAll.ts",
     "./usage-sources": "./src/usageSources.ts",
-    "./acp-sessions": "./src/acpSessions.ts"
+    "./acp-sessions": "./src/acpSessions.ts",
+    "./settings-models": "./src/settingsModels.ts",
+    "./settings-text": "./src/settingsText.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

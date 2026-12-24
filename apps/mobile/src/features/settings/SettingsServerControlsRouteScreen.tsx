@@ -1,6 +1,7 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
+import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
@@ -14,7 +15,7 @@ import {
   type ServerSettingsPatch,
   type ProjectScopedServerSettingKey,
 } from "@t3tools/contracts/settings";
-import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { readEnvironmentScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -38,13 +39,15 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
-import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { ModelSettingRow } from "./ModelSetting";
+import type { SettingsTarget } from "./settings-environment-filter";
+import { TextSettingRow, TextSettingSheet } from "./TextSetting";
+import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
 import { useSettingsWriter } from "./useSettingsWriter";
 import {
   managedSettingReason,
   planMobileScopedSettingsClear,
   planServerSettingsWrites,
-  resolveMobileSettingsTargets,
   uniformMobileSetting,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
@@ -68,12 +71,16 @@ const PAGE_TITLES: Record<SettingsPage, string | Msg> = {
 
 const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettingKey[]> = {
   threads: [
+    "defaultModelSelection",
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
+    "sidebarAutoSettleKeepPullRequests",
+    "textGenerationModelSelection",
+    "threadTitleInstructions",
   ],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
@@ -174,15 +181,16 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
-    useSettingsEnvironmentFilter();
-  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
-  const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const projectSelected = selectedProjectKey !== null;
-  const targets = resolveMobileSettingsTargets(
+  const {
     selectedTargets,
-    projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
-  );
+    scopeConfigPending,
+    projectGroups,
+    selectedProject,
+    projectSelected,
+    targets,
+    writableEnvironments,
+    canWriteSettings,
+  } = useScopedSettingsTargets();
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
@@ -193,9 +201,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const [pendingTargets, setPendingTargets] = useState<
     readonly ScopedMobileSettingsTarget[] | null
   >(null);
-  const canWriteSettings =
-    targets.length > 0 &&
-    targets.every((target) => writableEnvironments.has(target.environment.environmentId));
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
@@ -206,6 +211,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     reference === null ||
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const writeSettings = useSettingsWriter();
+  const [textSetting, setTextSetting] = useState<TextSettingKey | null>(null);
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
     props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
@@ -316,6 +322,32 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {props.page === "threads" ? (
               <>
                 <SettingsSection
+                  title={gt`New threads`}
+                  footer={
+                    managed("defaultModelSelection", "fallbackModelSelection") ??
+                    (projectSelected
+                      ? undefined
+                      : gt`The fallback is used when the model's provider is out of usage.`)
+                  }
+                >
+                  <ModelSettingRow
+                    setting="defaultModelSelection"
+                    icon="robot"
+                    label={gt`Model`}
+                    targets={displayTargets}
+                    disabled={disabledFor("defaultModelSelection")}
+                  />
+                  {projectSelected ? null : (
+                    <ModelSettingRow
+                      setting="fallbackModelSelection"
+                      icon="arrow.uturn.forward"
+                      label={gt`Fallback model`}
+                      targets={displayTargets}
+                      disabled={disabledFor("fallbackModelSelection")}
+                    />
+                  )}
+                </SettingsSection>
+                <SettingsSection
                   title={gt`Default workspace`}
                   footer={managed("defaultThreadEnvMode")}
                   trailing={
@@ -414,6 +446,39 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
+                <SettingsSection
+                  title={gt`Text generation`}
+                  footer={managed("textGenerationModelSelection", "threadTitleInstructions")}
+                >
+                  <ModelSettingRow
+                    setting="textGenerationModelSelection"
+                    icon="robot"
+                    label={gt`Model`}
+                    targets={displayTargets}
+                    disabled={disabledFor("textGenerationModelSelection")}
+                  />
+                  <TextSettingRow
+                    setting="threadTitleInstructions"
+                    icon="text.alignleft"
+                    targets={displayTargets}
+                    disabled={disabledFor("threadTitleInstructions")}
+                    onPress={() => setTextSetting("threadTitleInstructions")}
+                  />
+                </SettingsSection>
+                {projectSelected ? null : (
+                  <SettingsSection
+                    title={gt`New projects`}
+                    footer={managed("addProjectBaseDirectory")}
+                  >
+                    <TextSettingRow
+                      setting="addProjectBaseDirectory"
+                      icon="folder"
+                      targets={displayTargets}
+                      disabled={disabledFor("addProjectBaseDirectory")}
+                      onPress={() => setTextSetting("addProjectBaseDirectory")}
+                    />
+                  </SettingsSection>
+                )}
                 {rememberedApprovals.length > 0 ? (
                   <SettingsSection>
                     <Pressable
@@ -691,6 +756,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
           </>
         )}
       </ScrollView>
+      {textSetting === null ? null : (
+        <TextSettingSheet
+          setting={textSetting}
+          targets={targets}
+          projectSelected={projectSelected}
+          onClose={() => setTextSetting(null)}
+        />
+      )}
     </SettingsScreen>
   );
 }

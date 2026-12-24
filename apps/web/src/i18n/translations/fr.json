@@ -11826,7 +11826,6 @@
   "6122526b8479a6bd": "Actions non enregistrées",
   "27eaed50af3b806b": "Cette connexion ne peut pas modifier les paramètres de l’environnement.",
   "88e95224b094fc59": ["Ce modèle n’est pas disponible sur ", ["environment"], ". Sélectionnez cet environnement pour choisir son modèle séparément."],
-  "d0e044944aaf0bfb": "Ce modèle n’est pas disponible dans un environnement sélectionné. Sélectionnez cet environnement pour choisir son modèle séparément.",
   "b5550427288c7e1b": "Cette connexion n’est pas autorisée à modifier ces paramètres.",
   "1c87438d92076772": ["Impossible d’enregistrer sur ", ["label"], " : ", ["message"]],
   "ec5403735cffbcd4": "Impossible de démarrer l’enregistrement du raccourci.",
@@ -13052,5 +13051,10 @@
   "f20ee2c76af24213": "Saisissez l’adresse.",
   "c020430e7b7833a0": "Saisissez une URL http:// ou https:// sans nom d’utilisateur ni mot de passe.",
   "c1146da2a8d51049": "Saisissez la clé de gestion.",
-  "95b073613e3f05cc": "Session sans titre"
+  "95b073613e3f05cc": "Session sans titre",
+  "679d363a6d7ea46a": "Dossier de base",
+  "eff7084a512aa140": ["Ajouter un projet s’ouvre dans ce dossier. Laissez vide pour utiliser ", ["path"], "."],
+  "f40146e8bbf3761e": "Aucune",
+  "3eb70b43b74b6b09": "Personnalisées",
+  "20a81e67862a0c7b": "Instructions de titre"
 }

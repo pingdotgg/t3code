@@ -11763,7 +11763,6 @@
   "6122526b8479a6bd": "No se guardaron las acciones",
   "27eaed50af3b806b": "Esta conexión no puede cambiar los ajustes del entorno.",
   "88e95224b094fc59": ["Este modelo no está disponible en ", ["environment"], ". Selecciona ese entorno para elegir su modelo por separado."],
-  "d0e044944aaf0bfb": "Este modelo no está disponible en un entorno seleccionado. Selecciona ese entorno para elegir su modelo por separado.",
   "b5550427288c7e1b": "Esta conexión no tiene permiso para cambiar estos ajustes.",
   "1c87438d92076772": ["No se pudo guardar en ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "No se pudo iniciar la grabación del atajo.",
@@ -12993,5 +12992,10 @@
   "f20ee2c76af24213": "Introduce la dirección.",
   "c020430e7b7833a0": "Introduce una URL http:// o https:// sin nombre de usuario ni contraseña.",
   "c1146da2a8d51049": "Introduce la clave de gestión.",
-  "95b073613e3f05cc": "Sesión sin título"
+  "95b073613e3f05cc": "Sesión sin título",
+  "679d363a6d7ea46a": "Carpeta base",
+  "eff7084a512aa140": ["Añadir proyecto empieza en esta carpeta. Déjalo vacío para usar ", ["path"], "."],
+  "f40146e8bbf3761e": "Ninguna",
+  "3eb70b43b74b6b09": "Personalizadas",
+  "20a81e67862a0c7b": "Instrucciones de títulos"
 }
