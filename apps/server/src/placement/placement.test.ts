@@ -1553,17 +1553,18 @@ describe("local placement worker", () => {
   );
 
   it.effect.each([
-    { rule: { useBankedResets: true }, unanswered: 0, secondsLeft: [30] },
-    { rule: { useBankedResets: true }, unanswered: 1, secondsLeft: [30, 20] },
-    { rule: { minSessionPercent: 5 }, unanswered: 0, secondsLeft: [] },
+    { rule: { useBankedResets: true }, unanswered: 0, listed: true, secondsLeft: [30] },
+    { rule: { useBankedResets: true }, unanswered: 1, listed: true, secondsLeft: [30, 20] },
+    { rule: { useBankedResets: true }, unanswered: 0, listed: false, secondsLeft: [30] },
+    { rule: { minSessionPercent: 5 }, unanswered: 0, listed: true, secondsLeft: [] },
   ])(
-    "uses a banked reset before it expires ($rule, $unanswered unanswered)",
-    ({ rule, unanswered, secondsLeft }) =>
+    "uses a banked reset before it expires ($rule, $unanswered unanswered, still listed: $listed)",
+    ({ rule, unanswered, listed, secondsLeft }) =>
       Effect.gen(function* () {
         const expiresAt = Date.parse("2026-11-21T18:02:00.000Z");
         let now = expiresAt - 50_000;
         const redeemedAt: number[] = [];
-        const { worker, redeemed } = yield* harness({
+        const { worker, redeemed, hub } = yield* harness({
           thread: profileThread({}),
           settings: ruled(rule),
           nowMs: () => now,
@@ -1579,7 +1580,19 @@ describe("local placement worker", () => {
             if (redeemedAt.length <= unanswered) throw new Error("no answer");
           },
         });
-        for (; now <= expiresAt + 5_000; now += 5_000) yield* worker.heartbeat;
+        for (; now <= expiresAt + 5_000; now += 5_000) {
+          yield* worker.heartbeat;
+          if (!listed) {
+            // A later reading can come without the banked resets.
+            hub.sources = hub.sources.map((source) => ({
+              ...source,
+              accounts: source.accounts.map(({ usageLimits, ...account }) => {
+                const { resetCredits: _, ...limits } = usageLimits;
+                return { ...account, usageLimits: limits };
+              }),
+            }));
+          }
+        }
         expect(redeemedAt).toEqual(secondsLeft);
         expect(redeemed).toEqual(
           secondsLeft.map(() => ({
@@ -1593,6 +1606,14 @@ describe("local placement worker", () => {
 
   it.effect.each([
     { window: "ended", rule: { autoStartSession: true }, otherHours: 0, shown: true, at: [0, 4] },
+    {
+      window: "ended, unless the usage can't be read again",
+      rule: { autoStartSession: true },
+      otherHours: 0,
+      shown: true,
+      readable: false,
+      at: [],
+    },
     {
       window: "ended and its successor never shows in the usage",
       rule: { autoStartSession: true },
@@ -1608,23 +1629,35 @@ describe("local placement worker", () => {
       at: [2],
     },
     { window: "ended without the rule", rule: {}, otherHours: 0, shown: true, at: [] },
-  ])("starts a 5-hour window once it $window", ({ rule, otherHours, shown, at }) =>
+  ])("starts a 5-hour window once it $window", ({ rule, otherHours, shown, readable, at }) =>
     Effect.gen(function* () {
       const hour = 3_600_000;
       const start = Date.parse("2026-11-21T18:00:00.000Z");
       let now = start;
       let runsUntil = start + otherHours * hour;
       const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+      // The profile's first model has spent its own weekly limit; the account's others have not.
+      const fable = claude("claude-david/claude-fable-5-1");
       const reading = (checkedAt: number, resetsAt: number | null) =>
         hubAt(iso(checkedAt), [[david.model, 0]]).map((source) => ({
           ...source,
           accounts: source.accounts.map((account) => ({
             ...account,
+            models: [fable.model, david.model],
             usageLimits: {
               ...account.usageLimits,
-              windows: account.usageLimits.windows.map(({ resetsAt: _, ...window }) =>
-                resetsAt === null ? window : { ...window, resetsAt: iso(resetsAt) },
-              ),
+              windows: [
+                ...account.usageLimits.windows.map(({ resetsAt: _, ...window }) =>
+                  resetsAt === null ? window : { ...window, resetsAt: iso(resetsAt) },
+                ),
+                {
+                  id: "seven_day_fable",
+                  kind: "weekly" as const,
+                  label: "Fable",
+                  usedPercent: 100,
+                  resetsAt: iso(start + 48 * hour),
+                },
+              ],
             },
           })),
         }));
@@ -1635,10 +1668,19 @@ describe("local placement worker", () => {
           activityRunStatus: undefined,
           activeRunId: null,
         }),
-        settings: ruled(rule),
+        settings: {
+          ...ruled(rule),
+          placementProfiles: {
+            coding: {
+              label: "Coding",
+              entries: [fable, david].map((selection) => ({ selection, enabled: true })),
+            },
+          },
+        },
         nowMs: () => now,
         sources: reading(start - hour, start),
         onRefresh: (hub) => {
+          if (readable === false) return;
           hub.sources = reading(now, runsUntil > now ? runsUntil : null);
         },
         onSessionStart: ({ model }) => {
