@@ -1,9 +1,10 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import type { VcsStatusRemoteResult, VcsStatusResult } from "@t3tools/contracts";
+import type { VcsStatusRemoteResult, VcsStatusResult } from "@t3tools/contracts/git";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyGitStatusStreamEvent,
+  branchNameFromTitle,
   formatGeneratedBranchName,
   isBareGitConfig,
   isTemporaryWorktreeBranch,
@@ -247,6 +248,7 @@ describe("refSearchMatches", () => {
     expect(refSearchMatches("fix/cafe\u0301", "CAF\u00c9")).toBe(true);
     expect(refSearchMatches("fix/caf\u00e9", "cafe\u0301")).toBe(true);
     expect(refSearchMatches("fix/caf\u00e9\u0327", "caf\u00e9")).toBe(true);
+    expect(refSearchMatches("feat/caf\u00e9-bar", "cafe-bar")).toBe(true);
   });
 });
 
@@ -341,15 +343,30 @@ describe("resolveAutoFeatureBranchName", () => {
   });
 });
 
+describe("branchNameFromTitle", () => {
+  it.each([
+    [
+      "Fix the login redirect when the session has expired",
+      "fix-the-login-redirect-when-the-session",
+    ],
+    ["Größe in src/ui.ts", "grosse-in-src-ui-ts"],
+    // Letters that a name would lose, or none at all.
+    ["修复 login", null],
+    ["#1234", null],
+  ])("names %j", (title, expected) => {
+    expect(branchNameFromTitle(title)).toBe(expected);
+  });
+});
+
 describe("formatGeneratedBranchName", () => {
-  it.each([[" Team / Jules.lock/", "Team/Jules-lock/add-search"]])(
-    "normalizes invalid static prefix %s",
-    (prefix, expected) => {
-      expect(
-        formatGeneratedBranchName("Add Search", { mode: "static", prefix, instructions: "" }),
-      ).toBe(expected);
-    },
-  );
+  it.each([
+    [" Team / Jules.lock/", "Team/Jules-lock/add-search"],
+    ["Équipe/ışık", "Equipe/isik/add-search"],
+  ])("normalizes invalid static prefix %s", (prefix, expected) => {
+    expect(
+      formatGeneratedBranchName("Add Search", { mode: "static", prefix, instructions: "" }),
+    ).toBe(expected);
+  });
   it("uses the model's semantic prefix without the stored static prefix", () => {
     expect(
       formatGeneratedBranchName("feat/Add Search", {

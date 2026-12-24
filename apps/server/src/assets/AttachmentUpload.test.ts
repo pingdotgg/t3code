@@ -4,7 +4,10 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ChatAttachmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -14,6 +17,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 
+import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -73,15 +77,11 @@ describe("AttachmentUpload", () => {
                 : fileSystem,
             ),
           );
-        const bytes = new TextEncoder().encode(
-          JSON.stringify({
-            cells: [{ cell_type: "markdown", source: ["# Cargo\n", "Violet crates: 19"] }],
-          }),
-        );
+        const bytes = docxFixture(docxParagraph("Violet crates: 19"));
         const issued = yield* issueAttachmentUploadUrl({
           type: "file",
-          name: "cargo.ipynb",
-          mimeType: "application/x-ipynb+json",
+          name: "cargo.docx",
+          mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
           sizeBytes: bytes.length,
         });
         const claims = yield* validateAttachmentUploadToken(
@@ -90,12 +90,10 @@ describe("AttachmentUpload", () => {
         if (!claims) throw new Error("Expected upload claims");
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
-        const filePath = path.join(config.attachmentsDir, `${issued.attachmentId}.ipynb`);
+        const filePath = path.join(config.attachmentsDir, `${issued.attachmentId}.docx`);
         const sidecar = extractedTextPath(filePath);
         expect(yield* fileSystem.readFileString(sidecar)).toContain("Violet crates: 19");
-        const replacement = new TextEncoder().encode(
-          new TextDecoder().decode(bytes).replace("Violet crates: 19", "Violet crates: 28"),
-        );
+        const replacement = docxFixture(docxParagraph("Violet crates: 28"));
         expect(yield* store(claims, replacement)).toMatchObject({
           ok: false,
           status: 409,

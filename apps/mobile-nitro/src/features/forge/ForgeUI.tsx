@@ -7,81 +7,9 @@ import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
-
-/** One row of mutually exclusive filter chips. */
-export function FilterChips<Value extends string>(props: {
-  readonly options: ReadonlyArray<{ readonly value: Value; readonly label: string }>;
-  readonly selected: Value;
-  readonly onSelect: (value: Value) => void;
-}) {
-  const theme = useTheme();
-  return (
-    <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {props.options.map((option) => {
-        const on = option.value === props.selected;
-        return (
-          <Pressable
-            key={option.value}
-            onPress={() => props.onSelect(option.value)}
-            layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6 }}
-            style={{ background: on ? theme.foreground : theme.groupedCard, cornerRadius: 15 }}
-          >
-            <Text fontSize={14} fontWeight="semibold" color={on ? theme.screen : theme.foreground}>
-              {option.label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
-export function Badge(props: {
-  readonly icon: string;
-  readonly label: string;
-  readonly color: string;
-}) {
-  return (
-    <View layout={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-      <Icon name={props.icon} size={12} color={props.color} />
-      <Text fontSize={12} fontWeight="semibold" color={props.color}>
-        {props.label}
-      </Text>
-    </View>
-  );
-}
-
-/** A filled pill for a pull request or issue state. */
-export function StatePill(props: {
-  readonly icon: string;
-  readonly label: string;
-  readonly color: string;
-}) {
-  const theme = useTheme();
-  return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        alignSelf: "flex-start",
-        gap: 5,
-        paddingLeft: 10,
-        paddingRight: 12,
-        paddingTop: 5,
-        paddingBottom: 5,
-      }}
-      style={{ background: props.color, cornerRadius: 14 }}
-    >
-      <Icon name={props.icon} size={14} color={theme.primaryForeground} />
-      <Text fontSize={14} fontWeight="semibold" color={theme.primaryForeground}>
-        {props.label}
-      </Text>
-    </View>
-  );
-}
 
 /** Label names on a tinted pill; colors are the host's six-digit hex when it sends one. */
 export function LabelPills(props: {
@@ -107,7 +35,10 @@ export function LabelPills(props: {
               paddingTop: 2,
               paddingBottom: 2,
             }}
-            style={{ background: color ? `${color}24` : theme.groupedCard, cornerRadius: 10 }}
+            style={{
+              background: color ? colorWithAlpha(color, 0x24 / 255) : theme.groupedCard,
+              cornerRadius: 10,
+            }}
           >
             {color ? (
               <View
@@ -201,6 +132,7 @@ export function CommentComposer(props: {
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const sides = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
   const input = useRef<TextInputRef>(null);
@@ -291,6 +223,7 @@ export function CommentComposer(props: {
         />
         <Pressable
           onPress={send}
+          accessibilityTitle={m(msg("Post comment"))}
           layout={{
             width: SEND_SIZE,
             height: SEND_SIZE,
