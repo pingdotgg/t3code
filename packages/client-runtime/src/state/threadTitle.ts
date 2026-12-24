@@ -23,17 +23,20 @@ export function createThreadTitleAtoms(input: {
   const family = Atom.family((key: string) => {
     const ref = parseScopedThreadKey(key);
     if (ref === null) return NO_TITLE_ATOM;
+    // Kept while the environment reconnects, so a row does not lose its title for that time.
+    let lookedUp: string | null = null;
     return Atom.make((get): string | null => {
       const shell = get(input.threadShellAtom(ref));
       if (shell !== null) return shell.title.trim() || null;
-      if (get(input.connectionPhaseAtom(ref.environmentId)) !== "connected") return null;
+      if (get(input.connectionPhaseAtom(ref.environmentId)) !== "connected") return lookedUp;
       const titles = get(
         input.threadTitles({
           environmentId: ref.environmentId,
           input: { threadIds: [ref.threadId] },
         }),
       );
-      return AsyncResult.getOrElse(titles, () => null)?.[ref.threadId]?.trim() || null;
+      if (AsyncResult.isSuccess(titles)) lookedUp = titles.value[ref.threadId]?.trim() || null;
+      return lookedUp;
     }).pipe(Atom.withLabel(`environment-thread-title:${key}`));
   });
   return {
