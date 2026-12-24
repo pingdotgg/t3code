@@ -87,6 +87,7 @@ function mountWholeTable(container: HTMLElement, setCopyHost: SetCopyHost) {
   container.ownerDocument.body.append(host);
   flushSync(() => setCopyHost(host));
   return {
+    host,
     table: host.querySelector("table"),
     unmount: () => {
       setCopyHost(null);
@@ -108,11 +109,41 @@ function withWholeTable<T>(
   }
 }
 
+const IMAGE_WAIT_MS = 10_000;
+
+/** Lazy images never load off screen, and workspace images first resolve their URL. */
+function loadImages(host: HTMLElement) {
+  return new Promise<void>((resolve) => {
+    const check = () => {
+      const images = [...host.querySelectorAll("img")];
+      for (const image of images) image.loading = "eager";
+      if (images.every((image) => image.complete) && !host.querySelector('[role="status"]')) {
+        finish();
+      }
+    };
+    const observer = new MutationObserver(check);
+    // An image that never answers is left out rather than holding up the copy.
+    const timeout = setTimeout(() => finish(), IMAGE_WAIT_MS);
+    const finish = () => {
+      clearTimeout(timeout);
+      observer.disconnect();
+      host.removeEventListener("load", check, true);
+      host.removeEventListener("error", check, true);
+      resolve();
+    };
+    observer.observe(host, { childList: true, subtree: true });
+    host.addEventListener("load", check, true);
+    host.addEventListener("error", check, true);
+    check();
+  });
+}
+
 async function renderLongTablePng(container: HTMLElement, setCopyHost: SetCopyHost) {
   const { renderTablePng } = await import("./tablePng");
-  const { table, unmount } = mountWholeTable(container, setCopyHost);
+  const { host, table, unmount } = mountWholeTable(container, setCopyHost);
   try {
     if (!table) throw new Error("The table did not render.");
+    await loadImages(host);
     return await renderTablePng(table);
   } finally {
     unmount();
