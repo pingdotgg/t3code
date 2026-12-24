@@ -22,6 +22,7 @@ import { resolveHostCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { markCopyOnWriteDatabase } from "./copyOnWriteDatabase.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { WAL_SIZE_LIMIT_BYTES } from "./Sqlite.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -276,6 +277,7 @@ const make = Effect.gen(function* () {
       ),
     ),
   );
+  yield* forkParked(markCopyOnWriteDatabase(config.dbPath));
   yield* forkParked(
     publishStatus.pipe(
       Effect.andThen(Effect.sleep("1 minute")),

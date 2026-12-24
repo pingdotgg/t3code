@@ -33,9 +33,39 @@ export async function setNoCopyOnWrite(file: string, enabled: boolean): Promise<
   if (await onBtrfs(file)) await run("chattr", [enabled ? "+C" : "-C", file]);
 }
 
-export async function isNoCopyOnWrite(file: string): Promise<boolean> {
-  if (!(await onBtrfs(file))) return false;
+async function hasNoCopyOnWriteFlag(file: string): Promise<boolean | undefined> {
   // lsattr skips symlinks; its first field is the flag string, e.g. "---------------C------".
   const output = await run("lsattr", ["-d", await NodeFSP.realpath(file).catch(() => file)]);
-  return output?.trimStart().split(/\s/, 1)[0]?.includes("C") ?? false;
+  return output?.trimStart().split(/\s/, 1)[0]?.includes("C");
+}
+
+export async function isNoCopyOnWrite(file: string): Promise<boolean> {
+  return (await onBtrfs(file)) && ((await hasNoCopyOnWriteFlag(file)) ?? false);
+}
+
+/** False when the flag cannot be read, so a missing lsattr never asks for a rewrite. */
+export async function isCopyOnWrite(file: string): Promise<boolean> {
+  return (await onBtrfs(file)) && (await hasNoCopyOnWriteFlag(file)) === false;
+}
+
+/** Copies into a new No_COW file. False when the flag or the copy failed; the caller removes the file. */
+export async function copyToNoCopyOnWriteFile(
+  source: string,
+  destination: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const { mode } = await NodeFSP.stat(source);
+  await NodeFSP.writeFile(destination, "", { flag: "wx", mode: mode & 0o777 });
+  await setNoCopyOnWrite(destination, true);
+  if (!(await isNoCopyOnWrite(destination))) return false;
+  // cp writes into the existing file, which keeps the flag. A reflink would be refused.
+  const copied = await new Promise<boolean>((resolve) => {
+    NodeChildProcess.execFile("cp", ["--reflink=never", source, destination], { signal }, (error) =>
+      resolve(error === null),
+    );
+  });
+  if (!copied) return false;
+  // Creation applies the umask.
+  await NodeFSP.chmod(destination, mode & 0o777);
+  return true;
 }

@@ -2,6 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
@@ -19,6 +20,10 @@ import {
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
+import {
+  COPY_ON_WRITE_DATABASE_MARKER,
+  rewriteCopyOnWriteDatabase,
+} from "./copyOnWriteDatabase.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -219,7 +224,14 @@ const makeLayerConfig = <E, R>(
   Layer.unwrap(
     Effect.gen(function* () {
       const { dbPath } = yield* ServerConfig.ServerConfig;
-      yield* initializeV2Database(dbPath);
+      const entries = yield* initializeV2Database(dbPath);
+      // Only the server that owns the T3 home may replace the file, and only before it opens.
+      if (
+        entries.includes(COPY_ON_WRITE_DATABASE_MARKER) &&
+        Option.isSome(yield* Effect.serviceOption(ServerOwnership.ServerOwnership))
+      ) {
+        yield* rewriteCopyOnWriteDatabase(dbPath);
+      }
       return fromPath(dbPath);
     }),
   );

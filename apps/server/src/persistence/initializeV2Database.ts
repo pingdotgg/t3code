@@ -42,7 +42,7 @@ const removeAbandonedCopies = Effect.fn("removeAbandonedCopies")(function* (dire
   const entries = yield* fs.readDirectory(directory).pipe(
     Effect.catchIf(
       (error) => error.reason._tag === "NotFound",
-      () => Effect.succeed([]),
+      () => Effect.succeed<ReadonlyArray<string>>([]),
     ),
   );
   for (const entry of entries) {
@@ -50,9 +50,13 @@ const removeAbandonedCopies = Effect.fn("removeAbandonedCopies")(function* (dire
     if (copy === null || (copy[1] !== undefined && isProcessAlive(Number(copy[1])))) continue;
     yield* fs.remove(path.join(directory, entry), { recursive: true });
   }
+  return entries;
 });
 
-/** Its copied legacy tables remain the source for lazy transcript import. */
+/**
+ * Its copied legacy tables remain the source for lazy transcript import. Returns the state
+ * directory's entries, so startup can look for markers there without reading it again.
+ */
 export const initializeV2Database = Effect.fn("initializeV2Database")(function* (
   destinationPath: string,
 ) {
@@ -60,7 +64,10 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
   const path = yield* Path.Path;
   const directory = path.dirname(destinationPath);
   const sourcePath = path.join(directory, "state.sqlite");
-  yield* removeAbandonedCopies(directory).pipe(Effect.ignore({ log: true }));
+  const entries = yield* removeAbandonedCopies(directory).pipe(
+    Effect.tapError((cause) => Effect.logWarning("Could not remove abandoned copies", { cause })),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
   yield* Effect.gen(function* () {
     if (yield* fs.exists(destinationPath)) return;
     if (!(yield* fs.exists(sourcePath))) return;
@@ -101,4 +108,5 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
         : new V2DatabaseImportError({ sourcePath, destinationPath, cause }),
     ),
   );
+  return entries;
 });
