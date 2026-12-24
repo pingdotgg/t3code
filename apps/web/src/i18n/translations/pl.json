@@ -10771,6 +10771,8 @@
   "2cceb4a0925c8b62": "Wł.",
   "a11352ac52199199": "Wył.",
   "999562c318a5feab": [["count", "plural", { "few": [["count"], " dni"], "many": [["count"], " dni"], "one": [["count"], " dzień"], "other": [["count"], " dni"] }]],
+  "d438eb799d865f44": [["when"], " · ", "błędy: ", ["failed"]],
+  "e49778590235b7b0": [["when"], " · ", "odzyskano ", ["bytes"]],
   "414e3f6e0e5b0df9": "Puste",
   "de3f2fa2c1500ee8": [["count", "plural", { "few": [["count"], " elementy"], "many": [["count"], " elementów"], "one": [["count"], " element"], "other": [["count"], " elementów"] }]],
   "d75009ff8e9d41d5": "Niestandardowe",
@@ -11494,6 +11496,9 @@
   "13e7faef464f6529": [["omitted", "plural", { "few": [["environment"], ": jeszcze ", ["count"], " wyniki."], "many": [["environment"], ": jeszcze ", ["count"], " wyników."], "one": [["environment"], ": jeszcze ", ["count"], " wynik."], "other": [["environment"], ": jeszcze ", ["count"], " wyników."] }]],
   "6281b40ab653c771": [["removed"], " usunięte, ", ["kept"], " zachowane, ", ["failed"], " nieudane"],
   "4892f236ea587340": [["removed"], " usunięte, ", ["kept"], " zachowane"],
+  "c92f329cb0aeab31": "Usunąć teraz?",
+  "1a1667a33dd15809": ["Zostanie usunięte wszystko, co pasuje do reguł czyszczenia na ", ["environments"], ", także worktree."],
+  "3e148eb095a29ac1": "Usuń",
   "a34c210fdd0ac8e8": [
     [
       "count",

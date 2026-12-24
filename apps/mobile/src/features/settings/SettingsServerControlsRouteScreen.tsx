@@ -49,6 +49,7 @@ import {
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { BackgroundActivitySection, StorageCleanupSections } from "./MaintenanceSections";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
   T3_TOOLS_TITLE,
@@ -710,6 +711,22 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </View>
                 </SettingsSection>
+                {!projectSelected ? (
+                  <>
+                    <BackgroundActivitySection
+                      targets={displayTargets}
+                      disabled={disabled}
+                      write={write}
+                    />
+                    <StorageCleanupSections
+                      targets={displayTargets}
+                      environments={selectedTargets}
+                      writable={writableEnvironments}
+                      disabled={disabled}
+                      write={write}
+                    />
+                  </>
+                ) : null}
                 {!projectSelected ? (
                   <AgentFeedbackSection targets={selectedTargets} writable={writableEnvironments} />
                 ) : null}

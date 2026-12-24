@@ -1,0 +1,92 @@
+import type {
+  ServerSettings,
+  StorageCleanupReport,
+  WorktreeCleanupRules,
+} from "@t3tools/contracts/settings";
+import { formatBytes } from "@t3tools/shared/formatBytes";
+import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+import { type M, msg, part, plural } from "gt-i18n";
+
+import { formatRelativeTimeLabel } from "./relativeTime.ts";
+
+const hasWorktreeRules = (rules: WorktreeCleanupRules) =>
+  rules.worktreeAfterDays !== null ||
+  rules.worktreeSettledAfterDays !== null ||
+  rules.worktreeOnMerge ||
+  rules.worktreeOnDelete ||
+  rules.worktreeUnchanged;
+
+/** Whether a cleanup run has anything to do on this server. */
+export function hasStorageCleanupRules(settings: ServerSettings): boolean {
+  return (
+    settings.storageCleanup.browserArtifactsAfterDays !== null ||
+    settings.storageCleanup.logsAfterDays !== null ||
+    hasWorktreeRules(resolveWorktreeCleanup(settings, null)) ||
+    Object.values(settings.projectSettingsOverrides).some(
+      (override) =>
+        override.worktreeCleanup?.mode === "custom" &&
+        hasWorktreeRules(override.worktreeCleanup.rules),
+    )
+  );
+}
+
+/** The ages the mobile menus offer; "Other" takes any the server accepts. */
+export const STORAGE_RETENTION_DAYS = [7, 14, 30, 90] as const;
+
+const MAX_STORAGE_RETENTION_DAYS = 3650;
+
+/** A typed age as whole days in the accepted range, or null when it isn't a number. */
+export function parseStorageRetentionDays(text: string): number | null {
+  const days = Number(text.trim().replace(",", "."));
+  if (text.trim() === "" || !Number.isFinite(days)) return null;
+  return Math.min(MAX_STORAGE_RETENTION_DAYS, Math.max(1, Math.round(days)));
+}
+
+export function storageRetentionLabel(days: number | null, resolve: M): string {
+  return days === null
+    ? resolve(msg("Off"))
+    : resolve(
+        msg`${plural(
+          { count: days },
+          { one: part`${{ count: days }} day`, other: part`${{ count: days }} days` },
+        )}`,
+      );
+}
+
+/** The last run in one line: when, and what it freed or how much it could not remove. */
+export function storageCleanupRunLine(
+  report: StorageCleanupReport,
+  nowMs: number,
+  resolve: M,
+): string {
+  const when = formatRelativeTimeLabel(report.finishedAt, resolve, nowMs);
+  return report.counts.failed > 0
+    ? resolve(msg`${{ when }} · ${{ failed: report.counts.failed }} failed`)
+    : resolve(msg`${{ when }} · ${{ bytes: formatBytes(report.bytesFreed) }} recovered`);
+}
+
+const SHOWN_FAILURES = 3;
+
+/** What tapping the last run shows: its counts, and why the first items stayed. */
+export function storageCleanupRunDetails(report: StorageCleanupReport, resolve: M): string {
+  const { removed, kept, failed } = report.counts;
+  const counts =
+    failed > 0
+      ? resolve(msg`${{ removed }} removed, ${{ kept }} kept, ${{ failed }} failed`)
+      : resolve(msg`${{ removed }} removed, ${{ kept }} kept`);
+  const reasons = report.entries.flatMap((entry) =>
+    entry.outcome === "failed" ? [entry.reason] : [],
+  );
+  return [counts, ...new Set(reasons)].slice(0, SHOWN_FAILURES + 1).join("\n\n");
+}
+
+/** Asks before a manual run, which covers every cleanup rule, worktrees too. */
+export function storageCleanupConfirmation(environments: ReadonlyArray<string>, resolve: M) {
+  return {
+    title: resolve(msg("Delete now?")),
+    message: resolve(
+      msg`Everything your cleanup rules match on ${{ environments: environments.join(", ") }} is deleted, including worktrees.`,
+    ),
+    confirmText: resolve(msg({ context: "verb, runs the cleanup" })`Delete`),
+  };
+}
