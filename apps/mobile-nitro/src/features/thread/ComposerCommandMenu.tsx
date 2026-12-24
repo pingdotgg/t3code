@@ -7,6 +7,7 @@ import {
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -515,8 +516,23 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
         })
       : NO_ENTRIES,
   );
-  const sameCheckout = settledCwd === cwd;
-  return sameCheckout ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
+  const entries = AsyncResult.getOrElse(result, () => null)?.entries ?? null;
+  // A new query keeps showing the last entries from the same checkout until its answer arrives.
+  const [answered, setAnswered] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly entries: NonNullable<typeof entries>;
+  } | null>(null);
+  if (entries !== null && settledCwd !== undefined && answered?.entries !== entries) {
+    setAnswered({ environmentId, cwd: settledCwd, entries });
+  }
+  if (!canReadFiles || settledCwd !== cwd) return [];
+  if (entries !== null) return entries;
+  return !AsyncResult.isFailure(result) &&
+    answered?.environmentId === environmentId &&
+    answered.cwd === cwd
+    ? answered.entries
+    : [];
 }
 
 /**
@@ -880,7 +896,7 @@ function MenuPopover(props: {
                 return {
                   id: `path:${entry.path}`,
                   type: "path",
-                  path: entry.path,
+                  path: projectPanelPath(entry.path),
                   kind: entry.kind,
                   label: parts[parts.length - 1] ?? entry.path,
                   description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
