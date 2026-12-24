@@ -7851,6 +7851,7 @@
   "194825587b4774fd": ["Baixando ", ["downloaded"], " MB de ", ["total"], " MB."],
   "db6a463e0ab588d4": ["Extraindo o ", ["name"], "."],
   "4737b0dad5c901c7": ["Verificando o ", ["name"], "."],
+  "2d2ebf90be26bf17": ["Executa o instalador da ", ["vendor"], ", que também pode alterar seu perfil do shell."],
   "f069a45313594bae": ["Instala em ", ["environment"], "."],
   "661c0c350ffee76c": ["Baixa ", ["size"], " MB em ", ["environment"], "."],
   "0d638292306b307d": "Instalado.",

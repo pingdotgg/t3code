@@ -7395,6 +7395,7 @@
   "194825587b4774fd": ["Downloading ", ["downloaded"], " MB of ", ["total"], " MB."],
   "db6a463e0ab588d4": ["Extracting ", ["name"], "."],
   "4737b0dad5c901c7": ["Checking ", ["name"], "."],
+  "2d2ebf90be26bf17": ["Runs ", ["vendor"], "'s installer, which may also change your shell profile."],
   "f069a45313594bae": ["Installs on ", ["environment"], "."],
   "661c0c350ffee76c": ["Downloads ", ["size"], " MB to ", ["environment"], "."],
   "0d638292306b307d": "Installed.",

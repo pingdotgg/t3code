@@ -8047,6 +8047,7 @@
   "194825587b4774fd": [["downloaded"], " MB von ", ["total"], " MB werden heruntergeladen."],
   "db6a463e0ab588d4": [["name"], " wird entpackt."],
   "4737b0dad5c901c7": [["name"], " wird geprüft."],
+  "2d2ebf90be26bf17": ["Führt das Installationsprogramm von ", ["vendor"], " aus, das auch dein Shell-Profil ändern kann."],
   "f069a45313594bae": ["Wird auf ", ["environment"], " installiert."],
   "661c0c350ffee76c": ["Lädt ", ["size"], " MB auf ", ["environment"], " herunter."],
   "0d638292306b307d": "Installiert.",
