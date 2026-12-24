@@ -119,7 +119,11 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     }
 
     const branches = await gitActions.refreshSelectedThreadBranches();
-    if (branches === null) return;
+    if (branches === null) {
+      // The thread shows why; this sheet would cover it.
+      returnToThread({ environmentId, threadId });
+      return;
+    }
     // Another client may have switched branches while the remote chooser was open.
     const startBranch = branches.find((branch) => branch.current)?.name;
     if (startBranch === undefined || startBranch !== branchName) {

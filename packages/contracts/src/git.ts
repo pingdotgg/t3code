@@ -143,7 +143,7 @@ export const GitRunStackedActionInput = Schema.Struct({
   /** The branch the user confirmed; the action fails if the checkout has moved off it. */
   expectedBranch: Schema.optional(GitRefName),
   filePaths: Schema.optional(Schema.Array(GitFilePath).check(Schema.isMinLength(1))),
-  /** A remote from `pushRemoteChoices`; ignored when Git config already names one. */
+  /** A remote from `pushRemoteChoices`; the push fails if Git config names another one by then. */
   pushRemote: Schema.optional(GitRefName),
   threadId: Schema.optional(ThreadId),
   projectId: Schema.optional(ProjectId),

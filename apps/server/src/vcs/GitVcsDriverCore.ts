@@ -3785,6 +3785,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
         detail,
       });
+    const hasOrigin = remoteNames.includes("origin");
+    if (!hasOrigin && remoteNames.length > 1) {
+      // With no upstream branch beside it, this is where Git pushes the branch, not its base.
+      const branchRemote = yield* readConfigValue(cwd, `branch.${refName}.remote`);
+      if (
+        branchRemote &&
+        remoteNames.includes(branchRemote) &&
+        !(yield* readConfigValue(cwd, `branch.${refName}.merge`))
+      ) {
+        return branchRemote;
+      }
+    }
     if (chosenRemoteName !== null) {
       // Only a configured remote, never a URL Git would also accept.
       if (remoteNames.includes(chosenRemoteName)) return chosenRemoteName;
@@ -3792,12 +3804,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         `${chosenRemoteName} is not a remote of this repository. Nothing was pushed.`,
       );
     }
-    if (remoteNames.includes("origin")) return "origin";
+    if (hasOrigin) return "origin";
     if (remoteNames.length <= 1) return remoteNames[0] ?? null;
     // In a fork with `upstream` and `fork` remotes, either one is a guess, and a wrong guess
     // publishes the branch somewhere the user never chose.
     return yield* fail(
-      `This repository has several remotes and none is named origin, so T3 Code won't guess where to push ${refName}. Choose a remote, or set remote.pushDefault in Git config. Nothing was pushed.`,
+      `This repository has several remotes and none is named origin, so T3 Code won't guess where to push ${refName}. Choose a remote, run git push -u <remote> ${refName}, or set remote.pushDefault in Git config. Nothing was pushed.`,
     );
   });
 

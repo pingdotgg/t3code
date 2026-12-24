@@ -12042,6 +12042,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.include(notARemote.detail, "is not a remote");
         assert.deepEqual(yield* pushedTo(), []);
 
+        // A remote set for the branch alone is where Git pushes it, so nothing is left to choose.
+        yield* git(cwd, ["switch", "-c", "configured", "--no-track"]);
+        yield* git(cwd, ["config", "branch.configured.remote", "upstream"]);
+        assert.deepEqual(
+          yield* driver.resolvePushRemoteChoices(cwd, { branch: "configured", hasUpstream: false }),
+          { remoteNames: ["fork", "upstream"], currentRemoteName: "upstream" },
+        );
+        yield* git(cwd, ["switch", "topic"]);
+
         const pushed = yield* driver.pushCurrentBranch(cwd, null, { chosenRemoteName: "fork" });
 
         assert.equal(pushed.upstreamBranch, "fork/topic");

@@ -43,15 +43,17 @@ export function GitConfirmScreen() {
           m,
         );
 
+  const [isRunning, setIsRunning] = useState(false);
   const run = (featureBranch: boolean) => {
     if (target === null || copy === null || branchName === null) return;
+    setIsRunning(true);
     void continueDefaultBranchAction(
       navigation,
       { target, status, canWrite: git.canWrite, canChangeBranch: git.canChangeBranch },
       action,
       featureBranch,
       branchName,
-    );
+    ).finally(() => setIsRunning(false));
   };
 
   return (
@@ -89,7 +91,7 @@ export function GitConfirmScreen() {
             icon="arrow.right.circle"
             label={copy?.continueLabel ?? m(msg("Continue"))}
             fullWidth
-            disabled={!git.canWrite || copy === null || target === null}
+            disabled={!git.canWrite || copy === null || target === null || isRunning}
             onPress={() => run(false)}
           />
           <Button
@@ -97,7 +99,7 @@ export function GitConfirmScreen() {
             label={m(msg("Feature branch & continue"))}
             tone="primary"
             fullWidth
-            disabled={!git.canChangeBranch || copy === null || target === null}
+            disabled={!git.canChangeBranch || copy === null || target === null || isRunning}
             onPress={() => run(true)}
           />
         </View>
