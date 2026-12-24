@@ -338,6 +338,41 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
       }),
   );
 
+  it.effect("[#64083] a handoff prompt still runs when its caller finished without a Stop", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("story-handoff-finished");
+      const handoffCwd = yield* checkpointWorkspace("story-handoff-finished-target");
+      const story = Story.make({ name: "handoff-finished-caller", defaultModel: codexModel });
+      const t1 = Thread.ref("handoff-finished-caller");
+      yield* story(
+        Story.when(Thread.create(t1, { worktreePath: cwd })),
+        Story.when(Thread.send(t1, "move to a worktree")),
+        Story.call(Provider.startTurn, { threadId: t1, cwd }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed"]),
+        Story.when(
+          Thread.updateMetadata(t1, {
+            worktreePath: handoffCwd,
+            continuation: { text: "continue in the worktree" },
+          }),
+        ),
+        Story.call(Provider.unloadThread, { threadId: t1 }),
+        Story.succeed(Provider.unloadThread),
+        Story.call(Provider.startTurn, {
+          threadId: t1,
+          text: /continue in the worktree/,
+          cwd: handoffCwd,
+        }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed"]),
+      );
+    }),
+  );
+
   it.effect(
     "[PR #27141] Stop during a restart interrupts the turn the restart could not stop",
     () => {
