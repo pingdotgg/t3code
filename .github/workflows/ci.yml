@@ -201,44 +201,7 @@ jobs:
         if: ${{ !cancelled() && steps.electron.outcome == 'success' && steps.apt.outcome == 'success' && needs.changes.outputs.build != 'false' }}
         run: vp run build:desktop
 
-      - name: Verify preload bundle output
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node apps/desktop/scripts/verify-preload-bundle.mjs
-
-      - name: Check the web app's startup chunk budget
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node apps/web/scripts/verify-eager-chunks.ts
-
-      # Release-only otherwise; build-exe rejects imports a single-executable cannot resolve.
-      - name: Build CLI single-executable
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          node apps/server/scripts/cli.ts build-exe
-          apps/server/dist-exe/t3 --version
-
-      # The release launch check, run unpackaged against the same old-state fixture, for
-      # startup and sidebar changes. Packaging and signing stay release-only.
-      - name: Open the seeded thread in the built desktop app
-        id: desktop_launch
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.desktop_launch != 'false' }}
-        timeout-minutes: 4
-        run: |
-          electron=$(node -p "require('./apps/desktop/node_modules/electron')")
-          xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app apps/desktop \
-            --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
-
-      - name: Upload desktop launch check
-        if: ${{ failure() && steps.desktop_launch.outcome == 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop-launch-check
-          path: ${{ runner.temp }}/desktop-launch-check
-          if-no-files-found: ignore
-
-      # Browser tests run source modules; this boots the production chunk graph. The
-      # desktop build above already produced apps/web/dist, and the client waits about
-      # 15s for a session that never comes, so this runs here instead of in Test Web,
-      # which gates the whole run. Chromium comes from the cache Test Web shares.
+      # Chromium for the built web client's boot check, from the cache Test Web shares.
       - name: Resolve Playwright version
         id: playwright_version
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
@@ -265,10 +228,83 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
-      - name: Boot the built web client
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
-        timeout-minutes: 3
-        run: node apps/web/scripts/verify-built-boot.ts
+      # These only read the build output and write to separate places, so they run at once.
+      # A check added here must not write to a dist directory another one reads.
+      - name: Verify build outputs
+        id: verify_build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          RUN_DESKTOP_LAUNCH: ${{ needs.changes.outputs.desktop_launch }}
+          RUN_WEB_BOOT: ${{ needs.changes.outputs.test_web }}
+        run: |
+          log_dir=$(mktemp -d)
+          declare -A names logs
+          # Names the check just started in the background, which logs to $log_dir/$1.
+          started() { logs[$!]="$log_dir/$1"; names[$!]="$2"; }
+
+          # A check that can hang stops before the step timeout so its log still prints. These
+          # first two only read a built file, and knip does not see a script behind `timeout`.
+          (
+            node apps/desktop/scripts/verify-preload-bundle.mjs
+          ) > "$log_dir/preload" 2>&1 &
+          started preload "Verify preload bundle output"
+
+          (
+            node apps/web/scripts/verify-eager-chunks.ts
+          ) > "$log_dir/eager-chunks" 2>&1 &
+          started eager-chunks "Check the web app's startup chunk budget"
+
+          # Release-only otherwise; build-exe rejects imports a single-executable cannot resolve.
+          (
+            timeout -k 10 3m node apps/server/scripts/cli.ts build-exe
+            timeout -k 10 30 apps/server/dist-exe/t3 --version
+          ) > "$log_dir/build-exe" 2>&1 &
+          started build-exe "Build CLI single-executable"
+
+          # The release launch check, run unpackaged against the same old-state fixture, for
+          # startup and sidebar changes. Packaging and signing stay release-only.
+          if [ "$RUN_DESKTOP_LAUNCH" != "false" ]; then
+            (
+              electron=$(node -p "require('./apps/desktop/node_modules/electron')")
+              timeout -k 10 4m xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" \
+                --app apps/desktop --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+            ) > "$log_dir/desktop-launch" 2>&1 &
+            started desktop-launch "Open the seeded thread in the built desktop app"
+          fi
+
+          # Browser tests run source modules; this boots the production chunk graph. The desktop
+          # build already produced apps/web/dist, so it runs here instead of in Test Web, which
+          # gates the whole run.
+          if [ "$RUN_WEB_BOOT" != "false" ]; then
+            (
+              timeout -k 10 3m node apps/web/scripts/verify-built-boot.ts
+            ) > "$log_dir/web-boot" 2>&1 &
+            started web-boot "Boot the built web client"
+          fi
+
+          failed=0
+          for _ in "${!names[@]}"; do
+            status=0
+            wait -n -p pid || status=$?
+            echo "::group::${names[$pid]} (exit $status)"
+            cat "${logs[$pid]}"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${names[$pid]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      # The launch check writes this directory only when it fails.
+      - name: Upload desktop launch check
+        if: ${{ failure() && steps.verify_build.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-launch-check
+          path: ${{ runner.temp }}/desktop-launch-check
+          if-no-files-found: ignore
 
   # Everything except `t3` (apps/server) and the web app, which has its own job
   # below. `--parallel` drops the package dependency ordering that `vp run`
@@ -354,8 +390,6 @@ jobs:
       - name: Test
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
-          T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/t3code-client-wire-benchmark.md
-          T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: ${{ runner.temp }}/client-wire-benchmark.json
         run: |
           set -o pipefail
           filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web')
@@ -369,6 +403,20 @@ jobs:
           for line in sys.stdin:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
+
+      # `@t3tools/client-runtime#test` is remotely cached, so run the wire benchmark
+      # uncached whenever client-runtime is in scope so `Check` always gets its artifact.
+      # It also runs after a failed suite: a budget regression must still publish its numbers.
+      - name: Measure client wire benchmark
+        if: >-
+          !cancelled() &&
+          (needs.changes.outputs.test_packages == '' ||
+          contains(needs.changes.outputs.test_packages, '@t3tools/client-runtime'))
+        working-directory: packages/client-runtime
+        env:
+          T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/t3code-client-wire-benchmark.md
+          T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: ${{ runner.temp }}/client-wire-benchmark.json
+        run: vp test run benchmarks/wireEfficiency.test.ts
 
       - name: Detect client wire benchmark report
         id: client_wire_benchmark
@@ -482,6 +530,8 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       # Depth 2 brings the base commit the change is diffed against.
+      # Server tests read no source from the apps excluded here. Their manifests and vendored
+      # deps stay: ci-changes and the lockfile check need every workspace package.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -489,7 +539,32 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+            !/apps/web/*
+            /apps/web/package.json
+            /apps/web/deps/
+            !/apps/mobile/*
+            /apps/mobile/package.json
+            /apps/mobile/deps/
+            !/apps/mobile-nitro/*
+            /apps/mobile-nitro/package.json
+            /apps/mobile-nitro/Modules/
+            !/apps/mobile-nitro/Modules/*/*
+            /apps/mobile-nitro/Modules/*/package.json
+            !/apps/desktop/*
+            /apps/desktop/package.json
+            !/apps/marketing/*
+            /apps/marketing/package.json
+            !/apps/docs/*
+            /apps/docs/package.json
+            !/assets/dev/
+            !/assets/nightly/
+            !/docs/*
+            /docs/README.md
+            /docs/user/t3-connect-troubleshooting.md
+            !/evals/*
+            /evals/package.json
+            !/infra/relay/*
+            /infra/relay/package.json
           sparse-checkout-cone-mode: false
 
       - name: Detect affected jobs
@@ -501,6 +576,8 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          install-args: --filter=t3... --filter=@t3tools/monorepo --filter=@t3tools/scripts --filter=!@t3tools/web
+          save-pnpm-store: ${{ matrix.shard == 1 }}
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
@@ -635,17 +712,22 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.cargo-target
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: |
-            /*
-            !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+            /.cargo/
+            /native/resource-monitor/
+            /native/kde-snap-shot/
+            /native/hyprland-snap-shot/
           sparse-checkout-cone-mode: false
 
       - name: Setup Rust
+        id: rust_toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
@@ -656,6 +738,18 @@ jobs:
           for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
             cargo fmt --manifest-path "native/$crate/Cargo.toml" -- --check
           done
+
+      - name: Cache Cargo artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            .cargo-target
+          key: rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust_toolchain.outputs.cachekey }}-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/kde-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.lock') }}
+          # Same toolchain only: older toolchains' artifacts are dead weight every later save would keep.
+          restore-keys: rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust_toolchain.outputs.cachekey }}-
 
       - name: Test Rust crates
         run: |

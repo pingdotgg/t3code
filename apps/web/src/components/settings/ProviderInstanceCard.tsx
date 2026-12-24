@@ -1,4 +1,39 @@
+import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER,
+  type EnvironmentDraftRow,
+  environmentRowBlocksPublish,
+  makeEnvironmentDraftRow,
+  nextProviderEnvironmentWithFieldSecret,
+  nextProviderEnvironmentWithFieldValue,
+  patchEnvironmentRow,
+  providerEnvironmentWithoutNames,
+  publishEnvironmentRows,
+  reconcileEnvironmentDraft,
+  seedEnvironmentDraft,
+  withEnvironmentRowSecret,
+} from "@t3tools/client-runtime/provider-environment-variables";
+import {
+  isProviderSwitchFixed,
+  managedInstanceLocks,
+  managedProviderEnableDenial,
+  readCodexSetupMode,
+  readProviderConfigText,
+  withProviderAccentColor,
+  withProviderConfig,
+  withProviderDisplayName,
+  withProviderEnabled,
+  withGenericProviderEnvironment,
+  withProviderEnvironment,
+} from "@t3tools/client-runtime/provider-instance-settings";
+import { deriveProviderSettingsFields } from "@t3tools/client-runtime/provider-settings-form";
+import {
+  getProviderInstanceSummary,
+  getProviderStatusKey,
+  getProviderVersionLabel,
+  providerAuthLabel,
+} from "@t3tools/client-runtime/provider-status";
 import { Spinner } from "~/components/ui/spinner";
 
 import {
@@ -19,20 +54,18 @@ import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
+import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   isProviderDriverKind,
-  resolveProviderInstanceEnabled,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceId,
-  type AcpRegistryUrlAuthAction,
-  type EnvironmentId,
-  type ProjectId,
   type ProviderDriverKind,
-  type SecretReference,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 
 import {
   type CustomModelDefinition,
@@ -50,19 +83,13 @@ import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
-import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
-import { disallowedProviderMessage, isManagedDriverAllowed } from "@t3tools/contracts";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type {
   ProviderClientDefinition,
   ProviderEnvironmentField,
 } from "@t3tools/provider-core/client";
-import {
-  deriveProviderSettingsFields,
-  ProviderSettingsForm,
-  reconcileRowsDraft,
-  seedRowsDraft,
-} from "./ProviderSettingsForm";
+import { ProviderSettingsForm } from "./ProviderSettingsForm";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
@@ -72,26 +99,14 @@ import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
-import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import {
   type CustomModelSave,
   customModelsKey,
   pendingCustomModelSaves,
   settleCustomModelSave,
 } from "./customModelSaves.logic";
-import { getProviderRestartNotice } from "../ProviderUpdateLaunchNotification.logic";
-import {
-  getProviderReinstallCommand,
-  getProviderVersionAdvisoryPresentation,
-  PROVIDER_STATUS_STYLES,
-  getProviderStatusKey,
-  getProviderSummary,
-  getProviderVersionLabel,
-  providerAuthLabel,
-} from "./providerStatus";
+import { PROVIDER_STATUS_STYLES } from "./providerStatus";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-const ENVIRONMENT_VARIABLE_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
 function ProviderStatusDiagnostic({
   detail,
@@ -102,95 +117,6 @@ function ProviderStatusDiagnostic({
 }) {
   if (!detail) return children;
   return <SharedTooltipTrigger render={children} label={detail} />;
-}
-
-const ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER = "VARIABLE_NAME";
-
-let environmentVariableDraftId = 0;
-const DRAFT_ROW_ID_PREFIX = "provider-env-";
-const nextEnvironmentVariableDraftId = () =>
-  `${DRAFT_ROW_ID_PREFIX}${environmentVariableDraftId++}`;
-
-type EnvironmentDraftRow = {
-  readonly id: string;
-  readonly name: string;
-  readonly value: ProviderInstanceEnvironmentVariable["value"];
-  readonly sensitive: boolean;
-  readonly valueRedacted?: boolean;
-};
-
-let savedEnvironmentVariableRowId = 0;
-
-function makeEnvironmentDraftRow(
-  variable: ProviderInstanceEnvironmentVariable,
-  id: string,
-): EnvironmentDraftRow {
-  return {
-    id,
-    name: variable.name,
-    value: variable.value,
-    sensitive: variable.sensitive,
-    ...(variable.valueRedacted !== undefined ? { valueRedacted: variable.valueRedacted } : {}),
-  };
-}
-
-// A blank row is skipped; any other row with a bad name, or a saved secret with no name, holds back every edit.
-function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
-  const name = row.name.trim();
-  if (ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) return false;
-  return (
-    name.length > 0 || row.value !== "" || row.sensitive !== true || row.valueRedacted === true
-  );
-}
-
-// A reseed gives each variable the id of the next unclaimed row with its current name, so another
-// tab's edit neither remounts a row mid-typing nor hands its typed value to another variable.
-function toEnvironmentDraftRows(
-  environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
-  previousRows: ReadonlyArray<EnvironmentDraftRow> = [],
-) {
-  const unclaimed = [...previousRows];
-  return environment.map((variable) => {
-    const match = unclaimed.findIndex((row) => row.name === variable.name);
-    const [previous] = match < 0 ? [] : unclaimed.splice(match, 1);
-    return makeEnvironmentDraftRow(
-      variable,
-      previous?.id ?? `saved-env-${savedEnvironmentVariableRowId++}`,
-    );
-  });
-}
-
-function environmentValuesEqual(
-  left: ProviderInstanceEnvironmentVariable["value"],
-  right: ProviderInstanceEnvironmentVariable["value"],
-): boolean {
-  if (typeof left === "string" || typeof right === "string") return left === right;
-  return left.provider === right.provider && left.reference === right.reference;
-}
-
-function providerEnvironmentsEqual(
-  left: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
-  right: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every((variable, index) => {
-      const other = right[index];
-      return (
-        other !== undefined &&
-        variable.name === other.name &&
-        environmentValuesEqual(variable.value, other.value) &&
-        variable.sensitive === other.sensitive &&
-        variable.valueRedacted === other.valueRedacted
-      );
-    })
-  );
-}
-
-function readConfigString(config: unknown, key: string): string | null {
-  if (config === null || typeof config !== "object") return null;
-  const value = (config as Record<string, unknown>)[key];
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
 /** Preserve explicit empty arrays/objects; clearing a custom list differs from selecting driver defaults. */
@@ -248,22 +174,17 @@ function ProviderAuthEmail(props: { readonly email: string | undefined }) {
   );
 }
 
-type ProviderVersionAdvisory = NonNullable<
-  ReturnType<typeof getProviderVersionAdvisoryPresentation>
->;
-
 // The popover and the Status row both offer the same update action, so the
 // label, busy state and progress line live in one place.
 function ProviderVersionUpdateAction(props: {
-  readonly advisory: ProviderVersionAdvisory;
-  readonly isReinstall: boolean;
+  readonly label: string;
   readonly isUpdating: boolean;
   readonly progress: string | null;
   readonly problem: string | null;
   readonly stretch: boolean;
   readonly onRun: () => void;
 }) {
-  const { advisory, isReinstall, isUpdating, progress, problem, stretch, onRun } = props;
+  const { label, isUpdating, progress, problem, stretch, onRun } = props;
   const gt = useGT();
   return (
     <>
@@ -276,13 +197,7 @@ function ProviderVersionUpdateAction(props: {
         onClick={onRun}
       >
         {isUpdating ? <Spinner /> : <DownloadIcon />}
-        {isUpdating
-          ? gt`Updating`
-          : advisory.targetVersion
-            ? gt`Install ${{ version: getProviderVersionLabel(advisory.targetVersion) }}`
-            : isReinstall
-              ? gt`Reinstall`
-              : gt`Update now`}
+        {isUpdating ? gt`Updating` : label}
       </Button>
       {progress || problem ? (
         <p
@@ -304,59 +219,6 @@ function readProviderEnvironmentVariable(
   name: string,
 ): ProviderInstanceEnvironmentVariable | undefined {
   return environment?.find((variable) => variable.name === name);
-}
-
-function providerEnvironmentWithoutNames(
-  environment: ReadonlyArray<ProviderInstanceEnvironmentVariable> | undefined,
-  names: ReadonlySet<string>,
-): ReadonlyArray<ProviderInstanceEnvironmentVariable> {
-  return (environment ?? []).filter((variable) => !names.has(variable.name));
-}
-
-export function nextProviderEnvironmentWithFieldValue(
-  environment: ReadonlyArray<ProviderInstanceEnvironmentVariable> | undefined,
-  field: ProviderEnvironmentField,
-  value: string,
-): ReadonlyArray<ProviderInstanceEnvironmentVariable> {
-  const trimmed = value.trim();
-  const next: ProviderInstanceEnvironmentVariable[] = [];
-  let found = false;
-
-  for (const variable of environment ?? []) {
-    if (variable.name !== field.name) {
-      next.push(variable);
-      continue;
-    }
-    found = true;
-    if (trimmed.length > 0) {
-      next.push({
-        name: variable.name,
-        value: trimmed,
-        sensitive: field.sensitive ?? true,
-      });
-    }
-  }
-
-  if (!found && trimmed.length > 0) {
-    next.push({
-      name: field.name,
-      value: trimmed,
-      sensitive: field.sensitive ?? true,
-    });
-  }
-
-  return next;
-}
-
-export function nextProviderEnvironmentWithFieldSecret(
-  environment: ReadonlyArray<ProviderInstanceEnvironmentVariable> | undefined,
-  field: ProviderEnvironmentField,
-  secret: SecretReference | undefined,
-): ReadonlyArray<ProviderInstanceEnvironmentVariable> {
-  const others = providerEnvironmentWithoutNames(environment, new Set([field.name]));
-  return secret === undefined
-    ? others
-    : [...others, { name: field.name, value: secret, sensitive: true }];
 }
 
 function ProviderEnvironmentFieldRow(props: {
@@ -438,40 +300,16 @@ export function ProviderEnvironmentSection(props: {
   readonly environmentId?: EnvironmentId | undefined;
 }) {
   const gt = useGT();
-  const [storedDraft, setDraft] = useState(() =>
-    seedRowsDraft(props.environment, toEnvironmentDraftRows),
-  );
-  let draft = reconcileRowsDraft(
-    storedDraft,
-    props.environment,
-    providerEnvironmentsEqual,
-    (environment) => toEnvironmentDraftRows(environment, storedDraft.rows),
-  );
-  if (draft.rows !== storedDraft.rows) {
-    // Keep rows the server never acknowledged, even across an external reseed.
-    const acknowledged = new Set(storedDraft.seen.map((variable) => variable.name));
-    const unpublished = storedDraft.rows.filter(
-      (row) =>
-        row.id.startsWith(DRAFT_ROW_ID_PREFIX) &&
-        !acknowledged.has(row.name) &&
-        !draft.rows.some((incoming) => incoming.name === row.name),
-    );
-    if (unpublished.length > 0) draft = { ...draft, rows: [...draft.rows, ...unpublished] };
-  }
+  const [storedDraft, setDraft] = useState(() => seedEnvironmentDraft(props.environment));
+  const draft = reconcileEnvironmentDraft(storedDraft, props.environment);
   if (draft !== storedDraft) setDraft(draft);
   const rows = draft.rows;
   const setRows = (nextRows: ReadonlyArray<EnvironmentDraftRow>) =>
     setDraft({ ...draft, rows: nextRows });
 
   const publishRows = (nextRows: ReadonlyArray<EnvironmentDraftRow>) => {
-    const published: ProviderInstanceEnvironmentVariable[] = [];
-    for (const row of nextRows) {
-      if (environmentRowBlocksPublish(row)) return;
-      const name = row.name.trim();
-      if (!ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) continue;
-      const { id: _id, ...rest } = row;
-      published.push({ ...rest, name });
-    }
+    const published = publishEnvironmentRows(nextRows);
+    if (published === null) return;
     setDraft({ rows: nextRows, seen: draft.seen, lastPublished: published });
     props.onChange(published);
   };
@@ -479,25 +317,15 @@ export function ProviderEnvironmentSection(props: {
   const updateVariable = (id: string, patch: Partial<Omit<EnvironmentDraftRow, "id">>) => {
     // A row named like a pinned variable renders as the policy's, with no way to edit or remove it.
     if (patch.name !== undefined && props.managed?.names.has(patch.name)) return;
-    const nextRows = rows.map((row) =>
-      row.id === id
-        ? {
-            ...row,
-            ...patch,
-            ...(patch.value !== undefined ? { valueRedacted: false } : {}),
-          }
-        : row,
-    );
+    const nextRows = rows.map((row) => (row.id === id ? patchEnvironmentRow(row, patch) : row));
     setRows(nextRows);
     publishRows(nextRows);
   };
 
   const setVariableSecret = (id: string, secret: SecretReference | undefined) => {
-    const nextRows = rows.map((row) => {
-      if (row.id !== id) return row;
-      const { valueRedacted: _valueRedacted, ...rest } = row;
-      return { ...rest, value: secret ?? "" };
-    });
+    const nextRows = rows.map((row) =>
+      row.id === id ? withEnvironmentRowSecret(row, secret) : row,
+    );
     setRows(nextRows);
     publishRows(nextRows);
   };
@@ -508,16 +336,7 @@ export function ProviderEnvironmentSection(props: {
     publishRows(nextRows);
   };
 
-  const addVariable = () =>
-    setRows([
-      ...rows,
-      {
-        id: nextEnvironmentVariableDraftId(),
-        name: "",
-        value: "",
-        sensitive: true,
-      },
-    ]);
+  const addVariable = () => setRows([...rows, makeEnvironmentDraftRow()]);
 
   return (
     <SettingsRow
@@ -676,7 +495,8 @@ function ProjectOverrideInheritance({
   projectEnabled,
   deviceEnabled,
 }: {
-  readonly projectEnabled: boolean;
+  /** Null when the project's checkouts disagree. */
+  readonly projectEnabled: boolean | null;
   readonly deviceEnabled: boolean;
 }) {
   const gt = useGT();
@@ -740,9 +560,11 @@ function ProjectOverrideInheritance({
                   layer.effective ? "text-foreground" : "text-muted-foreground",
                 )}
               >
-                {layer.enabled
-                  ? gt({ context: "setting state" })`On`
-                  : gt({ context: "setting state" })`Off`}
+                {layer.enabled === null
+                  ? gt({ context: "values differ across targets" })`Mixed`
+                  : layer.enabled
+                    ? gt({ context: "setting state" })`On`
+                    : gt({ context: "setting state" })`Off`}
                 {layer.effective ? (
                   <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
                 ) : (
@@ -758,8 +580,12 @@ function ProjectOverrideInheritance({
 }
 
 interface ProjectOverrideControl {
-  readonly value: boolean | undefined;
+  readonly overridden: boolean;
+  readonly mixed: boolean;
   readonly effectiveEnabled: boolean;
+  readonly disabled: boolean;
+  /** Why this environment cannot take a choice for the project. */
+  readonly denial: string | undefined;
   readonly onChange: (next: boolean) => void;
   readonly onReset: () => void;
 }
@@ -789,9 +615,10 @@ interface ProviderInstanceCardProps {
   readonly onFavoriteModelsChange: (next: ReadonlyArray<string>) => void;
   readonly onToggleFavorite: (model: string) => void;
   readonly onModelOrderChange: (next: ReadonlyArray<string>) => void;
-  readonly onRunUpdate?: (() => void) | undefined;
-  readonly onInstallRecommended?: (() => void) | undefined;
-  readonly isUpdating?: boolean | undefined;
+  /** Undefined where this session can't change the provider. */
+  readonly onRunUpdate?: ((targetVersion: string | undefined) => void) | undefined;
+  /** This client asked for an update whose answer is still out. */
+  readonly isUpdateDispatching?: boolean | undefined;
   readonly onAcceptUrlAuth?: ((action: AcpRegistryUrlAuthAction) => void) | undefined;
   readonly environmentId?: EnvironmentId | undefined;
   readonly secretSources?: ReadonlyArray<SecretSource>;
@@ -861,8 +688,7 @@ export function ProviderInstanceCard({
   onToggleFavorite,
   onModelOrderChange,
   onRunUpdate,
-  onInstallRecommended,
-  isUpdating = false,
+  isUpdateDispatching = false,
   onAcceptUrlAuth,
   environmentId,
   acpProjects = EMPTY_ACP_PROJECTS,
@@ -871,14 +697,14 @@ export function ProviderInstanceCard({
 }: ProviderInstanceCardProps) {
   const gt = useGT();
   const m = useMessages();
-  const enabled = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
+  const switchedOn = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
+  // On in some of a project's checkouts still runs there, so its status shows.
+  const enabled = switchedOn || projectOverride?.mixed === true;
   const effectiveProvider = liveProvider && { ...liveProvider, enabled };
   const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
   const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
   const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
-  const summary = enabled
-    ? getProviderSummary(effectiveProvider, m)
-    : { headline: gt({ context: "provider status" })`Disabled`, detail: null };
+  const summary = getProviderInstanceSummary(liveProvider, enabled, m);
   const authEmail = liveProvider?.auth.email?.trim();
   const isAuthenticated = enabled && liveProvider?.auth.status === "authenticated";
   const authLabel =
@@ -886,62 +712,33 @@ export function ProviderInstanceCard({
       ? (providerAuthLabel(liveProvider.auth, m) ?? null)
       : null;
   const versionLabel = getProviderVersionLabel(liveProvider?.version);
-  const updateAdvisory = getProviderVersionAdvisoryPresentation(
-    liveProvider?.versionAdvisory,
-    liveProvider?.compatibilityAdvisory,
-    enabled,
-    m,
-  );
-  const reinstallCommand =
-    enabled && !updateAdvisory ? getProviderReinstallCommand(liveProvider) : null;
-  const isReinstall = reinstallCommand !== null;
-  const versionAdvisory =
-    updateAdvisory ??
-    (isReinstall
-      ? {
-          title: gt`Reinstall needed`,
-          detail: gt`This installation is missing files it needs to start. Reinstall it to fix it.`,
-          updateCommand: reinstallCommand,
-          emphasis: "strong" as const,
-          targetVersion: null,
-        }
-      : null);
+  const {
+    advisory: versionAdvisory,
+    isReinstall,
+    isUpdating,
+    progress: updateProgress,
+    problem: updateProblem,
+    restartNotice,
+    run: versionAction,
+  } = providerVersionState(liveProvider, { enabled, dispatching: isUpdateDispatching }, m);
   const updateCommand = versionAdvisory?.updateCommand ?? null;
-  const updateState = liveProvider?.updateState;
-  const updateProgress = isUpdating
-    ? ((updateState?.status === "queued" || updateState?.status === "running"
-        ? updateState.message
-        : null) ?? gt`Starting update`)
-    : null;
-  const updateProblem =
-    !isUpdating && (updateState?.status === "failed" || updateState?.status === "unchanged")
-      ? updateState.message
-      : null;
-  const restartNotice =
-    enabled && !isUpdating && liveProvider ? getProviderRestartNotice(liveProvider) : null;
   const hasCompatibilityWarning =
     compatibility !== undefined &&
     compatibility.status !== "supported" &&
     compatibility.status !== "unknown";
   const VersionAdvisoryIcon =
     hasCompatibilityWarning || isReinstall ? AlertTriangleIcon : ArrowUpCircleIcon;
-  const onRunVersionAction = readOnly
-    ? undefined
-    : versionAdvisory?.targetVersion
-      ? onInstallRecommended
-      : onRunUpdate;
+  const onRunVersionAction =
+    readOnly || versionAction === null || onRunUpdate === undefined
+      ? undefined
+      : () => onRunUpdate(versionAction.targetVersion);
   const urlAuthAction = liveProvider?.auth.action;
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
-  const managedDriverReason = isManagedDriverAllowed(managedPolicy, instance.driver)
-    ? undefined
-    : disallowedProviderMessage(
-        managedPolicy?.organization,
-        driverOption?.label ?? String(instance.driver),
-      );
+  const managedDriverReason = managedProviderEnableDenial(managedPolicy, instance.driver);
   const { copyToClipboard } = useCopyToClipboard<{ providerName: string }>({
     onCopy: ({ providerName }) => {
       toastManager.add({
@@ -986,22 +783,14 @@ export function ProviderInstanceCard({
     liveModels: liveProvider?.models,
     customModels,
   });
-  const updateDisplayName = (value: string) => {
-    const trimmed = value.trim();
-    const { displayName: _omit, ...rest } = instance;
-    onUpdate(
-      trimmed.length > 0
-        ? ({ ...rest, displayName: trimmed } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
-    );
-  };
+  const updateDisplayName = (value: string) => onUpdate(withProviderDisplayName(instance, value));
 
   const updateEnabled = (value: boolean) => {
     if (projectOverride) {
       projectOverride.onChange(value);
       return;
     }
-    onUpdate({ ...instance, enabled: value });
+    onUpdate(withProviderEnabled(instance, value));
   };
 
   const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
@@ -1010,34 +799,11 @@ export function ProviderInstanceCard({
   const updateUsageAccess = (allowed: boolean) =>
     onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
 
-  const updateAccentColor = (value: string) => {
-    const normalized = normalizeProviderAccentColor(value);
-    const { accentColor: _omit, ...rest } = instance;
-    onUpdate(
-      normalized
-        ? ({ ...rest, accentColor: normalized } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
-    );
-  };
-
-  const updateConfig = (nextConfig: Record<string, unknown> | undefined) => {
-    const { config: _omit, ...rest } = instance;
-    onUpdate(
-      nextConfig !== undefined
-        ? ({ ...rest, config: nextConfig } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
-    );
-  };
-
-  const updateEnvironment = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) => {
-    const cleaned = environment.filter((variable) => variable.name.trim().length > 0);
-    const { environment: _omit, ...rest } = instance;
-    onUpdate(
-      cleaned.length > 0
-        ? ({ ...rest, environment: cleaned } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
-    );
-  };
+  const updateAccentColor = (value: string) => onUpdate(withProviderAccentColor(instance, value));
+  const updateConfig = (config: Record<string, unknown> | undefined) =>
+    onUpdate(withProviderConfig(instance, config));
+  const updateEnvironment = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) =>
+    onUpdate(withProviderEnvironment(instance, environment));
   const environmentFields = driverOption?.environmentFields ?? [];
   const environmentFieldNames = new Set(environmentFields.map((field) => field.name));
   const genericEnvironment = providerEnvironmentWithoutNames(
@@ -1046,12 +812,7 @@ export function ProviderInstanceCard({
   );
   const updateGenericEnvironment = (
     environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
-  ) => {
-    const dedicatedEnvironment = (instance.environment ?? []).filter((variable) =>
-      environmentFieldNames.has(variable.name),
-    );
-    updateEnvironment([...dedicatedEnvironment, ...environment]);
-  };
+  ) => onUpdate(withGenericProviderEnvironment(instance, environmentFieldNames, environment));
   const updateEnvironmentField = (field: ProviderEnvironmentField, value: string) => {
     updateEnvironment(nextProviderEnvironmentWithFieldValue(instance.environment, field, value));
   };
@@ -1071,14 +832,14 @@ export function ProviderInstanceCard({
       displayName={displayName}
       accentColor={accentColor}
       acpRegistryAgentId={
-        readConfigString(instance.config, "source") === "local"
+        readProviderConfigText(instance.config, "source") === "local"
           ? undefined
-          : (readConfigString(instance.config, "agentId") ?? undefined)
+          : (readProviderConfigText(instance.config, "agentId") ?? undefined)
       }
       acpRegistryIconUrl={
-        readConfigString(instance.config, "source") === "local"
+        readProviderConfigText(instance.config, "source") === "local"
           ? undefined
-          : (readConfigString(instance.config, "registryIconUrl") ?? undefined)
+          : (readProviderConfigText(instance.config, "registryIconUrl") ?? undefined)
       }
       showBadge={Boolean(accentColor)}
       className="h-5 min-w-5"
@@ -1180,8 +941,7 @@ export function ProviderInstanceCard({
           </div>
           {onRunVersionAction ? (
             <ProviderVersionUpdateAction
-              advisory={versionAdvisory}
-              isReinstall={isReinstall}
+              label={versionAction?.label ?? ""}
               isUpdating={isUpdating}
               progress={updateProgress}
               problem={updateProblem}
@@ -1288,30 +1048,34 @@ export function ProviderInstanceCard({
           </span>
         </div>
         <span className="pointer-events-none relative flex h-5 shrink-0 items-center gap-1 *:pointer-events-auto">
-          {projectOverride?.value !== undefined ? (
+          {projectOverride?.overridden ? (
             <span className="flex items-center">
               <ProjectOverrideInheritance
-                projectEnabled={projectOverride.value}
+                projectEnabled={projectOverride.mixed ? null : projectOverride.effectiveEnabled}
                 deviceEnabled={resolveProviderInstanceEnabled(instance)}
               />
               <SettingResetButton
                 ariaLabel={gt`Reset ${{ provider: displayName }} enablement to default`}
                 tooltip={gt`Reset to the device setting`}
-                disabled={readOnly || !canWriteSettings}
+                disabled={projectOverride.disabled}
                 onClick={projectOverride.onReset}
               />
             </span>
           ) : null}
           {/* The policy refuses switching it on; switching it off stays the user's call. */}
-          <ManagedControl reason={enabled ? undefined : managedDriverReason}>
+          <ManagedControl
+            reason={projectOverride?.denial ?? (enabled ? undefined : managedDriverReason)}
+          >
             <Switch
-              checked={enabled}
+              checked={switchedOn}
+              mixed={projectOverride?.mixed === true}
               disabled={
-                instance.driver === "grok" ||
-                readOnly ||
-                (projectOverride !== undefined && !canWriteSettings)
+                isProviderSwitchFixed(instance.driver) ||
+                (projectOverride ? projectOverride.disabled : readOnly)
               }
-              onCheckedChange={(checked) => updateEnabled(Boolean(checked))}
+              onCheckedChange={(checked) =>
+                updateEnabled(checked && managedDriverReason === undefined)
+              }
               aria-label={gt`Enable ${{ provider: displayName }}`}
             />
           </ManagedControl>
@@ -1371,8 +1135,7 @@ export function ProviderInstanceCard({
       {versionAdvisory && onRunVersionAction ? (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <ProviderVersionUpdateAction
-            advisory={versionAdvisory}
-            isReinstall={isReinstall}
+            label={versionAction?.label ?? ""}
             isUpdating={isUpdating}
             progress={updateProgress}
             problem={updateProblem}
@@ -1412,7 +1175,6 @@ export function ProviderInstanceCard({
       definition={driverOption}
       value={instance.config}
       idPrefix={`provider-instance-${instanceId}`}
-      variant="settings"
       onChange={updateConfig}
       managed={instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }}
       environmentId={environmentId}

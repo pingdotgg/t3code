@@ -3,22 +3,23 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 import { expect, it } from "@effect/vitest";
+import type { AgentSessionSource } from "@t3tools/contracts/agentSessions";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import {
-  type AgentSessionSource,
-  type ServerSettingsError,
   CommandId,
   EventId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   MessageId,
   RunId,
   ThreadId,
-  type ApplicationStoredEvent,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -450,13 +451,17 @@ const makeImporter = Effect.fn(function* (
   };
 });
 
+const runtimeOf = Effect.fn(function* (threadId: ThreadId) {
+  const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+  return (yield* runtimes.list()).find((runtime) => runtime.threadId === threadId);
+});
+
 it.effect(
   "ignores owned sessions, including archived and deleted threads, but imports other instances and unowned sessions",
   () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const events = yield* EventStore.EventStoreV2;
-      const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
       const active = candidate(CODEX_MODEL_SELECTION, "active");
       const archived = candidate(
         CLAUDE_MODEL_SELECTION,
@@ -498,7 +503,7 @@ it.effect(
         const threadId = importId(source);
         expect(yield* Effect.option(projections.getThread(threadId))).toEqual(Option.none());
         expect(yield* events.read({ threadId }).pipe(Stream.runCollect)).toEqual([]);
-        expect(yield* runtimes.getByThreadId({ threadId })).toEqual(Option.none());
+        expect(yield* runtimeOf(threadId)).toBeUndefined();
       }
       expect(
         yield* Effect.forEach(owners, (id) =>
@@ -538,7 +543,7 @@ it.effect(
         expect(records.thread.branch).toBe(source.worktree?.branch ?? null);
         expect(records.thread.activeProviderThreadId).toBe(records.providerThreads[0]?.id);
         expect(records.providerThreads[0]?.nativeThreadRef?.nativeId).toBe(nativeId(source));
-        expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }))).toMatchObject({
+        expect(yield* runtimeOf(threadId)).toMatchObject({
           providerInstanceId: source.source.providerInstanceId,
           resumeCursor:
             source.source.provider === "claudeAgent"
@@ -550,7 +555,10 @@ it.effect(
           },
         });
       }
-    }).pipe(Effect.scoped, Effect.provide(persistence)),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+    ),
 );
 
 it.effect(
@@ -589,18 +597,20 @@ it.effect(
           (message) => message.text,
         ),
       ).toEqual(["Fix it", "Fixed"]);
-      expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }))).toMatchObject({
+      expect(yield* runtimeOf(threadId)).toMatchObject({
         providerInstanceId: source.source.providerInstanceId,
         resumeCursor: { threadId: source.source.providerSessionId },
         runtimePayload: { importedTranscripts: [source.source] },
       });
-    }).pipe(Effect.scoped, Effect.provide(persistence)),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+    ),
 );
 
 it.effect("counts only new threads when re-importing cached and recovered transcripts", () =>
   Effect.gen(function* () {
     const events = yield* EventStore.EventStoreV2;
-    const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
     const cached = candidate(
       CLAUDE_MODEL_SELECTION,
       "020e7f00-dce6-406b-8ec6-ed90498945d6",
@@ -620,7 +630,7 @@ it.effect("counts only new threads when re-importing cached and recovered transc
       recovered,
       { _tag: "Duplicate", source: duplicate },
       fresh,
-      { _tag: "Skipped" },
+      { _tag: "Skipped", reason: "limit" },
     ]);
 
     expect(yield* repeated.run).toEqual({ importedCount: 1, skippedCount: 1 });
@@ -632,12 +642,13 @@ it.effect("counts only new threads when re-importing cached and recovered transc
         repeated.published.flatMap((stored) => ("event" in stored ? [stored.event.threadId] : [])),
       ),
     ).toEqual(new Set([importId(fresh)]));
-    expect(
-      Option.getOrThrow(yield* runtimes.getByThreadId({ threadId: importId(recovered) })),
-    ).toMatchObject({
+    expect(yield* runtimeOf(importId(recovered))).toMatchObject({
       runtimePayload: { importedTranscripts: [recovered.source, duplicate] },
     });
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
 );
 
 it.effect("re-import brings a continued transcript into an import thread with no runs", () =>
@@ -670,7 +681,10 @@ it.effect("re-import brings a continued transcript into an import thread with no
         (message) => message.text,
       ),
     ).toEqual(["Fix it", "Fixed", "Continue in the terminal", "Continued in the terminal"]);
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
 );
 
 it.effect("re-import brings back a deleted import thread with its continued transcript", () =>
@@ -718,7 +732,10 @@ it.effect("re-import brings back a deleted import thread with its continued tran
       deletedAt: null,
       messages: ["Fix it", "Fixed", "Continue in the terminal", "Continued in the terminal"],
     });
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
 );
 
 it.effect("re-import leaves an import thread that has runs at its stored messages", () =>
@@ -800,7 +817,10 @@ it.effect("re-import leaves an import thread that has runs at its stored message
         (message) => message.text,
       ),
     ).toEqual(["Fix it", "Fixed", "Continue here", "Continued here"]);
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
 );
 
 it.effect(
@@ -909,7 +929,10 @@ it.effect(
         ["reasoning", null, "Check the build log"],
         ["assistant_message", null, "Fixed it"],
       ]);
-    }).pipe(Effect.scoped, Effect.provide(persistence)),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+    ),
 );
 
 it.effect("releases the ACP import lock when a native session never answers", () =>
@@ -1092,7 +1115,10 @@ it.effect("skips the native history when a run starts while it loads", () =>
     expect(result.runs).toHaveLength(1);
     expect(result.thread.historyOrigin).toBeUndefined();
     expect(result.items).toEqual([]);
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
 );
 
 it.effect("skips the native history when the thread is deleted while it loads", () =>
@@ -1110,13 +1136,15 @@ it.effect("skips the native history when the thread is deleted while it loads", 
     expect(result.thread.deletedAt).toEqual(now);
     expect(result.thread.historyOrigin).toBeUndefined();
     expect(result.items).toEqual([]);
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
 );
 
 it.effect("imports under a policy ceiling in the project's default, kept under the ceiling", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
     const source = candidate(CODEX_MODEL_SELECTION, "ceiling");
     const threadId = importId(source);
     const importer = yield* makeImporter(
@@ -1135,10 +1163,11 @@ it.effect("imports under a policy ceiling in the project's default, kept under t
     );
     expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
     expect((yield* projections.getThread(threadId)).runtimeMode).toBe("auto-accept-edits");
-    expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId })).runtimeMode).toBe(
-      "auto-accept-edits",
-    );
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
+    expect((yield* runtimeOf(threadId))?.runtimeMode).toBe("auto-accept-edits");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
 );
 
 it.effect(
@@ -1536,7 +1565,8 @@ it.effect(
           },
           status: "not_loaded",
         });
-        const runtime = Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }));
+        const runtime = yield* runtimeOf(threadId);
+        if (runtime === undefined) throw new Error("missing imported runtime");
         expect(runtime).toMatchObject({
           providerInstanceId: ProviderInstanceId.make("antigravity"),
           resumeCursor: { threadId: entry.nativeConversationId ?? entry.conversationId },

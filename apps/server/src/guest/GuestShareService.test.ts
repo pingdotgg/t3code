@@ -2,21 +2,22 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
-  ChatAttachmentId,
   CommandId,
   EventId,
-  GUEST_SHARE_TTL_MS,
-  type GuestStreamEvent,
   MessageId,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2TurnItem,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { GUEST_SHARE_TTL_MS } from "@t3tools/contracts/guestShare";
+import type { GuestStreamEvent } from "@t3tools/contracts/guestStream";
+import type {
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -24,7 +25,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -51,11 +51,11 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as GuestShareService from "./GuestShareService.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 
@@ -90,6 +90,7 @@ const layerConnect = (getHostname: Effect.Effect<string | null>) =>
         hostname: value,
         origin: null,
         protocol: "http2",
+        connectedOrConfiguredAt: Effect.succeed(0),
       })),
       readinessChanged: Stream.empty,
       recoveryRequests: Stream.empty,
@@ -128,15 +129,9 @@ const layerCleanup = Layer.effect(
   Layer.provide(layerConfig),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
-const layerAnalytics = AnalyticsService.layer.pipe(
-  Layer.provide(
-    ManagedPolicy.layerTest({
-      schemaVersion: 1,
-      organization: "Test",
-      limits: { telemetry: false },
-    }),
-  ),
-  Layer.provide(FetchHttpClient.layer),
+const layerAnalytics = Layer.succeed(
+  AnalyticsService.AnalyticsService,
+  makeTestAnalytics(() => Effect.succeed(true)),
 );
 const makeLayerTest = (getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test")) =>
   GuestShareService.layer.pipe(
@@ -530,7 +525,7 @@ const writeItem = (
   fields:
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
-        "type" | "status" | "input" | "output"
+        "type" | "status" | "input" | "output" | "savedOutputPath"
       >
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
@@ -585,10 +580,15 @@ it.effect("gives the guest a command's detail and output, but no file diffs", ()
       status: "completed",
       input: "ls /work/src",
       output: "/work/src/auth.ts\n",
+      savedOutputPath: "/home/private/tool-results/log.txt",
     });
 
     const detail = (yield* guestShares.item(session, command)).item;
-    assert.deepInclude(detail, { input: "ls /work/src", output: "/work/src/auth.ts\n" });
+    assert.deepInclude(detail, {
+      input: "ls /work/src",
+      output: "/work/src/auth.ts\n",
+      savedOutputPath: null,
+    });
     const edit = yield* writeItem("item:edit", {
       type: "file_change",
       status: "completed",
@@ -614,7 +614,13 @@ it.effect("gives the guest a command's detail and output, but no file diffs", ()
       yield* Stream.runCollect(yield* guestShares.commandOutput(session, command)),
     );
     assert.deepEqual(frames, [
-      { kind: "replace", text: "/work/src/auth.ts\n", truncated: false, running: false },
+      {
+        kind: "replace",
+        text: "/work/src/auth.ts\n",
+        savedOutputPath: null,
+        truncated: false,
+        running: false,
+      },
     ]);
     // Only with a session, and only for an item of this thread.
     const refused: ReadonlyArray<Effect.Effect<unknown, GuestShareService.GuestShareAccessError>> =

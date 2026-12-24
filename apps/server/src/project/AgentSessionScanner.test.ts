@@ -8,15 +8,10 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  AgentSessionImportSource,
-  EventId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerSettings as ContractServerSettings,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AgentSessionImportSource } from "@t3tools/contracts/agentSessions";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings as ContractServerSettings } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -203,6 +198,20 @@ const writeCompressedTranscript = Effect.fn("AgentSessionScanner.test.writeCompr
 
 const claudeSessionLine = (cwd: string) =>
   `${JSON.stringify({ type: "user", cwd, sessionId: "s1" })}\n${JSON.stringify({ type: "assistant" })}\n`;
+
+const claudeTranscript = (cwd: string, sessionId: string) =>
+  `${JSON.stringify({
+    type: "user",
+    cwd,
+    sessionId,
+    timestamp: "2026-08-23T12:00:00.000Z",
+    message: { role: "user", content: "Fix the project" },
+  })}\n${JSON.stringify({
+    type: "assistant",
+    sessionId,
+    timestamp: "2026-08-23T12:01:00.000Z",
+    message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+  })}\n`;
 
 const codexRolloutLine = (cwd: string) =>
   `${JSON.stringify({ timestamp: "2026-01-01T00:00:00.000Z", type: "session_meta", payload: { id: "r1", cwd } })}\n`;
@@ -649,7 +658,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("excludes the home directory, temporary root, and T3 data directory", () =>
+    it.effect("excludes home, tmp, and T3 data dir until home is added as a project", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
@@ -665,7 +674,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         ].entries()) {
           yield* writeTranscript({
             filePath: path.join(claudeHomePath, "projects", `-slug-${index}`, "session.jsonl"),
-            contents: claudeSessionLine(cwd),
+            contents: claudeTranscript(cwd, `00000000-0000-4000-8000-00000000000${index}`),
             mtimeMs: Date.parse("2026-01-01T00:00:00.000Z") + index,
           });
         }
@@ -673,6 +682,28 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const result = yield* runScan({ claudeHomePath, codexHomePath, configBaseDir });
 
         expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
+
+        yield* TestClock.setTime(Date.parse("2026-01-02T00:00:00.000Z"));
+        const explicitHome = {
+          claudeHomePath,
+          codexHomePath,
+          configBaseDir,
+          importedWorkspaceRoots: [NodeOS.homedir()],
+        };
+        const explicitResult = yield* runScan(explicitHome);
+        expect(
+          explicitResult.candidates.map((candidate) => [candidate.path, candidate.alreadyImported]),
+        ).toEqual([
+          [workspace, false],
+          [NodeOS.homedir(), true],
+        ]);
+        const threads = yield* runRecentThreads({
+          ...explicitHome,
+          workspaceRoot: NodeOS.homedir(),
+        });
+        expect(threads.map((thread) => thread.providerSessionId)).toEqual([
+          "00000000-0000-4000-8000-000000000000",
+        ]);
       }),
     );
 
@@ -1347,6 +1378,115 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     }),
   );
 
+  it.effect("uses Antigravity CLI summary titles and keeps a valid workspace", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+      yield* TestClock.setTime(nowMs);
+      const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+      const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+      const homeDir = yield* makeTempDir("t3code-antigravity-cli-home-");
+      const workspace = path.join(homeDir, "workspace");
+      const missingWorkspace = path.join(homeDir, "missing-workspace");
+      yield* fs.makeDirectory(workspace, { recursive: true });
+      const geminiHome = path.join(homeDir, ".gemini");
+      const cliDir = path.join(geminiHome, "antigravity-cli");
+      yield* fs.makeDirectory(cliDir, { recursive: true });
+      const workspaceUri = NodeURL.pathToFileURL(workspace).href;
+      const missingWorkspaceUri = NodeURL.pathToFileURL(missingWorkspace).href;
+      const renamedId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      const cliOnlyId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      const duplicateId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+      const recoveredId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+      yield* Effect.sync(() => {
+        const db = new NodeSqlite.DatabaseSync(path.join(cliDir, "conversation_summaries.db"));
+        try {
+          db.exec(
+            "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT)",
+          );
+          const insert = db.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?, NULL)");
+          insert.run(renamedId, "Renamed CLI chat", JSON.stringify([workspaceUri]));
+          insert.run(cliOnlyId, "CLI only chat", JSON.stringify([workspaceUri]));
+          insert.run(recoveredId, "Recovered chat", JSON.stringify([missingWorkspaceUri]));
+        } finally {
+          db.close();
+        }
+      });
+      for (const [conversationId, prompt] of [
+        [renamedId, "Renamed prompt"],
+        [cliOnlyId, "CLI only prompt"],
+        [duplicateId, "Duplicate prompt"],
+        [recoveredId, "Recovered prompt"],
+      ] as const) {
+        yield* writeTranscript({
+          filePath: path.join(
+            cliDir,
+            "brain",
+            conversationId,
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+          ),
+          contents:
+            [
+              encodeTranscriptRecord({
+                type: "USER_INPUT",
+                content: `<USER_REQUEST>${prompt}</USER_REQUEST>`,
+              }),
+              encodeTranscriptRecord({ type: "PLANNER_RESPONSE", content: `${prompt} reply` }),
+            ].join("\n") + "\n",
+          mtimeMs: nowMs - 1_000,
+        });
+      }
+      yield* writeTranscript({
+        filePath: path.join(cliDir, "history.jsonl"),
+        contents:
+          [
+            // The first history line is a slash command; the summary title wins.
+            encodeTranscriptRecord({ conversationId: renamedId, workspace, display: "/model" }),
+            // A later duplicate pointing at a missing workspace must not hide
+            // the conversation from the workspace an earlier entry named.
+            encodeTranscriptRecord({
+              conversationId: duplicateId,
+              workspace,
+              display: "Duplicate chat",
+            }),
+            encodeTranscriptRecord({
+              conversationId: duplicateId,
+              workspace: missingWorkspace,
+              display: "Duplicate chat later",
+            }),
+            // The summary workspace is gone, but history still knows the real one.
+            encodeTranscriptRecord({ conversationId: recoveredId, workspace, display: "/model" }),
+          ].join("\n") + "\n",
+        mtimeMs: nowMs,
+      });
+
+      const threads = yield* runRecentThreads({
+        claudeHomePath,
+        codexHomePath,
+        providerInstances: {
+          [ProviderInstanceId.make("antigravity")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+            config: {},
+            environment: [{ name: "GEMINI_HOME", value: geminiHome, sensitive: false }],
+          },
+        },
+        workspaceRoot: workspace,
+      }).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
+
+      expect(threads.map((thread) => thread.title).toSorted()).toEqual([
+        "CLI only chat",
+        "Duplicate chat",
+        "Recovered chat",
+        "Renamed CLI chat",
+      ]);
+    }),
+  );
+
   it.effect("dedupes Antigravity UUID casing and keeps a title from an older copy", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -1816,20 +1956,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const piAgentDir = yield* makeTempDir("t3code-pi-agent-");
         const workspace = yield* makeTempDir("t3code-workspace-");
         const otherWorkspace = yield* makeTempDir("t3code-workspace-other-");
-
-        const claudeTranscript = (cwd: string, sessionId: string) =>
-          `${JSON.stringify({
-            type: "user",
-            cwd,
-            sessionId,
-            timestamp: "2026-08-23T12:00:00.000Z",
-            message: { role: "user", content: "Fix the project" },
-          })}\n${JSON.stringify({
-            type: "assistant",
-            sessionId,
-            timestamp: "2026-08-23T12:01:00.000Z",
-            message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
-          })}\n`;
 
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-selected", "claude-recent.jsonl"),
