@@ -1107,27 +1107,6 @@ export function markdownLinkDestinationScanner(markdown: string) {
   // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
   const angleTail = markdownLinkTailScanner(markdown);
   const bareTail = markdownLinkTailScanner(markdown);
-  let folderAngleEnd: ReturnType<typeof markdownRunEndFinder> | undefined;
-  let folderTail: ReturnType<typeof markdownLinkTailScanner> | undefined;
-  /**
-   * `[out](C:\out\)` never closes: CommonMark reads its `\)` as an escaped parenthesis. Every
-   * backslash in a drive path is a separator, so a link that failed to parse is read again that
-   * way when its folder ends in one. A link that did parse keeps its destination.
-   */
-  const driveFolder = (hrefStart: number) => {
-    const angled = markdown[hrefStart] === "<";
-    const pathStart = angled ? hrefStart + 1 : hrefStart;
-    if (!isWindowsDrivePath(markdown.slice(pathStart, pathStart + 3))) return null;
-    const hrefEnd = angled
-      ? (folderAngleEnd ??= markdownRunEndFinder(markdown, /[<>\r\n]/g))(pathStart)
-      : bareMarkdownLinkDestinationEnd(markdown, pathStart, false);
-    if (hrefEnd === null || markdown[hrefEnd - 1] !== "\\") return null;
-    if (markdown[hrefEnd] !== (angled ? ">" : ")")) return null;
-    const end = angled
-      ? (folderTail ??= markdownLinkTailScanner(markdown))(hrefEnd + 1)
-      : hrefEnd + 1;
-    return end === null ? null : { hrefStart: pathStart, hrefEnd, end, folder: true };
-  };
   return (start: number) => {
     if (markdown[start] !== "(") return null;
     const hrefStart = whitespaceEnd(start + 1);
@@ -1135,17 +1114,37 @@ export function markdownLinkDestinationScanner(markdown: string) {
       const hrefEnd = angleEnd(hrefStart + 1);
       if (hrefEnd > hrefStart + 1 && markdown[hrefEnd] === ">") {
         const end = angleTail(hrefEnd + 1);
-        if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end, folder: false };
+        if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end };
       }
-      // Before the bare reading, which would take the `<` and `>` for part of the path.
-      const folder = driveFolder(hrefStart);
-      if (folder) return folder;
     }
     const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
-    const end = hrefEnd === null ? null : bareTail(hrefEnd);
-    return hrefEnd === null || end === null
-      ? driveFolder(hrefStart)
-      : { hrefStart, hrefEnd, end, folder: false };
+    if (hrefEnd === null) return null;
+    const end = bareTail(hrefEnd);
+    return end === null ? null : { hrefStart, hrefEnd, end };
+  };
+}
+
+/**
+ * `[out](C:\out\)` never closes: CommonMark reads its `\)` as an escaped parenthesis. Every
+ * backslash in a drive path is a separator, so this reads the destination that way when the
+ * folder ends in one. Only for a link the parser leaves as text.
+ */
+function driveFolderDestinationScanner(markdown: string) {
+  const whitespaceEnd = markdownRunEndFinder(markdown, /[^ \t\r\n\f\v]|\n[ \t\r]*\n/g);
+  const angleEnd = markdownRunEndFinder(markdown, /[<>\r\n]/g);
+  const angleTail = markdownLinkTailScanner(markdown);
+  return (start: number) => {
+    const hrefStart = whitespaceEnd(start + 1);
+    const angled = markdown[hrefStart] === "<";
+    const pathStart = angled ? hrefStart + 1 : hrefStart;
+    if (!isWindowsDrivePath(markdown.slice(pathStart, pathStart + 3))) return null;
+    const hrefEnd = angled
+      ? angleEnd(pathStart)
+      : bareMarkdownLinkDestinationEnd(markdown, pathStart, false);
+    if (hrefEnd === null || markdown[hrefEnd - 1] !== "\\") return null;
+    if (markdown[hrefEnd] !== (angled ? ">" : ")")) return null;
+    const end = angled ? angleTail(hrefEnd + 1) : hrefEnd + 1;
+    return end === null ? null : { hrefStart: pathStart, hrefEnd, end };
   };
 }
 
@@ -1179,12 +1178,14 @@ function visitLinkTails(
     to: number,
     start: number,
     image: boolean,
-    destination: NonNullable<ReturnType<ReturnType<typeof markdownLinkDestinationScanner>>>,
+    // Where a drive folder link's destination was recovered, as offsets.
+    folder?: { readonly hrefStart: number; readonly hrefEnd: number },
   ) => void,
   visitCode?: (start: number, end: number) => void,
 ) {
   const { markdown, boundaries } = linkScanSource(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
+  let scanDriveFolder: ReturnType<typeof driveFolderDestinationScanner> | undefined;
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
   // A code span closes at the next run of as many backticks in its paragraph.
   const closersByLength = new Map<number, { ends: number[]; next: number }>();
@@ -1226,14 +1227,22 @@ function visitLinkTails(
       const opener = openers.pop()!;
       const image = opener.generation === undefined;
       if (!image && opener.generation !== generation) continue;
-      const destination = scanDestination(match.index + 1);
+      const parsed = scanDestination(match.index + 1);
+      // The scanner reads a failed `<...>` as a bare destination, which the parser never does.
+      const failed = !parsed || markdown[parsed.hrefStart] === "<";
+      // Inside another label the outer link may still parse, and a link in it would undo that.
+      const folder =
+        failed && openers.length === 0
+          ? (scanDriveFolder ??= driveFolderDestinationScanner(markdown))(match.index + 1)
+          : null;
+      const destination = folder ?? parsed;
       if (!destination || destination.end > nextBoundary) continue;
       // Deactivate older links without dropping enclosing image labels.
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const authored = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      const href = destination.folder ? authored.replaceAll("\\", "/") : authored;
-      visit?.(href, match.index + 1, destination.end, opener.start, image, destination);
+      const href = folder ? authored.replaceAll("\\", "/") : authored;
+      visit?.(href, match.index + 1, destination.end, opener.start, image, folder ?? undefined);
     }
   }
 }
@@ -1335,10 +1344,10 @@ export function markdownWithDriveFolderLinks(text: string): string {
   let inRawHtml: ReturnType<typeof rawHtmlFinder> | undefined;
   let rewritten = "";
   let copied = 0;
-  visitLinkTails(text, (href, _from, _to, start, _image, destination) => {
-    if (!destination.folder || (inRawHtml ??= rawHtmlFinder(text))(start)) return;
-    rewritten += text.slice(copied, destination.hrefStart) + href;
-    copied = destination.hrefEnd;
+  visitLinkTails(text, (href, _from, _to, start, _image, folder) => {
+    if (!folder || (inRawHtml ??= rawHtmlFinder(text))(start)) return;
+    rewritten += text.slice(copied, folder.hrefStart) + href;
+    copied = folder.hrefEnd;
   });
   return copied === 0 ? text : rewritten + text.slice(copied);
 }

@@ -218,6 +218,8 @@ describe("markdownWithDriveFolderLinks", () => {
     // A link that parses keeps its destination, whatever the text around it.
     "See `(` and [the closing marker](C:\\work\\))",
     String.raw`([b](C:\work\)) and [d](C:\work\)d.ts) and [e](C:\work\ "e")`,
+    // The enclosing link and image parse, which a link inside their label would undo or change.
+    String.raw`[Docs for [out](C:\work\)](docs/setup.md) and ![shot of [out](C:\work\)](a.png)`,
     String.raw`See <img alt="[a](C:\work\)" src="pic.png"> and <a title='>' href="[a](C:\work\)">x</a>`,
     String.raw`<pre>[a](C:\work\)` + "\n\n" + String.raw`[a](C:\work\)</pre>`,
     "<div>\n" + String.raw`[a](C:\work\)` + "\n</div>",

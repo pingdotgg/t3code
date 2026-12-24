@@ -78,6 +78,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.t3/shot.png" data-bare-drive-path="">C:\\Users\\me\\.t3\\shot.png</a> and *kept*</p>',
   ],
   [
+    "[Docs for [out](C:\\work\\)](docs/setup.md)",
+    '<p dir="ltr"><a href="docs/setup.md">Docs for [out](C:\\work\\)</a></p>',
+  ],
+  [
     'Saved to [a](C:\\work\\). See `(` and [the closing marker](C:\\work\\)) <img alt="[b](C:\\work\\)" src="b.png">',
     '<p dir="ltr">Saved to <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="file:///C:/work/">a</a>.</span> See <code data-inline-code="" dir="ltr">(</code> and <a href="file:///C:/work/)">the closing marker</a> <img alt="[b](C:\\work\\)" src="b.png"></p>',
   ],
