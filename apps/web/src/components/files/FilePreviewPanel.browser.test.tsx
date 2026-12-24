@@ -451,6 +451,40 @@ describe("source file focus", () => {
     expect(editor()?.textContent).toContain("server = 2");
   });
 
+  it("remounts a dropped draft even when disk returns to the opened text", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const contents = "const server = 1;\n";
+    const file = () => {
+      state.file = {
+        relativePath: "server.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return filePreview("server.ts");
+    };
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+
+    await using screen = await render(file());
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 1"));
+    editor()!.focus();
+    await userEvent.keyboard("{Control>}{Home}{/Control}x");
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("xconst server"));
+
+    state.optimistic = null;
+    for (const listener of state.optimisticListeners) listener();
+    await screen.rerender(file());
+    await vi.waitFor(() => expect(editor()?.textContent).toBe("const server = 1;"));
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
+    );
+    expect(editor()?.textContent).toBe("const server = 1;");
+  });
+
   it("does not rewrite a file with mixed line endings reloaded from disk", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
