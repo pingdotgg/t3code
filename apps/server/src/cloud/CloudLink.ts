@@ -130,8 +130,10 @@ import { desktopUpdateRestartPending, pendingUpdateHandoffExists } from "./updat
 // Covers cloudflared falling back from QUIC to HTTP/2 on a network that blocks UDP.
 const TUNNEL_CONNECT_TIMEOUT = Duration.seconds(45);
 
-// A repeat only notices that the link was removed, so it stays rare: every host sends it.
+// A repeat only notices that the link was removed, so it stays rare: every host sends it. Without
+// a tunnel nothing else notices, and until then the account's devices stay connected.
 const ROUTES_REPEAT_INTERVAL_MS = Duration.toMillis(Duration.hours(6));
+const ROUTES_REPEAT_INTERVAL_WITHOUT_TUNNEL_MS = Duration.toMillis(Duration.minutes(30));
 const ROUTES_RETRY_MIN_MS = Duration.toMillis(Duration.minutes(1));
 const ROUTES_RETRY_MAX_MS = Duration.toMillis(Duration.minutes(30));
 
@@ -1761,8 +1763,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             withRelayClientTracing,
           );
       });
+      const wantedTunnel = (yield* readCliDesiredLinkMode.pipe(withSecrets)) === "managed";
       const giveUpTunnel = request({ enabled: false }).pipe(
         Effect.andThen(dropTunnel(connection.environmentCredential)),
+        Effect.andThen(wantedTunnel ? setDesiredTunnel(true) : Effect.void),
         Effect.ignore({ log: true }),
       );
       const changed = yield* request({ enabled, insteadOf });
@@ -1869,7 +1873,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           // The relay found no link to save them on, but can take a while to refuse this
           // machine's credential, which is what marks the link removed.
           if (!ok) return retryLater();
-          publishedRoutes = { key, repeatAtMs: now + ROUTES_REPEAT_INTERVAL_MS };
+          publishedRoutes = {
+            key,
+            repeatAtMs:
+              now +
+              (hasTunnel ? ROUTES_REPEAT_INTERVAL_MS : ROUTES_REPEAT_INTERVAL_WITHOUT_TUNNEL_MS),
+          };
           routesRetry = { key: "", atMs: 0, delayMs: 0 };
         }),
         Effect.catch((cause) => {

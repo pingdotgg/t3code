@@ -5,6 +5,7 @@ import {
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
+  EnvironmentScopeRequiredError,
 } from "@t3tools/contracts/environmentConnectHttp";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
@@ -26,18 +27,18 @@ export class ConnectTunnelError extends Schema.TaggedError<ConnectTunnelError>()
   },
 ) {}
 
-const isEnvironmentRefusal = Schema.is(
-  Schema.Union([
-    EnvironmentCloudEndpointUnavailableError,
-    EnvironmentHttpBadRequestError,
-    EnvironmentHttpConflictError,
-    EnvironmentHttpForbiddenError,
-    EnvironmentHttpInternalServerError,
-    EnvironmentHttpUnauthorizedError,
-  ]),
-);
+const EnvironmentRefusal = Schema.Union([
+  EnvironmentCloudEndpointUnavailableError,
+  EnvironmentHttpBadRequestError,
+  EnvironmentHttpConflictError,
+  EnvironmentHttpForbiddenError,
+  EnvironmentHttpInternalServerError,
+  EnvironmentHttpUnauthorizedError,
+  EnvironmentScopeRequiredError,
+]);
+const isEnvironmentRefusal = Schema.is(EnvironmentRefusal);
 
-function environmentRefusal(cause: unknown): { readonly message: string } | null {
+function environmentRefusal(cause: unknown): typeof EnvironmentRefusal.Type | null {
   if (isEnvironmentRefusal(cause)) return cause;
   return typeof cause === "object" && cause !== null && "cause" in cause
     ? environmentRefusal(cause.cause)
@@ -68,12 +69,17 @@ const turnOnEnvironmentTunnel = Effect.fn("clientRuntime.relay.turnOnEnvironment
     .pipe(
       Effect.mapError((cause) => {
         const refusal = environmentRefusal(cause);
+        // The machine's own reason stands alone: clients show it under a title that says what failed.
         return new ConnectTunnelError({
-          ...translatableMessage(
-            refusal === null
-              ? msg("Could not turn on the tunnel.")
-              : msg`Could not turn on the tunnel: ${{ detail: refusal.message }}`,
-          ),
+          ...(refusal === null
+            ? translatableMessage(
+                msg("The machine did not answer. Check that this device is still connected to it."),
+              )
+            : refusal._tag === "EnvironmentScopeRequiredError"
+              ? translatableMessage(
+                  msg("This connection needs the Manage relay permission to turn a tunnel on."),
+                )
+              : { message: refusal.message }),
           cause,
         });
       }),

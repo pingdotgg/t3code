@@ -129,6 +129,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   API, reached by a connected client, or its CLI. Turning off is a relay call that works from any
   device. The host learns of it when its connector drops and it asks to recover, so recovery
   answers "off", never 401: a host takes 401 to mean its link was removed.
+- A client that cannot reach a machine without a tunnel lists the account again, slower each time.
+  Such a machine may have moved to another network, and no tunnel stands in until its new address
+  is known.
 - Moving a tunnel from one machine to another turns the old one off last, once the new one is
   connected. The old tunnel can be the only way back to its machine, and a new one can fail to
   start. The account is one tunnel over its limit meanwhile, and at most one if the client never

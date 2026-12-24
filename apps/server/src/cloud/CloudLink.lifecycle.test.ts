@@ -970,11 +970,17 @@ describe("releaseManagedTunnelOnShutdown", () => {
   });
 
   it.effect.each([
-    { name: "installs nothing", missing: true, connects: true, sent: [] },
-    { name: "never connects", missing: false, connects: false, sent: [true, false] },
-  ])("changes no tunnel when a swap $name", ({ missing, connects, sent }) => {
+    { name: "installs nothing", missing: true, connects: true, mode: "direct", sent: [] },
+    {
+      name: "never connects",
+      missing: false,
+      connects: false,
+      mode: "managed",
+      sent: [true, false],
+    },
+  ])("changes nothing when a swap $name", ({ missing, connects, mode, sent }) => {
     const { values, requests, run } = makeReleaseHarness(
-      [...linkSecrets, [CLOUD_DIRECT_ACCESS, "true"], [CLOUD_CLI_DESIRED_LINK_SECRET, "direct"]],
+      [...linkSecrets, [CLOUD_DIRECT_ACCESS, "true"], [CLOUD_CLI_DESIRED_LINK_SECRET, mode]],
       {
         connects,
         missingConnector: () =>
@@ -1005,7 +1011,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         directAccess: true,
         managedTunnelActive: false,
       });
-      expect(new TextDecoder().decode(values.get(CLOUD_CLI_DESIRED_LINK_SECRET))).toBe("direct");
+      expect(new TextDecoder().decode(values.get(CLOUD_CLI_DESIRED_LINK_SECRET))).toBe(mode);
     }).pipe(run);
   });
 

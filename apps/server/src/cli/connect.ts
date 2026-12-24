@@ -1,8 +1,4 @@
-import {
-  AuthRelayConfigureScope,
-  AuthRelayReadScope,
-  AuthRelayWriteScope,
-} from "@t3tools/contracts/auth";
+import { AuthRelayReadScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
 import {
   type EnvironmentConnectReachability,
   EnvironmentHttpApi,
@@ -1000,7 +996,6 @@ const connectTunnelCommand = Command.make("tunnel", {
         }
         const result = yield* RunningServer.serverClient(running.value.origin, [
           AuthRelayWriteScope,
-          AuthRelayConfigureScope,
         ]).pipe(
           Effect.flatMap((client) => client.connect.tunnel({ headers: {}, payload: { enabled } })),
           Effect.timeout(CLOUD_CLI_TUNNEL_TIMEOUT),

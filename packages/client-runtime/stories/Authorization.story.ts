@@ -515,6 +515,35 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     );
   });
 
+  it.effect("finds a machine without a tunnel again after it moved to another network", () => {
+    const moved = "http://192.168.7.20:3773";
+    const box = Story.Host.define("env-moved", {
+      label: "Laptop",
+      httpBaseUrl: moved,
+      dpopEnabled: true,
+    });
+    return Story.make({ name: "tunnelless-moved", hosts: [box] })(
+      Story.advance("10 seconds"),
+      Story.Relay.signIn("account-1"),
+      Story.Relay.linkHost(box, {
+        withoutTunnel: true,
+        routes: [{ kind: "lan", httpBaseUrl: "http://192.168.1.20:3773" }],
+      }),
+      Story.Relay.refreshDiscovery(),
+      Story.Client.awaitPhase(box, "backoff"),
+      Story.do("the laptop reports its new address", (state) => {
+        state.relay.environments.get(box.environmentId)!.routes = [
+          { kind: "lan", httpBaseUrl: moved },
+        ];
+      }),
+      Story.advance("30 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.do("the account was not asked on every retry", (state) => {
+        expect(state.relay.listCalls.length).toBeLessThanOrEqual(5);
+      }),
+    );
+  });
+
   it.effect(
     "recovers from cached relay 401 eviction and 503 rotated tunnel refresh, and blocks wrong-envId relay connect",
     () => {
