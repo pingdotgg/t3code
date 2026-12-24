@@ -1,6 +1,20 @@
 import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { describe, it } from "@effect/vitest";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ShellStreamItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as Atom from "effect/reactivity/Atom";
 
+import * as EnvironmentShells from "../src/state/environmentShells.ts";
+import { v2ShellSnapshot, v2ThreadShell } from "../src/state/orchestrationV2TestFixtures.ts";
+import { createThreadEnvironmentAtoms } from "../src/state/threadCommands.ts";
+import { makeAtomRuntime, recordRpcStream } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Thread } = Story;
@@ -686,6 +700,97 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
           status: "live",
           sequence: 14,
           visibleItemsInclude: ["item-rewind-live-14"],
+        }),
+      );
+    },
+  );
+
+  it.effect.each(["before the delete", "after the list drops the thread"] as const)(
+    "deleting a thread removes its saved copy when its view closes %s",
+    (closes) => {
+      const box = Thread.box(
+        `env-thread-delete-${closes === "before the delete" ? "closed" : "open"}`,
+      );
+      const encodeShellItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
+      const closeView = [Thread.unmount(box, THREAD_ID), Thread.awaitSubClosed(box)];
+      const savedThreads = (storage: { readonly threadCache: ReadonlyMap<string, unknown> }) => [
+        ...storage.threadCache.keys(),
+      ];
+
+      return Story.make({ name: "thread-delete-saved-copy", hosts: [box] })(
+        Thread.open(box, { initialItems: () => [Thread.snapshot(7, THREAD), Thread.synced()] }),
+        Thread.mount(box, THREAD_ID),
+        Thread.acceptSub(box),
+        Thread.await(box, THREAD_ID, { status: "live" }),
+        ...(closes === "before the delete"
+          ? [
+              ...closeView,
+              Story.settle(),
+              Story.do("the closed thread is saved", (state) => {
+                expect(savedThreads(state.storage)).toHaveLength(1);
+              }),
+            ]
+          : []),
+        Story.do("delete the thread and drop it from the list", (state) =>
+          Effect.gen(function* () {
+            const host = state.host(box);
+            const stream = yield* recordRpcStream(
+              host,
+              ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+              {
+                encode: encodeShellItem,
+              },
+            );
+            host.setRpcHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, ({ socket, request }) =>
+              Effect.sync(() => socket.sendExitSuccess(request.id, { sequence: 8 })),
+            );
+            const shells = Context.get(state.runtimeContext(), EnvironmentShells.EnvironmentShells);
+            const awaitThreadCount = (count: number) =>
+              shells.changes(box.environmentId).pipe(
+                Stream.filter((current) =>
+                  Option.exists(current.snapshot, ({ threads }) => threads.length === count),
+                ),
+                Stream.runHead,
+              );
+            yield* shells
+              .changes(box.environmentId)
+              .pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
+            const sub = yield* stream.take();
+            sub.send(
+              {
+                kind: "snapshot",
+                snapshot: {
+                  ...v2ShellSnapshot,
+                  snapshotSequence: 7,
+                  threads: [{ ...v2ThreadShell, id: THREAD_ID }],
+                },
+              },
+              { kind: "synchronized" },
+            );
+            yield* awaitThreadCount(1);
+
+            const commands = createThreadEnvironmentAtoms(
+              yield* makeAtomRuntime(state),
+              () => Atom.make(null),
+              () => Atom.make<EnvironmentShells.EnvironmentShellState["commandHistory"]>(undefined),
+            );
+            yield* commands.delete.run(state.atomRegistry, {
+              environmentId: box.environmentId,
+              input: { threadId: THREAD_ID },
+            });
+            sub.send({
+              kind: "thread.removed",
+              sequence: 8,
+              location: "active",
+              threadId: THREAD_ID,
+            });
+            yield* awaitThreadCount(0);
+          }),
+        ),
+        ...(closes === "before the delete" ? [] : closeView),
+        Story.settle(),
+        Story.do("the deleted thread has no saved copy", (state) => {
+          expect(savedThreads(state.storage)).toEqual([]);
         }),
       );
     },
