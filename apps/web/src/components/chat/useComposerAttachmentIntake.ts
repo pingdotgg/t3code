@@ -538,6 +538,9 @@ export function useComposerAttachmentIntake(input: {
       rememberComposerImageSource(file, result.file);
       compressed.push({ id, file: result.file });
     }
+    // Android can keep a word composing while idle, and a held send must not wait on that.
+    if (pendingInsertion)
+      await composerEditorRef.current?.waitForComposition(AbortSignal.timeout(3_000));
     pendingInsertion?.dispose();
     const movedThread = preparingImages.map(movedPreparingImageThread).find(Boolean);
     const completionTargetKey = movedThread ? composerTargetKey(movedThread) : attachmentTargetKey;
