@@ -1817,7 +1817,7 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadOutline | null
       providerThread.firstRunOrdinal === run.ordinal + 1 &&
       findProviderHandoffAtRewindBoundary(providerThread, run, projection.contextHandoffs)?.delivery
         ?.status === "inline" &&
-      findRevertCheckpoint(projection, run.ordinal) !== undefined
+      (captured.has(run.id) || findRevertCheckpoint(projection, run.ordinal)?.conversationOnly)
     ) {
       available.set(run.id, run.ordinal);
     }

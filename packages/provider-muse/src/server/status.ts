@@ -32,6 +32,7 @@ const MUSE_PRESENTATION = {
   displayName: "Muse Code",
   showInteractionModeToggle: false,
   reportsContextWindow: true,
+  supportsConversationRollback: false,
   // Muse has no accept-edits mode.
   supportedRuntimeModes: ["approval-required", "auto", "full-access"],
 } as const;
