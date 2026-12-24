@@ -124,7 +124,8 @@ export function parseGitHubRepositorySelector(
   const scp = /^[^-@/\\:\s][^/\\:\s]*@([^@:/\s]+):(.+)$/.exec(trimmed);
   if (scp !== null) {
     const sshHost = scp[1]!.toLowerCase();
-    if (!isGitHubHost(sshHost)) return null;
+    // Hostname characters plus `_`, which SSH aliases such as `github.com-work_user` use.
+    if (!/^[a-z0-9._-]+$/.test(sshHost)) return null;
     // A GitHub Enterprise host can't be recognised by name; trust it when it is the configured one.
     const host =
       gitHubApiHostForRemote(trimmed) ?? (sshHost === defaultHost.toLowerCase() ? sshHost : null);

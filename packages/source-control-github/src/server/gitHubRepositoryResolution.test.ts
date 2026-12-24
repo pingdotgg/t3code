@@ -74,6 +74,7 @@ describe("parseGitHubRepositorySelector", () => {
       ["git@github.com:acme/web.git", { host: "github.com", owner: "acme", name: "web" }],
       ["git@github.com:Acme/Web", { host: "github.com", owner: "Acme", name: "Web" }],
       ["git@github:acme/web.git", { host: "github.com", owner: "acme", name: "web" }],
+      ["git@github.com-work_user:acme/web.git", { host: "github.com", owner: "acme", name: "web" }],
       [
         "git@github.example.com:acme/web.git",
         { host: "github.example.com", owner: "acme", name: "web" },
