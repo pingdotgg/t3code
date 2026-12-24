@@ -58,8 +58,8 @@ it("masks pasted and streamed credentials without editing the underlying message
   await expectMasked("8.00", " USD");
   shadow.textContent = "192.0.2.1";
   await expectMasked("192.0.2.1");
-  shadow.textContent = String.raw`LaTeX math, such as $x^2$ or \[x^2\], from demo@example.org`;
-  await expectMasked("demo@example.org");
+  shadow.textContent = String.raw`LaTeX math, such as $x^2$ or \[x^2\], from demo@example.org, invoice^1250 USD^paid`;
+  await expectMasked("demo@example.org", "1250 USD");
   preview.remove();
   await expectMasked();
 });

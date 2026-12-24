@@ -32,8 +32,8 @@ const sensitive = new RegExp(
     /(?:[\da-f]{0,4}:){3,7}[\da-f]{0,4}|[\da-f]{0,4}::[\da-f]{1,4}\b/,
     /\b(?:sk[-_]|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|npm_|hf_)[\w-]{8,}/,
     /\b(?:bearer\s+|[\w-]{0,64}(?:api[_-]?key|token|password|secret)\b["']?\s*[:=]\s*["']?)[\w.+/%=~-]{6,}/,
-    // A number after `^` is a TeX exponent, so the `$` behind it closes the math: `$x^2$`.
-    /(?:US\$|[$€£])\s?\d[\d,.\u00a0\u202f]*|\b(?<!\^[-\d.]{0,16})\d[\d,.\u00a0\u202f]{0,32}\s?(?:US\$|\$US\b|[$€£]|USD\b)/,
+    // The lookbehind spares an exponent whose `$` closes inline TeX: `$x^2$`. It runs only after a number and `$`.
+    /(?:US\$|[$€£])\s?\d[\d,.\u00a0\u202f]*|\b\d[\d,.\u00a0\u202f]{0,32}\s?(?:US\$|\$US\b|[€£]|USD\b|\$(?<!(?<!\w)\$(?![\s\d])[^$\n]{0,256}\^-?\d[\d.,]{0,32}\$))/,
   ]
     .map((pattern) => pattern.source)
     .join("|"),
