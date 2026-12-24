@@ -338,10 +338,17 @@ function accountKey(report: AccountReport): string | null {
   return fingerprint ? `${report.driver}:credential:${fingerprint}` : (report.hubKey ?? null);
 }
 
-/** Names an account alike on every machine, or null when its login tells too little. */
-export function accountIdentity(report: AccountReport): string | null {
-  const key = accountKey(report);
-  return key && report.workspaceId ? `${key}:${report.workspaceId}` : key;
+/** Whose account a report is, alike on every machine. */
+export interface AccountIdentity {
+  readonly login: string;
+  /** Not every report of an account knows its workspace. */
+  readonly workspace: string | undefined;
+}
+
+/** Null when the login tells too little. */
+export function accountIdentity(report: AccountReport): AccountIdentity | null {
+  const login = accountKey(report);
+  return login === null ? null : { login, workspace: report.workspaceId };
 }
 
 export const nativeReport = (provider: ServerProvider): AccountReport => ({

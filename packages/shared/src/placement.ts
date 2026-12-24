@@ -28,6 +28,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import {
+  type AccountIdentity,
   accountIdentity,
   hubModelSlug,
   instanceHubs,
@@ -379,8 +380,8 @@ export interface PlacementReading {
   readonly checkedAt: number;
   /** Names the account that was read, the same in each of its readings. */
   readonly holder: string;
-  /** Names it alike on every machine, or null when its login tells too little. */
-  readonly identity: string | null;
+  /** Null when its login tells too little, or when a run can go to another account of a pool. */
+  readonly identity: AccountIdentity | null;
   /** Whether a usage hub reported it, rather than the provider instance itself. */
   readonly fromHub: boolean;
   readonly resetCredits: ServerProviderResetCredits | undefined;
@@ -402,6 +403,7 @@ function placementReadings(
       .map((account) => ({ source, account })),
   );
   if (routed.length > 0) {
+    const logins = new Set(routed.map(({ account }) => accountIdentity(account)?.login));
     const model = selection.model.slice(selection.model.indexOf("/") + 1);
     const readings = routed.map(({ source, account }): PlacementReading => ({
       windows: modelUsageWindows(
@@ -410,7 +412,7 @@ function placementReadings(
       ),
       checkedAt: Date.parse(account.usageLimits.checkedAt),
       holder: `${source.id}\n${account.id}`,
-      identity: accountIdentity(account),
+      identity: logins.size === 1 ? accountIdentity(account) : null,
       fromHub: true,
       resetCredits: account.usageLimits.resetCredits,
       resetInput: (creditId) =>

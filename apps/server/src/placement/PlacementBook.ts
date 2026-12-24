@@ -26,6 +26,7 @@ import {
   resolvePlacementProfile,
   sameEntry,
 } from "@t3tools/shared/placement";
+import type { AccountIdentity } from "@t3tools/shared/usageLimits";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -50,11 +51,17 @@ interface PeerCooldown {
 interface PeerCooldowns {
   readonly receivedAt: number;
   readonly byAccount: ReadonlyMap<string, PeerCooldown>;
-  readonly windowStarts: ReadonlyMap<string, WindowStart>;
+  readonly windowStarts: ReadonlyArray<WindowStart>;
+}
+
+/** An account's session window, named alike on every server without telling whose it is. */
+export interface PlacementWindow {
+  readonly key: string;
+  readonly workspace?: string | undefined;
 }
 
 /** A session window a server starts, or waits to start while `claimedBy` names it. */
-export interface WindowStart {
+export interface WindowStart extends PlacementWindow {
   readonly until: number;
   readonly claimedBy?: EnvironmentId | undefined;
 }
@@ -123,8 +130,8 @@ export interface PlacementBook {
    * cleared is gone here too.
    */
   readonly peerCooldownsBySource: Map<string, PeerCooldowns>;
-  /** Session windows this server starts, by `placementWindowKey`, until its usage shows them. */
-  readonly windowStarts: Map<string, WindowStart>;
+  /** Session windows this server starts, until its usage shows them running. */
+  windowStarts: ReadonlyArray<WindowStart>;
   /** Failed delegate runs placement will not move, so their parent hears them; by release time. */
   readonly releasedDelegateFailures: Map<string, number>;
 }
@@ -148,7 +155,7 @@ export function makePlacementBook(): PlacementBook {
     spentUntilByAccount: new Map(),
     unroutableUntilByEntry: new Map(),
     peerCooldownsBySource: new Map(),
-    windowStarts: new Map(),
+    windowStarts: [],
     releasedDelegateFailures: new Map(),
   };
 }
@@ -475,44 +482,55 @@ export function recordPeerCooldowns(
   book.peerCooldownsBySource.set(peerCooldownSource(source), {
     receivedAt: now,
     byAccount,
-    windowStarts: new Map(
-      windowStarts.map(({ key, until, claimedBy }) => [
-        key,
-        {
-          until: Math.min(DateTime.toEpochMillis(until), now + PLACEMENT_SESSION_MS),
-          claimedBy,
-        },
-      ]),
-    ),
+    windowStarts: windowStarts.map((start) => ({
+      ...start,
+      until: Math.min(DateTime.toEpochMillis(start.until), now + PLACEMENT_SESSION_MS),
+    })),
   });
 }
 
-/** Names an account's session window for linked environments, without telling whose account it is. */
-export function placementWindowKey(identity: string, windowId: string) {
-  return canonicalJsonDigest([identity, windowId]);
+export function placementWindow(
+  { login, workspace }: AccountIdentity,
+  windowId: string,
+): PlacementWindow {
+  return {
+    key: canonicalJsonDigest([login, windowId]),
+    ...(workspace === undefined ? {} : { workspace: canonicalJsonDigest([login, workspace]) }),
+  };
 }
+
+const sameWindow = (a: PlacementWindow, b: PlacementWindow) =>
+  a.key === b.key &&
+  (a.workspace === undefined || b.workspace === undefined || a.workspace === b.workspace);
 
 /** What linked environments last reported about starting this window. */
 export function peerWindowStarts(
   book: PlacementBook,
-  key: string,
+  window: PlacementWindow,
   now: number,
 ): ReadonlyArray<WindowStart> {
-  return [...book.peerCooldownsBySource.values()].flatMap((peer) => {
-    const start = peer.windowStarts.get(key);
-    return start !== undefined &&
-      start.until > now &&
-      now - peer.receivedAt <= PEER_COOLDOWN_STALE_MS
-      ? [start]
-      : [];
-  });
+  return [...book.peerCooldownsBySource.values()].flatMap((peer) =>
+    now - peer.receivedAt > PEER_COOLDOWN_STALE_MS
+      ? []
+      : peer.windowStarts.filter((start) => start.until > now && sameWindow(start, window)),
+  );
 }
 
-/** Whether this server or a linked environment already starts this window. */
-export function windowStartTaken(book: PlacementBook, key: string, now: number) {
-  return (
-    (book.windowStarts.get(key)?.until ?? 0) > now || peerWindowStarts(book, key, now).length > 0
-  );
+/** Whether this server itself starts this window. */
+export function startsWindow(book: PlacementBook, window: PlacementWindow, now: number) {
+  return book.windowStarts.some((start) => start.until > now && sameWindow(start, window));
+}
+
+/** Records how far this server is with starting a window; null ends it. */
+export function recordWindowStart(
+  book: PlacementBook,
+  window: PlacementWindow,
+  start: Pick<WindowStart, "until" | "claimedBy"> | null,
+) {
+  book.windowStarts = [
+    ...book.windowStarts.filter((other) => !sameWindow(other, window)),
+    ...(start === null ? [] : [{ ...window, ...start }]),
+  ];
 }
 
 /** The windows this server itself starts, never what peers reported, as with cooldowns. */
@@ -520,12 +538,13 @@ export function shareableWindowStarts(
   book: PlacementBook,
   now: number,
 ): ReadonlyArray<PlacementWindowStart> {
-  return [...book.windowStarts]
-    .filter(([, { until }]) => until > now)
+  return book.windowStarts
+    .filter(({ until }) => until > now)
     .slice(0, MAX_PLACEMENT_COOLDOWNS_PER_EXCHANGE)
-    .map(([key, { until, claimedBy }]) => ({
+    .map(({ key, workspace, until, claimedBy }) => ({
       key,
       until: DateTime.makeUnsafe(until),
+      ...(workspace === undefined ? {} : { workspace }),
       ...(claimedBy === undefined ? {} : { claimedBy }),
     }));
 }
