@@ -133,8 +133,9 @@ function layerPool(
     readonly onReady?: Effect.Effect<void>;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
     readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
+    readonly settings?: DesktopAppSettings.DesktopSettings;
   } = {},
-): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
+): Layer.Layer<DesktopBackendPool.DesktopBackendPool | DesktopAppSettings.DesktopAppSettings> {
   return DesktopBackendPool.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -206,7 +207,7 @@ function layerPool(
           resolveWsl: () => Effect.die("unexpected WSL config resolve"),
           currentBootstrapToken: Effect.die("unexpected bootstrap token read"),
         } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"]),
-        DesktopAppSettings.layerTest(),
+        DesktopAppSettings.layerTest(options.settings),
         DesktopState.layer,
         DesktopWslEnvironment.layerTest(),
         Layer.succeed(ElectronDialog.ElectronDialog, {
@@ -429,6 +430,59 @@ describe("DesktopBackendPool", () => {
             ),
             onErrorBox: (_title, content) =>
               Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("a WSL-only backend that keeps crashing falls back to Windows for this launch", () =>
+    Effect.gen(function* () {
+      const crashes = yield* Queue.unbounded<void>();
+      yield* Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* (yield* (yield* DesktopBackendPool.DesktopBackendPool).primary).start;
+        yield* Queue.take(crashes);
+        for (let restart = 0; restart < 3; restart += 1) {
+          yield* TestClock.adjust(Duration.seconds(10));
+          yield* Queue.take(crashes);
+        }
+        assert.isTrue((yield* settings.getPreferences).wslOnly);
+        assert.isFalse((yield* settings.get).wslOnly);
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe("WSL (Ubuntu)"), {
+            settings: {
+              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+              wslBackendEnabled: true,
+              wslDistro: "Ubuntu",
+              wslOnly: true,
+            },
+            config: { ...runningConfig, runningDistro: "Ubuntu" },
+            httpClient: HttpClient.make(() => Effect.never),
+            spawner: ChildProcessSpawner.make(() =>
+              Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(123),
+                  stdout: Stream.empty,
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  exitCode: Queue.offer(crashes, undefined).pipe(
+                    Effect.as(ChildProcessSpawner.ExitCode(1)),
+                  ),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(1),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  stdin: Sink.drain,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                  unref: Effect.succeed(Effect.void),
+                }),
+              ),
+            ),
           }),
         ),
       );
