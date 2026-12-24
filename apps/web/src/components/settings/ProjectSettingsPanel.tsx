@@ -14,6 +14,10 @@ import { T, useGT, useMessages, plural, part } from "gt-react";
 
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import {
+  defaultProjectIcon,
+  hasDefaultProjectIcon,
+} from "@t3tools/client-runtime/project-icon-settings";
+import {
   derivePhysicalProjectKey,
   PROJECT_GROUPING_MODE_LABELS,
   withProjectGroupingOverride,
@@ -47,8 +51,6 @@ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
 import {
-  defaultProjectIcon,
-  hasDefaultProjectIcon,
   projectGroupTitleNeedsUpdate,
   scopeProjectSettingsGroup,
 } from "./ProjectSettingsPanel.logic";

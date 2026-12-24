@@ -1,25 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import {
-  editedThreadGroup,
-  groupIconNames,
-  groupIconSvg,
-  groupIconColorLabels,
-} from "@t3tools/client-runtime/thread-group-editor";
+import { editedThreadGroup } from "@t3tools/client-runtime/thread-group-editor";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
+import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
-import { SvgXml } from "react-native-svg";
+import { View } from "react-native";
 
-import { ProjectIconGlyphView } from "../../components/ProjectFavicon";
-import { AppText, AppTextInput } from "../../components/ui/AppText";
+import { ICON_EDITOR_INPUT, IconEditor } from "../../components/IconEditor";
+import { ProjectIconView } from "../../components/ProjectFavicon";
+import { AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -54,32 +48,13 @@ export function ThreadGroupTint(props: {
   ) : null;
 }
 
-export function ThreadGroupIcon({ icon, size }: { icon: ProjectIconOverride; size: number }) {
-  return icon.kind === "lucide" ? (
-    <SvgXml xml={groupIconSvg(icon)} width={size} height={size} />
-  ) : (
-    <ProjectIconGlyphView glyph={icon} size={size} />
-  );
-}
-
 export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) {
   const group = route.params;
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
   const [draft, setDraft] = useState(() => threadGroupDraft(group));
-  const [search, setSearch] = useState("");
   const next = editedThreadGroup(draft);
-  const modes = [
-    { value: "lucide", label: gt`Icon` },
-    { value: "emoji", label: gt`Emoji` },
-    { value: "monogram", label: gt`Monogram` },
-  ] as const;
-  const field = draft.mode === "emoji" ? "emoji" : "letters";
-  const inputLabel =
-    draft.mode === "lucide" ? gt`Search` : draft.mode === "emoji" ? gt`Emoji` : gt`Letters`;
-  const inputStyle = "min-h-12 rounded-xl bg-subtle px-4 text-base";
-  const names = draft.mode === "lucide" ? groupIconNames(search) : [];
   return (
     <FitSheet
       avoidsKeyboard
@@ -112,9 +87,9 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
       }
     >
       <View className="flex-row items-center gap-3">
-        {next?.icon ? <ThreadGroupIcon icon={next.icon} size={28} /> : null}
+        {next?.icon ? <ProjectIconView icon={next.icon} size={28} /> : null}
         <AppTextInput
-          className={`${inputStyle} flex-1`}
+          className={`${ICON_EDITOR_INPUT} flex-1`}
           accessibilityLabel={gt`Group name`}
           placeholder={gt`Group name`}
           maxLength={80}
@@ -122,75 +97,7 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
           onChangeText={(name) => setDraft({ ...draft, name })}
         />
       </View>
-      <SegmentedControl
-        options={modes}
-        selected={draft.mode}
-        onSelect={(mode) => setDraft({ ...draft, mode })}
-      />
-      <AppTextInput
-        key={draft.mode}
-        className={inputStyle}
-        autoCorrect={false}
-        autoCapitalize="none"
-        accessibilityLabel={inputLabel}
-        placeholder={inputLabel}
-        value={draft.mode === "lucide" ? search : draft[field]}
-        onChangeText={(value) =>
-          draft.mode === "lucide" ? setSearch(value) : setDraft({ ...draft, [field]: value })
-        }
-      />
-      {draft.mode !== "emoji" ? (
-        <View className="flex-row flex-wrap">
-          {ProjectIconColor.literals.map((color) => (
-            <Pressable
-              key={color}
-              accessibilityRole="button"
-              accessibilityLabel={m(groupIconColorLabels[color])}
-              accessibilityState={{ selected: draft.color === color }}
-              className="size-[44px] items-center justify-center"
-              onPress={() =>
-                setDraft({ ...draft, color, iconName: draft.iconName ?? "folder-code" })
-              }
-            >
-              <View
-                className="size-8 items-center justify-center rounded-full"
-                style={{
-                  borderColor: PROJECT_ICON_COLORS[color],
-                  borderWidth: draft.color === color ? 2 : 0,
-                }}
-              >
-                <View
-                  className="size-6 rounded-full"
-                  style={{ backgroundColor: PROJECT_ICON_COLORS[color] }}
-                />
-              </View>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-      {draft.mode === "lucide" ? (
-        <View className="flex-row flex-wrap">
-          {names.length === 0 ? (
-            <AppText className="text-sm text-foreground-muted">{gt`No results`}</AppText>
-          ) : null}
-          {names.map((name) => (
-            <Pressable
-              key={name}
-              accessibilityRole="button"
-              accessibilityLabel={name}
-              accessibilityState={{ selected: draft.iconName === name }}
-              className={
-                draft.iconName === name
-                  ? "size-[44px] items-center justify-center rounded-xl bg-subtle"
-                  : "size-[44px] items-center justify-center"
-              }
-              onPress={() => setDraft({ ...draft, iconName: name })}
-            >
-              <ThreadGroupIcon icon={{ kind: "lucide", name, color: draft.color }} size={22} />
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
+      <IconEditor draft={draft} onChange={(icon) => setDraft({ ...draft, ...icon })} />
     </FitSheet>
   );
 }
