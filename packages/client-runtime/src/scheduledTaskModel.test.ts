@@ -104,6 +104,7 @@ describe("scheduledTaskDefaultModel", () => {
           providerModelPreferences: { [codex]: { hiddenModels: ["hidden"], modelOrder: [] } },
         },
         providers: [
+          provider(claude, [{ slug: "other-provider", isDefault: true }]),
           provider(codex, [
             { slug: "hidden", isCustom },
             { slug: "listed", isDefault: true },
