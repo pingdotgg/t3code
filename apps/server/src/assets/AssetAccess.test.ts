@@ -347,6 +347,33 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("lets an HTML page outside the workspace load files from its own folder", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-root-" });
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-outside-" });
+      const page = path.join(outside, "review", "index.html");
+      yield* fs.makeDirectory(path.join(outside, "review", "media"), { recursive: true });
+      yield* fs.writeFileString(page, "<img src=media/depth-0.png><audio src=road-1.wav>");
+      yield* fs.writeFileString(path.join(outside, "review", "road-1.wav"), "audio");
+      yield* fs.writeFileString(path.join(outside, "review", "media", "depth-0.png"), "image");
+      yield* fs.writeFileString(path.join(outside, "private.png"), "private");
+
+      const result = yield* issueAssetUrl({
+        resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: page },
+        workspaceRoot: root,
+      });
+      const suffix = result.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1);
+      const token = suffix.slice(0, suffix.indexOf("/"));
+      expect(yield* resolveAsset(token, "index.html")).toMatchObject({ kind: "file" });
+      expect(yield* resolveAsset(token, "../private.png")).toBeNull();
+      for (const name of ["road-1.wav", "media/depth-0.png"]) {
+        expect(yield* resolveAsset(token, name), name).toMatchObject({ kind: "file" });
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("downloads any linked file with the same exact-file identity checks as media", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
