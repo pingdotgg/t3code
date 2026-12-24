@@ -7995,5 +7995,10 @@
   "cb1afbe8d2d7f549": "저장됨",
   "b0761bfd0c1422fa": "오래된 파일을 삭제할까요?",
   "1ec121647c06613f": [["count", "plural", { "other": [["environments"], "에서 ", ["count"], "일이 지난 파일이 삭제됩니다."] }]],
-  "4b53c06f144d3196": "값의 출처"
+  "4b53c06f144d3196": "값의 출처",
+  "cc44d16a4d9be075": "기본값 복원",
+  "d3dd28a3496092b2": "기본값을 복원할까요?",
+  "bdb7ee6dafab7d28": [["count", "plural", { "other": [["environments"], "에서 ", ["project"], "의 설정 ", ["count"], "개가 다시 환경의 값을 사용합니다."] }]],
+  "d79a0bd31a7449ce": [["count", "plural", { "other": [["environments"], "에서 설정 ", ["count"], "개가 기본값으로 돌아갑니다."] }]],
+  "8a68fa7b54d944e5": "프로젝트별 값은 그대로 유지됩니다."
 }

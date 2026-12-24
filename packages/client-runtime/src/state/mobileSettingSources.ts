@@ -278,13 +278,14 @@ interface SettingsWrite {
   readonly patch: ServerSettingsPatch;
 }
 
-/** Drops projects' own values for a setting, so they follow their environment again. */
-export function clearSettingInProjects(
+/** Drops projects' own values for settings, so they follow their environment again. */
+export function clearSettingsInProjects(
   environments: ReadonlyArray<SourcesEnvironment>,
   entries: ReadonlyArray<ProjectOverrideEntry>,
-  key: keyof ServerSettings,
+  keys: ReadonlyArray<keyof ServerSettings>,
 ): ReadonlyArray<SettingsWrite> {
-  if (!isProjectScopedSettingKey(key)) return [];
+  const scoped = keys.filter(isProjectScopedSettingKey);
+  if (scoped.length === 0) return [];
   return environments.flatMap(({ environmentId, serverConfig }) => {
     const ids = entries.flatMap((entry) =>
       entry.environmentId === environmentId ? [entry.projectId] : [],
@@ -295,7 +296,7 @@ export function clearSettingInProjects(
         environmentId,
         patch: {
           projectSettingsOverrides: Object.fromEntries(
-            ids.map((id) => [id, clearProjectSettingsOverrides(serverConfig.settings, id, [key])]),
+            ids.map((id) => [id, clearProjectSettingsOverrides(serverConfig.settings, id, scoped)]),
           ),
         },
       },
@@ -303,32 +304,101 @@ export function clearSettingInProjects(
   });
 }
 
-/** Drops the selection's own value: a project follows its environment, an environment the default. */
-export function resetSettingWrites(
+/** Drops the selection's own values: a project follows its environment, an environment the default. */
+export function resetSettingsWrites(
   targets: ReadonlyArray<SourcesTarget>,
-  key: keyof ServerSettings,
+  keys: ReadonlyArray<keyof ServerSettings>,
 ): ReadonlyArray<SettingsWrite> {
   const checkouts = targets.flatMap(({ environment: { environmentId }, projectId, sources }) =>
-    projectId !== null && isProjectScopedSettingKey(key) && sources[key] === "project"
+    projectId !== null &&
+    keys.some((key) => isProjectScopedSettingKey(key) && sources[key] === "project")
       ? [{ environmentId, projectId }]
       : [],
   );
   return [
-    ...clearSettingInProjects(
+    ...clearSettingsInProjects(
       [
         ...new Map(
           targets.map(({ environment }) => [environment.environmentId, environment] as const),
         ).values(),
       ],
       checkouts,
-      key,
+      keys,
     ),
-    ...targets.flatMap(({ environment: { environmentId, serverConfig }, projectId }) =>
-      projectId === null && isEnvironmentSettingCustomized(serverConfig.settings, key)
-        ? [{ environmentId, patch: { [key]: DEFAULT_SERVER_SETTINGS[key] } as ServerSettingsPatch }]
-        : [],
-    ),
+    ...targets.flatMap(({ environment: { environmentId, serverConfig }, projectId }) => {
+      const customized =
+        projectId === null
+          ? keys.filter((key) => isEnvironmentSettingCustomized(serverConfig.settings, key))
+          : [];
+      return customized.length === 0
+        ? []
+        : [
+            {
+              environmentId,
+              patch: Object.fromEntries(
+                customized.map((key) => [key, DEFAULT_SERVER_SETTINGS[key]]),
+              ) as ServerSettingsPatch,
+            },
+          ];
+    }),
   ];
+}
+
+/**
+ * What "Restore defaults" asks and writes: every setting of a page that the selection has a value
+ * of its own for, except managed ones. Null when there is none.
+ */
+export function restoreDefaults(
+  sources: ReadonlyArray<SettingSource>,
+  targets: ReadonlyArray<SourcesTarget>,
+  /** Null with All projects selected. */
+  project: string | null,
+  resolve: M,
+) {
+  const settings = sources.filter(({ resettable, locked }) => resettable && locked === null);
+  const writes = resetSettingsWrites(
+    targets,
+    settings.map(({ key }) => key),
+  );
+  if (writes.length === 0) return null;
+  const count = settings.length;
+  const labels = writes
+    .map(
+      ({ environmentId }) =>
+        targets.find(({ environment }) => environment.environmentId === environmentId)?.environment
+          .label ?? environmentId,
+    )
+    .join(", ");
+  const question = {
+    title: resolve(msg("Restore defaults?")),
+    message:
+      project !== null
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`${{ project }} uses the environment's value again for ${{ count }} setting on ${{ environments: labels }}.`,
+                other: part`${{ project }} uses the environment's values again for ${{ count }} settings on ${{ environments: labels }}.`,
+              },
+            )}`,
+          )
+        : [
+            resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`${{ count }} setting goes back to the default on ${{ environments: labels }}.`,
+                  other: part`${{ count }} settings go back to the default on ${{ environments: labels }}.`,
+                },
+              )}`,
+            ),
+            ...(settings.some(({ projects }) => projects.length > 0)
+              ? [resolve(msg("Projects keep their own values."))]
+              : []),
+          ].join(" "),
+    confirmText: resolve(msg("Restore defaults")),
+  };
+  return { question, writes };
 }
 
 /** Asked before the selection's own value is dropped. */

@@ -8223,5 +8223,10 @@
   "cb1afbe8d2d7f549": "Saved",
   "b0761bfd0c1422fa": "Delete older files?",
   "1ec121647c06613f": [["count", "plural", { "one": ["Files older than ", ["count"], " day are deleted on ", ["environments"], "."], "other": ["Files older than ", ["count"], " days are deleted on ", ["environments"], "."] }]],
-  "4b53c06f144d3196": "Value source"
+  "4b53c06f144d3196": "Value source",
+  "cc44d16a4d9be075": "Restore defaults",
+  "d3dd28a3496092b2": "Restore defaults?",
+  "bdb7ee6dafab7d28": [["count", "plural", { "one": [["project"], " uses the environment's value again for ", ["count"], " setting on ", ["environments"], "."], "other": [["project"], " uses the environment's values again for ", ["count"], " settings on ", ["environments"], "."] }]],
+  "d79a0bd31a7449ce": [["count", "plural", { "one": [["count"], " setting goes back to the default on ", ["environments"], "."], "other": [["count"], " settings go back to the default on ", ["environments"], "."] }]],
+  "8a68fa7b54d944e5": "Projects keep their own values."
 }
