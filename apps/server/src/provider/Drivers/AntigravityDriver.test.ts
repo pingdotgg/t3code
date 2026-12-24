@@ -1540,6 +1540,30 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "passes the instance's GOOGLE_APPLICATION_CREDENTIALS to Agent Platform without an API key",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          config: {
+            authMethod: "agent-platform",
+            gcpProject: "example-project",
+            gcpLocation: "us-central1",
+          },
+          environment: [
+            { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/keys/service-account.json" },
+          ],
+        });
+        // The mock agent only accepts oauth-personal; the launch environment is what matters here.
+        yield* h.refresh().pipe(Effect.ignore);
+        const agentLaunches = h.launches.filter((launch) => launch.agent);
+        expect(
+          agentLaunches.map((launch) => launch.environment.GOOGLE_APPLICATION_CREDENTIALS),
+        ).toEqual(["/keys/service-account.json"]);
+        yield* h.assertClosed;
+      }),
+  );
+
   it.effect.skipIf(windowsHost)("keeps API-key limits unsupported without asking for access", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({
