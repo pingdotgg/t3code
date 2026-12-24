@@ -33,8 +33,9 @@ const isReleasable = (request: OrchestrationV2RuntimeRequest | undefined) =>
 
 /**
  * A live question keeps its turn running until someone answers, and everything queued behind the
- * turn waits with it. Once input waits, the question becomes a message-mode question, as after a
- * restart: its card stays open, its answer arrives as a message, and the turn can end.
+ * turn waits with it. Once only input nobody typed here waits, such as another thread's message or
+ * a scheduled run, the question becomes a message-mode question, as after a restart: its card stays
+ * open, its answer arrives as a message, and the turn can end.
  */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -88,9 +89,8 @@ export const layer = Layer.effectDiscard(
       });
     });
 
-    const releaseQuestions = Effect.fn("QueuedInputQuestionReactor.releaseQuestions")(function* (
-      threadId: ThreadId,
-    ) {
+    // Untraced: `releaseQuestions` owns the span.
+    const questionsToRelease = Effect.fnUntraced(function* (threadId: ThreadId) {
       const records = yield* projections.getThreadRecords(
         threadId,
         ["runs", "runtimeRequests", "providerTurns"],
@@ -100,26 +100,48 @@ export const layer = Layer.effectDiscard(
           runningProviderTurnsOnly: true,
         },
       );
-      if (!records.runs.some((run) => run.queueHeld !== true)) return;
       const live = new Set(liveQuestionRequestIds(records));
-      for (const request of records.runtimeRequests) {
-        // Each on its own: one that fails must not leave another waiting.
-        if (live.has(request.id)) {
-          yield* releaseQuestion(threadId, request).pipe(logFailure(threadId));
-        }
-      }
+      const questions = records.runtimeRequests.filter(
+        (request) => live.has(request.id) && isReleasable(request),
+      );
+      const waiting = records.runs.filter((run) => run.queueHeld !== true);
+      if (questions.length === 0 || waiting.length === 0) return [];
+      const messages = yield* projections.getMessagesById(
+        threadId,
+        waiting.map((run) => run.userMessageId),
+      );
+      // A person queues a follow-up to run after the work they are asked about, so it waits for
+      // their answer, wherever it stands in the queue.
+      return [...messages.values()].some(
+        (message) => message.createdBy === "user" && message.scheduledTaskId === undefined,
+      )
+        ? []
+        : questions;
+    });
+
+    const releaseQuestions = Effect.fn("QueuedInputQuestionReactor.releaseQuestions")(function* (
+      threadId: ThreadId,
+    ) {
+      // Commands on the thread wait for its lock, so take it only when there is a question to release.
+      if ((yield* questionsToRelease(threadId)).length === 0) return;
+      yield* threadCommands.withLock(
+        threadId,
+        Effect.gen(function* () {
+          for (const request of yield* questionsToRelease(threadId)) {
+            // Each on its own: one that fails must not leave another waiting.
+            yield* releaseQuestion(threadId, request).pipe(logFailure(threadId));
+          }
+        }),
+      );
     });
 
     // Known from the events alone, so queueing a message reads nothing unless a question is open.
     // Complete without a seed: a live question never outlives the server process that asked it.
     const openQuestions = new Map<ThreadId, Set<RuntimeRequestId>>();
-    const canHoldQueue = (event: OrchestrationV2DomainEvent) => {
+    const mayRelease = (event: OrchestrationV2DomainEvent) => {
+      // Any run change counts: a removed follow-up can leave only messages that release the question.
       if (event.type === "run.created" || event.type === "run.updated") {
-        return (
-          event.payload.status === "queued" &&
-          event.payload.queueHeld !== true &&
-          openQuestions.has(event.threadId)
-        );
+        return openQuestions.has(event.threadId);
       }
       if (event.type !== "runtime-request.updated") return false;
       const open = openQuestions.get(event.threadId) ?? new Set();
@@ -135,12 +157,10 @@ export const layer = Layer.effectDiscard(
     const releases = yield* KeyedLock.makeRunner<ThreadId>();
     yield* forkParked(
       Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
-        canHoldQueue(event)
+        mayRelease(event)
           ? releases.run(
               event.threadId,
-              threadCommands
-                .withLock(event.threadId, releaseQuestions(event.threadId))
-                .pipe(logFailure(event.threadId)),
+              releaseQuestions(event.threadId).pipe(logFailure(event.threadId)),
             )
           : Effect.void,
       ).pipe(

@@ -68,6 +68,16 @@ describe("Spec: Queue and Holds", () => {
       Story.emit(Provider.turnCompleted(t1)),
       requestIs("q-first", "resolved", "message"),
       Story.runs(t1, ["completed", "completed", "completed", "completed"]),
+
+      // A person's own follow-up runs after their answer, so the question keeps waiting for it.
+      Story.when(Thread.send(t1, "add a database")),
+      Story.turnStarts(t1, /add a database/),
+      Story.when(Thread.queue(t1, "worker three", { createdBy: "agent", creationSource: "mcp" })),
+      Story.when(Thread.queue(t1, "then commit")),
+      Story.emit(
+        Provider.userInputRequest(t1, { id: "q-third", questions: [question("db", "Postgres?")] }),
+      ),
+      requestIs("q-third", "pending", "live"),
     );
   });
 
