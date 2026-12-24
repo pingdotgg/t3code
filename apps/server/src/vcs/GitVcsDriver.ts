@@ -1291,8 +1291,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
   // `> NUL` in a POSIX shell creates a real file on Windows that Git can neither open nor remove,
   // which fails all of `git add` and `git clean`. Only this device name: each extra pattern is
-  // matched against every path.
-  const unreadableDevicePathspecs = hostPlatform === "win32" ? [":(exclude,icase,glob)**/nul"] : [];
+  // matched against every path. Git compares `*/nul` as a plain suffix, cheaper than a `**/` glob.
+  const unreadableDevicePathspecs =
+    hostPlatform === "win32" ? [":(exclude,icase)nul", ":(exclude,icase)*/nul"] : [];
   // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
   const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
 
