@@ -491,6 +491,8 @@ export function SettingsRow({
         environments={context.connectedEnvironments}
         keys={settingKeys}
         field={settingField}
+        // Actions save together with their shortcuts, on their own page.
+        canApplyToAll={writable && !settingKeys.includes("defaultProjectScripts")}
         overridingProjects={overridingProjects}
         {...(canWriteSettings
           ? {
