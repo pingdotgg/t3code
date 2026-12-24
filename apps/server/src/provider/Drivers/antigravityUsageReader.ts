@@ -567,25 +567,38 @@ function pairKeylessCandidates(
       (a, b) => records[a]!.record.timestampMs - records[b]!.record.timestampMs || a - b,
     );
     const matchedStepPosForGen = new Int32Array(sortedGens.length).fill(-1);
-    const stepMatched = new Uint8Array(sortedSteps.length);
+    const matchedGenPosForStep = new Int32Array(sortedSteps.length).fill(-1);
     let matchedCount = 0;
 
-    const canPair = (gen: UsageCandidate, sPos: number) =>
-      stepMatched[sPos] === 0 &&
+    const isCompatibleStep = (gen: UsageCandidate, sPos: number) =>
       modelsCompatible(
         candidateModel(gen),
         candidateModel(records[sortedSteps[sPos]!]!),
         learnedModels,
       );
 
-    // Pass 1a: match steps following their generation within KEYLESS_PAIR_MAX_LAG_MS (EDF maximizes cardinality).
+    const canPair = (gen: UsageCandidate, sPos: number) =>
+      matchedGenPosForStep[sPos]! < 0 && isCompatibleStep(gen, sPos);
+
+    const lowerBoundStep = (targetTime: number) => {
+      let low = 0;
+      let high = sortedSteps.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (records[sortedSteps[mid]!]!.record.timestampMs < targetTime) low = mid + 1;
+        else high = mid;
+      }
+      return low;
+    };
+
+    // Pass 1a: match steps following their generation within KEYLESS_PAIR_MAX_LAG_MS (follows-first tie-break).
     let firstFollowingStep = 0;
     for (let gPos = 0; gPos < sortedGens.length; gPos += 1) {
       const gen = records[sortedGens[gPos]!]!;
       const genTime = gen.record.timestampMs;
       while (
         firstFollowingStep < sortedSteps.length &&
-        (stepMatched[firstFollowingStep] === 1 ||
+        (matchedGenPosForStep[firstFollowingStep]! >= 0 ||
           records[sortedSteps[firstFollowingStep]!]!.record.timestampMs < genTime)
       ) {
         firstFollowingStep += 1;
@@ -595,7 +608,7 @@ function pairKeylessCandidates(
         if (stepTime > genTime + KEYLESS_PAIR_MAX_LAG_MS) break;
         if (!canPair(gen, sPos)) continue;
         matchedStepPosForGen[gPos] = sPos;
-        stepMatched[sPos] = 1;
+        matchedGenPosForStep[sPos] = gPos;
         matchedCount += 1;
         break;
       }
@@ -610,7 +623,7 @@ function pairKeylessCandidates(
         const genTime = gen.record.timestampMs;
         while (
           firstLeadStep < sortedSteps.length &&
-          (stepMatched[firstLeadStep] === 1 ||
+          (matchedGenPosForStep[firstLeadStep]! >= 0 ||
             records[sortedSteps[firstLeadStep]!]!.record.timestampMs <
               genTime - KEYLESS_PAIR_MAX_LEAD_MS)
         ) {
@@ -621,26 +634,56 @@ function pairKeylessCandidates(
           if (stepTime >= genTime) break;
           if (!canPair(gen, sPos)) continue;
           matchedStepPosForGen[gPos] = sPos;
-          stepMatched[sPos] = 1;
+          matchedGenPosForStep[sPos] = gPos;
           matchedCount += 1;
           break;
         }
       }
     }
 
+    // Pass 2: deterministic augmenting paths guarantee maximum-cardinality matching across asymmetric
+    // lead/lag bounds and mixed model-less records while preserving follows-first as the tie-break.
+    if (matchedCount < sortedGens.length && matchedCount < sortedSteps.length) {
+      for (let start = 0; start < sortedGens.length; start += 1) {
+        if (matchedStepPosForGen[start]! >= 0) continue;
+        const visitedSteps = new Uint8Array(sortedSteps.length);
+        const augment = (gPos: number): boolean => {
+          const gen = records[sortedGens[gPos]!]!;
+          const genTime = gen.record.timestampMs;
+          const split = lowerBoundStep(genTime);
+          const tryStep = (sPos: number): boolean => {
+            if (visitedSteps[sPos] === 1 || !isCompatibleStep(gen, sPos)) return false;
+            visitedSteps[sPos] = 1;
+            const prevGen = matchedGenPosForStep[sPos]!;
+            if (prevGen < 0 || augment(prevGen)) {
+              matchedGenPosForStep[sPos] = gPos;
+              matchedStepPosForGen[gPos] = sPos;
+              return true;
+            }
+            return false;
+          };
+          for (let sPos = split; sPos < sortedSteps.length; sPos += 1) {
+            if (records[sortedSteps[sPos]!]!.record.timestampMs > genTime + KEYLESS_PAIR_MAX_LAG_MS)
+              break;
+            if (tryStep(sPos)) return true;
+          }
+          for (let sPos = split - 1; sPos >= 0; sPos -= 1) {
+            if (
+              records[sortedSteps[sPos]!]!.record.timestampMs <
+              genTime - KEYLESS_PAIR_MAX_LEAD_MS
+            )
+              break;
+            if (tryStep(sPos)) return true;
+          }
+          return false;
+        };
+        if (augment(start)) matchedCount += 1;
+      }
+    }
+
     // Refine Pass 1b matches (steps preceding gen within 5s) right-to-left when unmatched steps exist,
     // so closer preceding steps win without re-scanning the 10-minute following window.
     if (matchedCount > 0 && matchedCount < sortedSteps.length) {
-      const lowerBoundStep = (targetTime: number) => {
-        let low = 0;
-        let high = sortedSteps.length;
-        while (low < high) {
-          const mid = (low + high) >>> 1;
-          if (records[sortedSteps[mid]!]!.record.timestampMs < targetTime) low = mid + 1;
-          else high = mid;
-        }
-        return low;
-      };
       for (let gPos = sortedGens.length - 1; gPos >= 0; gPos -= 1) {
         const currentStepPos = matchedStepPosForGen[gPos]!;
         if (currentStepPos < 0) continue;
@@ -652,8 +695,8 @@ function pairKeylessCandidates(
         for (let sPos = split - 1; sPos >= 0; sPos -= 1) {
           if (records[sortedSteps[sPos]!]!.record.timestampMs <= currentTime) break;
           if (!canPair(gen, sPos)) continue;
-          stepMatched[currentStepPos] = 0;
-          stepMatched[sPos] = 1;
+          matchedGenPosForStep[currentStepPos] = -1;
+          matchedGenPosForStep[sPos] = gPos;
           matchedStepPosForGen[gPos] = sPos;
           break;
         }
@@ -685,7 +728,7 @@ function pairKeylessCandidates(
       }
     }
     for (let sPos = 0; sPos < sortedSteps.length; sPos += 1) {
-      if (stepMatched[sPos] === 1) continue;
+      if (matchedGenPosForStep[sPos]! >= 0) continue;
       const stepIndex = sortedSteps[sPos]!;
       emittedCalls.push({
         timestampMs: records[stepIndex]!.record.timestampMs,

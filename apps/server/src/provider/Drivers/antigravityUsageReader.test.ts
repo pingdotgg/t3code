@@ -917,9 +917,48 @@ describe("readAntigravityUsage", () => {
                 ]),
               ),
             ]);
+            // Asymmetric lead/lag augmenting-path case: gens at 0s and 6s with steps at -1s and 1s
+            // must pair (G0, S-1) and (G6, S1) => 2 records, not 3.
+            const augUsage = [...protoNumber(2, 610), ...protoNumber(3, 61)];
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              4,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, augUsage),
+                  ...protoBytes(9, protoBytes(4, protoNumber(1, 1780260000))),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              5,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, augUsage),
+                  ...protoBytes(9, protoBytes(4, protoNumber(1, 1780260006))),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              2,
+              new Uint8Array([
+                ...protoBytes(9, augUsage),
+                ...protoBytes(8, protoNumber(1, 1780259999)),
+              ]),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              3,
+              new Uint8Array([
+                ...protoBytes(9, augUsage),
+                ...protoBytes(8, protoNumber(1, 1780260001)),
+              ]),
+            ]);
           }),
         );
         const edgeRecords = records(yield* readAntigravityUsage(dir2, 0));
+        assert.strictEqual(
+          edgeRecords.filter((record) => record.totals.uncachedInputTokens === 610).length,
+          2,
+        );
         assert.strictEqual(
           edgeRecords.filter((record) => record.totals.uncachedInputTokens === 333).length,
           2,
