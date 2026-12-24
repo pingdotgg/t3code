@@ -1592,18 +1592,39 @@ interface InsightSource {
  * neither open nor close one, and an opening Words does not read as a quote's first line, as in
  * an HTML block or a quote's lazy line, stays text.
  */
+function mergeHalfOpenRanges(
+  ranges: ReadonlyArray<readonly [number, number]>,
+): ReadonlyArray<readonly [number, number]> {
+  if (ranges.length <= 1) return ranges;
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [[sorted[0]![0], sorted[0]![1]]];
+  for (let i = 1; i < sorted.length; i++) {
+    const [start, end] = sorted[i]!;
+    const last = merged[merged.length - 1]!;
+    if (start <= last[1]) {
+      if (end > last[1]) last[1] = end;
+    } else {
+      merged.push([start, end]);
+    }
+  }
+  return merged;
+}
+
 function insightSource(text: string, options: RenderOptions): InsightSource | null {
   if (!text.includes("★ Insight")) return null;
-  const code: Array<readonly [number, number]> = [];
+  const rawCode: Array<readonly [number, number]> = [];
   const findCode = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
       if (child.tagName === "pre" && child.position) {
-        code.push([child.position.start.offset!, child.position.end.offset!]);
+        const start = child.position.start.offset!;
+        const end = child.position.end.offset!;
+        if (start < end) rawCode.push([start, end]);
       } else findCode(child);
     }
   };
   findCode(parse(text, options));
+  const code = mergeHalfOpenRanges(rawCode);
   const nonce = Math.random().toString(36).slice(2);
   const marker = new RegExp(String.raw`^\[!T3-INSIGHT-${nonce}-(\d+)\](?:\r?\n)?`);
   const anywhere = new RegExp(String.raw`\[!T3-INSIGHT-${nonce}-(\d+)\]`, "g");
@@ -1616,12 +1637,14 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
     let original = 0;
     let rewritten = 0;
     let opened = 0;
+    let codeIndex = 0;
     let indent: string | undefined;
     const source = lines
       .map((line, lineIndex) => {
         const value = line.replace(/[\r\n]+$/u, "");
         const ending = line.slice(value.length);
-        const inCode = code.some(([start, end]) => original >= start && original < end);
+        while (codeIndex < code.length && code[codeIndex]![1] <= original) codeIndex++;
+        const inCode = codeIndex < code.length && original >= code[codeIndex]![0];
         let output = line;
         if (indent === undefined) {
           const opening = inCode
