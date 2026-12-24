@@ -838,42 +838,48 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   const platform = yield* HostProcess.Platform;
   // A repair can publish after a failed startup. An interrupted publish may also have taken effect.
   let mayOwnRoute = false;
-  // Routes belong to the active Tailscale account, so after an account switch the port looks empty.
-  // With nothing remembered, as after an update from an older version, the first tailnet seen counts,
-  // also while saving it still fails.
+  // Routes belong to the active Tailscale account, so after a switch the port looks empty. With
+  // nothing remembered, the first tailnet seen counts, also while saving it still fails.
   let firstSeen: string | undefined;
   let tailnet: string | undefined;
-  let status: TailscaleStatus | undefined;
   // `serve` acts on whichever account is active when it runs, so a switch can misplace a publish.
   let mayHaveStrayed = false;
-  // The tailnet our root route is on. Another service may hold the root by now, or ours may sit
-  // under a former name, where `off` would act on the current one.
-  const readOwnRouteTailnet = Effect.all(
-    [readTailscaleServeRoutesTo(target), readTailscaleStatus],
-    { concurrency: 2 },
-  ).pipe(
-    Effect.map(([routes, { magicDnsName }]) =>
-      routes.some(
+  // Another service may hold the root by now, or ours may sit under a former name, where `off`
+  // would act on the current one.
+  const readOwnRoute = Effect.all([readTailscaleServeRoutesTo(target), readTailscaleStatus], {
+    concurrency: 2,
+  }).pipe(
+    Effect.map(([routes, status]) => ({
+      status,
+      active: tailnetOfMagicDnsName(status.magicDnsName),
+      ours: routes.some(
         (entry) =>
           entry.servePort === route.servePort &&
           entry.mount === "/" &&
           entry.owner === undefined &&
           entry.ambiguous === undefined &&
-          entry.host?.toLowerCase() === magicDnsName?.toLowerCase(),
-      )
-        ? tailnetOfMagicDnsName(magicDnsName)
-        : null,
-    ),
+          entry.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
+      ),
+    })),
   );
-  const removeStray = readOwnRouteTailnet.pipe(
-    Effect.tap((found) =>
-      found !== null && found !== tailnet
-        ? disableTailscaleServe({ servePort: route.servePort })
+  const removeStray = readOwnRoute.pipe(
+    Effect.tap(({ active, ours }) =>
+      ours && active !== tailnet
+        ? disableTailscaleServe({ servePort: route.servePort }).pipe(
+            Effect.andThen(readOwnRoute),
+            Effect.tap((after) =>
+              Effect.sync(() => {
+                // Gone, so a route that shows up there later is someone else's choice. After another
+                // switch `off` may have missed it.
+                if (!after.ours && after.active === active) mayHaveStrayed = false;
+              }),
+            ),
+          )
         : Effect.void,
     ),
   );
   const readHolder = Effect.gen(function* () {
-    status = yield* readTailscaleStatus;
+    const status = yield* readTailscaleStatus;
     const active = status.running === false ? null : tailnetOfMagicDnsName(status.magicDnsName);
     if (active === null) return "unreadable" as const;
     firstSeen ??= active;
@@ -891,30 +897,35 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
     return holder;
   });
   const publish = Effect.fnUntraced(function* (done: "configured" | "repaired") {
-    const strayedBefore = mayHaveStrayed;
-    mayHaveStrayed = true;
-    yield* ensureTailscaleServe({
-      localPort: route.localPort,
-      servePort: route.servePort,
-      localHost: route.urlHost,
-      status,
-    }).pipe(
-      Effect.tapError((cause) =>
-        Effect.sync(() => {
-          // Only a command that was cut short may still have published.
-          mayHaveStrayed = strayedBefore || cause._tag === "TailscaleCommandTimeoutError";
-        }),
-      ),
-    );
-    const found = yield* removeStray.pipe(Effect.orElseSucceed(() => null));
-    if (found === tailnet) mayHaveStrayed = strayedBefore;
-    const published = found === null || found === tailnet;
-    yield* Effect.logInfo(
-      published
-        ? `Tailscale Serve ${done}`
-        : "Tailscale Serve paused; the tailnet changed while it was published",
-      { localPort: route.localPort, servePort: route.servePort },
-    );
+    // Finding our route afterwards only proves where this publish went if it was not there before.
+    const before = yield* readOwnRoute;
+    let published = before.ours && before.active === tailnet;
+    if (!published && before.active === tailnet) {
+      const strayedBefore = mayHaveStrayed;
+      mayHaveStrayed = true;
+      yield* ensureTailscaleServe({
+        localPort: route.localPort,
+        servePort: route.servePort,
+        localHost: route.urlHost,
+        status: before.status,
+      }).pipe(
+        Effect.tapError((cause) =>
+          Effect.sync(() => {
+            // Only a command that was cut short may still have published.
+            if (cause._tag !== "TailscaleCommandTimeoutError") mayHaveStrayed = strayedBefore;
+          }),
+        ),
+      );
+      published = yield* removeStray.pipe(
+        Effect.map(({ active, ours }) => ours && active === tailnet),
+        Effect.orElseSucceed(() => false),
+      );
+      if (published) mayHaveStrayed = strayedBefore;
+    }
+    const details = { localPort: route.localPort, servePort: route.servePort, tailnet };
+    yield* published
+      ? Effect.logInfo(`Tailscale Serve ${done}`, details)
+      : Effect.logWarning("Tailscale Serve not confirmed on its tailnet; checking again", details);
     return published;
   });
   const configured = yield* Effect.acquireRelease(
@@ -954,8 +965,8 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
     }),
     (active) =>
       active && mayOwnRoute
-        ? readOwnRouteTailnet.pipe(
-            Effect.map((found) => found !== null && (found === tailnet || mayHaveStrayed)),
+        ? readOwnRoute.pipe(
+            Effect.map((found) => found.ours && (found.active === tailnet || mayHaveStrayed)),
             Effect.orElseSucceed(() => false),
             Effect.flatMap((ours) =>
               ours

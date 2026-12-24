@@ -592,7 +592,7 @@ export const make = Effect.gen(function* () {
           port: Option.fromNullishOr(input.port),
         })
         .pipe(
-          // Forgotten last: if either write fails, the remembered tailnet still limits publishing.
+          // Last, so a failed save keeps the remembered tailnet.
           Effect.tap(() =>
             input.enabled
               ? tailnetStore.forget.pipe(
@@ -602,7 +602,7 @@ export const make = Effect.gen(function* () {
                         enabled: previous.tailscaleServeEnabled,
                         port: Option.some(previous.tailscaleServePort),
                       })
-                      .pipe(Effect.ignore),
+                      .pipe(Effect.ignore({ log: true })),
                   ),
                 )
               : Effect.void,

@@ -420,7 +420,7 @@ describe("tailscale", () => {
                           },
                         }),
                 });
-            if (state.serveStatusCalls > 2 && input.stallOnShutdown === "status")
+            if (state.serveStatusCalls > 3 && input.stallOnShutdown === "status")
               return Effect.never;
             return state.serveStatusCalls === 1 && input.serveStatusDelay !== undefined
               ? Effect.succeed(handle).pipe(Effect.delay(input.serveStatusDelay))
@@ -477,7 +477,7 @@ describe("tailscale", () => {
         yield* TestClock.adjust("1 second");
         assert.isDefined(closing.pollUnsafe());
         yield* Fiber.join(closing);
-        assert.equal(state.serveStatusCalls, 3);
+        assert.equal(state.serveStatusCalls, 4);
         assert.equal(state.currentRoot, "http://127.0.0.1:3773");
       }),
   );
@@ -534,6 +534,11 @@ describe("tailscale", () => {
         yield* TestClock.adjust("30 seconds");
         assert.equal(active, "work");
         assert.deepEqual([...served], []);
+        // Published there by hand, so not ours to remove.
+        served.add("work");
+        yield* TestClock.adjust("30 seconds");
+        assert.deepEqual([...served], ["work"]);
+        served.clear();
         active = "home";
         yield* TestClock.adjust("30 seconds");
         active = "work";
