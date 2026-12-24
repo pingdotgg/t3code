@@ -636,6 +636,7 @@ describe("Spec: Queue and Holds", () => {
         Story.turnStarts(
           pr,
           toldOnce(
+            "Checks failed",
             "work[\\s\\S]*Checks failed[\\s\\S]*could not start this turn",
             "Still there\\?",
           ),
@@ -685,9 +686,13 @@ describe("Spec: Queue and Holds", () => {
         Story.when(Thread.send(pr, "Take over")),
         Story.call(codex.unloadThread, { threadId: pr }),
         Story.succeed(codex.unloadThread),
-        Story.turnStarts(pr, toldOnce("Checks failed[\\s\\S]*Fix the page", "Take over"), {
-          provider: claude,
-        }),
+        Story.turnStarts(
+          pr,
+          toldOnce("Checks failed", "Checks failed[\\s\\S]*Fix the page", "Take over"),
+          {
+            provider: claude,
+          },
+        ),
         Story.emit(Provider.turnCompleted(pr)),
         Story.when(Thread.send(pr, "And now?")),
         Story.turnStarts(pr, "And now?", { provider: claude }),
