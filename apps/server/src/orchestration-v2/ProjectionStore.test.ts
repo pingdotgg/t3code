@@ -4622,15 +4622,34 @@ it.effect("a finished run too large to fold opens on its newest rows", () =>
     yield* store.apply(
       runEvent("event:oversized-run:run", "run.created", makeRun(threadId, runId, now)),
     );
+    // The opening window looks for runs to fold only in a thread with a user prompt.
+    yield* store.apply(
+      turnItemUpdatedEvent(
+        "event:oversized-run:prompt",
+        makeTurnItem(threadId, TurnItemId.make("item:oversized-run:1"), now, {
+          type: "user_message",
+          runId,
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("message:oversized-run"),
+          inputIntent: "turn_start",
+          text: "Start",
+          attachments: [],
+        }),
+      ),
+    );
     yield* store.apply(
       turnItemUpdatedEvent(
         "event:oversized-run:item",
-        makeDynamicToolItem(threadId, TurnItemId.make("item:oversized-run:1"), now, { runId }),
+        makeDynamicToolItem(threadId, TurnItemId.make("item:oversized-run:2"), now, {
+          runId,
+          ordinal: 2,
+        }),
       ),
     );
     yield* sql`
       WITH RECURSIVE copies(ordinal) AS (
-        SELECT 2 UNION ALL SELECT ordinal + 1 FROM copies WHERE ordinal < ${lastOrdinal}
+        SELECT 3 UNION ALL SELECT ordinal + 1 FROM copies WHERE ordinal < ${lastOrdinal}
       )
       INSERT INTO orchestration_v2_projection_turn_items (
         turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
@@ -4639,7 +4658,7 @@ it.effect("a finished run too large to fold opens on its newest rows", () =>
         status, updated_at, json_set(payload_json, '$.id',
           'item:oversized-run:' || copies.ordinal, '$.ordinal', copies.ordinal)
       FROM copies CROSS JOIN orchestration_v2_projection_turn_items AS item
-      WHERE item.turn_item_id = 'item:oversized-run:1'
+      WHERE item.turn_item_id = 'item:oversized-run:2'
     `;
     const { projection } = yield* store.getThreadSnapshotWindow(threadId, {
       rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
@@ -4650,22 +4669,34 @@ it.effect("a finished run too large to fold opens on its newest rows", () =>
     assert.isTrue(projection.turnItems.every((item) => item.deferredWork === undefined));
     assert.equal(oldest.ordinal, lastOrdinal - THREAD_HISTORY_SNAPSHOT_ROW_LIMIT + 1);
     // An older page must not fold the run either, or it would read the run whole.
-    const page = yield* store.getThreadHistoryPage(
-      threadId,
-      encodeThreadHistoryCursor({
-        snapshotSequence: 0,
-        sourceThreadId: threadId,
-        sourceItemId: oldest.id,
-        position: 0,
-        ordinal: oldest.ordinal,
-      }),
-      undefined,
-      undefined,
-      "deferred-turns",
-    );
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const page = yield* store
+      .getThreadHistoryPage(
+        threadId,
+        encodeThreadHistoryCursor({
+          snapshotSequence: 0,
+          sourceThreadId: threadId,
+          sourceItemId: oldest.id,
+          position: 0,
+          ordinal: oldest.ordinal,
+        }),
+        undefined,
+        undefined,
+        "deferred-turns",
+      )
+      .pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          statements.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      );
     assert.equal(page.items.at(-1)?.item.ordinal, oldest.ordinal - 1);
     assert.isTrue(page.items.every(({ item }) => item.deferredWork === undefined));
     assert.isTrue(page.hasMoreHistory);
+    assert.isNotEmpty(statements);
+    for (const [query, params] of statements) {
+      assert.isBelow((yield* sql.unsafe(query, params)).length, lastOrdinal / 2);
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
