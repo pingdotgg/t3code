@@ -23,6 +23,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
+import { WAL_SIZE_LIMIT_BYTES } from "./Sqlite.ts";
 import { forkParked } from "../serverActivation.ts";
 
 // Without a backlog, new writes soon reuse free pages, so return only a few each minute.
@@ -135,6 +136,13 @@ const make = Effect.gen(function* () {
     Effect.catch((cause) => Effect.logWarning("Database storage inspection failed", { cause })),
   );
 
+  // SQLite keeps the WAL beside the resolved file, not beside a symlink to it.
+  const walPath = `${yield* fs.realPath(config.dbPath).pipe(Effect.orElseSucceed(() => config.dbPath))}-wal`;
+  const walOverLimit = fs.stat(walPath).pipe(
+    Effect.map((wal) => Number(wal.size) > WAL_SIZE_LIMIT_BYTES),
+    Effect.orElseSucceed(() => false),
+  );
+
   const reclaim = Effect.suspend(() => {
     let reclaimed = 0;
     let heldMs = 0;
@@ -162,6 +170,7 @@ const make = Effect.gen(function* () {
       const backlog = free * pageSize >= DATABASE_COMPACTION_RECOMMENDED_BYTES;
       const limit = backlog ? free : Math.min(free, RECLAIM_PAGES_PER_PASS);
       let publishedAt = yield* Clock.monotonicTimeNanos;
+      let walCheckedAt: bigint | undefined;
       while (reclaimed < limit) {
         // Immediately rejoining the writer queue increases foreground write latency.
         if (reclaimed > 0) yield* Effect.sleep(Math.max(2, heldMs * RECLAIM_REST_FACTOR));
@@ -174,6 +183,12 @@ const make = Effect.gen(function* () {
         const batch = Math.min(RECLAIM_BATCH_SIZE, limit - reclaimed);
         // A foreground write can reuse free pages between batches.
         if ((yield* reclaimBatch(batch)) < batch) break;
+        // While a reader holds a snapshot, as the launcher's backup before an update does, the WAL only
+        // grows. Checked after a batch, because it takes a commit to shrink the file once the reader ends.
+        if (walCheckedAt === undefined || now - walCheckedAt >= 1_000_000_000n) {
+          walCheckedAt = now;
+          if (yield* walOverLimit) break;
+        }
       }
     }).pipe(
       Effect.ensuring(
