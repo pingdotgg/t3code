@@ -1579,9 +1579,7 @@
   "5e8486b4fd70d886": "Organizar",
   "deb41defe99b5896": "Conecte todas as máquinas com este projeto para alterar isso.",
   "afe1ac560807e2bf": "Fixar",
-  "d2c450be66287f70": "Os projetos fixados aparecem primeiro nos seletores de projeto.",
   "d0d71d3cd006e0d1": "Arquivar projeto",
-  "cae1a7e34f4bb4f7": "Oculto nos seletores de projeto. As threads e os arquivos são mantidos.",
   "8ae0bbf23e82945a": "Checkouts",
   "a7e28cc09bb85621": "Remover checkout",
   "9d1ed461ed54d833": ["Repositórios · ", ["environment"]],
@@ -6409,12 +6407,8 @@
   "df6cb24194da05fb": "Esta conexão não pode alterar projetos neste ambiente.",
   "ece74a6a5db59887": ["Falha ao remover \"", ["project"], "\""],
   "631cdfb02e12bd33": "Desarquivar projeto",
-  "ae211d5b43d0bd29": "Oculta o projeto nos seletores de projeto. As threads e os arquivos são mantidos.",
   "fbc4eeaff3065c7c": "Zona de perigo",
   "728196a992e71c49": "Remover este projeto de todos os lugares",
-  "d58cd2a76b084587": "Exclui as entradas de checkout da máquina selecionada e as threads delas. Outras máquinas e os arquivos no disco não são afetados.",
-  "d99a4e78be52f928": [["count", "plural", { "one": "Exclui a entrada de checkout e as threads dela em todas as máquinas. Os arquivos no disco não são afetados.", "other": ["Exclui todas as ", ["count"], " entradas de checkout e as threads delas em todas as máquinas. Os arquivos no disco não são afetados."] }]],
-  "d179fae673996bf1": "Exclui a entrada do projeto e as threads dela. Os arquivos no disco não são afetados.",
   "fa38c677c3af4f00": "Este projeto não tem checkout nos ambientes conectados selecionados. Altere o filtro acima.",
   "e127a4080352792f": "Conecte para carregar os modelos",
   "4a5edce8eacf5f5a": "Remover conexão incompleta",
@@ -8012,5 +8006,8 @@
   "9bf5f81eff6e7f5c": "Nenhum arquivo de imagem encontrado.",
   "0d673477030ed83e": [["environment"], " não tem este modelo. Escolha um único ambiente no filtro ou outro modelo."],
   "ce5b959e11c7db09": "Conecte um ambiente com projetos para gerenciá-los.",
-  "ef2fadeec3f36c79": "Escolha um projeto com o filtro acima."
+  "ef2fadeec3f36c79": "Escolha um projeto com o filtro acima.",
+  "05f20f73a7787414": "Primeiro nos seletores de projeto.",
+  "4fe134b7f6a99d88": "Oculto nos seletores. Nada é excluído.",
+  "5cb248fcd866a3ad": "Oculta dos seletores. Nada é excluído."
 }

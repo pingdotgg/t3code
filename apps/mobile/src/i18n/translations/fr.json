@@ -1579,9 +1579,7 @@
   "5e8486b4fd70d886": "Organiser",
   "deb41defe99b5896": "Connectez chaque machine qui a ce projet pour modifier ce paramètre.",
   "afe1ac560807e2bf": "Épingler",
-  "d2c450be66287f70": "Les projets épinglés apparaissent en premier dans les sélecteurs de projet.",
   "d0d71d3cd006e0d1": "Archiver le projet",
-  "cae1a7e34f4bb4f7": "Masqué dans les sélecteurs de projet. Les fils et les fichiers sont conservés.",
   "8ae0bbf23e82945a": "Checkouts",
   "a7e28cc09bb85621": "Supprimer le checkout",
   "9d1ed461ed54d833": ["Dépôts · ", ["environment"]],
@@ -6473,12 +6471,8 @@
   "df6cb24194da05fb": "Cette connexion ne peut pas modifier les projets de cet environnement.",
   "ece74a6a5db59887": ["Échec de la suppression de « ", ["project"], " »"],
   "631cdfb02e12bd33": "Désarchiver le projet",
-  "ae211d5b43d0bd29": "Masque le projet dans les sélecteurs de projet. Les fils et les fichiers sont conservés.",
   "fbc4eeaff3065c7c": "Zone dangereuse",
   "728196a992e71c49": "Supprimer ce projet partout",
-  "d58cd2a76b084587": "Supprime les entrées de checkout de la machine sélectionnée et leurs fils. Les autres machines et les fichiers sur le disque ne sont pas touchés.",
-  "d99a4e78be52f928": [["count", "plural", { "one": "Supprime l’entrée de checkout et ses fils sur chaque machine. Les fichiers sur le disque ne sont pas touchés.", "other": ["Supprime les ", ["count"], " entrées de checkout et leurs fils sur chaque machine. Les fichiers sur le disque ne sont pas touchés."] }]],
-  "d179fae673996bf1": "Supprime l’entrée du projet et ses fils. Les fichiers sur le disque ne sont pas touchés.",
   "fa38c677c3af4f00": "Ce projet n’a aucun checkout dans les environnements connectés sélectionnés. Modifiez le filtre ci-dessus.",
   "e127a4080352792f": "Connectez-vous pour charger les modèles",
   "4a5edce8eacf5f5a": "Supprimer la connexion incomplète",
@@ -8068,5 +8062,8 @@
   "9bf5f81eff6e7f5c": "Aucun fichier image trouvé.",
   "0d673477030ed83e": [["environment"], " n’a pas ce modèle. Choisissez un seul environnement avec le filtre, ou un autre modèle."],
   "ce5b959e11c7db09": "Connectez un environnement contenant des projets pour les gérer.",
-  "ef2fadeec3f36c79": "Choisissez un projet avec le filtre ci-dessus."
+  "ef2fadeec3f36c79": "Choisissez un projet avec le filtre ci-dessus.",
+  "05f20f73a7787414": "En premier dans les sélecteurs de projet.",
+  "4fe134b7f6a99d88": "Masqué des sélecteurs. Rien n’est supprimé.",
+  "5cb248fcd866a3ad": "Le masque des sélecteurs. Rien n’est supprimé."
 }

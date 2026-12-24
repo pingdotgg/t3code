@@ -1607,9 +1607,7 @@
   "5e8486b4fd70d886": "Organisieren",
   "deb41defe99b5896": "Verbinde jeden Rechner mit diesem Projekt, um das zu ändern.",
   "afe1ac560807e2bf": "Anheften",
-  "d2c450be66287f70": "Angeheftete Projekte stehen in der Projektauswahl oben.",
   "d0d71d3cd006e0d1": "Projekt archivieren",
-  "cae1a7e34f4bb4f7": "In der Projektauswahl ausgeblendet. Threads und Dateien bleiben erhalten.",
   "8ae0bbf23e82945a": "Checkouts",
   "a7e28cc09bb85621": "Checkout entfernen",
   "9d1ed461ed54d833": ["Repositorys · ", ["environment"]],
@@ -6597,14 +6595,8 @@
   "df6cb24194da05fb": "Diese Verbindung kann in dieser Umgebung keine Projekte ändern.",
   "ece74a6a5db59887": ["„", ["project"], "“ konnte nicht entfernt werden"],
   "631cdfb02e12bd33": "Projekt wiederherstellen",
-  "ae211d5b43d0bd29": "Blendet das Projekt in der Projektauswahl aus. Threads und Dateien bleiben erhalten.",
   "fbc4eeaff3065c7c": "Gefahrenzone",
   "728196a992e71c49": "Dieses Projekt überall entfernen",
-  "d58cd2a76b084587": "Löscht die Checkout-Einträge des ausgewählten Rechners und ihre Threads. Andere Rechner und Dateien auf der Festplatte bleiben unberührt.",
-  "d99a4e78be52f928": [
-    ["count", "plural", { "one": ["Löscht ", ["count"], " Checkout-Eintrag und seine Threads auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."], "other": ["Löscht alle ", ["count"], " Checkout-Einträge und ihre Threads auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."] }]
-  ],
-  "d179fae673996bf1": "Löscht den Projekteintrag und seine Threads. Dateien auf der Festplatte bleiben unberührt.",
   "fa38c677c3af4f00": "Dieses Projekt hat keinen Checkout in den ausgewählten verbundenen Umgebungen. Ändere den Filter oben.",
   "e127a4080352792f": "Verbinden, um Modelle zu laden",
   "4a5edce8eacf5f5a": "Unvollständige Verbindung entfernen",
@@ -8208,5 +8200,8 @@
   "9bf5f81eff6e7f5c": "Keine Bilddateien gefunden.",
   "0d673477030ed83e": [["environment"], " hat dieses Modell nicht. Wähle im Filter eine einzelne Umgebung oder ein anderes Modell."],
   "ce5b959e11c7db09": "Verbinde eine Umgebung mit Projekten, um sie zu verwalten.",
-  "ef2fadeec3f36c79": "Wähle oben im Filter ein Projekt."
+  "ef2fadeec3f36c79": "Wähle oben im Filter ein Projekt.",
+  "05f20f73a7787414": "Steht in der Projektauswahl oben.",
+  "4fe134b7f6a99d88": "Nicht in der Auswahl. Nichts wird gelöscht.",
+  "5cb248fcd866a3ad": "Blendet es in der Auswahl aus. Nichts wird gelöscht."
 }

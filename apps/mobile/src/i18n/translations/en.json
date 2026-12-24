@@ -1579,9 +1579,7 @@
   "5e8486b4fd70d886": "Organize",
   "deb41defe99b5896": "Connect every machine with this project to change this.",
   "afe1ac560807e2bf": "Pin",
-  "d2c450be66287f70": "Pinned projects come first in project pickers.",
   "d0d71d3cd006e0d1": "Archive project",
-  "cae1a7e34f4bb4f7": "Hidden from project pickers. Threads and files are kept.",
   "8ae0bbf23e82945a": "Checkouts",
   "a7e28cc09bb85621": "Remove checkout",
   "9d1ed461ed54d833": ["Repositories · ", ["environment"]],
@@ -5963,12 +5961,8 @@
   "df6cb24194da05fb": "This connection cannot change projects in this environment.",
   "ece74a6a5db59887": ["Failed to remove \"", ["project"], "\""],
   "631cdfb02e12bd33": "Unarchive project",
-  "ae211d5b43d0bd29": "Hides the project from project pickers. Threads and files are kept.",
   "fbc4eeaff3065c7c": "Danger",
   "728196a992e71c49": "Remove this project everywhere",
-  "d58cd2a76b084587": "Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.",
-  "d99a4e78be52f928": [["count", "plural", { "other": ["Deletes all ", ["count"], " checkout entries and their threads on every machine. Files on disk are not touched."] }]],
-  "d179fae673996bf1": "Deletes the project entry and its threads. Files on disk are not touched.",
   "fa38c677c3af4f00": "This project has no checkout on the selected connected environments. Change the filter above.",
   "e127a4080352792f": "Connect to load models",
   "4a5edce8eacf5f5a": "Remove incomplete connection",
@@ -7556,5 +7550,8 @@
   "9bf5f81eff6e7f5c": "No image files found.",
   "0d673477030ed83e": [["environment"], " doesn't have this model. Pick one environment with the filter, or another model."],
   "ce5b959e11c7db09": "Connect an environment with projects to manage them.",
-  "ef2fadeec3f36c79": "Pick a project with the filter above."
+  "ef2fadeec3f36c79": "Pick a project with the filter above.",
+  "05f20f73a7787414": "First in project pickers.",
+  "4fe134b7f6a99d88": "Hidden from pickers. Nothing is deleted.",
+  "5cb248fcd866a3ad": "Hides it from pickers. Nothing is deleted."
 }
