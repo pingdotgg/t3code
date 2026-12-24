@@ -617,6 +617,7 @@ export const ClientSettingsSchema = Schema.Struct({
   threadPopoutWindowsEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  agentSwimlaneCardEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   toolCallVisibility: ToolCallVisibility.pipe(
     Schema.withDecodingDefault(Effect.succeed("showAll" as const)),
   ),
@@ -717,6 +718,7 @@ export const CLIENT_LABS_SETTING_KEYS = [
   "boringSidebarMultilineRows",
   "sidebarThreadGroupTint",
   "threadPopoutWindowsEnabled",
+  "agentSwimlaneCardEnabled",
 ] as const satisfies ReadonlyArray<keyof ClientSettings>;
 export type ClientSettingsPatch = Partial<ClientSettings>;
 

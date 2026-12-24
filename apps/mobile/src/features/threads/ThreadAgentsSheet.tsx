@@ -63,6 +63,7 @@ import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 
+import { ShowAgentSwimlaneButton } from "./AgentSwimlaneCard";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
@@ -430,6 +431,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
           <T>No agents yet</T>
         </Text>
       }
+      ListFooterComponent={<ShowAgentSwimlaneButton threadRef={target} />}
       extraData={{ tree, selectedPhaseByWorkflow }}
       keyExtractor={(item) => item.key}
       estimatedItemSize={76}

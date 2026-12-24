@@ -69,6 +69,10 @@ export function LabsScreen() {
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
   const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const agentSwimlaneCardEnabled = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.agentSwimlaneCardEnabled,
+  );
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
@@ -100,6 +104,21 @@ export function LabsScreen() {
           title={m(msg("Group color background"))}
           value={groupTint}
           onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
+        />
+      </GroupedSection>
+      <GroupedSection
+        key="agents"
+        title={m(msg("Agents"))}
+        footer={m(
+          msg(
+            "While a thread has subagents, show a card above the composer with who is working. Open it for a timeline of every agent.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Agent swimlane card"))}
+          value={agentSwimlaneCardEnabled}
+          onChange={(value) => void savePreferences({ agentSwimlaneCardEnabled: value })}
         />
       </GroupedSection>
       {threadGroups.length === 0 ? null : (

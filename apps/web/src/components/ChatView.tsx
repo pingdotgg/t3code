@@ -4490,6 +4490,7 @@ export default function ChatView(props: ChatViewProps) {
                                 indirectUploadRoute={indirectRoute}
                                 routeKind={routeKind}
                                 routeThreadRef={routeThreadRef}
+                                onOpenThread={onOpenRelatedThreadStable}
                                 draftId={draftId}
                                 activeThreadId={activeThreadId}
                                 activeThread={activeThread}

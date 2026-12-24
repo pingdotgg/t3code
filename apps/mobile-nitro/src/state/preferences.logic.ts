@@ -270,6 +270,7 @@ const Preferences = Schema.Struct({
   sidebarThreadGroupTint: Schema.Boolean,
   workingShelfEnabled: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
+  agentSwimlaneCardEnabled: Schema.Boolean,
   /** Set once the Labs page's experimental-features notice is dismissed. */
   labsWarningAccepted: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
@@ -340,6 +341,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidebarThreadGroupTint: false,
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
+  agentSwimlaneCardEnabled: false,
   labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
@@ -519,6 +521,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     boringSidebarEnabled: boolOr(
       record.boringSidebarEnabled,
       DEFAULT_PREFERENCES.boringSidebarEnabled,
+    ),
+    agentSwimlaneCardEnabled: boolOr(
+      record.agentSwimlaneCardEnabled,
+      DEFAULT_PREFERENCES.agentSwimlaneCardEnabled,
     ),
     labsWarningAccepted: boolOr(
       record.labsWarningAccepted,

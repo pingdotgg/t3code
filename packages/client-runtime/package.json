@@ -178,6 +178,7 @@
     "./state/thread-workflows": "./src/state/threadWorkflows.ts",
     "./state/composer-dispatch": "./src/state/composerDispatch.ts",
     "./state/context-window": "./src/state/contextWindow.ts",
+    "./state/agent-swimlane": "./src/state/agentSwimlane.ts",
     "./state/thread-subagents": "./src/state/threadSubagents.ts",
     "./state/thread-undo": "./src/state/threadUndo.ts",
     "./state/thread-settled": "./src/state/threadSettled.ts",

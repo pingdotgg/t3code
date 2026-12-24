@@ -600,6 +600,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("streaming screen sharing privacy secrets")],
   },
   {
+    id: "agent-swimlane-card",
+    title: msg("Agent swimlane card"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta subagents timeline lanes gantt handoffs agents composer")],
+  },
+  {
     id: "thread-popout-windows",
     title: msg("Thread pop-out windows"),
     to: "/settings/labs",

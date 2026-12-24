@@ -26,6 +26,7 @@ const TABLER_GLYPHS: Record<string, string> = {
   "git.commit": "IconGitCommit",
   "git.issue": "IconCircleDot",
   robot: "IconRobot",
+  checklist: "IconListCheck",
   "user.exclamation": "IconUserExclamation",
 };
 
@@ -144,6 +145,12 @@ for (const [name, component] of Object.entries(TABLER_GLYPHS).toSorted(([a], [b]
   writeGlyph(name, `tabler-${file}`, tablerSvg(component, 2));
 }
 writeGlyph("browser.app", "browser-app", strokeSvg(BROWSER_APP, 1.9));
+// The mark of apps/mobile's AgentSwimlaneCard.tsx.
+writeGlyph(
+  "agent.hexagon",
+  "agent-hexagon",
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="#000000" fill-rule="evenodd"><path d="M8 1.5 13.8 4.85v6.3L8 14.5 2.2 11.15v-6.3L8 1.5Zm0 4.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>\n',
+);
 
 // Android draws SF Symbols with Pierre icons instead: scripts/pierre-symbols.ts.
 

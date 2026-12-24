@@ -145,6 +145,7 @@ import { ThreadReviewScreen } from "../review/ThreadReviewScreen.tsx";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
+import { AgentSwimlaneCard } from "./AgentSwimlaneCard.tsx";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
@@ -1271,6 +1272,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           threadRef={threadRef}
           queuedCount={runControls.queuedCount}
           hasSubagents={hasSubagents}
+          onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+        />
+        <AgentSwimlaneCard
+          threadRef={threadRef}
           onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
         />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />

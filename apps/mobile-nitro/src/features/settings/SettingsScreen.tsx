@@ -529,6 +529,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`group by project`,
             msg({ context: "settings search keyword" })`project folders`,
             msg({ context: "settings search keyword" })`linked environments`,
+            msg("Agent swimlane card"),
             msg({ context: "settings search keyword" })`fast worktree checkout`,
             msg({ context: "settings search keyword" })`background compaction`,
             msg("Delete old tool calls"),

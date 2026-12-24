@@ -49,6 +49,7 @@ export function LabsSettingsPanel() {
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
         <BroadcastModeRow />
+        <AgentSwimlaneCardRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
@@ -204,6 +205,29 @@ function BroadcastModeRow() {
           checked={settings.broadcastMode}
           onCheckedChange={(broadcastMode) => updateSettings({ broadcastMode })}
           aria-label={searchableSetting("broadcast-mode").title}
+        />
+      }
+    />
+  );
+}
+
+function AgentSwimlaneCardRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("agent-swimlane-card")}
+      devicePreference
+      description={gt`While a thread has subagents, show a card above the composer with who is working. Open it for a timeline of every agent.`}
+      control={
+        <Switch
+          checked={settings.agentSwimlaneCardEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ agentSwimlaneCardEnabled: Boolean(checked) })
+          }
+          aria-label={searchableSetting("agent-swimlane-card").title}
         />
       }
     />

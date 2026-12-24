@@ -4,6 +4,7 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 import glyph_tabler_git_branch from "./tabler-git-branch.svg";
 import glyph_tabler_git_merge from "./tabler-git-merge.svg";
 import glyph_tabler_git_pull_request from "./tabler-git-pull-request.svg";
+import glyph_tabler_list_check from "./tabler-list-check.svg";
 import glyph_tabler_file_diff from "./tabler-file-diff.svg";
 import glyph_tabler_git_commit from "./tabler-git-commit.svg";
 import glyph_tabler_circle_dot from "./tabler-circle-dot.svg";
@@ -12,6 +13,7 @@ import glyph_tabler_git_pull_request_draft from "./tabler-git-pull-request-draft
 import glyph_tabler_robot from "./tabler-robot.svg";
 import glyph_tabler_user_exclamation from "./tabler-user-exclamation.svg";
 import glyph_browser_app from "./browser-app.svg";
+import glyph_agent_hexagon from "./agent-hexagon.svg";
 import file_agents from "./files/agents.svg";
 import file_astro from "./files/astro.svg";
 import file_babel from "./files/babel.svg";
@@ -83,6 +85,7 @@ export const glyphIcons: Record<string, ImageLoader> = {
   "arrow.triangle.branch": glyph_tabler_git_branch,
   "arrow.triangle.merge": glyph_tabler_git_merge,
   "arrow.triangle.pull": glyph_tabler_git_pull_request,
+  checklist: glyph_tabler_list_check,
   "file.diff": glyph_tabler_file_diff,
   "git.commit": glyph_tabler_git_commit,
   "git.issue": glyph_tabler_circle_dot,
@@ -91,6 +94,7 @@ export const glyphIcons: Record<string, ImageLoader> = {
   robot: glyph_tabler_robot,
   "user.exclamation": glyph_tabler_user_exclamation,
   "browser.app": glyph_browser_app,
+  "agent.hexagon": glyph_agent_hexagon,
 };
 
 /** Pierre file icons in their own colors, by `resolveMarkdownFileIcon` token. */

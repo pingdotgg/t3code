@@ -171,6 +171,7 @@ import {
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
+import { AgentSwimlaneCard } from "./AgentSwimlaneCard";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
@@ -513,6 +514,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  onOpenThread: React.ComponentProps<typeof AgentSwimlaneCard>["onOpenThread"];
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -756,6 +758,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     indirectUploadRoute,
     routeKind,
     routeThreadRef,
+    onOpenThread,
     draftId,
     multipleModelSelections,
     supportsMultipleModels,
@@ -5061,6 +5064,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           <ReadAloudBar />
+          {routeKind === "server" ? (
+            <AgentSwimlaneCard threadRef={routeThreadRef} onOpenThread={onOpenThread} />
+          ) : null}
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">

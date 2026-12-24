@@ -60,6 +60,7 @@ import {
   type TreeRowProps,
   type TreeRowStop,
 } from "../../ui/TreeRow.tsx";
+import { ShowAgentSwimlaneButton } from "./agentSwimlaneVisibility.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
 import {
   buildSubagentProviderLookup,
@@ -652,6 +653,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             });
           })
         )}
+        <ShowAgentSwimlaneButton key="show-swimlanes" threadRef={threadRef} />
       </ScrollPage>
     </View>
   );
