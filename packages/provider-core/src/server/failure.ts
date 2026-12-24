@@ -374,6 +374,8 @@ const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificati
 export function makeProviderFailure(input: {
   readonly cause?: unknown;
   readonly message?: string | undefined;
+  /** Names the CLI that wrote `message`, so its words don't read as T3's. */
+  readonly quotedFrom?: string | undefined;
   readonly code?: string | null | undefined;
   readonly class?: OrchestrationV2ProviderFailureClass;
   readonly retryable?: boolean | null;
@@ -384,9 +386,13 @@ export function makeProviderFailure(input: {
   const requestTooLarge =
     input.message !== undefined &&
     (REQUEST_TOO_LARGE_STATUS.test(input.message) || REQUEST_TOO_LARGE_REASON.test(input.message));
+  const quoted =
+    input.quotedFrom !== undefined && input.message?.trim()
+      ? `${input.quotedFrom}: ${input.message.trim()}`
+      : input.message;
   const rawMessage = requestTooLarge
     ? REQUEST_TOO_LARGE_MESSAGE
-    : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
+    : (quoted ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const rawCode =
     input.code ??
