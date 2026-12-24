@@ -100,6 +100,8 @@ const HOST_RETURN_QUICK_CHECKS_MS = 30_000;
 const HOST_RETURN_QUICK_CHECK_EVERY_MS = 1_000;
 const HOST_RETURN_CHECK_EVERY_MS = 3_000;
 const HOST_RETURN_CONNECT_SPREAD_MS = 250;
+// Doubles with each early try, so a host that answers but refuses sockets is not hammered.
+const HOST_RETURN_RETRY_GAP_MS = 3_000;
 const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
 // Each check of a dead route can wait out the full probe timeout, so a route
 // that keeps failing is checked half as often each time, until the network
@@ -193,6 +195,8 @@ type AttemptOutcome =
       readonly established: boolean;
       readonly stable: boolean;
       readonly resetRetry: boolean;
+      /** The scheduled retry came due during an early try and takes over. */
+      readonly retryDue?: boolean;
     }
   | {
       readonly _tag: "Failure";
@@ -204,6 +208,8 @@ type AttemptOutcome =
 interface LostHost {
   readonly prepared: PreparedConnection;
   readonly lostAt: bigint;
+  earlyTries: number;
+  nextCheckAt: bigint;
 }
 
 interface EstablishedLease {
@@ -226,6 +232,7 @@ type EstablishmentEvent =
       readonly exit: Exit.Exit<EstablishedLease, TracedAttemptFailure>;
     }
   | { readonly _tag: "Interrupted"; readonly resetRetry: boolean }
+  | { readonly _tag: "RetryDue" }
   | { readonly _tag: "TimedOut" };
 
 export interface EnvironmentSupervisorOptions {
@@ -1532,12 +1539,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   let lastPrepared: PreparedConnection | undefined;
   let lostHost: LostHost | undefined;
   let hostReturned = false;
+  const sleepUntil = Effect.fnUntraced(function* (at: bigint) {
+    const remaining = at - (yield* Clock.monotonicTimeNanos);
+    if (remaining > 0n) yield* Effect.sleep(Duration.nanos(remaining));
+  });
   const runAttempt = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
     lastFailure: ConnectionAttemptError | null,
     pendingRetry: Option.Option<PendingRetryTrace>,
     ignoreOffline: boolean,
+    retryDueAt: bigint | undefined,
   ) {
     const ledWithLastRoute = Option.isSome(yield* Ref.get(lastRouteId));
     const pending = replacement;
@@ -1560,29 +1572,38 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     const synchronizedRoutes =
       adopting !== undefined ? replacementSynchronizedRoutes : yield* Ref.make(0);
+    const connecting = Effect.exit(
+      adopting !== undefined
+        ? Fiber.join(adopting)
+        : establishTracedConnection(
+            attempt,
+            nextGeneration,
+            lastFailure,
+            pendingRetry,
+            synchronizedRoutes,
+          ),
+    ).pipe(
+      Effect.map((exit): EstablishmentEvent => ({
+        _tag: "Completed",
+        exit,
+      })),
+    );
+    // A race waits for its losers, and a stalled socket takes a second to close. In its own
+    // fiber an early try closes with the attempt's scope, which the scheduled retry does not await.
+    const earlyTry =
+      retryDueAt === undefined ? undefined : yield* connecting.pipe(Effect.forkScoped);
     const establishment = yield* Effect.raceAllFirst([
-      Effect.exit(
-        adopting !== undefined
-          ? Fiber.join(adopting)
-          : establishTracedConnection(
-              attempt,
-              nextGeneration,
-              lastFailure,
-              pendingRetry,
-              synchronizedRoutes,
-            ),
-      ).pipe(
-        Effect.map((exit): EstablishmentEvent => ({
-          _tag: "Completed",
-          exit,
-        })),
-      ),
+      earlyTry === undefined ? connecting : Fiber.join(earlyTry),
       waitForEstablishmentInterrupt(ignoreOffline).pipe(
         Effect.map((resetRetry): EstablishmentEvent => ({
           _tag: "Interrupted",
           resetRetry,
         })),
       ),
+      // An early try can stall in a proxy that is still starting, so the scheduled retry replaces it.
+      retryDueAt === undefined
+        ? Effect.never
+        : sleepUntil(retryDueAt).pipe(Effect.as<EstablishmentEvent>({ _tag: "RetryDue" })),
       // Each route may use the full setup time before the next is tried, and
       // each route that reaches synchronizing adds its own snapshot budget, so
       // a route that fails late does not eat the next route's time.
@@ -1614,6 +1635,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }),
     ]);
 
+    if (establishment._tag !== "Completed") earlyTry?.interruptUnsafe();
+    if (establishment._tag === "RetryDue") {
+      return {
+        _tag: "Interrupted",
+        established: false,
+        stable: false,
+        resetRetry: false,
+        retryDue: true,
+      } satisfies AttemptOutcome;
+    }
     if (establishment._tag === "Interrupted") {
       return {
         _tag: "Interrupted",
@@ -1761,6 +1792,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // Untraced: it repeats about once a second for as long as the host is away.
   const checkUntilHostReturns = Effect.fnUntraced(function* (lost: LostHost) {
     const lostRouteId = connectionRouteId(lost.prepared.target);
+    yield* sleepUntil(lost.nextCheckAt);
     for (;;) {
       const every =
         (yield* awayMs(lost)) < HOST_RETURN_QUICK_CHECKS_MS
@@ -1785,9 +1817,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           logUnexpectedFailure("host check", cause).pipe(Effect.as(Option.none<boolean>())),
       ),
     );
-    lostHost = undefined;
-    if (!Option.contains(returned, true)) return yield* Effect.never;
+    if (!Option.contains(returned, true)) {
+      lostHost = undefined;
+      return yield* Effect.never;
+    }
     yield* Effect.sleep(HOST_RETURN_CONNECT_SPREAD_MS * (yield* Random.next));
+    const gapMs = HOST_RETURN_RETRY_GAP_MS * 2 ** lost.earlyTries;
+    lost.earlyTries += 1;
+    lost.nextCheckAt = (yield* Clock.monotonicTimeNanos) + BigInt(gapMs) * 1_000_000n;
     hostReturned = true;
   });
 
@@ -1875,10 +1912,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
       wokeDuringSetup = false;
+      const scheduledRetryAt = interruptedRetryAt;
+      interruptedRetryAt = undefined;
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
         (scope) =>
-          runAttempt(attempt, nextGeneration, latestFailure, pendingRetry, ignoreOffline).pipe(
+          runAttempt(
+            attempt,
+            nextGeneration,
+            latestFailure,
+            pendingRetry,
+            ignoreOffline,
+            scheduledRetryAt,
+          ).pipe(
             Scope.provide(scope),
             Effect.catchCause((cause) =>
               logUnexpectedFailure("attempt", cause).pipe(
@@ -1892,14 +1938,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           );
           // A dead socket takes a second to close, and its replacement need not wait for it.
           // Await on shutdown/interrupt so teardown never resolves with a socket still open.
-          return replacement === undefined || Exit.isFailure(exit)
+          const replaced =
+            Exit.isSuccess(exit) &&
+            (replacement !== undefined ||
+              (exit.value._tag === "Interrupted" && exit.value.retryDue === true));
+          return !replaced
             ? close
             : close.pipe(Effect.forkDetach({ uninterruptible: true }), Effect.asVoid);
         },
       );
       replacing = false;
-      const scheduledRetryAt = interruptedRetryAt;
-      interruptedRetryAt = undefined;
       const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
@@ -1910,12 +1958,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (outcome.stable) {
           resetRetryLadder();
         }
+        const lostAt = yield* Clock.monotonicTimeNanos;
         lostHost =
           outcome.stable && lastPrepared !== undefined
-            ? {
-                prepared: lastPrepared,
-                lostAt: yield* Clock.monotonicTimeNanos,
-              }
+            ? { prepared: lastPrepared, lostAt, earlyTries: 0, nextCheckAt: lostAt }
             : undefined;
       }
       if (outcome._tag === "Interrupted") {
