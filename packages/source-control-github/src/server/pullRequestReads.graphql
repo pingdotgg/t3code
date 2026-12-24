@@ -708,27 +708,31 @@ query PullRequestSubject($owner: String!, $name: String!, $number: Int!, $subjec
     }
   }
   node(id: $subjectId) {
-    id
-    ... on IssueComment {
-      pullRequest {
-        id
-      }
+    ...PullRequestSubjectFields
+  }
+}
+
+fragment PullRequestSubjectFields on Node {
+  id
+  ... on IssueComment {
+    pullRequest {
+      id
     }
-    # Aliased apart: an issue comment's pull request is nullable, the other three are not.
-    ... on PullRequestReviewComment {
-      reviewCommentPullRequest: pullRequest {
-        id
-      }
+  }
+  # Aliased apart: an issue comment's pull request is nullable, the other three are not.
+  ... on PullRequestReviewComment {
+    reviewCommentPullRequest: pullRequest {
+      id
     }
-    ... on PullRequestReview {
-      reviewPullRequest: pullRequest {
-        id
-      }
+  }
+  ... on PullRequestReview {
+    reviewPullRequest: pullRequest {
+      id
     }
-    ... on PullRequestReviewThread {
-      threadPullRequest: pullRequest {
-        id
-      }
+  }
+  ... on PullRequestReviewThread {
+    threadPullRequest: pullRequest {
+      id
     }
   }
 }
@@ -737,15 +741,32 @@ query PullRequestSubject($owner: String!, $name: String!, $number: Int!, $subjec
 # pinned to a commit needs no second read.
 query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    autoMergeAllowed
-    viewerPermission
+    ...ViewerPermissionsFields
+  }
+}
+
+# `ViewerPermissions` and `PullRequestSubject` in one request, for a write to a review thread.
+query SubjectPermissions($owner: String!, $name: String!, $number: Int!, $subjectId: ID!) {
+  repository(owner: $owner, name: $name) {
+    ...ViewerPermissionsFields
     pullRequest(number: $number) {
-      headRefOid
-      viewerCanUpdate
-      viewerDidAuthor
-      headRepository {
-        viewerPermission
-      }
+      id
+    }
+  }
+  node(id: $subjectId) {
+    ...PullRequestSubjectFields
+  }
+}
+
+fragment ViewerPermissionsFields on Repository {
+  autoMergeAllowed
+  viewerPermission
+  pullRequest(number: $number) {
+    headRefOid
+    viewerCanUpdate
+    viewerDidAuthor
+    headRepository {
+      viewerPermission
     }
   }
 }

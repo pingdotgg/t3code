@@ -786,6 +786,113 @@ export const PullRequestActivityFields = Schema.Struct({
 })
 export interface PullRequestActivityFields extends Schema.Struct.Type<typeof PullRequestActivityFields.fields> {}
 
+/** A repository pull request. */
+export const PullRequestNodeIdRepositoryPullRequestPullRequest = Schema.Struct({
+  /** The Node ID of the PullRequest object */
+  id: Shared.ID
+})
+export interface PullRequestNodeIdRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PullRequestNodeIdRepositoryPullRequestPullRequest.fields> {}
+
+/** Represents a comment on an Issue. */
+export const PullRequestSubjectFieldsIssueComment = Schema.Struct({
+  __typename: Schema.Literal("IssueComment"),
+  /** The Node ID of the IssueComment object */
+  id: Shared.ID,
+  /**
+   * Returns the pull request associated with the comment, if this comment was made on a
+   * pull request.
+   */
+  pullRequest: Schema.NullOr(PullRequestNodeIdRepositoryPullRequestPullRequest)
+})
+export interface PullRequestSubjectFieldsIssueComment extends Schema.Struct.Type<typeof PullRequestSubjectFieldsIssueComment.fields> {}
+
+/** A review comment associated with a given repository pull request. */
+export const PullRequestReviewComment = Schema.Struct({
+  __typename: Schema.Literal("PullRequestReviewComment"),
+  /** The Node ID of the PullRequestReviewComment object */
+  id: Shared.ID,
+  /** The pull request associated with this review comment. */
+  reviewCommentPullRequest: PullRequestNodeIdRepositoryPullRequestPullRequest
+})
+export interface PullRequestReviewComment extends Schema.Struct.Type<typeof PullRequestReviewComment.fields> {}
+
+/** A review object for a given pull request. */
+export const PullRequestSubjectFieldsPullRequestReview = Schema.Struct({
+  __typename: Schema.Literal("PullRequestReview"),
+  /** The Node ID of the PullRequestReview object */
+  id: Shared.ID,
+  /** Identifies the pull request associated with this pull request review. */
+  reviewPullRequest: PullRequestNodeIdRepositoryPullRequestPullRequest
+})
+export interface PullRequestSubjectFieldsPullRequestReview extends Schema.Struct.Type<typeof PullRequestSubjectFieldsPullRequestReview.fields> {}
+
+/** A threaded list of comments for a given pull request. */
+export const PullRequestReviewThread = Schema.Struct({
+  __typename: Schema.Literal("PullRequestReviewThread"),
+  /** The Node ID of the PullRequestReviewThread object */
+  id: Shared.ID,
+  /** Identifies the pull request associated with this thread. */
+  threadPullRequest: PullRequestNodeIdRepositoryPullRequestPullRequest
+})
+export interface PullRequestReviewThread extends Schema.Struct.Type<typeof PullRequestReviewThread.fields> {}
+
+/** An object with an ID. */
+export const PullRequestSubjectFieldsNodeOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.Node>()(["IssueComment", "PullRequestReviewComment", "PullRequestReview", "PullRequestReviewThread"]),
+  /** ID of the object. */
+  id: Shared.ID
+})
+export interface PullRequestSubjectFieldsNodeOther extends Schema.Struct.Type<typeof PullRequestSubjectFieldsNodeOther.fields> {}
+
+/**
+ * `fragment PullRequestSubjectFields on Node`
+ *
+ * An object with an ID.
+ */
+export const PullRequestSubjectFields = Schema.Union([
+  PullRequestSubjectFieldsIssueComment,
+  PullRequestReviewComment,
+  PullRequestSubjectFieldsPullRequestReview,
+  PullRequestReviewThread,
+  PullRequestSubjectFieldsNodeOther
+])
+export type PullRequestSubjectFields = typeof PullRequestSubjectFields.Type
+
+/** A repository contains the content for a project. */
+export const SubjectPermissionsRepositoryPullRequestHeadRepositoryRepository = Schema.Struct({
+  /** The users permission level on the repository. Will return null if authenticated as an GitHub App. */
+  viewerPermission: Schema.NullOr(GraphQL.enumLiterals(Shared.RepositoryPermission.literals))
+})
+export interface SubjectPermissionsRepositoryPullRequestHeadRepositoryRepository extends Schema.Struct.Type<typeof SubjectPermissionsRepositoryPullRequestHeadRepositoryRepository.fields> {}
+
+/** A repository pull request. */
+export const ViewerPermissionsFieldsPullRequestPullRequest = Schema.Struct({
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID,
+  /** Check if the current viewer can update this object. */
+  viewerCanUpdate: Schema.Boolean,
+  /** Did the viewer author this comment. */
+  viewerDidAuthor: Schema.Boolean,
+  /** The repository associated with this pull request's head Ref. */
+  headRepository: Schema.NullOr(SubjectPermissionsRepositoryPullRequestHeadRepositoryRepository)
+})
+export interface ViewerPermissionsFieldsPullRequestPullRequest extends Schema.Struct.Type<typeof ViewerPermissionsFieldsPullRequestPullRequest.fields> {}
+
+/**
+ * `fragment ViewerPermissionsFields on Repository`
+ *
+ * A repository contains the content for a project.
+ */
+export const ViewerPermissionsFields = Schema.Struct({
+  /** Whether or not Auto-merge can be enabled on pull requests in this repository. */
+  autoMergeAllowed: Schema.Boolean,
+  /** The users permission level on the repository. Will return null if authenticated as an GitHub App. */
+  viewerPermission: Schema.NullOr(GraphQL.enumLiterals(Shared.RepositoryPermission.literals)),
+  /** Returns a single pull request from the current repository by number. */
+  pullRequest: Schema.NullOr(ViewerPermissionsFieldsPullRequestPullRequest)
+})
+export interface ViewerPermissionsFields extends Schema.Struct.Type<typeof ViewerPermissionsFields.fields> {}
+
 /** Represents an object which can take actions on GitHub. Typically a User or Bot. */
 export const Actor = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.Actor>()([]),
@@ -2050,13 +2157,6 @@ export declare namespace PullRequestHeads {
   export type Result = typeof PullRequestHeads.result.Type
 }
 
-/** A repository pull request. */
-export const PullRequestNodeIdRepositoryPullRequestPullRequest = Schema.Struct({
-  /** The Node ID of the PullRequest object */
-  id: Shared.ID
-})
-export interface PullRequestNodeIdRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PullRequestNodeIdRepositoryPullRequestPullRequest.fields> {}
-
 /** A repository contains the content for a project. */
 export const PullRequestNodeIdRepositoryRepository = Schema.Struct({
   /** Returns a single pull request from the current repository by number. */
@@ -2092,57 +2192,6 @@ export declare namespace PullRequestNodeId {
   export type Result = typeof PullRequestNodeId.result.Type
 }
 
-/** Represents a comment on an Issue. */
-export const NodeIssueComment = Schema.Struct({
-  __typename: Schema.Literal("IssueComment"),
-  /** The Node ID of the IssueComment object */
-  id: Shared.ID,
-  /**
-   * Returns the pull request associated with the comment, if this comment was made on a
-   * pull request.
-   */
-  pullRequest: Schema.NullOr(PullRequestNodeIdRepositoryPullRequestPullRequest)
-})
-export interface NodeIssueComment extends Schema.Struct.Type<typeof NodeIssueComment.fields> {}
-
-/** A review comment associated with a given repository pull request. */
-export const PullRequestReviewComment = Schema.Struct({
-  __typename: Schema.Literal("PullRequestReviewComment"),
-  /** The Node ID of the PullRequestReviewComment object */
-  id: Shared.ID,
-  /** The pull request associated with this review comment. */
-  reviewCommentPullRequest: PullRequestNodeIdRepositoryPullRequestPullRequest
-})
-export interface PullRequestReviewComment extends Schema.Struct.Type<typeof PullRequestReviewComment.fields> {}
-
-/** A review object for a given pull request. */
-export const NodePullRequestReview = Schema.Struct({
-  __typename: Schema.Literal("PullRequestReview"),
-  /** The Node ID of the PullRequestReview object */
-  id: Shared.ID,
-  /** Identifies the pull request associated with this pull request review. */
-  reviewPullRequest: PullRequestNodeIdRepositoryPullRequestPullRequest
-})
-export interface NodePullRequestReview extends Schema.Struct.Type<typeof NodePullRequestReview.fields> {}
-
-/** A threaded list of comments for a given pull request. */
-export const PullRequestReviewThread = Schema.Struct({
-  __typename: Schema.Literal("PullRequestReviewThread"),
-  /** The Node ID of the PullRequestReviewThread object */
-  id: Shared.ID,
-  /** Identifies the pull request associated with this thread. */
-  threadPullRequest: PullRequestNodeIdRepositoryPullRequestPullRequest
-})
-export interface PullRequestReviewThread extends Schema.Struct.Type<typeof PullRequestReviewThread.fields> {}
-
-/** An object with an ID. */
-export const PullRequestSubjectNodeNodeOther = Schema.Struct({
-  __typename: GraphQL.otherTypename<Shared.Typename.Node>()(["IssueComment", "PullRequestReviewComment", "PullRequestReview", "PullRequestReviewThread"]),
-  /** ID of the object. */
-  id: Shared.ID
-})
-export interface PullRequestSubjectNodeNodeOther extends Schema.Struct.Type<typeof PullRequestSubjectNodeNodeOther.fields> {}
-
 /** `query PullRequestSubject` */
 export const PullRequestSubject = GraphQL.query("PullRequestSubject", {
   document: {
@@ -2154,9 +2203,11 @@ export const PullRequestSubject = GraphQL.query("PullRequestSubject", {
     ],
     selections: [
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){id}}"] },
-      { name: "node", body: ["(id:$", "subjectId", "){__typename id...on IssueComment{pullRequest{id}}...on PullRequestReviewComment{reviewCommentPullRequest:pullRequest{id}}...on PullRequestReview{reviewPullRequest:pullRequest{id}}...on PullRequestReviewThread{threadPullRequest:pullRequest{id}}}"] }
+      { name: "node", body: ["(id:$", "subjectId", "){__typename...PullRequestSubjectFields}"] }
     ],
-    fragments: []
+    fragments: [
+      { name: "PullRequestSubjectFields", body: ["on Node{__typename id...on IssueComment{pullRequest{id}}...on PullRequestReviewComment{reviewCommentPullRequest:pullRequest{id}}...on PullRequestReview{reviewPullRequest:pullRequest{id}}...on PullRequestReviewThread{threadPullRequest:pullRequest{id}}}"] }
+    ]
   },
   variables: {
     owner: Schema.String,
@@ -2168,50 +2219,13 @@ export const PullRequestSubject = GraphQL.query("PullRequestSubject", {
     /** Lookup a given repository by the owner and repository name. */
     repository: Schema.NullOr(PullRequestNodeIdRepositoryRepository),
     /** Fetches an object given its ID. */
-    node: Schema.NullOr(Schema.Union([
-      NodeIssueComment,
-      PullRequestReviewComment,
-      NodePullRequestReview,
-      PullRequestReviewThread,
-      PullRequestSubjectNodeNodeOther
-    ]))
+    node: Schema.NullOr(PullRequestSubjectFields)
   })
 })
 export declare namespace PullRequestSubject {
   export type Variables = typeof PullRequestSubject.variables.Type
   export type Result = typeof PullRequestSubject.result.Type
 }
-
-/** A repository contains the content for a project. */
-export const ViewerPermissionsRepositoryPullRequestHeadRepositoryRepository = Schema.Struct({
-  /** The users permission level on the repository. Will return null if authenticated as an GitHub App. */
-  viewerPermission: Schema.NullOr(GraphQL.enumLiterals(Shared.RepositoryPermission.literals))
-})
-export interface ViewerPermissionsRepositoryPullRequestHeadRepositoryRepository extends Schema.Struct.Type<typeof ViewerPermissionsRepositoryPullRequestHeadRepositoryRepository.fields> {}
-
-/** A repository pull request. */
-export const ViewerPermissionsRepositoryPullRequestPullRequest = Schema.Struct({
-  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
-  headRefOid: Shared.GitObjectID,
-  /** Check if the current viewer can update this object. */
-  viewerCanUpdate: Schema.Boolean,
-  /** Did the viewer author this comment. */
-  viewerDidAuthor: Schema.Boolean,
-  /** The repository associated with this pull request's head Ref. */
-  headRepository: Schema.NullOr(ViewerPermissionsRepositoryPullRequestHeadRepositoryRepository)
-})
-export interface ViewerPermissionsRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof ViewerPermissionsRepositoryPullRequestPullRequest.fields> {}
-
-/** A repository contains the content for a project. */
-export const ViewerPermissionsRepositoryRepository = Schema.Struct({
-  /** Whether or not Auto-merge can be enabled on pull requests in this repository. */
-  autoMergeAllowed: Schema.Boolean,
-  /** The users permission level on the repository. Will return null if authenticated as an GitHub App. */
-  viewerPermission: Schema.NullOr(GraphQL.enumLiterals(Shared.RepositoryPermission.literals)),
-  /** Returns a single pull request from the current repository by number. */
-  pullRequest: Schema.NullOr(ViewerPermissionsRepositoryPullRequestPullRequest)
-})
-export interface ViewerPermissionsRepositoryRepository extends Schema.Struct.Type<typeof ViewerPermissionsRepositoryRepository.fields> {}
 
 /** `query ViewerPermissions` */
 export const ViewerPermissions = GraphQL.query("ViewerPermissions", {
@@ -2222,9 +2236,11 @@ export const ViewerPermissions = GraphQL.query("ViewerPermissions", {
       { name: "number", body: "Int!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){headRefOid viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...", "ViewerPermissionsFields", "}"] }
     ],
-    fragments: []
+    fragments: [
+      { name: "ViewerPermissionsFields", body: ["on Repository{autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){headRefOid viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}"] }
+    ]
   },
   variables: {
     owner: Schema.String,
@@ -2233,12 +2249,74 @@ export const ViewerPermissions = GraphQL.query("ViewerPermissions", {
   },
   result: Schema.Struct({
     /** Lookup a given repository by the owner and repository name. */
-    repository: Schema.NullOr(ViewerPermissionsRepositoryRepository)
+    repository: Schema.NullOr(ViewerPermissionsFields)
   })
 })
 export declare namespace ViewerPermissions {
   export type Variables = typeof ViewerPermissions.variables.Type
   export type Result = typeof ViewerPermissions.result.Type
+}
+
+/** A repository pull request. */
+export const SubjectPermissionsRepositoryPullRequestPullRequest = Schema.Struct({
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID,
+  /** Check if the current viewer can update this object. */
+  viewerCanUpdate: Schema.Boolean,
+  /** Did the viewer author this comment. */
+  viewerDidAuthor: Schema.Boolean,
+  /** The repository associated with this pull request's head Ref. */
+  headRepository: Schema.NullOr(SubjectPermissionsRepositoryPullRequestHeadRepositoryRepository),
+  /** The Node ID of the PullRequest object */
+  id: Shared.ID
+})
+export interface SubjectPermissionsRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof SubjectPermissionsRepositoryPullRequestPullRequest.fields> {}
+
+/** A repository contains the content for a project. */
+export const SubjectPermissionsRepositoryRepository = Schema.Struct({
+  /** Whether or not Auto-merge can be enabled on pull requests in this repository. */
+  autoMergeAllowed: Schema.Boolean,
+  /** The users permission level on the repository. Will return null if authenticated as an GitHub App. */
+  viewerPermission: Schema.NullOr(GraphQL.enumLiterals(Shared.RepositoryPermission.literals)),
+  /** Returns a single pull request from the current repository by number. */
+  pullRequest: Schema.NullOr(SubjectPermissionsRepositoryPullRequestPullRequest)
+})
+export interface SubjectPermissionsRepositoryRepository extends Schema.Struct.Type<typeof SubjectPermissionsRepositoryRepository.fields> {}
+
+/** `query SubjectPermissions` */
+export const SubjectPermissions = GraphQL.query("SubjectPermissions", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" },
+      { name: "subjectId", body: "ID!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...", "ViewerPermissionsFields", " pullRequest(number:$", "number", "){id}}"] },
+      { name: "node", body: ["(id:$", "subjectId", "){__typename...PullRequestSubjectFields}"] }
+    ],
+    fragments: [
+      { name: "ViewerPermissionsFields", body: ["on Repository{autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){headRefOid viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}"] },
+      { name: "PullRequestSubjectFields", body: ["on Node{__typename id...on IssueComment{pullRequest{id}}...on PullRequestReviewComment{reviewCommentPullRequest:pullRequest{id}}...on PullRequestReview{reviewPullRequest:pullRequest{id}}...on PullRequestReviewThread{threadPullRequest:pullRequest{id}}}"] }
+    ]
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int,
+    subjectId: Shared.ID
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(SubjectPermissionsRepositoryRepository),
+    /** Fetches an object given its ID. */
+    node: Schema.NullOr(PullRequestSubjectFields)
+  })
+})
+export declare namespace SubjectPermissions {
+  export type Variables = typeof SubjectPermissions.variables.Type
+  export type Result = typeof SubjectPermissions.result.Type
 }
 
 /** Information about pagination in a connection. */
@@ -3067,10 +3145,10 @@ export const NodeRepository = Schema.Struct({
 export interface NodeRepository extends Schema.Struct.Type<typeof NodeRepository.fields> {}
 
 /** An object with an ID. */
-export const PullRequestSourceBranchNodeNodeOther = Schema.Struct({
+export const NodeNodeOther = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.Node>()(["Repository"])
 })
-export interface PullRequestSourceBranchNodeNodeOther extends Schema.Struct.Type<typeof PullRequestSourceBranchNodeNodeOther.fields> {}
+export interface NodeNodeOther extends Schema.Struct.Type<typeof NodeNodeOther.fields> {}
 
 /** `query PullRequestSourceBranch` */
 export const PullRequestSourceBranch = GraphQL.query("PullRequestSourceBranch", {
@@ -3092,7 +3170,7 @@ export const PullRequestSourceBranch = GraphQL.query("PullRequestSourceBranch", 
     /** Fetches an object given its ID. */
     node: Schema.NullOr(Schema.Union([
       NodeRepository,
-      PullRequestSourceBranchNodeNodeOther
+      NodeNodeOther
     ]))
   })
 })
@@ -3102,4 +3180,4 @@ export declare namespace PullRequestSourceBranch {
 }
 
 /** Every operation in pullRequestReads.graphql. */
-export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, WaitingWorkflowRuns, PullRequestCore, PullRequestOverview, PullRequestMergeState, PullRequestCoreEnterprise, PullRequestCoreLegacy, PullRequestBaseMergeRules, PullRequestCheckContexts, PullRequestCheckContextsLegacy, PullRequestPreview, PullRequestActivity, PullRequestActivityLegacy, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, ReviewerCandidates, ReviewerCandidatesLegacy, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestMergeMessageLegacy, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestActionStateLegacy, PullRequestBranchToDelete, PullRequestSourceBranch)
+export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, WaitingWorkflowRuns, PullRequestCore, PullRequestOverview, PullRequestMergeState, PullRequestCoreEnterprise, PullRequestCoreLegacy, PullRequestBaseMergeRules, PullRequestCheckContexts, PullRequestCheckContextsLegacy, PullRequestPreview, PullRequestActivity, PullRequestActivityLegacy, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, SubjectPermissions, ReviewerCandidates, ReviewerCandidatesLegacy, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestMergeMessageLegacy, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestActionStateLegacy, PullRequestBranchToDelete, PullRequestSourceBranch)
