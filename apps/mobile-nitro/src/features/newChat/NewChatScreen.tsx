@@ -1,4 +1,5 @@
 import { threadTitleTextFromPrompt } from "@t3tools/client-runtime/operations";
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -55,7 +56,6 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
@@ -375,7 +375,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
   const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
   const environmentLabel = target?.label ?? m(msg("Environment"));
-  const machineIcon = ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
+  const machineIcon = MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
   const offlineDot =
     target?.connected === false ? (
       <View

@@ -52,6 +52,8 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   /** False for a list right under another one with the same columns. */
   readonly labelledColumns?: boolean;
   readonly footer?: string | undefined;
+  /** With one environment, draws its state as in a column instead of writing it out. */
+  readonly marks?: boolean;
   readonly children?: ReactNode;
 }) {
   const m = useMessages();
@@ -96,7 +98,8 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
               );
             }
             const note = props.note(row);
-            const count = matrixCount(row, environments);
+            const only = props.marks && environments.length === 1 ? environments[0] : undefined;
+            const count = only === undefined ? matrixCount(row, environments) : undefined;
             return (
               <MatrixListRow
                 key={row.key}
@@ -105,6 +108,15 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
                 note={note === null ? null : { tone: note.tone, text: m(note.text) }}
                 oneLine
                 {...(count === undefined ? {} : { value: m(count) })}
+                {...(only === undefined
+                  ? {}
+                  : {
+                      trailing: (
+                        <View className="min-h-11 w-10 items-center justify-center">
+                          <StateMark state={matrixState(row, only)} />
+                        </View>
+                      ),
+                    })}
                 accessibilityLabel={label}
                 chevron={onPress !== undefined}
                 onPress={onPress}
@@ -287,6 +299,8 @@ export function MatrixListRow(props: {
   readonly note?: MatrixNote | null | undefined;
   /** Cuts the title and the note off after one line, where the row's page has them in full. */
   readonly oneLine?: boolean;
+  /** Keeps the end of both, for IDs that only differ there. */
+  readonly cutMiddle?: boolean;
   readonly value?: string;
   /** The row's action, drawn as text: the whole row performs it. */
   readonly action?: string;
@@ -301,6 +315,7 @@ export function MatrixListRow(props: {
 }) {
   const { onPress, note, value, action } = props;
   const lines = props.oneLine ? 1 : undefined;
+  const ellipsizeMode = props.cutMiddle ? "middle" : "tail";
   const interactive = onPress !== undefined && !props.disabled;
   const content = (
     <View
@@ -315,6 +330,7 @@ export function MatrixListRow(props: {
         <Text
           textRole="body"
           numberOfLines={lines}
+          ellipsizeMode={ellipsizeMode}
           className={
             props.tone === "action"
               ? "text-primary-text"
@@ -326,7 +342,12 @@ export function MatrixListRow(props: {
           {props.title}
         </Text>
         {note ? (
-          <Text textRole="footnote" numberOfLines={lines} className={NOTE_CLASS_NAMES[note.tone]}>
+          <Text
+            textRole="footnote"
+            numberOfLines={lines}
+            ellipsizeMode={ellipsizeMode}
+            className={NOTE_CLASS_NAMES[note.tone]}
+          >
             {note.text}
           </Text>
         ) : null}
@@ -360,7 +381,15 @@ export function MatrixListRow(props: {
       ) : null}
     </View>
   );
-  if (onPress === undefined) return content;
+  if (onPress === undefined) {
+    return props.accessibilityLabel === undefined ? (
+      content
+    ) : (
+      <View accessible accessibilityLabel={props.accessibilityLabel}>
+        {content}
+      </View>
+    );
+  }
   return (
     <RowPressable
       accessibilityRole="button"

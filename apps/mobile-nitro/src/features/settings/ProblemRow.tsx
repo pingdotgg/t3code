@@ -15,13 +15,21 @@ export async function showReason(title: string, reason: string, retry?: () => vo
 }
 
 /** What went wrong in a section, in one line. Tapping it shows the rest. */
-export function ProblemRow({ title, reason }: { readonly title: string; readonly reason: string }) {
+export function ProblemRow({
+  title,
+  reason,
+  retry,
+}: {
+  readonly title: string;
+  readonly reason: string;
+  readonly retry?: () => void;
+}) {
   return (
     <StatusRow
       title={title}
       tone="danger"
       line={firstSentence(reason)}
-      onPress={() => void showReason(title, reason)}
+      onPress={() => void showReason(title, reason, retry)}
     />
   );
 }
