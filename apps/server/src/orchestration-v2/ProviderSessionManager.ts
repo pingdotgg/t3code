@@ -69,6 +69,7 @@ import {
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as CommandRelay from "../mcp/CommandRelay.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -290,7 +291,12 @@ export interface ProviderSessionManagerV2Shape {
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
-  }) => Effect.Effect<ProviderAdapter.ProviderAdapterSessionRuntime, ProviderSessionManagerV2Error>;
+  }) => Effect.Effect<
+    ProviderAdapter.ProviderAdapterSessionRuntime,
+    ProviderSessionManagerV2Error,
+    // Until it closes, another thread's open keeps this process, even after an outside update.
+    Scope.Scope
+  >;
   /** Refuses, before any workspace change, a session `open` would refuse for its driver. */
   readonly checkCompatible: (input: {
     readonly providerSessionId: ProviderSessionId;
@@ -407,6 +413,8 @@ interface LiveSessionEntry {
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
   readonly internetAddressByThread: Map<ThreadId, string | undefined>;
+  /** Scopes of the starts and rollbacks using this session, which do not count as busy turns. */
+  readonly openScopes: Set<Scope.Scope>;
 }
 
 interface IdleThreadUnload {
@@ -822,6 +830,7 @@ export const layerWithOptions = (
       const isMcpCredentialReserved = (threadId: ThreadId, mcpCredentialId: string) =>
         (mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId)) ?? 0) > 0;
       const mcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
+      const commandRelay = yield* Effect.serviceOption(CommandRelay.CommandRelay);
       const mcpGatewayEnabled =
         Option.isSome(serverSettings) &&
         managedCapabilityDenial(serverSettings.value.managedPolicy, "mcpGateway") === undefined;
@@ -871,6 +880,9 @@ export const layerWithOptions = (
           gatewaySignInRequired: (server: string) =>
             mcpGateway.value.signInRequired(threadId, server),
           refreshGatewayTools,
+          ...(mcpGatewayEnabled && Option.isSome(commandRelay)
+            ? { relayCommands: commandRelay.value.relay }
+            : {}),
         };
       };
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
@@ -3913,6 +3925,12 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              const openScope = yield* Effect.scope;
+              const holdOpen = ({ openScopes }: LiveSessionEntry) =>
+                Effect.acquireRelease(
+                  Effect.sync(() => openScopes.add(openScope)),
+                  () => Effect.sync(() => openScopes.delete(openScope)),
+                );
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
@@ -3946,6 +3964,20 @@ export const layerWithOptions = (
                 }
                 // A session that is kept waits this once, then has a new connection.
                 existing?.internetAddressByThread.set(input.threadId, dead ? now : last);
+              }
+              if (existing?.runtime.programReplaced && (yield* existing.runtime.programReplaced)) {
+                // Read again: a turn or activity can have changed the entry during the file check.
+                const latest = (yield* Ref.get(sessions)).get(key);
+                const openedElsewhere = [...(latest?.openScopes ?? [])].some(
+                  (scope) => scope !== openScope,
+                );
+                if (latest && latest.idleFiber !== null && !openedElsewhere) {
+                  yield* releaseIfStillIdle({
+                    providerSessionId: input.providerSessionId,
+                    idleFiber: latest.idleFiber,
+                  });
+                }
+                existing = (yield* Ref.get(sessions)).get(key);
               }
               // An exclusive runtime can capture its launch directory for later native restarts.
               // Shared sessions may legitimately serve threads in different directories.
@@ -3995,7 +4027,10 @@ export const layerWithOptions = (
                 });
                 yield* touchActivity(input.providerSessionId);
                 const live = (yield* Ref.get(sessions)).get(key);
-                if (live?.runtime === existing.runtime) return existing.exposedRuntime;
+                if (live?.runtime === existing.runtime) {
+                  yield* holdOpen(live);
+                  return existing.exposedRuntime;
+                }
                 // Released before the attach could hold it: open a fresh session instead.
               }
 
@@ -4121,7 +4156,7 @@ export const layerWithOptions = (
                     ? new Map()
                     : new Map([[input.threadId, mcpCredentialId]]),
                 supportsMultipleProviderThreads: shared,
-                viewedIdlePolicy: shared ? viewedIdlePolicy : undefined,
+                viewedIdlePolicy,
                 runtime,
                 exposedRuntime,
                 eventSubscribers,
@@ -4137,6 +4172,7 @@ export const layerWithOptions = (
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
                 internetAddressByThread: new Map(),
+                openScopes: new Set(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
               // live replacement whose release still looks stale.
@@ -4197,6 +4233,7 @@ export const layerWithOptions = (
               yield* scheduleIdleRelease(input.providerSessionId);
               if (runtime.releaseOnNetworkChange)
                 entry.internetAddressByThread.set(input.threadId, yield* internetAddress);
+              yield* holdOpen(entry);
               return exposedRuntime;
             }),
           ),
