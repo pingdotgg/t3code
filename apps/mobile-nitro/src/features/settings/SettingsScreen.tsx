@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages, type MessageResolver } from "../../i18n/messages.ts";
+import { SUPPORTED_LOCALES, useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import {
   NAVIGATION_TAB_SETTINGS_LABELS,
   overflowNavigationTabs,
@@ -83,6 +84,11 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Environment":
     case "AddEnvironment":
       return "environments";
+    case "Access":
+    case "AccessEnvironment":
+    case "AccessClient":
+    case "PairingLink":
+      return "access";
     case "Notifications":
       return "notifications";
     case "General":
@@ -103,12 +109,28 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "CloudVoice":
       return "voice";
     case "Providers":
+    case "ProviderEnvironments":
+    case "Provider":
+    case "ProviderSecret":
+    case "ProviderVariable":
+    case "AddProvider":
+    case "AddProviderEnvironments":
+    case "AddProviderAgent":
+    case "AddProviderDetails":
+    case "AddProviderVariable":
+    case "AddProviderSecret":
+    case "AddProviderSignIn":
       return "providers";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";
+    case "Tools":
+    case "ToolsServer":
+    case "McpServer":
+    case "McpServerVariable":
+      return "tools";
     case "HomeWidgets":
       return "home-widgets";
     case "Projects":
@@ -211,6 +233,22 @@ function settingsSections(input: {
           open: openPage("Environments"),
         },
         {
+          id: "access",
+          icon: "person.2",
+          title: m(msg("Sharing & access")),
+          disabled: input.environmentCount === 0,
+          terms: [
+            msg({ context: "settings search keyword" })`pair`,
+            msg({ context: "settings search keyword" })`pairing link`,
+            msg({ context: "settings search keyword" })`QR code`,
+            msg({ context: "settings search keyword" })`authorized clients`,
+            msg({ context: "settings search keyword" })`devices`,
+            msg({ context: "settings search keyword" })`revoke`,
+            msg({ context: "settings search keyword" })`permissions`,
+          ],
+          open: openPage("Access"),
+        },
+        {
           id: "notifications",
           icon: "bell.badge",
           title: m(msg("Notifications")),
@@ -233,6 +271,7 @@ function settingsSections(input: {
           terms: [
             msg({ context: "settings search keyword" })`language`,
             msg({ context: "settings search keyword" })`locale`,
+            ...languageSearchTerms(SUPPORTED_LOCALES),
             msg({ context: "settings search keyword" })`project grouping`,
             msg({ context: "settings search keyword" })`group projects`,
             msg({ context: "settings search keyword" })`organization`,
@@ -247,6 +286,8 @@ function settingsSections(input: {
           icon: "paintbrush",
           title: m(msg("Appearance")),
           terms: [
+            msg("Color scheme"),
+            msg("Themes"),
             msg({ context: "settings search keyword" })`show usage consumed`,
             msg({ context: "settings search keyword" })`usage limits`,
             msg({ context: "settings search keyword" })`usage bars`,
@@ -322,6 +363,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`queue`,
             msg({ context: "settings search keyword" })`steer`,
             msg({ context: "settings search keyword" })`while the agent is running`,
+            msg("Opening threads"),
+            msg("Open threads at your last message"),
             msg({ context: "settings search keyword" })`attachments`,
             msg({ context: "settings search keyword" })`resize image attachments`,
             msg({ context: "settings search keyword" })`image resizing`,
@@ -358,6 +401,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,
             msg({ context: "settings search keyword" })`transcription model`,
+            msg("Local model"),
             msg({ context: "settings search keyword" })`on-device`,
           ],
           open: openPage("Voice"),
@@ -380,6 +424,9 @@ function settingsSections(input: {
             "opencode",
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`auth`,
+            msg({ context: "settings search keyword" })`environment variables`,
+            msg({ context: "settings search keyword" })`API key`,
+            msg({ context: "settings search keyword" })`binary path`,
           ],
           open: openPage("Providers"),
         },
@@ -413,6 +460,22 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`webhook`,
           ],
           open: openPage("ScheduledTasks"),
+        },
+        {
+          id: "tools",
+          icon: "wrench.and.screwdriver",
+          title: m(msg("Tools")),
+          disabled: noServer,
+          terms: [
+            "mcp",
+            msg({ context: "settings search keyword" })`MCP servers`,
+            msg({ context: "settings search keyword" })`sign in`,
+            msg({ context: "settings search keyword" })`sign out`,
+            "oauth",
+            msg({ context: "settings search keyword" })`gateway`,
+            msg({ context: "settings search keyword" })`connector`,
+          ],
+          open: openPage("Tools"),
         },
         {
           id: "home-widgets",
@@ -501,6 +564,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`linked environments`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
             msg({ context: "settings search keyword" })`background compaction`,
+            msg("Delete old tool calls"),
           ],
           open: openPage("Labs"),
         },

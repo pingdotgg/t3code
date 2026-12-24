@@ -6,9 +6,11 @@ import {
   NodeId,
   RunId,
   ThreadId,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2ConversationMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -184,9 +186,33 @@ describe("findLatestTurnChangingFile", () => {
     expect(findLatestTurnChangingFile([older, turn(["x.ts"], true)], "math.ts")).toBeNull();
     expect(
       findLatestTurnChangingFile(
-        [{ files: [], repositories: [{ relativePath: "lib", files: turn(["parser.ts"]).files }] }],
+        [
+          {
+            files: [],
+            repositories: [
+              { cwd: "/work/task/lib", relativePath: "lib", files: turn(["parser.ts"]).files },
+            ],
+          },
+        ],
         "parser.ts",
       ),
     ).toMatchObject({ path: "lib/parser.ts" });
+  });
+
+  it("ignores repositories outside the thread folder for both matching and truncation", () => {
+    const older = turn(["demo/math.ts"]);
+    const outside = (relativePath: string, truncated = false) => ({
+      files: [],
+      repositories: [{ cwd: "/work", relativePath, ...turn(["math.ts"], truncated) }],
+    });
+
+    expect(findLatestTurnChangingFile([outside("..")], "../math.ts")).toBeNull();
+    expect(findLatestTurnChangingFile([outside("..")], "math.ts")).toBeNull();
+    for (const relativePath of ["..", "../sibling"]) {
+      expect(findLatestTurnChangingFile([older, outside(relativePath, true)], "math.ts")).toEqual({
+        summary: older,
+        path: "demo/math.ts",
+      });
+    }
   });
 });

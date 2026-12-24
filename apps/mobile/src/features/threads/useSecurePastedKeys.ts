@@ -4,7 +4,7 @@ import {
   pastedSecretsInEdit,
   uniquePastedSecretName,
 } from "@t3tools/client-runtime/secret-request";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { useRef } from "react";
 
@@ -28,7 +28,7 @@ type Paste = NonNullable<ReturnType<typeof pastedSecretsInEdit>>;
 export function useSecurePastedKeys(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly draftKey: string;
+  readonly draftKey: string | null;
   /** The environment can keep a key out of chat. */
   readonly canStore: boolean;
   /** The user can answer this thread's secret requests. */
@@ -46,7 +46,7 @@ export function useSecurePastedKeys(input: {
   const secure = async (paste: Paste, pasted: string) => {
     const { draftKey } = input;
     // The dialog is modal, so a changed draft means the paste is no longer where it landed.
-    if (getComposerDraftSnapshot(draftKey).text !== pasted) return;
+    if (draftKey === null || getComposerDraftSnapshot(draftKey).text !== pasted) return;
     insertComposerDraftText(draftKey, paste.text, {
       text: pasted,
       start: paste.start,
@@ -100,7 +100,8 @@ export function useSecurePastedKeys(input: {
 
   /** Call after each editor change with the draft text before and after it. */
   return (previous: string, next: string) => {
-    if ((!input.canStore && !input.canFill) || offering.current) return;
+    const { draftKey } = input;
+    if (draftKey === null || (!input.canStore && !input.canFill) || offering.current) return;
     const paste = pastedSecretsInEdit(previous, next);
     if (paste === null) return;
     const [only] = paste.secrets;
@@ -112,7 +113,6 @@ export function useSecurePastedKeys(input: {
       paste.text === "" &&
       fillPendingSecretRequest(input.environmentId, input.threadId, only.value)
     ) {
-      const { draftKey } = input;
       const pasted = next.slice(paste.start, paste.end);
       // The native editor drops an edit made inside its own change event, so remove it a frame
       // later, finding it again if another edit moved it first.
