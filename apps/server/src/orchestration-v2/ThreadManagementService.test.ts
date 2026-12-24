@@ -250,6 +250,57 @@ it.effect(
   },
 );
 
+const startRunningTurn = Effect.fn(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const eventSink = yield* EventSink.EventSinkV2;
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`${threadId}:first`),
+    threadId,
+    messageId: MessageId.make(`${threadId}:first`),
+    text: "Running turn",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const projection = yield* orchestrator.getThreadProjection(threadId);
+  const run = projection.runs[0]!;
+  const now = yield* DateTime.now;
+  const providerThreadId = run.providerThreadId ?? ProviderThreadId.make(`${threadId}:pt`);
+  yield* eventSink.write({
+    events: [
+      {
+        id: EventId.make(`${threadId}:run-running`),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "running", startedAt: now },
+      },
+      {
+        id: EventId.make(`${threadId}:turn-running`),
+        type: "provider-turn.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make(`${threadId}:turn`),
+          providerThreadId,
+          nodeId: run.rootNodeId!,
+          runAttemptId: run.activeAttemptId,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+        },
+      },
+    ],
+  });
+  return { run: { ...run, status: "running" as const, startedAt: now }, now };
+});
+
 it.effect.each([
   { label: "fails a send that starts a turn", running: false },
   { label: "still steers a running turn", running: true },
@@ -276,7 +327,6 @@ it.effect.each([
 
   return Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const eventSink = yield* EventSink.EventSinkV2;
     const threads = yield* ThreadManagementService.ThreadManagementService;
 
     yield* orchestrator.dispatch({
@@ -295,51 +345,7 @@ it.effect.each([
     });
 
     if (running) {
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`${threadId}:first`),
-        threadId,
-        messageId: MessageId.make(`${threadId}:first`),
-        text: "Running turn",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const projection = yield* orchestrator.getThreadProjection(threadId);
-      const run = projection.runs[0]!;
-      const now = yield* DateTime.now;
-      const providerThreadId = run.providerThreadId ?? ProviderThreadId.make(`${threadId}:pt`);
-      yield* eventSink.write({
-        events: [
-          {
-            id: EventId.make(`${threadId}:run-running`),
-            type: "run.updated",
-            threadId,
-            runId: run.id,
-            occurredAt: now,
-            payload: { ...run, status: "running", startedAt: now },
-          },
-          {
-            id: EventId.make(`${threadId}:turn-running`),
-            type: "provider-turn.updated",
-            threadId,
-            runId: run.id,
-            occurredAt: now,
-            payload: {
-              id: ProviderTurnId.make(`${threadId}:turn`),
-              providerThreadId,
-              nodeId: run.rootNodeId!,
-              runAttemptId: run.activeAttemptId,
-              nativeTurnRef: null,
-              ordinal: 1,
-              status: "running",
-              startedAt: now,
-              completedAt: null,
-            },
-          },
-        ],
-      });
+      yield* startRunningTurn(threadId);
     }
 
     const result = yield* Effect.result(
@@ -365,6 +371,86 @@ it.effect.each([
       }
     }
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("sendToThread steer starts one turn when no turn is running", () => {
+  const projectId = ProjectId.make("project:steer-idle");
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const create = (threadId: ThreadId) =>
+      orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId,
+        title: "Steer",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+    const send = (threadId: ThreadId, mode: "steer" | "restart", key: string) =>
+      threads.sendToThread({
+        projectId,
+        threadId,
+        commandId: CommandId.make(`${threadId}:${key}`),
+        messageId: MessageId.make(`${threadId}:${key}`),
+        text: key,
+        attachments: [],
+        mode,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+
+    const idle = ThreadId.make("thread:steer-idle");
+    yield* create(idle);
+    expect((yield* Effect.flip(send(idle, "restart", "restart")))._tag).toBe(
+      "ThreadManagementNoSteerableRunError",
+    );
+    const started = yield* send(idle, "steer", "steer");
+    expect(started.delivery).toBe("started");
+    const retried = yield* send(idle, "steer", "steer");
+    expect(retried).toMatchObject({ delivery: "started", dispatch: { replayed: true } });
+    expect(retried.run.id).toBe(started.run.id);
+    // The new turn has not reached its provider, so the next steer waits behind it.
+    expect((yield* send(idle, "steer", "second")).delivery).toBe("queued");
+    const projection = yield* orchestrator.getThreadProjection(idle);
+    expect(projection.messages.map((message) => message.text)).toEqual(["steer", "second"]);
+
+    // The turn is stopped after the send picks it and before the dispatch takes the thread lock.
+    const ending = ThreadId.make("thread:steer-ending");
+    yield* create(ending);
+    const { run, now } = yield* startRunningTurn(ending);
+    const getThreadRecords = orchestrator.getThreadRecords;
+    vi.spyOn(orchestrator, "getThreadRecords").mockImplementationOnce((...args) =>
+      getThreadRecords(...args).pipe(
+        Effect.tap(() =>
+          eventSink
+            .write({
+              events: [
+                {
+                  id: EventId.make(`${ending}:run-interrupted`),
+                  type: "run.updated",
+                  threadId: ending,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: { ...run, status: "interrupted", completedAt: now },
+                },
+              ],
+            })
+            .pipe(Effect.orDie),
+        ),
+      ),
+    );
+    const late = yield* send(ending, "steer", "late");
+    expect(late.delivery).toBe("started");
+    expect(late.run.id).not.toBe(run.id);
+  }).pipe(Effect.provide(makeLayer()));
 });
 
 it.effect(
