@@ -16,6 +16,8 @@ export const AgentsDeviceHosts = Schema.Struct({
   supportsEas: Schema.Boolean,
   supportsSimlock: Schema.Boolean,
   supportsHostRetry: Schema.Boolean,
+  /** A managed policy keeps the Simlock pools as they are, so the environment refuses any save. */
+  simlockLocked: Schema.Boolean,
 });
 export type AgentsDeviceHosts = typeof AgentsDeviceHosts.Type;
 

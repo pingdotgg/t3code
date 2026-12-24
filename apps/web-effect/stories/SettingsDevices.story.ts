@@ -166,3 +166,52 @@ it.effect(
       yield* play.expect(HtmlLocator.role("option", { name: "@expo-dev/demo" })).toExist();
     }).pipe(Effect.provide(devicesApp())),
 );
+
+const studioPool = {
+  kind: "simlock" as const,
+  id: "studio-pool",
+  label: "Studio pool",
+  gatewayUrl: "https://studio-gateway.example:4700",
+  agentToken: "",
+  maxLeases: 2,
+  maxLeaseMinutes: 60,
+};
+
+it.effect(
+  "an environment whose policy locks the Simlock pools is left out of a save, and its pool has no actions (#64068)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const servers = yield* PlayServers;
+      yield* play.expect(Locator.text("Studio pool")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Edit Studio pool" })).toHaveCount(0);
+      yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Simlock pool" }));
+      yield* play.expect(Locator.text("Agent token · Local")).toExist();
+      yield* play.expect(HtmlLocator.label("Agent token · Studio")).toHaveCount(0);
+      yield* play.type(HtmlLocator.label("Name"), "Lab pool");
+      yield* play.click(saveHost);
+      yield* play.expect(HtmlLocator.role("button", { name: "Edit Lab pool" })).toExist();
+      assert.deepStrictEqual(
+        [servers.primary, servers.get(STUDIO)].map((server) =>
+          server.host.serverConfig.settings.simlockDeviceHosts.map((host) => host.label),
+        ),
+        [["Lab pool"], ["Studio pool"]],
+      );
+    }).pipe(
+      Effect.provide(
+        devicesApp({
+          saved: [
+            {
+              environmentId: STUDIO,
+              label: "Studio",
+              serverConfig: {
+                settings: { ...DEFAULT_SERVER_SETTINGS, simlockDeviceHosts: [studioPool] },
+                managedPolicy: { organization: "Acme", lockedSettings: ["simlockDeviceHosts"] },
+              },
+            },
+          ],
+        }),
+      ),
+    ),
+);

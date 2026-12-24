@@ -561,6 +561,10 @@ type EnvironmentPatch = {
   readonly patch: AgentsDeviceHostsPatch;
 };
 
+/** A policy that locks the Simlock pools refuses any save, so those environments are left out of one. */
+const simlockMembers = (members: ReadonlyArray<DeviceHostsMember>) =>
+  members.filter((member) => !member.hosts.simlockLocked);
+
 const allMemberIds = (members: ReadonlyArray<DeviceHostsMember>) =>
   new Set(members.flatMap((member) => [...allIds(member.hosts)]));
 
@@ -614,7 +618,9 @@ function draftPatches(
     }
     case "simlock": {
       const patches: Array<EnvironmentPatch> = [];
-      for (const member of members) {
+      const unlocked = simlockMembers(members);
+      if (unlocked.length === 0) return "invalid";
+      for (const member of unlocked) {
         const saved = member.hosts.simlock.find((candidate) => candidate.id === id)?.agentToken;
         const host = buildSimlock(
           draft,
@@ -653,7 +659,7 @@ function removalPatches(
           easDeviceHosts: member.hosts.eas.filter((candidate) => candidate.id !== row.id),
         },
       });
-    } else {
+    } else if (!member.hosts.simlockLocked) {
       patches.push({
         environmentId: member.environmentId,
         patch: {
@@ -1332,7 +1338,7 @@ const DraftEditor = (
               type: "url",
             }),
             h.div.class("space-y-3").children(
-              ...members.map((member) => {
+              ...simlockMembers(members).map((member) => {
                 const entry = tokenOf(draft, member.environmentId);
                 const saved = member.hosts.simlock.find(
                   (host) => host.id === draft.originalId,
@@ -1493,6 +1499,8 @@ interface SourceRow {
    */
   readonly shared: boolean;
   readonly environments: ReadonlyArray<SourceEnvironment>;
+  /** False when every environment holding it is locked by a managed policy: no actions. */
+  readonly editable: boolean;
 }
 
 /** A row's menu key: its kind and id, and the environments of an unmatched SSH row. */
@@ -1660,6 +1668,7 @@ function sourceRows(
           : m(msg("Simulators and emulators installed on this environment's machine.")),
       only: null,
       shared: false,
+      editable: true,
       environments: active.map((member): SourceEnvironment => {
         const state = stateOf(member.environmentId);
         const local = state?.hosts.find((host) => host.kind === "local");
@@ -1696,6 +1705,7 @@ function sourceRows(
         description: row.host.target,
         only,
         shared: true,
+        editable: true,
         environments,
       };
     }),
@@ -1713,6 +1723,7 @@ function sourceRows(
       ),
       only: null,
       shared: true,
+      editable: true,
       environments,
     })),
     ...held(
@@ -1730,6 +1741,9 @@ function sourceRows(
       only: null,
       shared: true,
       environments,
+      editable: simlockMembers(members).some((member) =>
+        member.hosts.simlock.some((candidate) => candidate.id === host.id),
+      ),
     })),
   ];
 }
@@ -2072,7 +2086,7 @@ const HostRow = (h: H, row: SourceRow, model: DeviceSourcesModel, m: M) => {
             .attr("role", "status")
             .class("flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground")
             .children(Spinner(h, { size: 12, resolve: m }), pending.status.label),
-      row.kind === "local" ? null : RowActions(h, row, model, m),
+      row.kind === "local" || !row.editable ? null : RowActions(h, row, model, m),
     );
 };
 
@@ -2793,7 +2807,10 @@ export const AgentsDeviceSources = Html.component({
           const addItems = [
             { value: "ssh", label: m(msg("Machine over SSH")) },
             ...(hosts.supportsEas ? [{ value: "eas", label: m(msg("Expo Simulators")) }] : []),
-            ...(hosts.supportsSimlock ? [{ value: "simlock", label: m(msg("Simlock pool")) }] : []),
+            ...(hosts.supportsSimlock &&
+            (members.length === 0 ? !scoped.simlockLocked : simlockMembers(members).length > 0)
+              ? [{ value: "simlock", label: m(msg("Simlock pool")) }]
+              : []),
           ];
           const addMenu = Menu.Root(h, {
             key: "add-source",

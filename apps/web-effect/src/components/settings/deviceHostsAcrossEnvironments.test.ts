@@ -30,6 +30,7 @@ const member = (id: string, ssh: ReadonlyArray<SshDeviceHostConfig>): DeviceHost
     simlock: [],
     supportsEas: false,
     supportsSimlock: false,
+    simlockLocked: false,
     supportsHostRetry: false,
   },
 });

@@ -1,3 +1,4 @@
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { DevicePlatformAvailability, type SshDeviceHostConfig } from "@t3tools/contracts/device";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -138,6 +139,7 @@ export const make = Effect.gen(function* () {
         supportsEas: state?.supportsEasHosts === true,
         supportsSimlock: state?.supportsSimlockHosts === true,
         supportsHostRetry: state?.supportsHostRetry === true,
+        simlockLocked: isManagedSettingPath(config.managedPolicy, "simlockDeviceHosts"),
       };
     }),
     saveDeviceHosts: Effect.fn("SettingsAgentsApi.saveDeviceHosts")(function* (patch) {
