@@ -40,12 +40,14 @@ import { I18nProvider } from "../i18n/I18nProvider";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
+  subscribeThreadShell,
   useProjects,
   useQuietThreadShells,
   useServerConfigEnvironmentIds,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
+import { settleAndAdvance } from "../settleAndAdvance";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -870,6 +872,59 @@ describe("sidebar settle sweep", () => {
     });
 
     expect(settle).not.toHaveBeenCalled();
+  });
+});
+
+describe("sidebar settle and advance", () => {
+  // regression: #27309 a quick second press landed on the thread that was already settled
+  it("opens the next thread before the server answers", async () => {
+    const activeProject = project("active");
+    const threads = [threadShell(activeProject.id, 0), threadShell(activeProject.id, 1)];
+    const refs = threads.map((thread) => scopeThreadRef(thread.environmentId, thread.id));
+    const settled = { ...threads[0]!, settledOverride: "settled" as const };
+    using stack = new DisposableStack();
+    stack.defer(() => ThreadUndo.invalidate("settle", scopedThreadKey(refs[0]!)));
+    for (const mock of [
+      vi.mocked(useProjects).mockReturnValue([activeProject]),
+      vi.mocked(useQuietThreadShells).mockReturnValue(threads),
+      vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: refs[0]! }),
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
+      vi.mocked(useOrchestrationCommand).mockReturnValue(() => new Promise(() => {})),
+      vi
+        .mocked(readThreadShell)
+        .mockImplementation((ref) => (ref.threadId === settled.id ? settled : threads[1]!)),
+      vi.mocked(subscribeThreadShell).mockImplementation((_ref, listener) => {
+        listener(settled);
+        return () => {};
+      }),
+    ]) {
+      stack.defer(() => mock.mockReset());
+    }
+    const root = createRootRoute({
+      component: () => (
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/local/thread-0"] }),
+    });
+    await using screen = await render(
+      <I18nProvider>
+        <RouterProvider router={router} />
+      </I18nProvider>,
+    );
+    await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+
+    await act(() => {
+      settleAndAdvance(refs[0]!);
+    });
+
+    await expect.poll(() => router.state.location.pathname).toBe("/local/thread-1");
   });
 });
 
