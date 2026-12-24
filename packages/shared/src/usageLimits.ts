@@ -121,6 +121,8 @@ export function exhaustedUsageWindow(
     case "claudeAgent":
       return exhausted.find((window) => windowLimitsModel(window, model));
     case "cursor": {
+      const spend = exhausted.find((window) => window.id === "spendLimit");
+      if (spend) return spend;
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
       const total =
@@ -221,12 +223,18 @@ export const CURSOR_USAGE_WINDOWS = [
     label: "Other Models",
     description: "Usage allowance for third-party models such as Claude, GPT, and Gemini.",
   },
+  {
+    id: "spendLimit",
+    label: "Spend",
+    description: "Spending this billing cycle against your Grok Build spend limit.",
+  },
 ] as const;
 
 export function cursorUsageWindowDetails(id: string, pool: LimitPool) {
   const details = CURSOR_USAGE_WINDOWS.find((window) => window.id === id);
   return details &&
-    ((pool.windows.length === 1 && id === "totalPercentUsed") || hasDuplicateCursorTotal(pool))
+    ((pool.windows.length === 1 && id === "totalPercentUsed") ||
+      (id !== "spendLimit" && hasDuplicateCursorTotal(pool)))
     ? { ...details, label: null, description: undefined }
     : details;
 }
@@ -633,7 +641,7 @@ export interface LimitPool {
 }
 
 function hasDuplicateCursorTotal(pool: LimitPool): boolean {
-  if (pool.windows.length !== 2) return false;
+  if (pool.windows.filter((window) => window.id !== "spendLimit").length !== 2) return false;
   const total = pool.windows.find((window) => window.id === "totalPercentUsed");
   const auto = pool.windows.find((window) => window.id === "autoPercentUsed");
   return (
