@@ -1282,14 +1282,19 @@ const make = Effect.gen(function* () {
       if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id)) continue;
       const identity = project.repositoryIdentity;
       let kind = identity?.provider;
-      const repository = sourceControlDefinitions.repositorySelector(project.repositoryIdentity);
-      if (!identity || kind === undefined || repository === null) continue;
+      if (!identity || kind === undefined) continue;
       const recognized = sourceControlDefinitions.recognizeRemote(identity.locator.remoteUrl);
       const remote =
         recognized === null
           ? undefined
           : remoteHosts.get(remoteHostKey(recognized, identity.locator.remoteUrl));
       kind = remote?.kind ?? kind;
+      // The host just found may name the repository apart from the remote's path.
+      const repository = sourceControlDefinitions.repositorySelector({
+        ...identity,
+        provider: kind,
+      });
+      if (repository === null) continue;
       const host = remote?.host ?? sourceControlDefinitions.changeRequestHost(identity, kind);
       if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
         continue;
