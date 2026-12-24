@@ -156,12 +156,12 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
         relayRefused ??= result.failure;
       else blocked ??= result.failure;
-      const { _tag, traceId, httpStatus } = result.failure;
-      // Only an answer carries a trace or a status; a timeout can blame the tunnel without one.
-      heardBack ||=
-        _tag === "ConnectionBlockedError" ||
-        (route.target._tag === "RelayConnectionTarget" &&
-          (traceId !== undefined || httpStatus !== undefined));
+      if (route.target._tag === "RelayConnectionTarget") {
+        const { _tag, traceId, httpStatus } = result.failure;
+        // Only an answer carries a trace or a status; a timeout can blame the tunnel without one.
+        heardBack ||=
+          _tag === "ConnectionBlockedError" || traceId !== undefined || httpStatus !== undefined;
+      }
       if (isHostCredentialRefusal(result.failure))
         refusedRouteIds.push(connectionRouteId(route.target));
     }
