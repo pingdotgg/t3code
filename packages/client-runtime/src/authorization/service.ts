@@ -33,6 +33,8 @@ import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import { makeRestartSignal } from "../relay/restartSignal.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as TokenStore from "./tokenStore.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -43,6 +45,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -224,6 +227,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       readonly issued: Effect.Effect<IssuedDpopToken, ConnectionAttemptError>;
     }
   >();
+
+  // A request sent before a long suspension may be lost, and every later attempt would share
+  // its timeout. Another service's exchange can hold the relay token lock, so it restarts too.
+  const renewals = makeRestartSignal();
+  const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+  yield* wakeups.changes.pipe(
+    Stream.filter((reason) => reason === "application-active-long"),
+    Stream.runForEach(() => renewals.restart.pipe(Effect.andThen(relay.restartTokenExchange))),
+    Effect.forkScoped,
+  );
 
   // A route or host check hands its descriptor to the connect it leads to, once,
   // so the connect skips a round trip. Only over HTTPS or loopback: any other
@@ -487,7 +500,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0],
-    connectionAttempt = false,
   ) {
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
@@ -522,7 +534,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           (owner?.accessToken !== token.accessToken || owner.identity === identity),
       );
     });
-    const key = pendingTokenKey(input.expectedEnvironmentId, input.directHttpBaseUrl);
     const selected = yield* tokenLock.withPermits(1)(
       Effect.gen(function* () {
         yield* assertSession(identity);
@@ -534,16 +545,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           });
           return {
             issued: Effect.succeed<IssuedDpopToken>({ token: cached.value }),
-            pendingId: undefined,
             fromCache: true,
           };
         }
         if (input.rejectedAccessToken !== undefined) {
           yield* removeRejectedToken(input.expectedEnvironmentId, input.rejectedAccessToken);
         }
+        const key = pendingTokenKey(input.expectedEnvironmentId, input.directHttpBaseUrl);
         const pending = pendingTokens.get(key);
         if (pending?.identity === identity && pending.thumbprint === thumbprint) {
-          return { issued: pending.issued, pendingId: pending.id, fromCache: false };
+          return { issued: pending.issued, fromCache: false };
         }
 
         const startVersion = tokenCacheVersions.get(input.expectedEnvironmentId) ?? 0;
@@ -554,19 +565,29 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           identity,
           input.directHttpBaseUrl,
         ).pipe(
+          // Inside the restart, so a timer that came due while suspended cannot end the new try.
+          Effect.timeoutOrElse({
+            duration: DPOP_AUTHORIZATION_TIMEOUT_MS,
+            orElse: () =>
+              Effect.fail(
+                new ConnectionTransientError({
+                  reason: "timeout",
+                  ...translatableDetail(msg("Timed out renewing the environment credential.")),
+                }),
+              ),
+          }),
+          renewals.restartable,
           Effect.flatMap((issued) =>
             tokenLock.withPermits(1)(
               Effect.gen(function* () {
                 const { token } = issued;
                 yield* assertSession(identity);
-                const abandoned = pendingTokens.get(key)?.id !== id;
-                if (!abandoned) {
+                if (pendingTokens.get(key)?.id === id) {
                   pendingTokens.delete(key);
                 }
-                // Only a relay mint verifies the tunnel. A LAN mint must not undo a rotation or eviction,
-                // nor may a renewal that a newer one replaced.
+                // Only a relay mint verifies the tunnel. A LAN mint must not undo a rotation or eviction.
                 if (
-                  (input.directHttpBaseUrl !== undefined || abandoned) &&
+                  input.directHttpBaseUrl !== undefined &&
                   ((tokenCacheVersions.get(token.environmentId) ?? 0) !== startVersion ||
                     Option.isSome(yield* readUsableToken))
                 ) {
@@ -589,16 +610,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               }),
             ),
           ),
-          Effect.timeoutOrElse({
-            duration: DPOP_AUTHORIZATION_TIMEOUT_MS,
-            orElse: () =>
-              Effect.fail(
-                new ConnectionTransientError({
-                  reason: "timeout",
-                  ...translatableDetail(msg("Timed out renewing the environment credential.")),
-                }),
-              ),
-          }),
           Effect.ensuring(
             tokenLock.withPermits(1)(
               Effect.sync(() => {
@@ -613,23 +624,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         );
         const issued = Fiber.join(fiber);
         pendingTokens.set(key, { id, identity, thumbprint, issued });
-        return { issued, pendingId: id, fromCache: false };
+        return { issued, fromCache: false };
       }),
     );
     yield* Effect.annotateCurrentSpan({
       "connection.remote_token_cache": selected.fromCache ? "hit" : "miss",
     });
-    const issued = yield* selected.issued.pipe(
-      // An attempt is interrupted because it may be stuck, so its replacement must not
-      // join the same renewal. Other waiters keep it.
-      Effect.onInterrupt(() =>
-        Effect.sync(() => {
-          if (connectionAttempt && pendingTokens.get(key)?.id === selected.pendingId) {
-            pendingTokens.delete(key);
-          }
-        }),
-      ),
-    );
+    const issued = yield* selected.issued;
     yield* assertSession(identity);
     return { ...issued, fromCache: selected.fromCache, identity };
   });
@@ -828,7 +829,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       expectedEnvironmentId: input.expectedEnvironmentId,
       ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
     };
-    let selected = yield* getDpopToken(request, true);
+    let selected = yield* getDpopToken(request);
     if (selected.fromCache) {
       const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
       if (Result.isSuccess(cachedSocket)) {
@@ -844,10 +845,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
       yield* assertSession(selected.identity);
-      selected = yield* getDpopToken(
-        { ...request, rejectedAccessToken: selected.token.accessToken },
-        true,
-      );
+      selected = yield* getDpopToken({
+        ...request,
+        rejectedAccessToken: selected.token.accessToken,
+      });
     }
     const socket = yield* openSocket(selected);
     if (Result.isFailure(socket)) {

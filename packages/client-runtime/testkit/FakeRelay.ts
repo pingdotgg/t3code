@@ -114,6 +114,8 @@ export interface FakeRelay {
   unlinkHost: (environmentId: EnvironmentId) => void;
   /** Set a global gate/fault on `/v1/environments` list requests. */
   setListGate: (gate: Deferred.Deferred<void> | null) => void;
+  /** `/v1/client/dpop-token` issues tokens too short-lived to cache, or never answers. */
+  setTokenBehavior: (behavior: "expired" | "silent" | null) => void;
   handleFetch: (url: URL, init: RequestInit) => Promise<Response>;
   readonly layerClient: Layer.Layer<
     ManagedRelay.ManagedRelayClient,
@@ -173,6 +175,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
   let tokenSeq = 0;
   const bootstrapCredentials: Array<string> = [];
   let listGate: Deferred.Deferred<void> | null = null;
+  let tokenBehavior: "expired" | "silent" | null = null;
 
   const linkHost: FakeRelay["linkHost"] = (host, options) => {
     const httpBaseUrl = options?.httpBaseUrl ?? host.httpBaseUrl;
@@ -201,6 +204,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
       const now = yield* Clock.currentTimeMillis;
 
       if (url.pathname === "/v1/client/dpop-token") {
+        if (tokenBehavior === "silent") return yield* Effect.never;
         let requestedScope = "environment:connect";
         const bodyText = readFetchBody(init.body);
         if (bodyText !== null) {
@@ -221,7 +225,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
           access_token: `relay-dpop-access-${++tokenSeq}`,
           issued_token_type: RelayAccessTokenType,
           token_type: "DPoP",
-          expires_in: 3_600,
+          expires_in: tokenBehavior === "expired" ? 1 : 3_600,
           scope: requestedScope,
         });
       }
@@ -344,6 +348,9 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
     },
     setListGate: (gate) => {
       listGate = gate;
+    },
+    setTokenBehavior: (behavior) => {
+      tokenBehavior = behavior;
     },
     handleFetch,
     layerClient: ManagedRelay.layer({

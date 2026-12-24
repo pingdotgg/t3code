@@ -53,6 +53,7 @@ import { msg } from "gt-i18n";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import { relayRequestFailureText } from "./errorPresentation.ts";
+import { makeRestartSignal } from "./restartSignal.ts";
 
 export interface ManagedRelayDpopProofInput {
   readonly method: HttpMethod.HttpMethod;
@@ -472,6 +473,8 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
     }) => Effect.Effect<RelayAgentActivitySnapshotResponse, ManagedRelayClientError>;
     readonly resetTokenCache: Effect.Effect<void>;
+    /** Sends a running token exchange again. Every token lookup waits behind it. */
+    readonly restartTokenExchange: Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayClient") {}
 
@@ -618,6 +621,7 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     resetTokenCache: Effect.void.pipe(
       Effect.withSpan("clientRuntime.managedRelay.resetTokenCache"),
     ),
+    restartTokenExchange: Effect.void,
   });
 }
 
@@ -639,6 +643,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     generation: 0,
     tokens: initialTokens.filter((token) => token.clientId === options.clientId),
   });
+  const tokenExchange = makeRestartSignal();
   // Keep lookups off the unlocked cache path while a reset is waiting on or clearing the store.
   let resetsInFlight = 0;
   const urlBuilder = HttpApiClient.urlBuilder(RelayApi, { baseUrl: relayUrl });
@@ -791,7 +796,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           yield* Effect.annotateCurrentSpan({
             "relay.token_cache.result": "miss",
           });
-          const response = yield* exchangeAccessToken(input);
+          const response = yield* tokenExchange.restartable(exchangeAccessToken(input));
           const next: ManagedRelayAccessTokenCacheEntry = {
             accountId: accountId.value,
             clientId: options.clientId,
@@ -1253,6 +1258,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           resetsInFlight -= 1;
         }),
     ).pipe(Effect.withSpan("clientRuntime.managedRelay.resetTokenCache"), withRelayClientTracing),
+    restartTokenExchange: tokenExchange.restart,
   });
 });
 
