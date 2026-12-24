@@ -4707,7 +4707,8 @@ const make = Effect.gen(function* () {
             operation: "thread-interrupt",
           }),
           threadId: input.threadId,
-          ...(input.runId === undefined ? {} : { runId: input.runId }),
+          // A run that a restart cut off is stopped where it continues, as its wait follows it.
+          ...(input.runId === undefined ? {} : { runId: input.runId, followRestart: true }),
           reason: agentStopReason(input.reason),
           ...(stoppedBy === undefined ? {} : { stoppedBy }),
         })
