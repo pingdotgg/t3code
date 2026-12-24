@@ -299,13 +299,10 @@ describe("global voice input", () => {
         .fn<PreparedVoiceTranscription["transcribe"]>()
         .mockRejectedValue(new Error("Transcription failed"));
       prepare.mockResolvedValueOnce({ locale: "en-US", transcribe });
+      const attach = vi.fn().mockRejectedValue(new Error("Recording failed"));
       const target = {
         ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }),
-        recordingHandler: rawAudio
-          ? async () => {
-              throw new Error("Recording failed");
-            }
-          : null,
+        recordingHandler: rawAudio ? attach : null,
       };
       await session.start(target);
       enabled = false;
@@ -317,6 +314,7 @@ describe("global voice input", () => {
       await session.start(target);
       expect(recorder.record).toHaveBeenCalledOnce();
       expect(transcribe).toHaveBeenCalledTimes(rawAudio ? 0 : 1);
+      expect(attach).toHaveBeenCalledTimes(rawAudio ? 1 : 0);
       expect(session.getSnapshot().state.phase).toBe("error");
 
       enabled = true;
@@ -325,6 +323,7 @@ describe("global voice input", () => {
       if (rawAudio) {
         await session.start(target);
         expect(recorder.record).toHaveBeenCalledOnce();
+        expect(attach).toHaveBeenCalledTimes(2);
       } else {
         expect(transcribe).toHaveBeenCalledTimes(2);
       }
