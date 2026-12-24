@@ -1417,12 +1417,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       });
       yield* armSilentSocketCheck(next);
       let replacementDue: Fiber.Fiber<void> | undefined;
+      let framesWhenArmed = 0;
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || !mayHaveKilledSocket(signal, routeKind)) return;
         if (replacementDue !== undefined) {
           if (!isLongResume(signal)) return;
           yield* Fiber.interrupt(replacementDue);
         }
+        framesWhenArmed = yield* lease.session.inboundFrames;
         replacementDue = yield* Effect.forkChild(
           Effect.sleep(isLongResume(signal) ? Duration.zero : RESUME_REPLACEMENT_AFTER),
         );
@@ -1466,6 +1468,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           replacementDue = undefined;
           // A better route connected meanwhile and takes over instead.
           if (replacement !== undefined) continue;
+          // Only a resume can deliver frames that queued before the socket died. For any other
+          // signal a new frame leaves the decision to the silent socket check.
+          if (!resuming && (yield* lease.session.inboundFrames) !== framesWhenArmed) continue;
           yield* Ref.set(replacementSynchronizedRoutes, 0);
           replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
           continue;
