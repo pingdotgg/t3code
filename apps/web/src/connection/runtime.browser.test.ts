@@ -92,6 +92,8 @@ describe("connectionAtomRuntime", () => {
     await vi.waitFor(() =>
       expect(new Set(backend.tickets).size, "distinct bearers presented").toBeGreaterThan(1),
     );
+    // Two copies of the app replace each other's session, so recovery must not run on every poll.
+    expect(new Set(backend.tickets).size).toBeLessThan(5);
   });
 
   it("connects to no environment on the guest page", async () => {

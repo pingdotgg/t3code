@@ -16,6 +16,7 @@ import {
 } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as PlatformConnectionSource from "../platform/source.ts";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -26,6 +27,7 @@ import * as ConnectionCredentialStore from "./credentialStore.ts";
 import {
   credentialMissingError,
   environmentMismatchError,
+  isHostCredentialRefusal,
   mapRemoteEnvironmentError,
   profileMissingError,
 } from "./errors.ts";
@@ -112,6 +114,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 
 const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")(function* () {
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
@@ -158,13 +161,24 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
             httpBaseUrl: profile.httpBaseUrl,
             wsBaseUrl: profile.wsBaseUrl,
           })
-        : yield* remote.authorizeBearer({
-            expectedEnvironmentId: target.environmentId,
-            httpBaseUrl: profile.httpBaseUrl,
-            wsBaseUrl: profile.wsBaseUrl,
-            bearerToken: credential.token,
-            connectionMethod: "direct",
-          });
+        : yield* remote
+            .authorizeBearer({
+              expectedEnvironmentId: target.environmentId,
+              httpBaseUrl: profile.httpBaseUrl,
+              wsBaseUrl: profile.wsBaseUrl,
+              bearerToken: credential.token,
+              connectionMethod: "direct",
+            })
+            .pipe(
+              Effect.tapError((error) =>
+                error.reason === "authentication" && isHostCredentialRefusal(error)
+                  ? (platformSource.bearerRejected?.(
+                      credentialConnectionId(target.connectionId),
+                      credential.token,
+                    ) ?? Effect.void)
+                  : Effect.void,
+              ),
+            );
     return {
       ...authorized,
       target,

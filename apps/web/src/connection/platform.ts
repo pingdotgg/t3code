@@ -742,6 +742,10 @@ const layerPlatformConnectionSource = Layer.effect(
     }
     const cacheRef = yield* Ref.make(new Map<string, CachedPlatformRegistration>());
     const rejectedRef = yield* Ref.make(new Map<string, RejectedSecondaryBootstrap>());
+    const rejectedBearers = new Map<string, string>();
+    // Each exchange revokes the previous session, so two running copies of the app would
+    // otherwise keep signing each other out.
+    const bearerRecoveries = new Map<string, RejectedSecondaryBootstrap>();
 
     const buildPlatformRegistrations = Effect.gen(function* () {
       const previous = yield* Ref.get(cacheRef);
@@ -810,11 +814,18 @@ const layerPlatformConnectionSource = Layer.effect(
           const endpointSignature = `${bootstrap.httpBaseUrl}|${bootstrap.wsBaseUrl}`;
           const signature = `${endpointSignature}|${bootstrap.bootstrapToken ?? ""}`;
           const cached = previous.get(bootstrap.id);
+          const bearerRejected =
+            cached?.registration._tag === "BearerConnectionRegistration" &&
+            cached.registration.credential._tag === "BearerConnectionCredential" &&
+            rejectedBearers.get(cached.registration.target.connectionId) ===
+              cached.registration.credential.token;
+          const recovery = bearerRecoveries.get(bootstrap.id);
           // Rotation may mean a restart; retain the old bearer if the new exchange fails.
           if (
             cached !== undefined &&
             cached.bootstrapToken === bootstrap.bootstrapToken &&
-            canReuseCachedPlatformRegistration(cached, endpointSignature, nowEpochMs)
+            canReuseCachedPlatformRegistration(cached, endpointSignature, nowEpochMs) &&
+            (!bearerRejected || isRejectedSecondaryBootstrap(recovery, signature, nowEpochMs))
           ) {
             next.set(bootstrap.id, cached);
             registrations.push(cached.registration);
@@ -863,6 +874,12 @@ const layerPlatformConnectionSource = Layer.effect(
             Effect.option,
           );
           if (Option.isSome(built)) {
+            if (bearerRejected) {
+              bearerRecoveries.set(
+                bootstrap.id,
+                nextRejectedSecondaryBootstrap(recovery, signature, nowEpochMs),
+              );
+            }
             const cacheEntry = {
               signature: endpointSignature,
               ...(bootstrap.bootstrapToken === undefined
@@ -894,6 +911,11 @@ const layerPlatformConnectionSource = Layer.effect(
     return PlatformConnectionSource.PlatformConnectionSource.of({
       registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
         Stream.mapEffect(() => buildPlatformRegistrations),
+      ),
+      bearerRejected: Effect.fn("web.connectionPlatform.bearerRejected")((connectionId, token) =>
+        Effect.sync(() => {
+          rejectedBearers.set(connectionId, token);
+        }),
       ),
     });
   }),
