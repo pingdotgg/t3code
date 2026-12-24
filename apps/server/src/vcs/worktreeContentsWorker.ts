@@ -73,6 +73,7 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
   const asides: string[] = [];
   const moved: Array<{ readonly from: string; readonly to: string }> = [];
   const links: string[] = [];
+  const last = new Map<string, number>();
   const inspect = (directory: string) => {
     const entries = fs.readdirSync(directory, { withFileTypes: true });
     const names = new Set(entries.map((entry) => entry.name.toLowerCase()));
@@ -93,8 +94,12 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
       const aside = fs.mkdtempSync(NodePath.join(folder, ".removing-"));
       asides.push(aside);
       for (const name of names) {
-        if (LAST_ENTRIES.includes(name)) continue;
         const entry = { from: NodePath.join(folder, name), to: NodePath.join(aside, name) };
+        const stat = fs.lstatSync(entry.from);
+        if (LAST_ENTRIES.includes(name) && stat.isFile()) {
+          last.set(entry.from, stat.mtimeMs);
+          continue;
+        }
         fs.renameSync(entry.from, entry.to);
         moved.push(entry);
       }
@@ -115,8 +120,9 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
     fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
     if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
     // Anything written since the move is not what was measured, so it stays with its folder.
-    if (!fs.readdirSync(folder).every((name) => LAST_ENTRIES.includes(name))) continue;
-    for (const name of LAST_ENTRIES) fs.rmSync(NodePath.join(folder, name), { force: true });
+    const rest = fs.readdirSync(folder).map((name) => NodePath.join(folder, name));
+    if (!rest.every((entry) => last.get(entry) === fs.lstatSync(entry).mtimeMs)) continue;
+    for (const entry of rest) fs.rmSync(entry, { force: true });
     try {
       fs.rmdirSync(folder);
     } catch (cause) {

@@ -1245,34 +1245,42 @@ const make = Effect.gen(function* () {
     root: string,
     rules: WorktreeCleanupRules,
   ) {
+    // Bound to this folder, so `core.worktree` can't make Git answer for another one.
+    const env = { GIT_DIR: path.join(root, ".git"), GIT_WORK_TREE: root };
     const ignored = yield* git.execute({
       operation: "StorageCleanup.rebuildableFolders",
       cwd: root,
       args: [
+        "-c",
+        "core.quotePath=true",
         "ls-files",
-        "-z",
         "--others",
         "--ignored",
         "--exclude-standard",
         "--directory",
         "--with-tree=HEAD",
       ],
+      env,
       maxOutputBytes: 16 * 1024 * 1024,
       appendTruncationMarker: true,
     });
     if (ignored.stdoutTruncated) return [];
-    const packages: string[] = [];
-    const caches: string[][] = [];
-    for (const entry of ignored.stdout.split("\0")) {
-      if (!entry.endsWith("/")) continue;
+    // By the path Git is asked about below.
+    const packages = new Map<string, string>();
+    const caches = new Map<string, string>();
+    for (const line of ignored.stdout.split("\n")) {
+      const entry = line.startsWith('"') ? unquoteGitPatchPath(line) : line;
+      // A name that is not valid UTF-8 decodes to text that is not the path on disk.
+      if (!entry.endsWith("/") || entry.includes("\uFFFD")) continue;
       const folder = path.join(root, entry.slice(0, -1));
       // Git also lists what is inside a folder when a rule names its contents, like node_modules/*.
-      if ([...packages, ...caches.flat()].some((parent) => inside(parent, folder))) continue;
+      if ([...packages.values(), ...caches.values()].some((parent) => inside(parent, folder)))
+        continue;
       // Windows Git lists a junction as a folder, and its target can be anywhere.
       const real = yield* canonicalDirectory(folder).pipe(Effect.orElseSucceed(() => null));
       if (real !== folder) continue;
       if (path.basename(folder) === "node_modules") {
-        packages.push(folder);
+        packages.set(entry, folder);
         continue;
       }
       // This rule promises to keep every ignored file outside node_modules.
@@ -1284,27 +1292,25 @@ const make = Effect.gen(function* () {
         const start = (yield* fs.readFile(tag)).subarray(0, CACHE_TAG_SIGNATURE.length);
         return Buffer.from(start).toString("latin1") === CACHE_TAG_SIGNATURE;
       }).pipe(Effect.orElseSucceed(() => false));
-      if (tagged) caches.push([folder]);
+      if (tagged) caches.set(entry, folder);
     }
-    if (packages.length === 0) return caches;
+    const found = [...packages.keys(), ...caches.keys()];
+    if (found.length === 0) return [];
     // Git also lists a folder its rules keep when everything inside happens to be ignored, such as
-    // a lone .env. Only one where a new package would be ignored holds nothing but an install.
-    const probes = new Map(
-      packages.map((folder) => [
-        `${path.relative(root, folder).split(path.sep).join("/")}/t3-probe`,
-        folder,
-      ]),
-    );
+    // a lone .env. The trailing slash asks about the folder itself or a rule for its contents.
     const checked = yield* git.execute({
-      operation: "StorageCleanup.ignoredPackages",
+      operation: "StorageCleanup.ignoredFolders",
       cwd: root,
       args: ["check-ignore", "-z", "--stdin"],
-      stdin: Array.from(probes.keys(), (probe) => `${probe}\0`).join(""),
+      env,
+      stdin: found.map((entry) => `${entry}\0`).join(""),
       allowNonZeroExit: true,
       maxOutputBytes: 16 * 1024 * 1024,
     });
-    const installed = checked.stdout.split("\0").flatMap((probe) => probes.get(probe) ?? []);
-    return installed.length === 0 ? caches : [installed, ...caches];
+    const entries = checked.stdout.split("\0");
+    const installed = entries.flatMap((entry) => packages.get(entry) ?? []);
+    const cached = entries.flatMap((entry) => (caches.has(entry) ? [[caches.get(entry)!]] : []));
+    return installed.length === 0 ? cached : [installed, ...cached];
   });
 
   // A delete that was cut short left its rest here (see `removeRebuildableFolders`).
@@ -1794,10 +1800,14 @@ const make = Effect.gen(function* () {
             : null);
         if (moved !== null) return { keep: moved, force: false, bytes: null };
         const changes = yield* localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks);
+        if (changes !== null) {
+          // Read before the commits are checked, so a later one cannot pass as checked.
+          const { commitSha } = yield* git.resolveCommit({ cwd: checkoutPath, revision: "HEAD" });
+          // Unshipped commits mean the rule does not apply here, so its packages stay too.
+          const freeableAt = (yield* unshippedReason) === null ? commitSha : null;
+          return { keep: changes, force: false, bytes: null, freeableAt };
+        }
         const unshipped = yield* unshippedReason;
-        // Unshipped commits mean the rule does not apply here, so its packages stay too.
-        if (changes !== null)
-          return { keep: changes, force: false, bytes: null, freeable: unshipped === null };
         if (unshipped !== null) return { keep: unshipped, force: false, bytes: null };
         const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
           checkoutPath,
@@ -2234,7 +2244,12 @@ const make = Effect.gen(function* () {
         });
         const freedNames = new Set<string>();
         // A worktree that stays for its local changes still gives back what can be reinstalled.
-        const keepAndFree = Effect.fnUntraced(function* (checkoutPath: string, reason: string) {
+        const keepAndFree = Effect.fnUntraced(function* (
+          checkoutPath: string,
+          reason: string,
+          /** The commit that passed the rules. */
+          checkedHead: string,
+        ) {
           const blocked = Effect.fnUntraced(function* (fresh: boolean) {
             return (
               (yield* worktreePathReason(checkoutPath)) !== null ||
@@ -2247,8 +2262,6 @@ const make = Effect.gen(function* () {
           const freed = yield* Effect.gen(function* () {
             if (yield* blocked(false)) return null;
             const root = yield* fs.realPath(checkoutPath);
-            const head = git.resolveCommit({ cwd: root, revision: "HEAD" });
-            const before = (yield* head).commitSha;
             const chosen = yield* measureRebuildable(root, settings, activityAt, trigger);
             const { folders } = chosen;
             if (folders.length === 0) return null;
@@ -2256,7 +2269,9 @@ const make = Effect.gen(function* () {
               worktreePath,
               Effect.gen(function* () {
                 // The walk takes time: a turn may have started, or a file may have entered Git.
-                if ((yield* blocked(true)) || (yield* head).commitSha !== before) return null;
+                if (yield* blocked(true)) return null;
+                const head = yield* git.resolveCommit({ cwd: root, revision: "HEAD" });
+                if (head.commitSha !== checkedHead) return null;
                 const current = new Set((yield* rebuildableFolders(root, settings)).flat());
                 if (!folders.every((folder) => current.has(folder))) return null;
                 const whole = yield* Effect.filter(folders, (folder) =>
@@ -2355,8 +2370,8 @@ const make = Effect.gen(function* () {
         ) {
           const blockedTaskFolder = yield* blockedSinceCheck(false);
           if (blockedTaskFolder !== null) return keep(blockedTaskFolder);
-          const changedCheckouts = new Set<string>();
-          const keptChanged: Array<{ readonly path: string; readonly reason: string }> = [];
+          const freeableCheckouts = new Map<string, string>();
+          const keptChanged: Array<Parameters<typeof keepAndFree>> = [];
           yield* withWorkspaceLease(
             worktreePath,
             Effect.gen(function* () {
@@ -2401,9 +2416,9 @@ const make = Effect.gen(function* () {
                     Effect.tap((inspected) =>
                       Effect.sync(() => {
                         checkoutBytes.set(checkout.worktreePath, inspected.bytes);
-                        if ("freeable" in inspected && inspected.freeable)
-                          changedCheckouts.add(checkout.worktreePath);
-                        else changedCheckouts.delete(checkout.worktreePath);
+                        if ("freeableAt" in inspected && inspected.freeableAt !== null)
+                          freeableCheckouts.set(checkout.worktreePath, inspected.freeableAt);
+                        else freeableCheckouts.delete(checkout.worktreePath);
                       }),
                     ),
                     Effect.provideService(FileSystem.FileSystem, fs),
@@ -2419,8 +2434,9 @@ const make = Effect.gen(function* () {
                   bytes: checkoutBytes.get(removedPath) ?? null,
                 });
               for (const keptCheckout of result.kept) {
-                if (changedCheckouts.has(keptCheckout.path)) {
-                  keptChanged.push(keptCheckout);
+                const checkedHead = freeableCheckouts.get(keptCheckout.path);
+                if (checkedHead !== undefined) {
+                  keptChanged.push([keptCheckout.path, keptCheckout.reason, checkedHead]);
                   continue;
                 }
                 entries.push({
@@ -2443,7 +2459,7 @@ const make = Effect.gen(function* () {
             }),
           );
           // After the lease: measuring packages takes time, and a starting turn waits on it.
-          for (const checkout of keptChanged) yield* keepAndFree(checkout.path, checkout.reason);
+          for (const checkout of keptChanged) yield* keepAndFree(...checkout);
           yield* noteFreedInThread;
         });
         if (taskFolder !== null && eligible) return yield* removeTaskFolder(taskFolder, null);
@@ -2719,7 +2735,7 @@ const make = Effect.gen(function* () {
         if (changes !== null) {
           dirtyWorktrees.set(checkoutKey, changes);
           if (deleted && settings.worktreeOnDelete) kept.push(worktreePath);
-          yield* keepAndFree(worktreePath, changes);
+          yield* keepAndFree(worktreePath, changes, head.commitSha);
           return yield* noteFreedInThread;
         }
         const blocked = yield* blockedSinceCheck(false);

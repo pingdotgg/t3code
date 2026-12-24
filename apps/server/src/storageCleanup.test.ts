@@ -4041,7 +4041,7 @@ describe("worktrees kept for local changes", () => {
     ]);
     yield* fs.writeFileString(
       `${worktree}/.gitignore`,
-      "dist/\n**/node_modules/*\n!fixtures/node_modules/*\n.env\ntarget/\ncache/\nlinked\n",
+      "dist/\n**/node_modules/*\n!fixtures/node_modules/*\n.env\ntarget/\ncache/\nlinked\nt3-*\n",
     );
     for (const folder of ["node_modules", "packages/a/node_modules", "target"])
       yield* fs.makeDirectory(`${worktree}/${folder}`, { recursive: true });
