@@ -259,7 +259,9 @@ export function HostedBrowserWebview(props: {
       if (registeredWebviewRef.current === webview || unloadingWebviewRef.current === webview)
         return;
       // A blank source can be one that restores an unloaded page, which works only once.
-      lostUrlRef.current ??= webview.src.startsWith("about:blank") ? currentPageUrl() : webview.src;
+      lostUrlRef.current =
+        lostUrlRef.current ??
+        (webview.src.startsWith("about:blank") ? currentPageUrl() : webview.src);
       recoverGuest();
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
