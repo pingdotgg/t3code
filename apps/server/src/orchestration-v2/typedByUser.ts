@@ -15,7 +15,7 @@ const NAMING_CHIPS: ReadonlySet<string> = new Set([
 export function isTypedByUser(
   message: Pick<
     OrchestrationV2ConversationMessage,
-    "id" | "text" | "createdBy" | "creationSource" | "scheduledTaskId" | "context"
+    "id" | "text" | "attachments" | "createdBy" | "creationSource" | "scheduledTaskId" | "context"
   >,
 ): boolean {
   return (
@@ -28,6 +28,10 @@ export function isTypedByUser(
     // An answer to a question that outlived its turn repeats the agent's question.
     !message.id.startsWith("async-answer:") &&
     (message.context?.records ?? []).every((record) => NAMING_CHIPS.has(record.kind)) &&
-    collectAssistantCitations(message.text).length === 0
+    collectAssistantCitations(message.text).length === 0 &&
+    // A window capture puts the window's own text in the prompt.
+    !message.attachments.some(
+      (attachment) => attachment.type === "image" && "source" in attachment && attachment.source,
+    )
   );
 }
