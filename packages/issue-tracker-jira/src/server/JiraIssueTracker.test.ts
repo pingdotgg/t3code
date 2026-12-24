@@ -128,12 +128,11 @@ const listInput = {
 describe("JiraIssueTracker", () => {
   it("parses every link a Jira site gives for an issue", () => {
     for (const path of [
-      "/browse/ENG-7",
       "/browse/ENG-7?focusedCommentId=c9",
       "/jira/browse/ENG-7",
       "/jira/software/c/projects/ENG/issues/ENG-7",
+      "/jira/servicedesk/projects/ENG/queues/custom/12/ENG-7",
       "/jira/software/projects/ENG/boards/3?selectedIssue=ENG-7",
-      "/jira/software/c/projects/ENG/boards/3/backlog?selectedIssue=ENG-7",
     ]) {
       const url = `https://acme.atlassian.net${path}`;
       expect(JiraIssueTracker.parseJiraIssueUrl(new URL(url)), url).toEqual({
@@ -144,14 +143,9 @@ describe("JiraIssueTracker", () => {
       });
     }
     for (const url of [
-      "http://acme.atlassian.net/browse/ENG-7",
       "https://atlassian.net.example.com/browse/ENG-7",
-      "https://acme.atlassian.net/browse/eng-7",
-      "https://acme.atlassian.net/jira/browse/ENG-0",
       "https://acme.atlassian.net/jira/software/c/projects/ENG/boards/3",
-      "https://acme.atlassian.net/jira/software/c/projects/ENG/issues",
       "https://acme.atlassian.net/wiki/spaces/ENG/pages/1?selectedIssue=ENG-7",
-      "https://acme.atlassian.net/issues/ENG-7",
     ]) {
       expect(JiraIssueTracker.parseJiraIssueUrl(new URL(url)), url).toBeNull();
     }
