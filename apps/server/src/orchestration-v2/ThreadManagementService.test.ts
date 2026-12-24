@@ -16,6 +16,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import type {
   OrchestrationV2Command,
   OrchestrationV2Run,
@@ -933,6 +934,25 @@ it.effect("waitForThread returns the result of the turn that answered a cut run'
         ),
       ],
     });
+    // A linked parent can wait on the run or on the thread. Both must learn of
+    // the question before anyone answers it.
+    for (const target of [{ runId: cut.id }, {}]) {
+      const watching = yield* threads
+        .waitForThread({
+          threadId: thread.id,
+          projectId: thread.projectId,
+          ...target,
+          untilDelegatedWorkSettled: true,
+          questionCursor: canonicalJsonDigest([]),
+          timeoutMs: 15_000,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust(15_000);
+      expect(yield* Fiber.join(watching)).toMatchObject({
+        timedOut: false,
+        pendingQuestionRequestIds: [requestId],
+      });
+    }
     const wait = threads.waitForThread({
       threadId: thread.id,
       projectId: thread.projectId,

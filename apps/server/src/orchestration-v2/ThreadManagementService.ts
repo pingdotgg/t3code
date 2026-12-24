@@ -1639,6 +1639,7 @@ const make = Effect.gen(function* () {
       return {
         run,
         held: false,
+        questionPending,
         settled:
           (terminal && !pending && !owesOutput(run)) ||
           (input.untilStarted === true && run.status !== "queued"),
@@ -1819,7 +1820,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(loadError))
       ) {
         watchRunInterrupt(resultRun);
-        return { resultRun: undefined, runs: records.runs };
+        return { resultRun: undefined, runs: records.runs, recoveredRun: resultRun };
       }
       if (dropped.size === 0) {
         const pending = yield* orchestrator
@@ -1846,16 +1847,21 @@ const make = Effect.gen(function* () {
     });
     const blockingQuestions = Effect.fnUntraced(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
+      recoveredRun: OrchestrationV2Run | undefined,
     ) {
-      const active = runs.filter(
-        (run) => !isTerminalRunStatus(run.status) && run.status !== "queued",
-      );
+      // A restart cancels the run that asked, but its question still holds this wait open.
+      const active =
+        recoveredRun === undefined
+          ? runs.filter((run) => !isTerminalRunStatus(run.status) && run.status !== "queued")
+          : [recoveredRun];
+      const answeredBy = recoveredRun === undefined ? "live" : "message";
       if (active.length === 0) return [];
       const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"], {
         runtimeRequestStatuses: ["pending"],
       });
       const questions = runtimeRequests.filter(
-        (request) => request.kind === "user_input" && request.responseCapability.type === "live",
+        (request) =>
+          request.kind === "user_input" && request.responseCapability.type === answeredBy,
       );
       const ids: RuntimeRequestId[] = [];
       if (questions.length > 0) {
@@ -1885,6 +1891,7 @@ const make = Effect.gen(function* () {
       if (input.questionCursor !== undefined && !current.held) {
         const pendingQuestionRequestIds = yield* blockingQuestions(
           delegated?.runs ?? [current.run],
+          current.questionPending ? current.run : delegated?.recoveredRun,
         );
         if (canonicalJsonDigest(pendingQuestionRequestIds) !== input.questionCursor) {
           return { ...current, settled: true, resultRun: undefined, pendingQuestionRequestIds };
