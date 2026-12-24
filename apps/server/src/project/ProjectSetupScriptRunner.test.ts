@@ -285,7 +285,6 @@ const makeHarness = Effect.fn(function* (options: {
           layerProjectionStore,
           layerSettings,
           layerNode,
-          ProcessRunner.layer.pipe(Layer.provide(layerNode)),
         ),
       ),
     ),
@@ -489,6 +488,28 @@ describe("ProjectSetupScriptRunner", () => {
         TestClock.withLive,
       );
       expect(completed).toMatchObject({ exitCode: 0 });
+    }),
+  );
+
+  it.effect("fails a fish command that never starts, but not one that runs silently", () =>
+    Effect.gen(function* () {
+      const refused = yield* setup({ shell: "fish" });
+      yield* refused.emitOutput("> \x1b[?2004h");
+      yield* Queue.take(refused.writes);
+      const failed = yield* refused.completion.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("4 seconds");
+      expect(yield* Fiber.join(failed)).toMatchObject({ exitCode: 1 });
+
+      const running = yield* setup({ shell: "fish" });
+      yield* running.emitOutput("> \x1b[?2004h");
+      const token = (yield* Queue.take(running.writes)).match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+      const done = yield* running.completion.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* running.emitOutput(`\x1b]7777;${token}\x07`);
+      yield* TestClock.adjust("5 minutes");
+      expect(done.pollUnsafe()).toBeUndefined();
+      yield* running.emitOutput(`\r\n${token}0\r\n> \x1b[?2004h`);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(done)).toMatchObject({ exitCode: 0 });
     }),
   );
 

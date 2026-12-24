@@ -22,7 +22,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -156,6 +155,13 @@ function completionSentinelPattern(token: string): RegExp {
   return new RegExp(`${COMPLETION_SENTINEL_PREFIX}_${token}:(-?\\d+)`);
 }
 
+// Fish prints this as an escape sequence terminals ignore once it runs the command it was given.
+// The typed form spells the control characters out, so its echo never matches the printed form.
+function fishStarted(sentinel: string): { readonly typed: string; readonly printed: string } {
+  const body = `]7777;${sentinel}`;
+  return { typed: `printf '\\e${body}\\a'`, printed: `\x1b${body}\x07` };
+}
+
 // ECMA-48: CSI, OSC, then any other escape as intermediates (0x20-0x2F) and one final byte.
 // An escape still open at the end continues in the next write, so none of it is text yet.
 function stripTerminalControl(text: string): string {
@@ -172,9 +178,9 @@ const BRACKETED_PASTE_ON = "\x1b[?2004h";
 const BRACKETED_PASTE_OFF = "\x1b[?2004l";
 // Longer than one subprocess poll plus its ps timeout, so a startup prompt is seen as busy first.
 const SHELL_QUIET_FALLBACK = "3 seconds";
-// Time for a shell to take a submitted command before its line editor counts as still waiting.
-const COMMAND_ACCEPT_GRACE = "1 second";
-const FISH_REJECTED = "rejected";
+const COMMAND_START_QUIET_SECONDS = 3;
+// A shell that keeps redrawing its prompt or holds a background job never looks quiet.
+const COMMAND_START_MAX_SECONDS = 30;
 
 function lineEditorReading(text: string, previous: boolean): boolean {
   const on = text.lastIndexOf(BRACKETED_PASTE_ON);
@@ -268,7 +274,7 @@ function wrapCommandForCompletion(
       ].join("; ");
     }
     case "fish":
-      return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
+      return `begin; ${fishStarted(sentinel).typed}\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
         char === '"' || char === "\\" ? `\\${char}` : `\\u{${char.charCodeAt(0).toString(16)}}`,
@@ -294,7 +300,6 @@ export const make = Effect.gen(function* () {
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const terminalManager = yield* TerminalManager.TerminalManager;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const processRunner = yield* ProcessRunner.ProcessRunner;
   const random = yield* SecureRandom.SecureRandom;
   const serviceScope = yield* Effect.scope;
 
@@ -317,8 +322,14 @@ export const make = Effect.gen(function* () {
       // A line editor's redraw also needs bracketed paste back on: zsh enables it after drawing the
       // prompt, bash before it, often in a separate write.
       const promptReturned = yield* Deferred.make<void>();
-      const editorWaiting = yield* Deferred.make<void>();
-      let watchEditor = false;
+      const closingRefused = yield* Deferred.make<void>();
+      const startedMarker = fishStarted(input.sentinel).printed;
+      let started = false;
+      let closingEchoed = false;
+      // Fish echoes typed input word by word, so its first line reaches the output in pieces.
+      let startEcho = "";
+      let activity = 0;
+      let busy = false;
       let lineBuffer = "";
       let settled = false;
       let lineEditor = false;
@@ -348,10 +359,12 @@ export const make = Effect.gen(function* () {
             const parsed = Number(sentinel[1]);
             return settle(Number.isFinite(parsed) ? parsed : null);
           }
+          if (rawLine.includes(startedMarker)) startEcho = "";
           const cleaned = stripTerminalControl(rawLine).trimEnd();
           if (
             cleaned.length === 0 ||
             cleaned.includes(input.sentinel) ||
+            startEcho.includes(cleaned) ||
             input.echoedWrapperLines.some(
               (echoed) =>
                 cleaned.endsWith(echoed) && /(?:^|\s)$/.test(cleaned.slice(0, -echoed.length)),
@@ -367,11 +380,20 @@ export const make = Effect.gen(function* () {
         if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
           return Effect.void;
         }
+        activity += 1;
+        if (event.type === "activity") busy = event.hasRunningSubprocess;
         if (event.type === "output") {
           const text = carry + event.data;
           carry = text.slice(-(BRACKETED_PASTE_ON.length - 1));
           reading = lineEditorReading(text, reading);
           lineBuffer += event.data;
+          const startedAt = lineBuffer.indexOf(startedMarker);
+          started ||= startedAt !== -1;
+          if (lineBuffer.includes(`${input.sentinel}%s`, Math.max(startedAt, 0))) {
+            closingEchoed = true;
+            // An extra `end` in the command closes the block early; fish then reads the closing line alone.
+            if (started) Deferred.doneUnsafe(closingRefused, Effect.void);
+          }
           // Bare CR redraws progress in place; split redraws instead of growing one line.
           const lines = lineBuffer.split(/\r\n|\r|\n/);
           lineBuffer = lines.pop() ?? "";
@@ -384,16 +406,11 @@ export const make = Effect.gen(function* () {
           }
           return Effect.forEach(lines, handleLine, { discard: true }).pipe(
             Effect.andThen(
-              Effect.suspend(() => {
-                if (!settled) {
-                  return watchEditor && reading
-                    ? Deferred.succeed(editorWaiting, undefined).pipe(Effect.asVoid)
-                    : Effect.void;
-                }
-                return (reading || !lineEditor) && stripTerminalControl(lineBuffer).length > 0
+              Effect.suspend(() =>
+                settled && (reading || !lineEditor) && stripTerminalControl(lineBuffer).length > 0
                   ? Deferred.succeed(promptReturned, undefined).pipe(Effect.asVoid)
-                  : Effect.void;
-              }),
+                  : Effect.void,
+              ),
             ),
           );
         }
@@ -420,55 +437,47 @@ export const make = Effect.gen(function* () {
       const expectLineEditor = Effect.sync(() => {
         lineEditor = true;
       });
-      // A running command turns the line editor off, so one still reading may have refused the command.
-      const awaitEditorWaiting = Effect.sleep(COMMAND_ACCEPT_GRACE).pipe(
-        Effect.andThen(
-          Effect.suspend(() => {
-            watchEditor = true;
-            return reading && !settled ? Effect.void : Deferred.await(editorWaiting);
-          }),
+      // Fish keeps a command it cannot parse in its line editor, together with the sentinel typed after it.
+      const neverStarted = Effect.gen(function* () {
+        let quietSeconds = 0;
+        let waitedSeconds = 0;
+        while (waitedSeconds < COMMAND_START_MAX_SECONDS) {
+          const seen = activity;
+          yield* Effect.sleep("1 second");
+          if (started) return yield* Effect.never;
+          quietSeconds = activity === seen && !busy ? quietSeconds + 1 : 0;
+          if (quietSeconds === COMMAND_START_QUIET_SECONDS) return;
+          // Fish can take minutes to echo a long command, so wait for its last line first.
+          if (closingEchoed) waitedSeconds += 1;
+        }
+      });
+      const failRefusedCommand = neverStarted.pipe(
+        Effect.raceFirst(
+          Deferred.await(closingRefused).pipe(Effect.andThen(Effect.sleep(SHELL_QUIET_FALLBACK))),
         ),
+        Effect.andThen(
+          Effect.suspend(() =>
+            handleLine("fish could not run the whole command. Check its syntax."),
+          ),
+        ),
+        Effect.andThen(settle(1)),
+        Effect.andThen(Deferred.succeed(promptReturned, undefined)),
       );
-      const reject = (message: string) =>
-        handleLine(message).pipe(
-          Effect.andThen(settle(1)),
-          Effect.andThen(Deferred.succeed(promptReturned, undefined)),
-        );
+      const expectStarted = (line: string) =>
+        Effect.sync(() => {
+          startEcho = line;
+        });
       return {
         completion,
         unsubscribe,
         flushPartialLine,
         abandon,
         expectLineEditor,
-        awaitEditorWaiting,
-        reject,
+        expectStarted,
+        failRefusedCommand,
       };
     },
   );
-
-  // Fish keeps a command it cannot parse in its line editor, and the sentinel typed after it too.
-  // `source` reports the error and `if false` keeps the command from running. A fish too old for
-  // these flags prints no verdict, so it never fails a working command.
-  const fishParseError = Effect.fn("ProjectSetupScriptRunner.fishParseError")(function* (input: {
-    readonly shell: string;
-    readonly command: string;
-    readonly cwd: string;
-  }) {
-    const { stdout, stderr } = yield* processRunner.run({
-      command: input.shell,
-      args: [
-        "--no-config",
-        "-c",
-        // Not stdin: fish 3 refuses to source the socket Node connects there.
-        `printf %s $argv[1] | source; or echo ${FISH_REJECTED}`,
-        `if false; begin\n${input.command.replace(/\r\n/g, "\n")}\nend; end`,
-      ],
-      cwd: input.cwd,
-    });
-    if (stdout.trim() !== FISH_REJECTED) return null;
-    const [message = ""] = stderr.split("\n");
-    return `fish: ${message.replace(/^- \(line \d+\): /, "")}`;
-  });
 
   // Input typed during shell startup can be read by an rc-file prompt (fnm, nvm) instead of the
   // shell, which loses the command. Subscribe before the terminal opens so no activity is missed.
@@ -649,7 +658,7 @@ export const make = Effect.gen(function* () {
       terminalId,
       onStartupPrompt: observed?.flushPartialLine ?? Effect.void,
     });
-    const { shell, completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
+    const { completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
       const opened = yield* terminalManager
         .open(
           {
@@ -681,7 +690,7 @@ export const make = Effect.gen(function* () {
       const { shell } = opened;
       if (shell === null) {
         yield* observed?.abandon() ?? Effect.void;
-        return { shell, completionShell: null, commandLine: null, shellPid: null };
+        return { completionShell: null, commandLine: null, shellPid: null };
       }
       const completionShell = resolveCompletionShell(shell);
       let commandLine = script.command;
@@ -697,7 +706,10 @@ export const make = Effect.gen(function* () {
         );
       }
       echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
-      return { shell, completionShell, commandLine, shellPid: opened.pid };
+      if (completionShell === "fish" && observed) {
+        yield* observed.expectStarted(commandLine.slice(0, commandLine.indexOf("\r")));
+      }
+      return { completionShell, commandLine, shellPid: opened.pid };
     }).pipe(
       Effect.onError(() =>
         Effect.sync(() => {
@@ -753,27 +765,15 @@ export const make = Effect.gen(function* () {
       Effect.forkIn(serviceScope),
     );
 
-    const failUnparsedCommand =
-      observed === undefined || shell === null || completionShell !== "fish"
-        ? Effect.never
-        : Fiber.await(commandWriter).pipe(
-            Effect.andThen(observed.awaitEditorWaiting),
-            Effect.andThen(fishParseError({ shell, command: script.command, cwd })),
-            Effect.flatMap((message) =>
-              message === null ? Effect.void : observed.reject(message),
-            ),
-            Effect.catch((error) =>
-              Effect.logWarning("fish setup command could not be checked", {
-                ...errorContext,
-                terminalId,
-                error: error.message,
-              }),
-            ),
-            Effect.andThen(Effect.never),
-          );
-
     const completion = observed?.completion.pipe(
-      Effect.raceFirst(failUnparsedCommand),
+      Effect.raceFirst(
+        completionShell === "fish"
+          ? Fiber.await(commandWriter).pipe(
+              Effect.andThen(observed.failRefusedCommand),
+              Effect.andThen(Effect.never),
+            )
+          : Effect.never,
+      ),
       Effect.onInterrupt(() =>
         Fiber.interrupt(commandWriter).pipe(
           Effect.andThen(Effect.sync(() => readiness.unsubscribe())),
