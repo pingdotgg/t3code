@@ -1012,27 +1012,14 @@ function OpenCommandPaletteDialog(props: {
   const isSnoozeIntentView =
     currentView?.groups[0]?.value === THREAD_SNOOZE_GROUP &&
     (currentView.groups[0]?.items.length ?? 0) === 0;
-  const [capturedSnooze, setCapturedSnooze] = useState<{
-    targetKey: string;
-    groups: CommandPaletteView["groups"];
-  } | null>(null);
-  if (
-    open &&
-    isSnoozeIntentView &&
-    activeThreadKey !== null &&
-    currentThreadSnoozeItem !== undefined &&
-    capturedSnooze === null
-  ) {
-    setCapturedSnooze({
-      targetKey: activeThreadKey,
-      groups: currentThreadSnoozeItem.groups,
-    });
-  }
+  const [initialSnooze] = useState(() => ({
+    key: activeThreadKey,
+    groups: currentThreadSnoozeItem?.groups ?? [],
+  }));
   const isStaleSnoozeSubmenu =
     open &&
     isSnoozeIntentView &&
-    (currentThreadSnoozeItem === undefined ||
-      (capturedSnooze !== null && capturedSnooze.targetKey !== activeThreadKey));
+    (currentThreadSnoozeItem === undefined || initialSnooze.key !== activeThreadKey);
   const currentProjectCwdForBrowse =
     workspaceFolder === null &&
     browseEnvironmentId &&
@@ -2290,7 +2277,7 @@ function OpenCommandPaletteDialog(props: {
                 : currentView?.groups[0]?.value === "appearance"
                   ? changeAppearanceItem.groups
                   : isSnoozeIntentView
-                    ? (capturedSnooze?.groups ?? currentThreadSnoozeItem?.groups ?? [])
+                    ? initialSnooze.groups
                     : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
