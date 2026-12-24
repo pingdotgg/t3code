@@ -1256,6 +1256,8 @@ export const ServerConfig = Schema.Struct({
   /** `secrets.storePasted` may read the key through a secret provider reference. */
   pastedSecretReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** The Git repository around the T3 home that turns threads without a project off. */
+  scratchBlockingRepository: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after

@@ -630,6 +630,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         ManagedProjectFolders.ManagedProjectFolders.of({
           ...base,
           scratchRoot: Effect.succeedNone,
+          scratchBlockingRepository: Effect.succeedNone,
           namedProjectsRoot: input.terminalCwd,
         }),
       ),

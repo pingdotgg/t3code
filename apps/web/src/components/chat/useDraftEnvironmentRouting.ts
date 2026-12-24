@@ -517,7 +517,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const target = logicalProjectEnvironments.find(
       (env) => env.environmentId === nextEnvironmentId,
     );
-    if (!target) return;
+    if (!target || target.unavailableReason) return;
     environmentChangeRef.current?.controller.abort();
     const request = {
       controller: new AbortController(),

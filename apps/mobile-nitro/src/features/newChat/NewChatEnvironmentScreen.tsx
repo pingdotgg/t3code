@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scratchUnavailableReason } from "@t3tools/client-runtime/operations/projects";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -38,6 +39,8 @@ function EnvironmentRow(props: {
   readonly title: string;
   readonly pinned: boolean;
   readonly selected: boolean;
+  /** The draft has no project, so a machine that cannot host one says why. */
+  readonly scratchDraft: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -56,6 +59,9 @@ function EnvironmentRow(props: {
           connection.phase === "unsupported" ? connection : { ...connection, error: null },
           m,
         ));
+  const unavailableReason = props.scratchDraft
+    ? scratchUnavailableReason(connection?.phase, presentation?.serverConfig, m)
+    : null;
   return (
     <View>
       <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -104,6 +110,11 @@ function EnvironmentRow(props: {
                 {status}
               </Text>
             </View>
+            {unavailableReason === null ? null : (
+              <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+                {unavailableReason}
+              </Text>
+            )}
           </View>
           {props.selected ? <Icon name="checkmark" size={16} color={theme.foreground} /> : null}
         </Pressable>
@@ -160,9 +171,8 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
-  const { targets, allProjects, environmentId, project, workspaceMode } = useNewChatContext(
-    props.draft,
-  );
+  const { targets, allProjects, environmentId, project, workspaceMode, isScratchDraft } =
+    useNewChatContext(props.draft);
   const select = (chosen: EnvironmentId) => {
     if (chosen !== environmentId) {
       // The same project on the other machine, matched by title as apps/mobile falls back to.
@@ -209,6 +219,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         title={target.label}
         pinned={target.pinned}
         selected={target.environmentId === environmentId}
+        scratchDraft={isScratchDraft}
         onPress={() => select(target.environmentId)}
       />
     ));

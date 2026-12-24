@@ -94,6 +94,30 @@ export function availableScratchWorkspaceRoot(
     : null;
 }
 
+/** Why a connected environment cannot run a thread without a project, or null when it can. */
+export function scratchUnavailableReason(
+  connectionPhase: EnvironmentConnectionPhase | null | undefined,
+  serverConfig:
+    | Pick<ServerConfig, "scratchWorkspaceRoot" | "scratchBlockingRepository">
+    | null
+    | undefined,
+  m: M,
+): string | null {
+  if (
+    !canCreateProjectInEnvironment(connectionPhase) ||
+    serverConfig == null ||
+    serverConfig.scratchWorkspaceRoot !== undefined
+  ) {
+    return null;
+  }
+  const repository = serverConfig.scratchBlockingRepository;
+  return repository === undefined
+    ? m(msg("Threads without a project are not available on this machine."))
+    : m(
+        msg`Threads without a project are off because this machine's T3 home is inside the Git repository ${{ repository }}. If that repository was created by mistake, move its .git folder out of the way; otherwise point T3CODE_HOME at a folder outside it. Then restart T3 Code on this machine.`,
+      );
+}
+
 export interface AddProjectRemoteSourceReadinessEntry {
   readonly ready: boolean;
   readonly hint: string | null;

@@ -42,6 +42,7 @@ import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { EnvironmentUnavailableReason } from "./EnvironmentUnavailableReason";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useProject } from "../state/entities";
 import { environmentThreadShells } from "../state/threads";
@@ -473,7 +474,9 @@ const RunContextSelector = memo(function RunContextSelector({
                       <MenuRadioItem
                         data-pin-item-id={env.environmentId}
                         disabled={
-                          envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
+                          envLocked ||
+                          !!env.unavailableReason ||
+                          (!onEnvironmentChange && env.environmentId !== environmentId)
                         }
                         value={env.environmentId}
                         closeOnClick
@@ -490,6 +493,7 @@ const RunContextSelector = memo(function RunContextSelector({
                             onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
                           />
                         </span>
+                        <EnvironmentUnavailableReason reason={env.unavailableReason} />
                       </MenuRadioItem>
                     </Fragment>
                   );

@@ -111,6 +111,8 @@ export class ManagedProjectFolders extends Context.Service<
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
     /** Like scratchRoot, but waits out failed Git checks until Git answers. */
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
+    /** The Git repository around the T3 home, when that is why there is no scratchRoot. */
+    readonly scratchBlockingRepository: Effect.Effect<Option.Option<string>>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly folderForThread: (input: {
@@ -305,6 +307,13 @@ const make = Effect.gen(function* () {
       ? scratchProjectRoot(probed.success).pipe(Effect.asSome)
       : Effect.succeedNone;
   const scratchRoot = scratchProbe.pipe(Effect.flatMap(rootFromProbe));
+  const scratchBlockingRepository = scratchProbe.pipe(
+    Effect.map((probed) =>
+      Result.isFailure(probed)
+        ? Option.fromUndefinedOr(probed.failure.repositoryRoot)
+        : Option.none(),
+    ),
+  );
   const settledScratchRoot = probe.pipe(
     // oxlint-disable-next-line t3code/no-unbounded-retry -- the scratch folder can appear at any time; backs off to a minute until the scope closes
     Effect.retry({ schedule: settledProbeRetry }),
@@ -533,6 +542,7 @@ const make = Effect.gen(function* () {
   return ManagedProjectFolders.of({
     scratchRoot,
     settledScratchRoot,
+    scratchBlockingRepository,
     ensureScratchProject,
     isScratchProject,
     folderForThread,

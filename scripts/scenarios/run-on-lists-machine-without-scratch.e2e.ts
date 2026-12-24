@@ -42,6 +42,8 @@ test(
       await expect(runOn).toBeVisible();
       await runOn.tap();
       await expect(screen.getByRole("option", /Scenario/)).toHaveCount(2);
+      await expect(screen.getByRole("option", /is inside the Git repository/)).toHaveCount(1);
+      await app.screenshot("run-on-options");
     } finally {
       await server.stop();
       await runPromise(

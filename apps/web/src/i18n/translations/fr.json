@@ -730,6 +730,12 @@
   "d3136d981487784d": "Votre DNS ou votre pare-feu bloque peut-être T3 Connect. Essayez un autre réseau, comme un autre Wi-Fi ou les données mobiles.",
   "6fe2a1d2cdd2b639": "Il est peut-être surchargé, en veille ou hors réseau.",
   "94bf1f38fc8b649e": [["host"], " n’a pas confirmé le message dans les 60 secondes."],
+  "4af5607755d709c9": "Les fils sans projet ne sont pas disponibles sur cette machine.",
+  "0fa413aa6b205c35": [
+    "Les fils sans projet sont désactivés, car le dossier T3 de cette machine se trouve dans le dépôt Git ",
+    ["repository"],
+    ". Si ce dépôt a été créé par erreur, déplacez son dossier .git ailleurs ; sinon, faites pointer T3CODE_HOME vers un dossier situé hors du dépôt. Redémarrez ensuite T3 Code sur cette machine."
+  ],
   "43f8b64a91308514": "URL Git",
   "6e7f53f8debf9323": "URL",
   "ea08b989910e23f7": "Saisissez le nom complet propriétaire/dépôt.",

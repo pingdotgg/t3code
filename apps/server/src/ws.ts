@@ -431,7 +431,10 @@ const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
-  scratchRoot: Effect.Effect<Option.Option<string>>,
+  scratch: Pick<
+    ManagedProjectFolders.ManagedProjectFolders["Service"],
+    "settledScratchRoot" | "scratchBlockingRepository"
+  >,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
@@ -488,13 +491,31 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
-  // A Git check that timed out during the snapshot left scratch off; deliver it once Git answers.
-  const lateScratchRoot =
-    config.scratchWorkspaceRoot === undefined
-      ? Stream.fromEffect(scratchRoot).pipe(
+  // A Git check that timed out during the snapshot left scratch off; deliver its answer once Git gives one.
+  const lateScratch =
+    config.scratchWorkspaceRoot === undefined && config.scratchBlockingRepository === undefined
+      ? Stream.fromEffect(
+          scratch.settledScratchRoot.pipe(
+            Effect.flatMap(
+              (
+                root,
+              ): Effect.Effect<
+                Option.Option<
+                  Pick<ClientServerConfig, "scratchWorkspaceRoot" | "scratchBlockingRepository">
+                >
+              > =>
+                Option.isSome(root)
+                  ? Effect.succeedSome({ scratchWorkspaceRoot: root.value })
+                  : Effect.map(
+                      scratch.scratchBlockingRepository,
+                      Option.map((repository) => ({ scratchBlockingRepository: repository })),
+                    ),
+            ),
+          ),
+        ).pipe(
           Stream.catchCause(() => Stream.empty),
           Stream.filter(Option.isSome),
-          Stream.map((root) => ({ type: "scratchRootResolved" as const, root: root.value })),
+          Stream.map((resolved) => ({ type: "scratchResolved" as const, scratch: resolved.value })),
         )
       : Stream.empty;
 
@@ -502,7 +523,7 @@ const withLateConfigDiscovery = <E, R>(
     labelledUpdates,
     Stream.merge(
       lateEditorConfig,
-      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
+      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratch)),
     ),
   ).pipe(
     Stream.mapAccum(
@@ -559,8 +580,8 @@ const withLateConfigDiscovery = <E, R>(
               ],
             ];
           }
-          case "scratchRootResolved": {
-            const next = { ...current, scratchWorkspaceRoot: event.root };
+          case "scratchResolved": {
+            const next = { ...current, ...event.scratch };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -2381,6 +2402,7 @@ export const layerServerConfigWsRpc = (options: {
           environment,
           auth,
           scratchWorkspaceRoot,
+          scratchBlockingRepository,
           lastEventLoopStall,
         } = yield* Effect.all(
           {
@@ -2398,6 +2420,7 @@ export const layerServerConfigWsRpc = (options: {
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
+            scratchBlockingRepository: managedFolders.scratchBlockingRepository,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
           },
           { concurrency: "unbounded" },
@@ -2509,6 +2532,10 @@ export const layerServerConfigWsRpc = (options: {
           ...Option.match(scratchWorkspaceRoot, {
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
+          }),
+          ...Option.match(scratchBlockingRepository, {
+            onNone: () => ({}),
+            onSome: (repository) => ({ scratchBlockingRepository: repository }),
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
@@ -2902,7 +2929,7 @@ export const layerServerConfigWsRpc = (options: {
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
-                managedFolders.settledScratchRoot,
+                managedFolders,
                 { discoveryDeltas: input.discoveryDeltas === true },
               );
               const knownConfigMatched =

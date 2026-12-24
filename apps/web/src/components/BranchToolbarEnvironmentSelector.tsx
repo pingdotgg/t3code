@@ -16,6 +16,7 @@ import {
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { EnvironmentUnavailableReason } from "./EnvironmentUnavailableReason";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
@@ -196,7 +197,8 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                   value={environmentValue(env.environmentId)}
                   data-pin-item-id={env.environmentId}
                   disabled={
-                    onEnvironmentChange === undefined && env.environmentId !== environmentId
+                    !!env.unavailableReason ||
+                    (onEnvironmentChange === undefined && env.environmentId !== environmentId)
                   }
                 >
                   <span className="flex w-full min-w-0 items-center gap-1.5">
@@ -211,6 +213,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                       onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
                     />
                   </span>
+                  <EnvironmentUnavailableReason reason={env.unavailableReason} />
                 </SelectItem>
               </Fragment>
             );

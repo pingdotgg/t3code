@@ -301,6 +301,20 @@ it.effect(
     ),
 );
 
+it.effect("names the repository around the data folder that turns Scratch off", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
+      yield* git(baseDir, ["init", "--quiet"]);
+
+      assert.isTrue(Option.isNone(yield* scratch.scratchRoot));
+      const repository = Option.getOrThrow(yield* scratch.scratchBlockingRepository);
+      assert.equal(repository, yield* gitWorkflow.repositoryRoot(baseDir));
+    }),
+  ),
+);
+
 it.effect("leaves threads in other projects alone", () =>
   withScratch(({ baseDir }) =>
     Effect.gen(function* () {

@@ -484,6 +484,7 @@ const makeLayerConfigSources = () => {
     }),
     overrideService(ManagedProjectFolders.ManagedProjectFolders, {
       scratchRoot: Effect.succeedNone,
+      scratchBlockingRepository: Effect.succeedNone,
       settledScratchRoot: Effect.succeedNone,
       namedProjectsRoot: process.cwd(),
     }),
@@ -2009,6 +2010,7 @@ it.effect(
         ),
         overrideService(ManagedProjectFolders.ManagedProjectFolders, {
           scratchRoot: Effect.succeedNone,
+          scratchBlockingRepository: Effect.succeedNone,
           settledScratchRoot: Deferred.await(finishScratch).pipe(
             Effect.as(Option.some("/t3/scratch")),
           ),

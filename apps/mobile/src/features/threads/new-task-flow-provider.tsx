@@ -73,7 +73,10 @@ import {
   useRemoteConnectionStatus,
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import {
+  availableScratchWorkspaceRoot,
+  scratchUnavailableReason,
+} from "@t3tools/client-runtime/operations/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -182,6 +185,7 @@ type NewTaskFlowContextValue = {
     readonly environmentId: EnvironmentId;
     readonly environmentLabel: string;
     readonly isPinned: boolean;
+    readonly unavailableReason: string | null;
   }>;
   readonly selectedProject: EnvironmentProject | null;
   /** The machines the selected project's environment links to, whose threads it can read. */
@@ -901,13 +905,18 @@ export function NewTaskFlowProvider(
     };
   };
 
-  const scratchEnvironments = connectedEnvironments.filter(
-    (environment) =>
-      availableScratchWorkspaceRoot(
-        environment.connectionState,
-        serverConfigs.get(environment.environmentId),
-      ) !== null,
-  );
+  const scratchEnvironments = connectedEnvironments.flatMap((environment) => {
+    const serverConfig = serverConfigs.get(environment.environmentId);
+    const unavailableReason = scratchUnavailableReason(
+      environment.connectionState,
+      serverConfig,
+      messages,
+    );
+    return unavailableReason !== null ||
+      availableScratchWorkspaceRoot(environment.connectionState, serverConfig) !== null
+      ? [{ ...environment, unavailableReason }]
+      : [];
+  });
 
   const selectedRepositoryKey = selectedProject?.repositoryIdentity
     ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
@@ -922,6 +931,7 @@ export function NewTaskFlowProvider(
         environmentId: environment.environmentId,
         environmentLabel: environment.environmentLabel,
         isPinned: environment.isPinned,
+        unavailableReason: environment.unavailableReason,
       }));
     }
     const pinnedById = new Map(
@@ -932,6 +942,7 @@ export function NewTaskFlowProvider(
       readonly environmentId: EnvironmentId;
       readonly environmentLabel: string;
       readonly isPinned: boolean;
+      readonly unavailableReason: string | null;
     }> = [];
     const hostsSelectedRepository = (project: EnvironmentProject) => {
       if (selectedRepositoryKey === null && selectedWorkspaceBasename === null) {
@@ -965,6 +976,7 @@ export function NewTaskFlowProvider(
         environmentId: project.environmentId,
         environmentLabel: environment.environmentLabel,
         isPinned: pinnedById.get(project.environmentId) === true,
+        unavailableReason: null,
       });
     }
     return orderPinnedEnvironmentsFirst(result, (environment) => environment.isPinned);

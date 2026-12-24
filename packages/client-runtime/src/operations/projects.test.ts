@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { mSource } from "gt-i18n";
 
 import {
   findExistingAddProject,
@@ -10,6 +11,7 @@ import {
   getCloneDirectoryPath,
   normalizePastedCloneUrl,
   resolveAddProjectEnvironment,
+  scratchUnavailableReason,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 
@@ -263,5 +265,29 @@ describe("resolveAddProjectEnvironment", () => {
     };
     expect(resolveAddProjectEnvironment([offline, connected], offline.environmentId)).toBeNull();
     expect(resolveAddProjectEnvironment([offline, connected], null)).toBe(connected);
+  });
+});
+
+describe("scratchUnavailableReason", () => {
+  const blocked = { scratchBlockingRepository: "/home/me" };
+
+  it("names the repository that turns threads without a project off", () => {
+    expect(scratchUnavailableReason("connected", blocked, mSource)).toContain(
+      "inside the Git repository /home/me.",
+    );
+  });
+
+  it("still gives a reason for a server that sends none", () => {
+    expect(scratchUnavailableReason("connected", {}, mSource)).toBe(
+      "Threads without a project are not available on this machine.",
+    );
+  });
+
+  it("gives none for a machine that can host them or is not connected", () => {
+    expect(
+      scratchUnavailableReason("connected", { scratchWorkspaceRoot: "/t3/scratch" }, mSource),
+    ).toBeNull();
+    expect(scratchUnavailableReason("reconnecting", blocked, mSource)).toBeNull();
+    expect(scratchUnavailableReason("connected", null, mSource)).toBeNull();
   });
 });

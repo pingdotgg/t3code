@@ -3416,11 +3416,12 @@ export default function ChatView(props: ChatViewProps) {
         if (!canChangeEnvironment) return false;
         if (event.repeat) return;
         const currentId = readPendingEnvironmentChange()?.environmentId ?? environmentId;
-        const index = logicalProjectEnvironments.findIndex(
-          (env) => env.environmentId === currentId,
+        const hosts = logicalProjectEnvironments.filter(
+          (env) => !env.unavailableReason || env.environmentId === currentId,
         );
-        const next = logicalProjectEnvironments[(index + 1) % logicalProjectEnvironments.length];
-        if (next) onEnvironmentChangeStable(next.environmentId);
+        const index = hosts.findIndex((env) => env.environmentId === currentId);
+        const next = hosts[(index + 1) % hosts.length];
+        if (next && next.environmentId !== currentId) onEnvironmentChangeStable(next.environmentId);
       },
       "thread.steerQueuedMessage": ({ event }) => {
         if (event.isComposing || event.keyCode === 229) return false;

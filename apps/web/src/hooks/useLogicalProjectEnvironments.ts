@@ -1,8 +1,12 @@
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import {
+  availableScratchWorkspaceRoot,
+  scratchUnavailableReason,
+} from "@t3tools/client-runtime/operations/projects";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { useMessages } from "gt-react";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import {
@@ -17,6 +21,7 @@ export function useLogicalProjectEnvironments(
   activeProject: EnvironmentProject | null,
   scratchDraft: boolean,
 ): readonly EnvironmentOption[] {
+  const m = useMessages();
   const { environments } = useEnvironments();
   const allProjects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -27,7 +32,11 @@ export function useLogicalProjectEnvironments(
     environments.map((environment) => [environment.environmentId, environment]),
   );
   const envs: EnvironmentOption[] = [];
-  const pushEnvironment = (environmentId: EnvironmentId, projectId: ProjectId | null) => {
+  const pushEnvironment = (
+    environmentId: EnvironmentId,
+    projectId: ProjectId | null,
+    unavailableReason: string | null = null,
+  ) => {
     const environment = environmentById.get(environmentId) ?? null;
     envs.push({
       environmentId,
@@ -36,6 +45,7 @@ export function useLogicalProjectEnvironments(
       isPrimary: environmentId === primaryEnvironmentId,
       pinned: environment?.pinned === true,
       machine: resolveEnvironmentMachineKind(environment?.serverConfig ?? null),
+      unavailableReason,
     });
   };
   if (scratchDraft) {
@@ -44,7 +54,16 @@ export function useLogicalProjectEnvironments(
         environment.connection.phase,
         environment.serverConfig,
       );
-      if (scratchRoot === null && environment.environmentId !== activeProject.environmentId)
+      const unavailableReason = scratchUnavailableReason(
+        environment.connection.phase,
+        environment.serverConfig,
+        m,
+      );
+      if (
+        scratchRoot === null &&
+        unavailableReason === null &&
+        environment.environmentId !== activeProject.environmentId
+      )
         continue;
       const scratchProject =
         environment.environmentId === activeProject.environmentId
@@ -53,7 +72,7 @@ export function useLogicalProjectEnvironments(
               (p) =>
                 p.environmentId === environment.environmentId && isScratchProject(p, scratchRoot),
             );
-      pushEnvironment(environment.environmentId, scratchProject?.id ?? null);
+      pushEnvironment(environment.environmentId, scratchProject?.id ?? null, unavailableReason);
     }
   } else {
     const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);

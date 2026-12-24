@@ -60,6 +60,7 @@ function EnvironmentPickerRow(props: {
   pinned: boolean;
   selected: boolean;
   disabled: boolean;
+  unavailableReason: string | null;
   isLast: boolean;
   onPress: () => void;
   onTogglePinned: () => void;
@@ -79,9 +80,14 @@ function EnvironmentPickerRow(props: {
       <View className="flex-row items-center">
         <Pressable
           accessibilityRole="radio"
-          accessibilityLabel={`${props.title}, ${status}`}
-          accessibilityState={{ checked: props.selected }}
-          disabled={props.disabled}
+          accessibilityLabel={[props.title, status, props.unavailableReason]
+            .filter(Boolean)
+            .join(", ")}
+          accessibilityState={{
+            checked: props.selected,
+            disabled: props.disabled || props.unavailableReason !== null,
+          }}
+          disabled={props.disabled || props.unavailableReason !== null}
           onPress={props.onPress}
           className="min-h-16 flex-1 flex-row items-center gap-3 px-4 py-3 active:bg-subtle"
         >
@@ -100,6 +106,9 @@ function EnvironmentPickerRow(props: {
                 {status}
               </Text>
             </View>
+            {props.unavailableReason !== null ? (
+              <Text className="text-xs text-foreground-muted">{props.unavailableReason}</Text>
+            ) : null}
           </View>
           {props.selected ? (
             <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
@@ -220,6 +229,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           pinned={environment.isPinned}
           isLast={index === environments.length - 1}
           disabled={flow.switchingToEnvironmentId !== null}
+          unavailableReason={environment.unavailableReason}
           onPress={() => {
             void Haptics.selectionAsync();
             void flow.switchEnvironment(environment.environmentId).then((switched) => {

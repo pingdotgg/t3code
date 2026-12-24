@@ -25,6 +25,8 @@ export interface EnvironmentOption {
   isPrimary: boolean;
   pinned?: boolean;
   machine: EnvironmentMachineKind;
+  /** Why this machine is listed but cannot be picked. */
+  unavailableReason?: string | null;
 }
 
 /** "Add to another machine" stays muted until hovered: easy to find, quieter than the machines. */
