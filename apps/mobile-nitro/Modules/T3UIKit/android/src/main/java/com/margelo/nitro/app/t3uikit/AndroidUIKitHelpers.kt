@@ -180,8 +180,7 @@ internal object AttachmentImporter {
     )
   }
 
-  // Match Expo's composerImageFit check. Android can read a cropped JPEG's dimensions
-  // even when the picker drops the end of the scan. Skip only padding after the main image.
+  // Keep in sync with isJpegTailTruncated in packages/client-runtime/src/imageAttachmentSize.ts.
   private fun hasJpegEndMarker(source: File): Boolean {
     return RandomAccessFile(source, "r").use { file ->
       val size = file.length()
