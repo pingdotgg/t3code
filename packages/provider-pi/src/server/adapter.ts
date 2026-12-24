@@ -104,6 +104,7 @@ import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_RUN_ADMISSION_TITLE,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
@@ -427,8 +428,6 @@ const isLiveSessionOf = (state: PiThreadState, nativeId: string | null | undefin
 interface PiWake {
   readonly state: PiThreadState;
   readonly events: Array<PiRpcRecord>;
-  /** Began while its thread was being registered; the turn start that registered it adopts it. */
-  readonly awaitsTurnStart?: true;
 }
 
 export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAdapterOptions) {
@@ -669,9 +668,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // Open while registration's lifecycle request may terminate Pi, so the pump awaits its replacement.
       let registrationLifecycle: Deferred.Deferred<void> | null = null;
       let pendingWake: PiWake | null = null;
-      // Extensions can start work while a session is restored for a turn, before a thread is bound.
-      let registrationAdoptsNativeWork = false;
-      let registrationWakeEvents: Array<PiRpcRecord> | null = null;
+      // Pi's request id for a run T3's extension holds, unstarted, until a turn can own it.
+      let heldRunAdmission: string | null = null;
       let extensionStatusReset: {
         previous: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>;
         readonly touched: Set<string>;
@@ -937,7 +935,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             compactionPointReporting = false;
             rejectedHeldCount = 0;
             heldPrompts.length = 0;
-            registrationWakeEvents = null;
+            heldRunAdmission = null;
             if (threadState !== null) threadState.settledTurn = null;
           }),
         );
@@ -2488,11 +2486,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         yield* connection.terminate;
       });
 
-      const stopUnsolicitedActivity = Effect.gen(function* () {
-        unsolicitedActivityDetected = true;
-        yield* updateProviderSession("error", PI_UNSOLICITED_ACTIVITY_ERROR);
-        yield* connection.terminate;
-      });
+      const admitHeldRun = (id: string) =>
+        connection.send({ type: "extension_ui_response", id, confirmed: true });
 
       const handleSessionEvent = Effect.fnUntraced(function* (event: PiRpcRecord) {
         if (event["type"] === "t3.extension_status_reset") {
@@ -2525,6 +2520,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           yield* updateExtensionStatus(event);
           return;
         }
+        if (
+          event["type"] === "extension_ui_request" &&
+          event["method"] === "confirm" &&
+          event["title"] === PI_T3_RUN_ADMISSION_TITLE
+        ) {
+          const id = recordString(event, "id");
+          if (id === undefined) return;
+          if (threadState?.activeTurn != null) yield* admitHeldRun(id);
+          else heldRunAdmission = id;
+          return;
+        }
         // Model hooks can show dialogs before turn ownership; keep requests session-scoped and buffer output.
         const interactiveUiRequest =
           event["type"] === "extension_ui_request" &&
@@ -2537,16 +2543,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             : undefined;
         const openToolTurn =
           openToolCallId === undefined ? undefined : openTools.get(openToolCallId);
-        const belongsToNativeWork =
+        if (
+          threadState?.activeTurn === null &&
+          pendingWake !== null &&
           openToolTurn === undefined &&
           !interactiveUiRequest &&
           !String(event["type"]).startsWith("t3.") &&
-          event["type"] !== "response";
-        if (threadState === null && registrationWakeEvents !== null && belongsToNativeWork) {
-          registrationWakeEvents.push(event);
-          return;
-        }
-        if (threadState?.activeTurn === null && pendingWake !== null && belongsToNativeWork) {
+          event["type"] !== "response"
+        ) {
           pendingWake.events.push(event);
           if (event["type"] === "agent_start") yield* updateProviderSession("running", null);
           if (event["type"] === "agent_settled") yield* updateProviderSession("ready", null);
@@ -2595,18 +2599,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 .pipe(Effect.tapError(() => stopPendingWake(wake)));
               return;
             }
-            if (
-              turn === null &&
-              state === null &&
-              registrationAdoptsNativeWork &&
-              !closed &&
-              !stopRequested
-            ) {
-              registrationWakeEvents = [event];
-              return;
-            }
             if (turn === null) {
-              yield* stopUnsolicitedActivity;
+              unsolicitedActivityDetected = true;
+              yield* updateProviderSession("error", PI_UNSOLICITED_ACTIVITY_ERROR);
+              yield* connection.terminate;
               return;
             }
             turn.sawAgentActivity = true;
@@ -3916,11 +3912,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       });
 
       const registerThread = Effect.fnUntraced(
-        function* (
-          threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput,
-          publish = true,
-          _forTurnStart = false,
-        ) {
+        function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput, publish = true) {
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
           if (threadState !== null && threadState.activeTurn !== null) {
@@ -3958,7 +3950,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             liveSessionFile !== undefined &&
             liveSessionFile === path.resolve(cwd, resumeId);
           if (!alreadyOnResumeFile && (resumeId != null || needsNewSession)) {
-            if (pendingWake !== null) {
+            if (pendingWake !== null || heldRunAdmission !== null) {
               return yield* protocolError(
                 "Cannot switch Pi threads while native work is awaiting a turn",
               );
@@ -3966,8 +3958,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             lastNativeThreadId = resumeId ?? lastNativeThreadId;
             // Failed lifecycle operations can still change native sessions; invalidate bindings and defaults.
             threadState = null;
-            // The session being left takes its work with it.
-            registrationWakeEvents = null;
             appliedModel = null;
             appliedThinking = null;
             appliedSessionName = null;
@@ -4087,14 +4077,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               settledTurn: null,
               supersededSessionFiles: new Set(),
             };
-            if (registrationWakeEvents !== null) {
-              pendingWake = {
-                state: threadState,
-                events: registrationWakeEvents,
-                awaitsTurnStart: true,
-              };
-              registrationWakeEvents = null;
-            }
           }
           const baseline = yield* readAttachedListing(nativeId).pipe(
             Effect.orElseSucceed(() => null),
@@ -4109,27 +4091,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             });
           return providerThread;
         },
-        (effect, _threadInput, _publish, forTurnStart = false) =>
+        (effect) =>
           Effect.acquireUseRelease(
             Effect.suspend(() => {
               if (registrationInProgress)
                 return protocolError("Cannot register a Pi thread during registration");
               registrationInProgress = true;
-              registrationAdoptsNativeWork = forTurnStart;
               return Effect.void;
             }),
             () => effect,
             () =>
-              sessionEventPermit.withPermits(1)(
-                Effect.suspend(() => {
-                  registrationInProgress = false;
-                  registrationAdoptsNativeWork = false;
-                  if (registrationWakeEvents === null) return Effect.void;
-                  // Registration failed, so no thread can own the work that began during it.
-                  registrationWakeEvents = null;
-                  return closed || stopRequested ? Effect.void : stopUnsolicitedActivity;
-                }),
-              ),
+              Effect.sync(() => {
+                registrationInProgress = false;
+              }),
           ),
       );
 
@@ -4315,7 +4289,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return slug === undefined ? undefined : modelContextWindows.get(slug);
         },
         ensureThread: (threadInput) =>
-          registerThread(threadInput, true, true).pipe(
+          registerThread(threadInput).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterEnsureThreadError({
@@ -4326,17 +4300,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ),
           ),
         resumeThread: (threadInput) =>
-          registerThread(
-            {
-              threadId:
-                threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
-              modelSelection: threadInput.modelSelection ?? input.modelSelection,
-              runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
-              existingProviderThread: threadInput.providerThread,
-            },
-            true,
-            true,
-          ).pipe(
+          registerThread({
+            threadId:
+              threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
+            modelSelection: threadInput.modelSelection ?? input.modelSelection,
+            runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
+            existingProviderThread: threadInput.providerThread,
+          }).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterResumeThreadError({
@@ -4523,6 +4493,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     },
                   });
                 }
+                // The model and policy of this turn are applied, so the held run may start under it.
+                if (!continuation && heldRunAdmission !== null) {
+                  const held = heldRunAdmission;
+                  heldRunAdmission = null;
+                  yield* admitHeldRun(held);
+                }
                 yield* emit({
                   type: "provider_turn.updated",
                   driver: PI_PROVIDER,
@@ -4569,16 +4545,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           },
           (effect, turnInput) =>
             effect.pipe(
-              // No continuation was requested for this work, so nothing else would ever own it.
-              Effect.tapError(() =>
-                sessionEventPermit.withPermits(1)(
-                  Effect.suspend(() =>
-                    pendingWake?.awaitsTurnStart === true
-                      ? stopPendingWake(pendingWake)
-                      : Effect.void,
-                  ),
-                ),
-              ),
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterTurnStartError({

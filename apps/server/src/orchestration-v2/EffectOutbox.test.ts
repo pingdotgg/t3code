@@ -435,6 +435,57 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 
+  it.effect.each([
+    { queued: "title", claimed: true },
+    { queued: "rollback", claimed: false },
+  ] as const)(
+    "a request answer behind a queued $queued while the turn start runs is claimed=$claimed",
+    ({ queued, claimed }) =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const workerId = "startup-answer-queue-worker";
+        const commandId = CommandId.make(`command:outbox-startup-${queued}`);
+        const threadId = ThreadId.make(`thread:outbox-startup-${queued}`);
+        const effect = (id: string, request: EffectOutbox.OrchestrationEffectRequestV2) => ({
+          id: `effect:outbox-startup-${queued}:${id}`,
+          commandId,
+          threadId,
+          request,
+        });
+        yield* outbox.enqueue([
+          effect("start", {
+            type: "provider-turn.start",
+            runId: RunId.make(`run:outbox-startup-${queued}`),
+          }),
+        ]);
+        assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId, lane: "turns" })));
+        yield* outbox.enqueue([
+          effect(
+            "queued",
+            queued === "title"
+              ? { type: "provider-session.apply-thread-title", title: "Generated title" }
+              : {
+                  type: "provider-thread.rollback",
+                  providerThreadId: ProviderThreadId.make(`provider-thread:startup-${queued}`),
+                  checkpointId: CheckpointId.make(`checkpoint:startup-${queued}`),
+                  scopeId: CheckpointScopeId.make(`scope:startup-${queued}`),
+                },
+          ),
+          effect("respond", {
+            type: "runtime-request.respond",
+            providerSessionId: ProviderSessionId.make(`provider-session:startup-${queued}`),
+            requestId: RuntimeRequestId.make(`request:startup-${queued}`),
+            decision: "accept",
+          }),
+        ]);
+        const answer = yield* outbox.claimNext({ workerId, lane: "control" });
+        assert.deepEqual(
+          Option.map(answer, (claimedEffect) => claimedEffect.id),
+          claimed ? Option.some(`effect:outbox-startup-${queued}:respond`) : Option.none(),
+        );
+      }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+  );
+
   it.effect("claims other threads' work ahead of a deleted thread's cleanup", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;

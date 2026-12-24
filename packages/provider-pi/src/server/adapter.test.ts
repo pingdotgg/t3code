@@ -74,6 +74,7 @@ import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_RUN_ADMISSION_TITLE,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { makePiRpcConnection, PiRpcTimeoutError } from "./rpc.ts";
@@ -564,42 +565,44 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "hands work an extension starts during registration to the turn being started",
+    "admits a run an extension starts during a restore only under the turn's model",
     Effect.gen(function* () {
-      const { fake, harness, offers } = yield* openPiSession({ withOffers: true });
+      const { fake, harness } = yield* openPiSession();
       const reading = yield* Deferred.make<void>();
       fake.deferNextState(reading);
       const registering = yield* harness.ensureThread().pipe(Effect.forkChild);
       yield* Deferred.await(reading);
-      yield* fake.emitAll(pi.agentStart, pi.assistantStart, pi.textDelta("Resumed goal"));
+      yield* fake.emit(pi.confirm("held-run", PI_T3_RUN_ADMISSION_TITLE, ""));
       yield* fake.resolveDeferredState(recordedIdleState(FAKE_SESSION_FILE));
       const thread = yield* Fiber.join(registering);
-      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
-
-      const turn = yield* thread.startTurn("Hello pi");
-      assert.equal((yield* fake.takeRequest("prompt"))["streamingBehavior"], "steer");
-      yield* fake.emitAll(pi.promptAck(), pi.assistantEnd(), pi.settled());
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.equal(harness.assistantText(turn), "Resumed goal");
-      assert.notEqual(harness.session.providerSession.status, "error");
       assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
-      assert.equal(yield* Queue.size(offers), 0);
-    }),
-  );
 
-  piTest(
-    "stops work an extension starts during a registration that fails",
-    Effect.gen(function* () {
-      const { fake, harness } = yield* openPiSession({ withOffers: true });
-      const reading = yield* Deferred.make<void>();
-      fake.deferNextState(reading);
-      const registering = yield* harness.ensureThread().pipe(Effect.result, Effect.forkChild);
-      yield* Deferred.await(reading);
-      yield* fake.emit(pi.agentStart);
-      yield* fake.resolveDeferredState({ isStreaming: true });
-      assert.equal((yield* Fiber.join(registering))._tag, "Failure");
-      const session = yield* awaitSession(harness, "error");
-      assert.include(session.lastError, "outside an active T3 turn");
+      // A start abandoned before its turn is installed leaves the run held.
+      fake.deferNextLifecycle("set_model");
+      const abandoned = yield* thread
+        .startTurn("Abandoned", { modelSelection: sel("anthropic/claude-sonnet") })
+        .pipe(Effect.forkChild);
+      yield* fake.takeRequest("set_model");
+      yield* Fiber.interrupt(abandoned);
+      assert.isEmpty(fake.requestsOf("extension_ui_response"));
+
+      const turn = yield* thread.startTurn("Hello pi", {
+        modelSelection: sel("anthropic/claude-sonnet"),
+      });
+      const admitted = yield* fake.takeRequest("extension_ui_response");
+      assert.deepInclude(admitted, { id: "held-run", confirmed: true });
+      assert.deepEqual(fake.promptModels, ["anthropic/claude-sonnet"]);
+      const order = fake.allRequests().map((request) => request["type"]);
+      assert.isBelow(order.lastIndexOf("set_model"), order.indexOf("extension_ui_response"));
+
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantEnd("Goal resumed"),
+        pi.settled(),
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.notEqual(harness.session.providerSession.status, "error");
     }),
   );
 

@@ -337,7 +337,15 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // replacement reruns this factory without project_trust, and T3 drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
   let projectTrustChecked = false;
-  pi.on("before_agent_start", (_event, ctx) => {
+  // An extension can start a run while T3 is still restoring the session, before any turn owns
+  // it. Hold that run here, where Pi has not yet read the model, until T3 answers. A run that
+  // follows a T3 prompt is never held; session replacement reruns this factory and resets this.
+  let promptedByT3 = false;
+  pi.on("before_agent_start", async (_event, ctx) => {
+    if (!promptedByT3) {
+      await ctx.ui.confirm(piMcpConfig.RUN_ADMISSION_TITLE, "");
+      promptedByT3 = true;
+    }
     if (projectTrustChecked) return;
     projectTrustChecked = true;
     if (
@@ -354,6 +362,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
+    if (event.source === "rpc") promptedByT3 = true;
     if (!/\p{Sc}/u.test(event.text)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];

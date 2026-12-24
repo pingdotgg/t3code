@@ -13,6 +13,7 @@ import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_RUN_ADMISSION_TITLE,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { loadMcpBridge, mcpExtensionScript } from "./mcpBridge.testkit.ts";
@@ -975,6 +976,42 @@ describe("Pi upstream output-budget workaround", () => {
     assert.strictEqual(result?.tools, payload.tools);
     assert.equal(result?.model, payload.model);
     assert.equal(payload[key], 231_969);
+  });
+});
+
+describe("Pi run admission", () => {
+  type StartHook = (event: object, ctx: object) => Promise<unknown>;
+  type SourceHook = (event: { text: string; source: string }, ctx: object) => Promise<unknown>;
+  const context = (confirm: () => Promise<boolean>) => ({
+    ui: { confirm, notify: () => {} },
+    isProjectTrusted: () => true,
+  });
+
+  it("holds a run no T3 prompt started until T3 answers", async () => {
+    const handlers = await loadHooks();
+    const start = handlers.get("before_agent_start") as StartHook;
+    const answer = Promise.withResolvers<boolean>();
+    const titles: Array<string> = [];
+    let started = false;
+    const run = start(
+      {},
+      context((...args: Array<unknown>) => {
+        titles.push(String(args[0]));
+        return answer.promise;
+      }),
+    ).then(() => (started = true));
+    await Promise.resolve();
+    assert.deepEqual(titles, [PI_T3_RUN_ADMISSION_TITLE]);
+    assert.isFalse(started);
+    answer.resolve(true);
+    await run;
+    await start({}, context(assert.fail));
+  });
+
+  it("does not ask for a run that follows a T3 prompt", async () => {
+    const handlers = await loadHooks();
+    await (handlers.get("input") as SourceHook)({ text: "Hello", source: "rpc" }, {});
+    await (handlers.get("before_agent_start") as StartHook)({}, context(assert.fail));
   });
 });
 

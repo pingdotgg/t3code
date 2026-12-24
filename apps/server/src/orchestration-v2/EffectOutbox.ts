@@ -539,11 +539,28 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND active.effect_type = 'provider-turn.steer'
             )
             -- A provider can ask while its turn is still starting (a Pi extension's dialog
-            -- during session restore); the start cannot finish until the answer arrives.
+            -- during session restore); the start cannot finish until the answer arrives. Effects
+            -- queued behind that start (a new title) wait for it too, so they must not hold the
+            -- answer either. Earlier answers and a pending rollback still do.
             AND NOT (
               candidate.effect_type = 'runtime-request.respond'
-              AND active.status = 'running'
-              AND active.effect_type IN ('provider-turn.start', 'provider-turn.restart')
+              AND (
+                (
+                  active.status = 'running'
+                  AND active.effect_type IN ('provider-turn.start', 'provider-turn.restart')
+                )
+                OR (
+                  active.status = 'pending'
+                  AND active.effect_type NOT IN ('runtime-request.respond', 'provider-thread.rollback')
+                  AND EXISTS (
+                    SELECT 1
+                    FROM orchestration_v2_effect_outbox AS starting
+                    WHERE starting.thread_id = candidate.thread_id
+                      AND starting.status = 'running'
+                      AND starting.effect_type IN ('provider-turn.start', 'provider-turn.restart')
+                  )
+                )
+              )
             )
         )
       `;
