@@ -15,6 +15,7 @@ import * as Router from "effect/ui/Router";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
@@ -179,6 +180,8 @@ export const ScheduledTasksSettingsModel = Schema.Struct({
   threadQuery: Schema.String,
   threadHits: Schema.Array(SettingsDataApi.DataThreadHit),
   deepLinkTaskId: Schema.NullOr(ScheduledTaskId),
+  /** The editor came from a `?taskId=` link, whose opener is gone, so closing focuses its row. */
+  linkedEditor: Schema.Boolean,
   /** The task whose delete is waiting on the confirm dialog. */
   confirming: ConfirmDialog.State(ScheduledTaskId),
 });
@@ -560,6 +563,12 @@ const templateDraft = (template: ScheduledTaskTemplate): Partial<TaskDraft> =>
         weekdays: template.schedule.weekdays ?? [],
       };
 
+const TaskActionsRef = Html.ref("ScheduledTaskActions", "button");
+
+/** A linked editor's opener is gone, so closing it focuses its task's actions, as apps/web. */
+const focusTaskActions = (id: ScheduledTaskId) =>
+  HtmlCommand.focus(TaskActionsRef.at(id), () => Component.noop);
+
 const editorFor = (model: ScheduledTasksSettingsModel, draft: TaskDraft) => ({
   ...model,
   draft,
@@ -570,6 +579,7 @@ const editorFor = (model: ScheduledTasksSettingsModel, draft: TaskDraft) => ({
   destinationOpen: false,
   threadQuery: "",
   threadHits: [],
+  linkedEditor: false,
 });
 
 /** A draft with no model shows and saves the automatic one, as apps/web's picker does. */
@@ -626,6 +636,7 @@ export const ScheduledTasksSettings = Html.component({
         threadQuery: "",
         threadHits: [],
         deepLinkTaskId: null,
+        linkedEditor: false,
         confirming: null,
       }).run(FetchProviderModels.make({}), ReadTaskDeepLink.make({})),
     update: {
@@ -635,7 +646,7 @@ export const ScheduledTasksSettings = Html.component({
       CompletedReadDeepLink: ($, { taskId }) => {
         const task = taskId ? $.model.tasks?.tasks.find((entry) => entry.id === taskId) : undefined;
         return task
-          ? $.set(editorFor($.model, taskToDraft(task)))
+          ? $.set({ ...editorFor($.model, taskToDraft(task)), linkedEditor: true })
           : $.evolve({ deepLinkTaskId: taskId });
       },
       ReceivedTasks: ($, { tasks }) => {
@@ -643,7 +654,12 @@ export const ScheduledTasksSettings = Html.component({
           ? tasks.tasks.find((task) => task.id === $.model.deepLinkTaskId)
           : undefined;
         return linked
-          ? $.set({ ...editorFor($.model, taskToDraft(linked)), tasks, deepLinkTaskId: null })
+          ? $.set({
+              ...editorFor($.model, taskToDraft(linked)),
+              tasks,
+              deepLinkTaskId: null,
+              linkedEditor: true,
+            })
           : $.evolve({ tasks });
       },
       FailedTasks: ($, { message }) =>
@@ -669,9 +685,27 @@ export const ScheduledTasksSettings = Html.component({
         const task = $.model.tasks?.tasks.find((candidate) => candidate.id === id);
         return task ? $.set(editorFor($.model, taskToDraft(task))) : $.model;
       },
-      PressedCancelEditor: ($) => $.evolve({ draft: null, secret: null, draftError: null }),
-      RequestedCloseEditor: ($) =>
-        $.model.saving ? $.model : $.evolve({ draft: null, secret: null, draftError: null }),
+      PressedCancelEditor: ($) => {
+        const closed = $.evolve({
+          draft: null,
+          secret: null,
+          draftError: null,
+          linkedEditor: false,
+        });
+        const id = $.model.draft?.editingId;
+        return $.model.linkedEditor && id ? closed.run(focusTaskActions(id)) : closed;
+      },
+      RequestedCloseEditor: ($) => {
+        if ($.model.saving) return $.model;
+        const closed = $.evolve({
+          draft: null,
+          secret: null,
+          draftError: null,
+          linkedEditor: false,
+        });
+        const id = $.model.draft?.editingId;
+        return $.model.linkedEditor && id ? closed.run(focusTaskActions(id)) : closed;
+      },
       UpdatedDraftField: ($, { field, value }) =>
         $.set(updateDraft($.model, (draft) => ({ ...draft, [field]: value }))),
       UpdatedSigningSecret: ($, { value }) =>
@@ -892,12 +926,11 @@ export const ScheduledTasksSettings = Html.component({
           }),
         );
       },
-      SucceededSaveScheduledTask: ($) =>
-        $.evolve({
-          saving: false,
-          draft: null,
-          secret: null,
-        }),
+      SucceededSaveScheduledTask: ($) => {
+        const closed = $.evolve({ saving: false, draft: null, secret: null, linkedEditor: false });
+        const id = $.model.draft?.editingId;
+        return $.model.linkedEditor && id ? closed.run(focusTaskActions(id)) : closed;
+      },
       FailedSaveScheduledTask: ($, { message }) => {
         const m = messagesFor($.reads.i18n.locale);
         return $.evolve({ saving: false }).send(
@@ -1149,7 +1182,7 @@ export const ScheduledTasksSettings = Html.component({
                     variant: "ghost",
                     size: "icon-sm",
                     disabled: busy,
-                    element: menu.trigger({ element: h.button }),
+                    element: menu.trigger({ element: h.button.ref(TaskActionsRef.at(task.id)) }),
                   })
                     .attr("aria-label", m(msg`Actions for ${{ title: task.title }}`))
                     .children(menuIcon(Ellipsis)),
@@ -1707,7 +1740,7 @@ export const ScheduledTasksSettings = Html.component({
         return Dialog.Root(h, {
           key: "scheduled-task-editor",
           // A stray click outside would discard the unsaved draft; Escape and Cancel still close it.
-          props: { open: true, disablePointerDismissal: true },
+          props: { open: true, disablePointerDismissal: true, finalFocus: !model.linkedEditor },
           onEmit: Dialog.events(h, {
             onClose: () => ScheduledTasksSettingsMessage.RequestedCloseEditor(),
           }),

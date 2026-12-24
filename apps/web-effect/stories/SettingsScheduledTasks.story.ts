@@ -22,10 +22,13 @@ import {
 
 const releaseNotes = thread({ id: "thread-release", projectId: "proj-1", title: "Release notes" });
 
-const tasksApp = (primary: Omit<PlayHost, "environmentId"> = {}) =>
+const tasksApp = (
+  primary: Omit<PlayHost, "environmentId"> = {},
+  url = "/settings/scheduled-tasks",
+) =>
   Layer.mergeAll(
     makePlayApp({
-      url: "/settings/scheduled-tasks",
+      url,
       primary: { shell: { threads: [releaseNotes] }, ...primary },
     }),
     TestGlobalEvents.layer,
@@ -225,4 +228,51 @@ it.effect(
         tasksApp({ capabilities: { ...DEFAULT_CAPABILITIES, scheduledTaskThreadModes: false } }),
       ),
     ),
+);
+
+it.effect("closing a linked task's editor focuses its task in Settings, as apps/web (#64073)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Save task")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
+    yield* play.expect(Locator.text("Save task")).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Actions for Check in" })).toBeFocused();
+  }).pipe(
+    Effect.provide(
+      tasksApp(
+        {
+          scheduledTasks: {
+            tasks: [
+              {
+                id: ScheduledTaskId.make("task-1"),
+                title: "Check in",
+                prompt: "How is it going?",
+                enabled: true,
+                schedule: { type: "interval", everyMs: 3_600_000 },
+                projectId: ProjectId.make("proj-1"),
+                threadId: ThreadId.make("thread-release"),
+                threadMode: "continue",
+                sendMode: "queue",
+                workspaceStrategy: { type: "root" },
+                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                createdBy: "user",
+                creationSource: "web",
+                createdAt: "2026-12-01T00:00:00.000Z",
+                updatedAt: "2026-12-01T00:00:00.000Z",
+                nextRunAt: null,
+                lastRunAt: "2026-12-01T01:00:00.000Z",
+                lastRunStatus: "succeeded",
+                lastRunError: null,
+                lastRunQueued: true,
+                runCount: 1,
+              },
+            ],
+          },
+        },
+        "/settings/scheduled-tasks?taskId=task-1",
+      ),
+    ),
+  ),
 );
