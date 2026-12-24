@@ -37,7 +37,6 @@ import {
   parseThemeCollection,
   parseThemeFile as parseSharedThemeFile,
   parseThemeSyntax,
-  renameTheme as renameSharedTheme,
   THEME_FILE_VERSION,
   type ThemeFile,
 } from "@t3tools/shared/themeFile";
@@ -779,11 +778,6 @@ export function removeCustomThemes(themeIds: ReadonlyArray<string>): void {
 
 export function parseThemeFile(value: unknown, resolve?: MessageResolver): ThemeDefinition {
   return parseSharedThemeFile(value, resolve);
-}
-
-/** A copy of `theme` under `name` and the id it derives. The collection stays behind. */
-export function renameTheme(theme: ThemeDefinition, name: string): ThemeDefinition {
-  return renameSharedTheme(theme, name);
 }
 
 function canonicalizeThemeDefinition(theme: ThemeDefinition): ThemeDefinition {

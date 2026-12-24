@@ -6,11 +6,13 @@ import {
 } from "@t3tools/shared/htmlRender";
 import {
   DEFAULT_MOBILE_THEME_ID,
+  findCustomMobileTheme,
   getMobileThemeColors,
   getMobileThemeVariables,
   type MobileThemeAppearance,
   nativeColors,
 } from "@t3tools/shared/mobileTheme";
+import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import { preferencesAtom } from "../../state/preferences.ts";
 import type { ThemeId } from "../../state/preferences.logic.ts";
 import {
@@ -19,26 +21,36 @@ import {
 } from "../../ui/materialYou.ts";
 import { useTheme } from "../../ui/theme.ts";
 
-const cache = new Map<string, HtmlRenderTheme>();
+// `custom` is the added theme it was built from; an edit replaces that object under the same id.
+const cache = new Map<
+  string,
+  { readonly custom: ThemeDefinition | undefined; readonly theme: HtmlRenderTheme }
+>();
 
 /**
  * apps/mobile's mobileHtmlRenderTheme: the app theme as CSS variables for HTML renders and MCP
  * apps. WebViews cannot load bundled fonts, so it uses system stacks.
  * One object per theme, so a changed identity means a changed theme.
  */
-function themeFor(themeId: ThemeId, appearance: MobileThemeAppearance): HtmlRenderTheme {
+function themeFor(
+  themeId: ThemeId,
+  appearance: MobileThemeAppearance,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+): HtmlRenderTheme {
+  const custom = findCustomMobileTheme(themeId, customThemes);
   const key = `${themeId}:${appearance}`;
-  let theme = cache.get(key);
+  const cached = cache.get(key);
+  let theme = cached?.custom === custom ? cached?.theme : undefined;
   if (theme === undefined) {
     const systemPalette =
       themeId === "material-you" ? (readSystemColorPalettes()?.[appearance] ?? null) : null;
-    const builtinId = themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : themeId;
-    const baseVariables = getMobileThemeVariables(builtinId, appearance);
+    const paletteId = themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : themeId;
+    const baseVariables = getMobileThemeVariables(paletteId, appearance, customThemes);
     const variables = systemPalette
       ? materialYouPaletteToMobileThemeVariables(systemPalette, appearance, baseVariables)
       : baseVariables;
     const canvas = variables["--color-screen"];
-    const baseColors = getMobileThemeColors(builtinId, appearance);
+    const baseColors = getMobileThemeColors(paletteId, appearance, customThemes);
     const colors = systemPalette
       ? {
           ...baseColors,
@@ -57,7 +69,7 @@ function themeFor(themeId: ThemeId, appearance: MobileThemeAppearance): HtmlRend
       appearance,
       HTML_RENDER_DEFAULT_FONTS,
     );
-    cache.set(key, theme);
+    cache.set(key, { custom, theme });
   }
   return theme;
 }
@@ -68,5 +80,6 @@ export function useHtmlRenderTheme(): HtmlRenderTheme {
   return themeFor(
     appearance === "dark" ? preferences.darkThemeId : preferences.lightThemeId,
     appearance,
+    preferences.customThemes,
   );
 }
