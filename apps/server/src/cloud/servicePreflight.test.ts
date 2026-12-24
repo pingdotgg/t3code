@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { updatingTroubleshootingUrl } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -105,6 +106,46 @@ it.each([
 
   expect(result.status).toBe(status);
   if (result.status === "blocked") expect(result.reason).toContain("`t3 update --yes`");
+});
+
+it.each([
+  [
+    "an old launcher whose installed service already starts a safe one",
+    {
+      runningLauncherVersion: "0.1.17-nightly.20261217.6347",
+      nextLauncherVersion: "0.1.18-nightly.20261223.6656",
+      restartCommand: "t3 service restart --base-dir /home/me/.t3",
+    },
+    "Run `t3 service restart --base-dir /home/me/.t3`",
+  ],
+  [
+    "an old launcher whose service would start an old launcher again",
+    {
+      runningLauncherVersion: "0.1.17-nightly.20261217.6347",
+      nextLauncherVersion: "0.1.17-nightly.20261217.6347",
+      restartCommand: "t3 service restart --base-dir /home/me/.t3",
+    },
+    "The running t3@0.1.17-nightly.20261217.6347 service launcher cannot update safely.",
+  ],
+  [
+    "an unverified running launcher",
+    { runningLauncherVersion: null },
+    "Could not verify that the running service launcher can update safely.",
+  ],
+] as const)("blocks %s with short copy and a More info link", (_, trial, prefix) => {
+  const result = runServicePreflight({
+    databasePath: "/missing/statev2.sqlite",
+    launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+    trial: { ...noMemory, ...trial },
+    version: "9.8.7",
+  });
+
+  expect(result.status).toBe("blocked");
+  if (result.status !== "blocked") return;
+  const moreInfo = `More info: ${updatingTroubleshootingUrl("update-refused-old-service-launcher")}`;
+  expect(result.reason.startsWith(prefix)).toBe(true);
+  expect(result.reason).toContain("nothing was changed");
+  expect(result.reason.endsWith(moreInfo)).toBe(true);
 });
 
 const makeDatabase = Effect.fn("makeDatabase")(function* () {
