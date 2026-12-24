@@ -1157,6 +1157,7 @@ export const layer: Layer.Layer<
             continue;
           // With no covered run left, only a fork's own history remains, and its handoff is sent again.
           if (
+            target.status === "rolled_back" &&
             !projection.runs.some(
               (source) =>
                 source.ordinal >= handoff.coveredRunOrdinals.from &&
