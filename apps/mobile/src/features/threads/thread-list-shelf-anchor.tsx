@@ -21,7 +21,14 @@ const SHELF_SPACER_ITEM: ThreadListShelfSpacerItem = {
   key: THREAD_LIST_SHELF_SPACER_KEY,
 };
 
-function isShelfHeaderItem(item: { readonly type: string }): boolean {
+interface ShelfHeaderItem {
+  readonly type: string;
+  readonly key: string;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
+}
+
+function isShelfHeaderItem(item: { readonly type: string }): item is ShelfHeaderItem {
   return (
     item.type === "list-working-shelf" ||
     item.type === "list-snoozed-shelf" ||
@@ -76,10 +83,19 @@ function createThreadListShelfAnchorStore(): ThreadListShelfAnchorStore {
   };
 }
 
+/** What the last sync saw, so opening a shelf neither shrinks the spacer nor hides its rows. */
+interface ShelfMemory {
+  /** Height of everything below the spacer while every shelf was closed. */
+  closedLength: number | null;
+  closedKeys: ReadonlySet<string>;
+}
+
+/** Sizes the spacer as if every shelf were closed, and scrolls a shelf that just opened into view. */
 function syncThreadListShelfAnchor(input: {
   readonly list: LegendListRef | null;
   readonly store: ThreadListShelfAnchorStore;
   readonly syncingRef: RefObject<boolean>;
+  readonly memoryRef: RefObject<ShelfMemory>;
   readonly estimatedItemSize: number;
   readonly nativeTopInset: number;
 }) {
@@ -95,19 +111,31 @@ function syncThreadListShelfAnchor(input: {
   if (!(state.scrollLength > 0)) return;
   const measuredSpacer = state.sizes.get(THREAD_LIST_SHELF_SPACER_KEY);
   const spacerStart = state.positionAtIndex(spacerIndex);
+  if (spacerStart === undefined) return;
   const nextItemStart = state.positionAtIndex(spacerIndex + 1);
   const spacerInContent =
     measuredSpacer !== undefined
       ? measuredSpacer
-      : spacerStart !== undefined && nextItemStart !== undefined
+      : nextItemStart !== undefined
         ? Math.max(0, nextItemStart - spacerStart)
         : input.estimatedItemSize;
+  const memory = input.memoryRef.current;
+  const shelves: ReadonlyArray<ShelfHeaderItem> = state.data.filter(isShelfHeaderItem);
+  const closedShelves = shelves.filter((shelf) => !shelf.expanded && !shelf.disabled);
+  const opened = shelves.find((shelf) => shelf.expanded && memory.closedKeys.has(shelf.key));
+  memory.closedKeys = new Set(closedShelves.map((shelf) => shelf.key));
+  const belowSpacer = state.contentLength - spacerStart - spacerInContent;
+  if (closedShelves.length === shelves.length) memory.closedLength = belowSpacer;
   const nextHeight = computeThreadListShelfSpacerHeight({
     scrollLength: state.scrollLength,
-    contentLength: state.contentLength,
+    contentLength: spacerStart + spacerInContent + (memory.closedLength ?? belowSpacer),
     spacerInContent,
     nativeTopInset: input.nativeTopInset,
   });
+  if (opened && nextHeight > 0) {
+    // The next frame, once native has the taller content to scroll in.
+    requestAnimationFrame(() => void list.scrollToKey({ key: opened.key, animated: true }));
+  }
   if (measuredSpacer === nextHeight && store.getSnapshot() === nextHeight) return;
   input.syncingRef.current = true;
   try {
@@ -133,6 +161,7 @@ export function useThreadListShelfAnchor(input: {
 } {
   const [store] = useState(createThreadListShelfAnchorStore);
   const syncingRef = useRef(false);
+  const memoryRef = useRef<ShelfMemory>({ closedLength: null, closedKeys: new Set() });
   const { listRef, listMounted, estimatedItemSize, nativeTopInset, paddingBottom, hasShelves } =
     input;
 
@@ -141,6 +170,7 @@ export function useThreadListShelfAnchor(input: {
       list: listRef.current,
       store,
       syncingRef,
+      memoryRef,
       estimatedItemSize,
       nativeTopInset,
     });
