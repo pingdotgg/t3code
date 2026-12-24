@@ -227,6 +227,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     )
     AgentNotifications.dismissReadNotifications(context, "env", "one", 42.0)
     assertEquals(2, manager.activeNotifications.size)
+    repeat(64) { AgentNotifications.dismissReadNotifications(context, "env", "other-$it", 1.0) }
     AgentNotifications.dismissReadNotifications(context, "env", "two", 43.0)
     AgentNotifications.receive(context, grouped + ("alert_id" to "late"))
     assertEquals("t3-agent-activity", manager.activeNotifications.single().tag)

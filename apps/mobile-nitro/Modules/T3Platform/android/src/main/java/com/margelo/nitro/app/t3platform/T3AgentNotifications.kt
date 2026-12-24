@@ -248,12 +248,14 @@ object T3AgentNotifications {
   @Synchronized
   private fun dismissRead(context: Context, group: String, through: Long) {
     val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
-    val reads = advanceThreadTime(prefs, "threadReadTimes", group, through) ?: return
     val manager = manager(context)
-    val alerts = manager.activeNotifications
-    var grouped = alerts.count { it.tag == ALERT_TAG }
-    for (alert in alerts) {
-      val members = threadTimes(alert.notification.extras.getString("alert_members"))
+    val alerts = manager.activeNotifications.associateWith {
+      threadTimes(it.notification.extras.getString("alert_members"))
+    }
+    val active = alerts.values.flatMap { it.keys }.toSet()
+    val reads = advanceThreadTime(prefs, "threadReadTimes", group, through, active) ?: return
+    var grouped = alerts.keys.count { it.tag == ALERT_TAG }
+    for ((alert, members) in alerts) {
       if (group !in members || !members.allRead(reads)) continue
       manager.cancel(alert.tag, alert.id)
       if (alert.tag == ALERT_TAG) {
@@ -276,10 +278,11 @@ object T3AgentNotifications {
     key: String,
     group: String,
     at: Long,
+    active: Set<String> = emptySet(),
   ): Map<String, Long>? {
     val times = threadTimes(prefs.getString(key, null)).toMutableMap()
     if (at < (times.remove(group) ?: Long.MIN_VALUE)) return null
-    if (times.size >= 64) times.remove(times.keys.first())
+    if (times.size >= 64) times.keys.filterNot { it in active }.dropLast(63).forEach(times::remove)
     times[group] = at
     val encoded = times.entries.joinToString("\n") { "${it.value}\t${it.key}" }
     prefs.edit().putString(key, encoded).apply()
