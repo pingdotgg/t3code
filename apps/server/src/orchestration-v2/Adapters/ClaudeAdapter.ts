@@ -16576,9 +16576,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* querySession.close.pipe(Effect.ignore);
             return openedDuringSignIn;
           }
-          yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
-            status: "active",
-          });
+          if (!signInOnly) {
+            yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
+              status: "active",
+            });
+          }
           const closed = yield* Deferred.make<void, never>();
           // A new process reads its own compaction point; the old one's is not carried over.
           autoCompactThresholds.delete(nativeThreadId);
@@ -16660,6 +16662,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* querySession.close.pipe(Effect.ignore);
             return install.kept;
           }
+          // Only once its process is the one in use, so a turn's own tasks are never cleared.
+          if (signInOnly) yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId);
           if (install.closes !== null) yield* install.closes.query.close.pipe(Effect.ignore);
           if (shouldResume) {
             yield* markOpenedNativeThread(nativeThreadId);

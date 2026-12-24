@@ -3014,11 +3014,22 @@ export const layerWithOptions = (
             const next = change(mcpSignInHolds.get(key));
             if (next === undefined) mcpSignInHolds.delete(key);
             else mcpSignInHolds.set(key, next);
+            // Clearing the idle fiber stops an idle release that checked before this hold; the
+            // activity below schedules a fresh one.
             return [
               true,
-              new Map(current).set(sessionKey(providerSessionId), { ...entry, mcpSignInHolds }),
+              new Map(current).set(sessionKey(providerSessionId), {
+                ...entry,
+                mcpSignInHolds,
+                idleFiber: null,
+                // Earlier background work must not use up the time to finish the sign-in.
+                pinnedSinceMs: null,
+              }),
             ] as const;
-          }).pipe(Effect.tap(observeActivity(providerSessionId, touchActivity(providerSessionId))));
+          }).pipe(
+            Effect.tap(observeActivity(providerSessionId, touchActivity(providerSessionId))),
+            Effect.uninterruptible,
+          );
         // The adapter would start an agent process that nothing closes on a released session.
         const holdForMcpSignIn = Effect.fnUntraced(function* (input: McpSignInTarget) {
           const hold = { until: (yield* Clock.currentTimeMillis) + MCP_SIGN_IN_HOLD_MS };

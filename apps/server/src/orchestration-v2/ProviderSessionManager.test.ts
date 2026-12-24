@@ -1995,6 +1995,7 @@ it.effect.each([
 it.effect("ProviderSessionManagerV2 keeps a session loaded while an MCP sign-in can finish", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
+    const backgroundWork = yield* Ref.make(true);
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2016,12 +2017,15 @@ it.effect("ProviderSessionManagerV2 keeps a session loaded while an MCP sign-in 
       });
       const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
 
+      // Background work has kept the session loaded for almost as long as it may.
+      yield* TestClock.adjust("350 seconds");
       // Starting takes longer than the idle timeout.
       const starting = yield* runtime
         .mcpSignIn!.start({ providerThread, server: "linear" })
         .pipe(Effect.forkScoped);
       yield* TestClock.adjust("10 seconds");
       yield* Fiber.join(starting);
+      yield* Ref.set(backgroundWork, false);
       yield* TestClock.adjust("2 minutes");
       const second = yield* runtime
         .mcpSignIn!.start({ providerThread, server: "notion" })
@@ -2069,6 +2073,8 @@ it.effect("ProviderSessionManagerV2 keeps a session loaded while an MCP sign-in 
         layerTest({
           state,
           idleTimeoutMs: 1_000,
+          maxIdlePinMs: 6 * 60_000,
+          hasPendingBackgroundWork: Ref.get(backgroundWork),
           runtime: {
             mcpSignIn: {
               start: () =>
