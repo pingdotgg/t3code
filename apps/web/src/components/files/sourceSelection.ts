@@ -10,19 +10,73 @@ interface Ends {
   readonly focus: number;
 }
 
-/** The rows the virtualizer has mounted, as offsets into the file's text. */
+/** Every row a virtualized file can show, mounted or not, in the order the browser copies them. */
+export interface SourceRows {
+  readonly text: string;
+  /** Where each line starts in `text`, ending with the start after a final line break. */
+  readonly lineStarts: () => readonly number[];
+  /** The zero-based line of `text` a mounted row shows, if any. */
+  readonly lineOf: (row: HTMLElement) => number | undefined;
+  /** Tells files of one viewer apart, whose text can be the same. */
+  readonly owner?: object;
+}
+
+/** The rows the virtualizer has mounted: a split diff has a run of them in each column. */
 interface Mounted {
-  readonly rows: NodeListOf<HTMLElement>;
-  readonly firstLine: number;
+  readonly rows: readonly HTMLElement[];
+  readonly lines: readonly number[];
   readonly start: number;
   readonly end: number;
 }
 
 /** Lines break where the renderer breaks them: at `\n`, `\r\n`, and a lone `\r`. */
-function lineStarts(text: string) {
-  const starts = [0];
-  for (const match of text.matchAll(/\r\n|\r|\n/g)) starts.push(match.index + match[0].length);
-  return starts;
+export function fileRows(text: string): SourceRows {
+  let starts: number[] | undefined;
+  return {
+    text,
+    lineStarts: () => {
+      if (starts) return starts;
+      starts = [0];
+      for (const match of text.matchAll(/\r\n|\r|\n/g)) {
+        starts.push(match.index + match[0].length);
+      }
+      return starts;
+    },
+    lineOf: (row) => Number(row.dataset.line) - 1,
+  };
+}
+
+function isEditableElement(node: EventTarget) {
+  return (
+    isElementOfAnyWindow(node) &&
+    (node.matches("input, textarea") || (node as HTMLElement).isContentEditable)
+  );
+}
+
+export function isEditableTarget(event: Event) {
+  return event.composedPath().some(isEditableElement);
+}
+
+export function isEditableOrSearchTarget(event: Event) {
+  return event
+    .composedPath()
+    .some(
+      (node) =>
+        isEditableElement(node) ||
+        (isElementOfAnyWindow(node) && node.matches("[data-search-panel]")),
+    );
+}
+
+/** The index of the last value that is not above `target`, or -1. */
+function lastAtMost(sorted: readonly number[], target: number) {
+  let low = -1;
+  let high = sorted.length - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (sorted[middle]! <= target) low = middle;
+    else high = middle - 1;
+  }
+  return low;
 }
 
 function sameRange(a: StaticRange | undefined, b: StaticRange | undefined) {
@@ -47,8 +101,7 @@ function rowOf(node: Node) {
  * onto the rows after every render.
  */
 export class SourceSelection {
-  #text = "";
-  #lineStarts: number[] | undefined;
+  #rows = fileRows("");
   #ends: Ends | undefined;
   #pressed = false;
   /** A press that places a caret, where a collapsed selection is the click's and never a kept one. */
@@ -61,16 +114,20 @@ export class SourceSelection {
     | { readonly range: StaticRange | undefined; readonly clippedByRender: boolean }
     | undefined;
 
-  #use(text: string) {
-    if (text === this.#text) return;
-    this.#text = text;
-    this.#lineStarts = undefined;
+  #use(rows: SourceRows) {
+    const same = rows.text === this.#text && rows.owner === this.#rows.owner;
+    this.#rows = rows;
+    if (same) return;
     this.#ends = undefined;
     this.#parked = undefined;
   }
 
+  get #text() {
+    return this.#rows.text;
+  }
+
   get #starts() {
-    return (this.#lineStarts ??= lineStarts(this.#text));
+    return this.#rows.lineStarts();
   }
 
   #lineEnd(line: number) {
@@ -80,25 +137,29 @@ export class SourceSelection {
   }
 
   #lineAt(offset: number) {
-    let low = 0;
-    let high = this.#starts.length - 1;
-    while (low < high) {
-      const middle = (low + high + 1) >> 1;
-      if (this.#starts[middle]! <= offset) low = middle;
-      else high = middle - 1;
-    }
-    return low;
+    return Math.max(0, lastAtMost(this.#starts, offset));
   }
 
   #mounted(root: ShadowRoot): Mounted | undefined {
-    const rows = root.querySelectorAll<HTMLElement>("[data-line]");
-    const first = rows[0];
-    const last = rows[rows.length - 1];
-    if (!first || !last) return undefined;
-    const firstLine = Number(first.dataset.line) - 1;
-    const start = this.#starts[firstLine];
-    if (start === undefined) return undefined;
-    return { rows, firstLine, start, end: this.#lineEnd(Number(last.dataset.line) - 1) };
+    const rows = [...root.querySelectorAll<HTMLElement>("[data-line]")];
+    const lines: number[] = [];
+    for (const row of rows) {
+      const line = this.#rows.lineOf(row);
+      if (line === undefined || this.#starts[line] === undefined) return undefined;
+      lines.push(line);
+    }
+    const first = lines[0];
+    const last = lines.at(-1);
+    if (first === undefined || last === undefined) return undefined;
+    return { rows, lines, start: this.#starts[first]!, end: this.#lineEnd(last) };
+  }
+
+  /** The offset itself when its row is mounted, else the nearest mounted one before it, or the first. */
+  #project(offset: number, mounted: Mounted) {
+    const line = this.#lineAt(offset);
+    const mountedLine = mounted.lines[lastAtMost(mounted.lines, line)];
+    if (mountedLine === undefined) return mounted.start;
+    return Math.min(offset, this.#lineEnd(mountedLine));
   }
 
   /** `inRow` is false for a point between rows, which is where an unmounted row leaves one. */
@@ -106,7 +167,7 @@ export class SourceSelection {
     const row = rowOf(point.node);
     const range = document.createRange();
     if (row) {
-      const line = Number(row.dataset.line) - 1;
+      const line = this.#rows.lineOf(row) ?? 0;
       range.setStart(row, 0);
       range.setEnd(point.node, point.offset);
       const start = this.#starts[line] ?? this.#text.length;
@@ -116,7 +177,7 @@ export class SourceSelection {
       };
     }
     range.setStart(point.node, point.offset);
-    const rows = [...mounted.rows];
+    const { rows } = mounted;
     const near =
       side === "start"
         ? rows.find((candidate) => range.comparePoint(candidate, 0) >= 0)
@@ -125,8 +186,8 @@ export class SourceSelection {
           );
     const offset = near
       ? side === "start"
-        ? this.#starts[Number(near.dataset.line) - 1]!
-        : this.#lineEnd(Number(near.dataset.line) - 1)
+        ? this.#starts[this.#rows.lineOf(near)!]!
+        : this.#lineEnd(this.#rows.lineOf(near)!)
       : side === "start"
         ? mounted.end
         : mounted.start;
@@ -134,9 +195,9 @@ export class SourceSelection {
   }
 
   #pointAt(offset: number, mounted: Mounted): Point {
-    const clamped = Math.max(mounted.start, Math.min(offset, mounted.end));
+    const clamped = this.#project(offset, mounted);
     const line = this.#lineAt(clamped);
-    const row = mounted.rows[line - mounted.firstLine];
+    const row = mounted.rows[lastAtMost(mounted.lines, line)];
     if (!row) return { node: mounted.rows[0]!, offset: 0 };
     let column = clamped - this.#starts[line]!;
     const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
@@ -203,10 +264,7 @@ export class SourceSelection {
     }
     const keeps = (now: typeof start, was: number | undefined) =>
       was !== undefined &&
-      (now.inRow
-        ? (now.offset === mounted.start && was < mounted.start) ||
-          (now.offset === mounted.end && was > mounted.end)
-        : afterRender);
+      (now.inRow ? now.offset !== was && now.offset === this.#project(was, mounted) : afterRender);
     const anchor = backward ? end : start;
     const focus = backward ? start : end;
     const keepsAnchor = keeps(anchor, previous?.anchor);
@@ -225,8 +283,8 @@ export class SourceSelection {
   }
 
   /** Call when the browser's selection changes. */
-  sync(root: ShadowRoot, text: string) {
-    this.#use(text);
+  sync(root: ShadowRoot, rows: SourceRows) {
+    this.#use(rows);
     this.#read(root, false);
   }
 
@@ -237,10 +295,9 @@ export class SourceSelection {
     const focus = this.#pointAt(this.#ends.focus, mounted);
     const selection = root.ownerDocument.getSelection();
     const range = selection?.getComposedRanges({ shadowRoots: [root] })[0];
-    const { anchor: anchorOffset, focus: focusOffset } = this.#ends;
-    const clipped =
-      Math.min(anchorOffset, focusOffset) < mounted.start ||
-      Math.max(anchorOffset, focusOffset) > mounted.end;
+    const clipped = [this.#ends.anchor, this.#ends.focus].some(
+      (offset) => this.#project(offset, mounted) !== offset,
+    );
     if (this.#pressed && anchor.node === focus.node && anchor.offset === focus.offset) {
       // Chromium stops extending a drag once a script collapses its selection, so a drag whose
       // ends are both unmounted keeps what the browser has left of it.
@@ -268,8 +325,8 @@ export class SourceSelection {
   }
 
   /** Call after rows mount or unmount, to draw the selection onto the rows now there. */
-  render(root: ShadowRoot, text: string) {
-    this.#use(text);
+  render(root: ShadowRoot, rows: SourceRows) {
+    this.#use(rows);
     if (this.#ends) this.#draw(root, this.#read(root, true));
   }
 
@@ -279,13 +336,13 @@ export class SourceSelection {
     if (!extending) this.#parked = undefined;
   }
 
-  release(root: ShadowRoot, text: string) {
+  release(root: ShadowRoot, rows: SourceRows) {
     if (!this.#pressed) return;
-    this.#use(text);
+    this.#use(rows);
     const mounted = this.#read(root, false);
     this.#pressed = false;
     this.#clicking = false;
-    if (this.#ends?.anchor === 0 && this.#ends.focus === text.length) {
+    if (this.#ends?.anchor === 0 && this.#ends.focus === this.#text.length) {
       const selection = root.ownerDocument.getSelection();
       const range = selection?.getComposedRanges({ shadowRoots: [root] })[0];
       // Redrawing Select All's range here would cancel the click that clears it.
@@ -297,9 +354,9 @@ export class SourceSelection {
   /** The 1-based inclusive line range of the current non-collapsed selection, or `null`. */
   selectedLineRange(
     root: ShadowRoot,
-    text: string,
+    rows: SourceRows,
   ): { readonly startLine: number; readonly endLine: number } | null {
-    this.#use(text);
+    this.#use(rows);
     this.#read(root, false);
     if (!this.#ends) return null;
     const start = Math.min(this.#ends.anchor, this.#ends.focus);
@@ -317,24 +374,47 @@ export class SourceSelection {
     };
   }
 
-  /** Clears the tracked selection offsets without touching the document text cache. */
-  clear() {
+  /** Drops the selection, but not a press that may be starting the next one. */
+  forget() {
     this.#ends = undefined;
     this.#parked = undefined;
+  }
+
+  /** Clears the tracked selection offsets without touching the document text cache. */
+  clear() {
+    this.forget();
     this.#pressed = false;
     this.#clicking = false;
   }
 
-  /** The text to copy when the browser's own copy would miss part of it, else `undefined`. */
-  copy(root: ShadowRoot, text: string) {
-    this.#use(text);
-    const mounted = this.#read(root, false);
-    if (!mounted || !this.#ends) return undefined;
+  /** Call before the file's last rows unmount, which takes the browser's selection with them. */
+  park() {
+    if (this.#ends) this.#parked = { range: undefined, clippedByRender: true };
+  }
+
+  /**
+   * The text to copy when the browser's own copy would miss part of it, else `undefined`.
+   * Without a `root` the file has no mounted rows, so the browser has nothing to copy.
+   */
+  copy(root: ShadowRoot | undefined, rows: SourceRows) {
+    this.#use(rows);
+    const mounted = root && this.#read(root, false);
+    if ((root && !mounted) || !this.#ends) return undefined;
     const start = Math.min(this.#ends.anchor, this.#ends.focus);
     const end = Math.max(this.#ends.anchor, this.#ends.focus);
     if (start === end) return undefined;
-    const whole = start === 0 && end === text.length;
-    if (!whole && start >= mounted.start && end <= mounted.end) return undefined;
-    return text.slice(start, end);
+    const whole = start === 0 && end === this.#text.length;
+    if (mounted && !whole && this.#holds(start, end, mounted)) return undefined;
+    return this.#text.slice(start, end);
+  }
+
+  #holds(start: number, end: number, mounted: Mounted) {
+    if (this.#project(start, mounted) !== start || this.#project(end, mounted) !== end) {
+      return false;
+    }
+    const first = this.#lineAt(start);
+    const last = this.#lineAt(end);
+    const mountedLines = lastAtMost(mounted.lines, last) - lastAtMost(mounted.lines, first);
+    return mountedLines === last - first;
   }
 }

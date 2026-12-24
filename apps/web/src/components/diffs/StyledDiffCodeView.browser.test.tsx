@@ -1,3 +1,4 @@
+import { parseDiffFromFile } from "@pierre/diffs";
 import type { CodeViewHandle } from "@pierre/diffs/react";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import { useState, type Ref } from "react";
@@ -164,4 +165,54 @@ it("finds a header's file when its shadow root belongs to a pop-out's window", (
   Object.setPrototypeOf(root, view.ShadowRoot.prototype);
 
   expect(getDiffHeaderFileKey(header)).toBe("a.ts");
+});
+
+it("copies the rows of a split diff after its whole file has scrolled away", async () => {
+  const contents = (prefix: string) =>
+    Array.from({ length: 60 }, (_, index) =>
+      index === 1 || index === 40 ? `${prefix} ${index}\n` : `same ${index}\n`,
+    ).join("");
+  const diff = (name: string, before: string, after: string) =>
+    parseDiffFromFile({ name, contents: before }, { name, contents: after });
+  const added = Array.from({ length: 400 }, (_, index) => `line ${index}\n`).join("");
+  await using screen = await render(
+    <StyledDiffCodeView
+      style={{ height: 300, width: 800, overflow: "auto" }}
+      items={[
+        { type: "diff", id: "short", fileDiff: diff("a.txt", contents("old"), contents("new")) },
+        { type: "diff", id: "long", fileDiff: diff("b.txt", "", added) },
+      ]}
+      options={{ theme: "pierre-dark", diffStyle: "split" }}
+    />,
+    // This viewer fixture does not navigate or read router state.
+    { router: false },
+  );
+  const row = (column: string, text: string) =>
+    [...screen.container.querySelectorAll("diffs-container")]
+      .flatMap((host) => [
+        ...host.shadowRoot!.querySelectorAll<HTMLElement>(`[data-${column}] [data-line]`),
+      ])
+      .find((candidate) => candidate.textContent.trimEnd() === text);
+  await vi.waitFor(() => expect(row("additions", "new 40")).toBeDefined());
+  const end = row("additions", "same 41")!;
+  const selected = new Promise((resolve) =>
+    document.addEventListener("selectionchange", resolve, { once: true }),
+  );
+  document
+    .getSelection()!
+    .setBaseAndExtent(row("additions", "new 1")!, 0, end, end.childNodes.length);
+  await selected;
+  screen.container.querySelector(".diff-render-surface")!.scrollTop = 5000;
+  await vi.waitFor(() => expect(row("additions", "new 1")).toBeUndefined());
+
+  const clipboardData = new DataTransfer();
+  document.body.dispatchEvent(
+    new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+  );
+  // The unchanged lines hidden between the two changes are not part of the selection.
+  expect(clipboardData.getData("text/plain")).toBe(
+    ["new 1", "same 2", "same 3", "same 4", "same 5"]
+      .concat("same 36", "same 37", "same 38", "same 39", "new 40", "same 41")
+      .join("\n"),
+  );
 });
