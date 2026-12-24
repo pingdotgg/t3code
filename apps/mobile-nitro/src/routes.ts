@@ -1,3 +1,4 @@
+import type { ConnectionDiagnosis } from "@t3tools/client-runtime/connection";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
@@ -68,6 +69,7 @@ export type DetailRoutes = AddProjectRoutes & {
   NewChatRepositories: undefined;
   NewChatProject: undefined;
   NewChatEnvironment: undefined;
+  AddEnvironment: SettingsRoutes["AddEnvironment"];
   Thread: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -333,8 +335,17 @@ export type SettingsRoutes = {
   /** One client, by its row's key. */
   AccessClient: { readonly clientKey: string };
   PairingLink: { readonly environmentId: EnvironmentId };
-  /** `pairingUrl` (from a pairing link) fills in the address and code. */
-  AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
+  /**
+   * `pairingUrl` (from a pairing link) fills in the address and code. `linked` pairs that saved
+   * environment again and refuses any other.
+   */
+  AddEnvironment:
+    | {
+        readonly pairingUrl?: string;
+        readonly mode?: "direct";
+        readonly linked?: NonNullable<ConnectionDiagnosis["pairAgain"]>;
+      }
+    | undefined;
   Notifications: undefined;
   General: undefined;
   Language: undefined;

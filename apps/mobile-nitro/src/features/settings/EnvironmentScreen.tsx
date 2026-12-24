@@ -10,14 +10,13 @@ import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { environmentSession } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
-import { ConnectionEnvironmentRow, PairAgain, setEnvironmentPinned } from "./EnvironmentRows.tsx";
-import { connectionDiagnosis, connectionState } from "./environmentStatus.ts";
+import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
 
 /** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
 export function EnvironmentScreen() {
@@ -27,14 +26,7 @@ export function EnvironmentScreen() {
   const { environmentId } = useRoute().params as SettingsRoutes["Environment"];
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));
-  const state = connectionState(useAtomValue(environmentCatalog.stateAtom(environmentId)));
-  const pairAgain = connectionDiagnosis(presentation, state, m)?.pairAgain ?? null;
   const [expanded, setExpanded] = useState(false);
-  const [draftUrl, setDraftUrl] = useState<string | null>(null);
-  const [pairingInput, setPairingInput] = useState("");
-  const [scrollTo, setScrollTo] = useState<{ readonly key: "connection" | "pair-again" } | null>(
-    null,
-  );
 
   if (presentation === null) {
     return (
@@ -73,13 +65,11 @@ export function EnvironmentScreen() {
           : m(msg("This connection does not have permission to manage the environment."));
 
   return (
-    <SettingsPage lazy scrollTo={scrollTo}>
-      <GroupedSection key="connection" title={m(msg("Connection"))}>
+    <SettingsPage>
+      <GroupedSection title={m(msg("Connection"))}>
         <ConnectionEnvironmentRow
           presentation={presentation}
           expanded={expanded}
-          draftUrl={draftUrl}
-          onDraftUrl={setDraftUrl}
           onToggle={() => setExpanded((value) => !value)}
           onRemoved={() => navigation.goBack()}
         />
@@ -90,20 +80,6 @@ export function EnvironmentScreen() {
           onChange={(pinned) => setEnvironmentPinned(environmentId, pinned)}
         />
       </GroupedSection>
-      {pairAgain === null ? null : (
-        <GroupedSection key="pair-again">
-          <PairAgain
-            target={pairAgain}
-            input={pairingInput}
-            onInput={setPairingInput}
-            onKeyboardShown={() => setScrollTo({ key: "pair-again" })}
-            onPaired={() => {
-              setPairingInput("");
-              setScrollTo({ key: "connection" });
-            }}
-          />
-        </GroupedSection>
-      )}
       <RoutesSection environmentId={environmentId} />
       <GroupedSection>
         <GroupedRow

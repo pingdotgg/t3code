@@ -18,12 +18,13 @@ import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import { msg, type Msg } from "gt-i18n";
-import { type ComponentRef, type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
-import { useNavigation } from "nitro-ui-navigation";
-import { Text, TextInput, useKeyboardInset, View } from "nitro-ui-renderer";
+import { useState } from "react";
+import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
+import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import {
   availableRelayEnvironmentsAtom,
   cloudAccountAtom,
@@ -31,7 +32,6 @@ import {
   relayEnvironmentDiscovery,
 } from "../../state/cloud.ts";
 import {
-  connectExpectedPairingUrl,
   environmentCatalog,
   environmentPresentations,
   updateBearerConnection,
@@ -48,7 +48,6 @@ import {
   environmentStatusText,
   phaseColor,
 } from "./environmentStatus.ts";
-import { pairAgainUrl } from "./pairing.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 export const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
@@ -146,78 +145,6 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
   return result._tag === "Success";
 }
 
-/**
- * Pairs with this environment again in place, from a code or a pasted pairing link. Any other
- * machine is refused before the code is spent.
- */
-export function PairAgain(props: {
-  readonly target: NonNullable<ConnectionDiagnosis["pairAgain"]>;
-  readonly input: string;
-  readonly onInput: (input: string) => void;
-  /** The keyboard is up for this field, and can cover it. */
-  readonly onKeyboardShown: () => void;
-  readonly onPaired: () => void;
-}) {
-  const { target, input } = props;
-  const theme = useTheme();
-  const m = useMessages();
-  const navigation = useNavigation();
-  const [pairing, setPairing] = useState(false);
-  const field = useRef<ComponentRef<typeof TextInput>>(null);
-  const keyboard = useKeyboardInset();
-  const reveal = useEffectEvent(() => {
-    if (field.current?.isFocused === true) props.onKeyboardShown();
-  });
-  // Android leaves a field covered until the first letter. The page can scroll once the keyboard
-  // rests; until then the inset changes on every frame.
-  useEffect(() => {
-    if (keyboard === 0) return;
-    const timer = setTimeout(reveal, 80);
-    return () => clearTimeout(timer);
-  }, [keyboard]);
-  const submit = async () => {
-    if (pairing || input.trim() === "") return;
-    setPairing(true);
-    const result = await runAtomCommand(appAtomRegistry, connectExpectedPairingUrl, {
-      pairingUrl: pairAgainUrl(target.host ?? "", input),
-      expectedEnvironmentId: target.environmentId,
-    });
-    setPairing(false);
-    if (result._tag === "Success") {
-      props.onPaired();
-      return;
-    }
-    if (!navigation.isFocused()) return;
-    const error = squashAtomCommandFailure(result);
-    void showAlert(
-      mNow(msg("Could not connect")),
-      error instanceof Error ? (errorDisplayMessage(error, mNow) ?? error.message) : String(error),
-    );
-  };
-  return (
-    <View layout={{ gap: 8, padding: 16 }}>
-      <FormField
-        inputRef={field}
-        label={m(msg("Pairing code"))}
-        placeholder={m(msg("Pairing code"))}
-        defaultValue={input}
-        onChange={props.onInput}
-      />
-      <Text fontSize={14} color={theme.muted} numberOfLines={0}>
-        {m(
-          msg`Create a pairing code on ${{ environment: target.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`,
-        )}
-      </Text>
-      <PillButton
-        icon="link"
-        title={pairing ? m(msg("Pairing…")) : m(msg("Pair again"))}
-        tone="primary"
-        onPress={() => void submit()}
-      />
-    </View>
-  );
-}
-
 /** apps/mobile's ConnectionDiagnosisDetails: the hops, what to try, the facts and copy. */
 export function ConnectionDiagnosisDetails(props: {
   readonly hostLabel: string;
@@ -225,7 +152,9 @@ export function ConnectionDiagnosisDetails(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { diagnosis } = props;
+  const { pairAgain } = diagnosis;
   const mark = {
     ok: "checkmark.circle",
     failed: "xmark.circle",
@@ -263,6 +192,14 @@ export function ConnectionDiagnosisDetails(props: {
       <Text fontSize={12} color={theme.muted} numberOfLines={0}>
         {diagnosis.facts.map(([label, value]) => `${label}: ${value}`).join("\n")}
       </Text>
+      {pairAgain ? (
+        <PillButton
+          icon="link"
+          title={m(msg("Pair again"))}
+          tone="primary"
+          onPress={() => navigation.push("AddEnvironment", { linked: pairAgain })}
+        />
+      ) : null}
       <PillButton
         icon="doc.on.doc"
         title={m(msg("Copy diagnostics"))}
@@ -344,7 +281,6 @@ function SquareButton(props: {
 }
 
 function FormField(props: {
-  readonly inputRef?: Ref<ComponentRef<typeof TextInput>>;
   readonly label: string;
   readonly placeholder: string;
   readonly defaultValue: string;
@@ -361,7 +297,6 @@ function FormField(props: {
         style={{ background: theme.screen, borderColor: theme.inputBorder, cornerRadius: 12 }}
       >
         <TextInput
-          {...(props.inputRef === undefined ? {} : { ref: props.inputRef })}
           defaultValue={props.defaultValue}
           placeholder={props.placeholder}
           verbatim
@@ -398,9 +333,6 @@ export function ConnectionEnvironmentRow(props: {
   readonly presentation: EnvironmentPresentation;
   readonly expanded: boolean;
   readonly opensDetails?: boolean;
-  /** An unsaved address, held by a page that can drop this row while it is scrolled away. */
-  readonly draftUrl?: string | null;
-  readonly onDraftUrl?: (url: string | null) => void;
   readonly onToggle: () => void;
   readonly onRemoved?: () => void;
 }) {
@@ -412,7 +344,8 @@ export function ConnectionEnvironmentRow(props: {
   const label = entry.target.label;
   const displayUrl = connectionCatalogDisplayUrl(entry) ?? "";
   const relay = hasRelayRoute(entry);
-  const urlInput = props.draftUrl ?? displayUrl;
+  const [draftUrl, setDraftUrl] = useState<string | null>(null);
+  const urlInput = draftUrl ?? displayUrl;
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
   const statusLabel =
@@ -432,7 +365,7 @@ export function ConnectionEnvironmentRow(props: {
       httpBaseUrl: urlInput.trim(),
     });
     if (result._tag === "Success") {
-      props.onDraftUrl?.(null);
+      setDraftUrl(null);
       props.onToggle();
       return;
     }
@@ -568,7 +501,7 @@ export function ConnectionEnvironmentRow(props: {
               label="URL"
               placeholder="192.168.1.100:8080"
               defaultValue={urlInput}
-              onChange={(url) => props.onDraftUrl?.(url)}
+              onChange={setDraftUrl}
             />
           )}
           <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>

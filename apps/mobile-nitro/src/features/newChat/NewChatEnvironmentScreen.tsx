@@ -8,7 +8,6 @@ import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -144,19 +143,6 @@ function EnvironmentRow(props: {
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>
               {m(msg`Next reconnect at ${{ time: new Date(state.retryAt).toLocaleTimeString() }}`)}
             </Text>
-          ) : null}
-          {diagnosis?.pairAgain ? (
-            <Button
-              label={m(msg("Pair again"))}
-              tone="primary"
-              fullWidth
-              onPress={() =>
-                openAppLink({
-                  kind: "settings",
-                  screen: { name: "Environment", environmentId: props.environmentId },
-                })
-              }
-            />
           ) : null}
           {connection?.phase === "connected" ? null : (
             <Button
