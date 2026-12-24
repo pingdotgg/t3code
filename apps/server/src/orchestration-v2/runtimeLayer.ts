@@ -462,11 +462,15 @@ export const layerProduction = Layer.mergeAll(
   ),
   PlacementWorker.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerEventSink, layerThreadManagementProvided, layerOrchestratorProvided),
+      Layer.mergeAll(
+        layerEventSink,
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+        // The same links Settings and agents use, by layer memoization.
+        PlacementPeerCooldowns.layer.pipe(Layer.provide(PeerLinks.layer)),
+      ),
     ),
   ),
-  // The same links Settings and agents use, by layer memoization.
-  PlacementPeerCooldowns.layer.pipe(Layer.provide(PeerLinks.layer)),
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),

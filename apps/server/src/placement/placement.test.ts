@@ -43,11 +43,14 @@ import {
   recordPlacementRefill,
   recordSessionSample,
   shareablePlacementCooldowns,
+  windowStartTaken,
 } from "./PlacementBook.ts";
 import {
   answerPeerCooldowns,
+  claimWindowStart,
   exchangePeerCooldowns,
   localCooldownFingerprint,
+  PlacementPeers,
 } from "./PlacementPeerCooldowns.ts";
 import { launchProfileId } from "./placementLaunch.ts";
 import { pickLeavesProfile, placementTagCommands } from "./placementPick.ts";
@@ -319,6 +322,8 @@ const harness = (input: {
   readonly onRedeem?: (hub: Hub) => void;
   /** Runs when the worker sends an account the request that starts its 5-hour window. */
   readonly onSessionStart?: (selection: ModelSelection) => void;
+  readonly book?: PlacementBook;
+  readonly peers?: PlacementPeers["Service"];
   readonly parentRecord?:
     | {
         readonly archivedAt?: DateTime.Utc | null;
@@ -451,10 +456,14 @@ const harness = (input: {
           }),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
     );
-    const book = makePlacementBook();
+    const book = input.book ?? makePlacementBook();
     const worker = yield* makePlacementWorker({ nowMs: input.nowMs }).pipe(
       Effect.provide(layer),
       Effect.provideService(PlacementBookRef, book),
+      Effect.provideService(
+        PlacementPeers,
+        input.peers ?? { claimWindowStart: () => Effect.succeed(true) },
+      ),
     );
     return {
       book,
@@ -713,10 +722,13 @@ describe("placement cooldowns across linked environments", () => {
     expect(reported.outcome).toEqual({ type: "waiting_for_reset" });
   });
 
-  it("takes cooldowns only from a full-access link, and answers every link", () => {
+  it("takes reports only from a full-access link, and answers every link", () => {
     const book = makePlacementBook();
     recordPlacementLimit(book, one, t0, t0 + 60_000);
-    const exchange = { cooldowns: [{ key: "claudeAgent/claude-david", until: at(t0 + 5_000) }] };
+    const exchange = {
+      cooldowns: [{ key: "claudeAgent/claude-david", until: at(t0 + 5_000) }],
+      windowStarts: [{ key: "window", until: at(t0 + 5_000) }],
+    };
     const supervised = answerPeerCooldowns({
       book,
       caller: { access: "approve-changes" as never, sessionId: "session-b" as never },
@@ -725,6 +737,7 @@ describe("placement cooldowns across linked environments", () => {
     });
     expect(supervised.cooldowns.map((cooldown) => cooldown.key)).toEqual(["claudeAgent/claude-1"]);
     expect(book.peerCooldownsBySource.size).toBe(0);
+    expect(windowStartTaken(book, "window", t0)).toBe(false);
     const full = answerPeerCooldowns({
       book,
       caller: { access: "full-access", sessionId: "session-b" as never },
@@ -734,6 +747,8 @@ describe("placement cooldowns across linked environments", () => {
     // What the caller reported counts here, and is not echoed back.
     expect(full.cooldowns.map((cooldown) => cooldown.key)).toEqual(["claudeAgent/claude-1"]);
     expect(peerUntil(book, "claudeAgent/claude-david")).toBe(t0 + 5_000);
+    expect(full.windowStarts).toEqual([]);
+    expect(windowStartTaken(book, "window", t0)).toBe(true);
   });
 
   it.effect("sends its cooldowns to every link and keeps what they answer", () =>
@@ -1703,6 +1718,120 @@ describe("local placement worker", () => {
         yield* TestClock.adjust(0);
       }
       expect(startedAt).toEqual(at.map((hours) => [david.model, hours]));
+    }),
+  );
+
+  it.effect.each([
+    { servers: "linked both ways", aToB: true, bToA: true, minutes: [0, 240] },
+    { servers: "of which only the first links", aToB: true, bToA: false, minutes: [0, 240] },
+    { servers: "of which only the second links", aToB: false, bToA: true, minutes: [0, 240] },
+    {
+      servers: "whose usage never shows the window",
+      aToB: true,
+      bToA: true,
+      shown: false,
+      minutes: [0, 300],
+    },
+    {
+      servers: "of which the first one's request fails",
+      aToB: true,
+      bToA: true,
+      failsOn: "env-a",
+      minutes: [5, 250],
+    },
+    {
+      servers: "signed in to different accounts",
+      aToB: true,
+      bToA: true,
+      sameAccount: false,
+      minutes: [0, 0, 240, 240],
+    },
+  ])("sends one request for a 5-hour window from two servers $servers", (input) =>
+    Effect.gen(function* () {
+      const hour = 3_600_000;
+      const start = Date.parse("2026-11-21T18:00:00.000Z");
+      let now = start;
+      const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+      const accountOf = (id: string) => (input.sameAccount === false ? id : "david");
+      const runsUntil = new Map<string, number>();
+      const reading = (checkedAt: number, id: string) => {
+        const resetsAt = runsUntil.get(accountOf(id)) ?? start;
+        return hubAt(iso(checkedAt), [[david.model, 0]]).map((source) => ({
+          ...source,
+          accounts: source.accounts.map((account) => ({
+            ...account,
+            email: `${accountOf(id)}@example.com`,
+            usageLimits: {
+              ...account.usageLimits,
+              windows: account.usageLimits.windows.map((window) => ({
+                ...window,
+                resetsAt: iso(resetsAt),
+              })),
+            },
+          })),
+        }));
+      };
+      const links = {
+        "env-a": input.aToB ? ["env-b"] : [],
+        "env-b": input.bToA ? ["env-a"] : [],
+      };
+      const books = { "env-a": makePlacementBook(), "env-b": makePlacementBook() };
+      const exchange = (id: keyof typeof books) =>
+        exchangePeerCooldowns({
+          book: books[id],
+          peers: links[id] as never,
+          now: () => now,
+          send: (peer, report) =>
+            Effect.yieldNow.pipe(
+              Effect.map(() =>
+                answerPeerCooldowns({
+                  book: books[peer as string as keyof typeof books],
+                  caller: { access: "full-access", sessionId: id as never },
+                  exchange: report,
+                  now,
+                }),
+              ),
+            ),
+        });
+      const minutes: number[] = [];
+      const server = (id: keyof typeof books) =>
+        harness({
+          thread: profileThread({
+            status: "completed",
+            activityRunStatus: undefined,
+            activeRunId: null,
+          }),
+          settings: ruled({ autoStartSession: true }),
+          nowMs: () => now,
+          book: books[id],
+          peers: {
+            claimWindowStart: (key) =>
+              claimWindowStart({
+                book: books[id],
+                key,
+                environmentId: id as never,
+                exchange: exchange(id),
+                now: () => now,
+              }),
+          },
+          sources: reading(start - hour, id),
+          onRefresh: (hub) => {
+            hub.sources = reading(now, id);
+          },
+          onSessionStart: () => {
+            if (input.failsOn === id) throw new Error("no answer");
+            minutes.push((now - start) / 60_000);
+            if (input.shown !== false) runsUntil.set(accountOf(id), now + 4 * hour);
+          },
+        });
+      const a = yield* server("env-a");
+      const b = yield* server("env-b");
+      for (; now < start + 5.5 * hour; now += hour / 12) {
+        yield* Effect.all([exchange("env-a"), exchange("env-b")]);
+        yield* Effect.all([a.worker.heartbeat, b.worker.heartbeat], { concurrency: 2 });
+        yield* TestClock.adjust(0);
+      }
+      expect(minutes).toEqual(input.minutes);
     }),
   );
 
