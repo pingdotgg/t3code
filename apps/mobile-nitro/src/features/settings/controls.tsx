@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -293,6 +294,10 @@ export function ActionRow(props: {
   readonly title: string;
   readonly busyTitle?: string;
   readonly busy?: boolean;
+  /** That the row's last action failed, in one line. */
+  readonly problem?: string | undefined;
+  /** Spins while busy, for what can take minutes. */
+  readonly spinner?: boolean;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
   readonly onPress: () => void;
@@ -300,6 +305,16 @@ export function ActionRow(props: {
   const theme = useTheme();
   const danger = props.destructive === true ? theme.danger : undefined;
   const inert = props.disabled === true || props.busy === true;
+  const title = (
+    <Text
+      fontSize={17}
+      color={inert ? theme.tertiary : (danger ?? theme.foreground)}
+      numberOfLines={0}
+      {...(props.problem === undefined ? { layout: { flex: 1 } } : {})}
+    >
+      {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
+    </Text>
+  );
   const content = (
     <View
       layout={{
@@ -312,14 +327,17 @@ export function ActionRow(props: {
       }}
     >
       <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
-      <Text
-        fontSize={17}
-        color={inert ? theme.tertiary : (danger ?? theme.foreground)}
-        numberOfLines={0}
-        layout={{ flex: 1 }}
-      >
-        {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
-      </Text>
+      {props.problem === undefined ? (
+        title
+      ) : (
+        <View layout={{ flex: 1, gap: 2, paddingTop: 10, paddingBottom: 10 }}>
+          {title}
+          <Text fontSize={14} color={theme.danger} numberOfLines={1} ellipsizeMode="tail">
+            {props.problem}
+          </Text>
+        </View>
+      )}
+      {props.spinner === true && props.busy === true ? <ActivityIndicator /> : null}
     </View>
   );
   return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
@@ -482,6 +500,65 @@ function SecretInput(props: {
         </Pressable>
       )}
     </View>
+  );
+}
+
+/** How something is doing, with a value at the end and one line under it. Tapping it shows more. */
+export function StatusRow(props: {
+  readonly title: string;
+  readonly tone?: "danger";
+  readonly value?: string | undefined;
+  readonly line?: string | undefined;
+  readonly lineTone?: "danger";
+  readonly onPress?: () => void;
+}) {
+  const theme = useTheme();
+  const content = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 48,
+        paddingLeft: 18,
+        paddingRight: 18,
+        paddingTop: 10,
+        paddingBottom: 10,
+      }}
+    >
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text
+          fontSize={17}
+          color={props.tone === "danger" ? theme.danger : theme.foreground}
+          numberOfLines={1}
+        >
+          {props.title}
+        </Text>
+        {props.line === undefined ? null : (
+          <Text
+            fontSize={14}
+            color={props.lineTone === "danger" ? theme.danger : theme.muted}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {props.line}
+          </Text>
+        )}
+      </View>
+      {props.value === undefined ? null : (
+        <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+          {props.value}
+        </Text>
+      )}
+      {props.onPress === undefined ? null : (
+        <Icon name="chevron.right" size={14} color={theme.tertiary} />
+      )}
+    </View>
+  );
+  return props.onPress === undefined ? (
+    content
+  ) : (
+    <Pressable onPress={props.onPress}>{content}</Pressable>
   );
 }
 
