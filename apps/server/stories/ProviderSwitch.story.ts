@@ -202,6 +202,37 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect("[#64439] the handoff names the model last used before the switch", () => {
+    const t = Thread.ref("model-return-switch");
+    const miniModel = { ...codexModel, model: "gpt-5.4-mini" };
+    const turn = (prompt: string) => [
+      Story.turnStarts(t, new RegExp(prompt)),
+      Story.emit(Provider.turnCompleted(t)),
+    ];
+    return story(
+      Story.runningTurn(t, "first"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.switchProvider(t, miniModel)),
+      Story.when(Thread.send(t, "second")),
+      ...turn("second"),
+      Story.when(Thread.switchProvider(t, codexModel)),
+      Story.when(Thread.send(t, "third")),
+      ...turn("third"),
+      Story.when(Thread.switchProvider(t, claudeModel)),
+      Story.when(Thread.send(t, "fourth")),
+      Story.call(codex.unloadThread, { threadId: t }),
+      Story.succeed(codex.unloadThread),
+      ...turn("fourth"),
+      Story.projection(t, ({ turnItems }) => {
+        const handoff = turnItems.find((item) => item.type === "handoff");
+        assert.deepEqual(handoff?.type === "handoff" ? handoff.fromModelSelections : undefined, [
+          miniModel,
+          codexModel,
+        ]);
+      }),
+    );
+  });
+
   it.effect("reads only the newest tool items of a long history for the new provider", () => {
     const t1 = Thread.ref("long-history-switch");
     const command = (index: number) =>

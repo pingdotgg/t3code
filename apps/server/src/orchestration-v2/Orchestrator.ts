@@ -1971,6 +1971,19 @@ function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
   );
 }
 
+/** Each source model once, in the order last used, so the newest one sits next to the target. */
+function handoffModelSelections(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): ReadonlyArray<ModelSelection> {
+  const selections = new Map<string, ModelSelection>();
+  for (const { modelSelection } of runs) {
+    const key = `${modelSelection.instanceId}\0${modelSelection.model}`;
+    selections.delete(key);
+    selections.set(key, modelSelection);
+  }
+  return Array.from(selections.values());
+}
+
 function lastDeliveredRunForProviderThread(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns">,
   providerThreadId: OrchestrationV2ProviderThread["id"],
@@ -3826,14 +3839,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               ),
               toProviderInstanceId: queuedRun.providerInstanceId,
-              fromModelSelections: Array.from(
-                new Map(
-                  coveredRuns.map((run) => [
-                    `${run.modelSelection.instanceId}\0${run.modelSelection.model}`,
-                    run.modelSelection,
-                  ]),
-                ).values(),
-              ),
+              fromModelSelections: handoffModelSelections(coveredRuns),
               toModel: queuedRun.modelSelection.model,
               strategy: activeHandoff.strategy,
               summary: activeHandoff.summaryText,
@@ -8634,14 +8640,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             new Set(coveredRuns.map((run) => run.providerInstanceId)),
           ),
           toProviderInstanceId: input.modelSelection.instanceId,
-          fromModelSelections: Array.from(
-            new Map(
-              coveredRuns.map((run) => [
-                `${run.modelSelection.instanceId}\0${run.modelSelection.model}`,
-                run.modelSelection,
-              ]),
-            ).values(),
-          ),
+          fromModelSelections: handoffModelSelections(coveredRuns),
           toModel: input.modelSelection.model,
           strategy: restartHandoff.strategy,
           summary: restartHandoff.summaryText,
@@ -11454,14 +11453,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? []
             : [mergeBackSourceRun]
           : providerSwitchCoveredRuns;
-    const handoffFromModelSelections = Array.from(
-      new Map(
-        handoffSourceRuns.map((run) => [
-          `${run.modelSelection.instanceId}\0${run.modelSelection.model}`,
-          run.modelSelection,
-        ]),
-      ).values(),
-    );
+    const handoffFromModelSelections = handoffModelSelections(handoffSourceRuns);
     const handoffTurnItem: OrchestrationV2TurnItem | null =
       activeHandoff === null
         ? null
