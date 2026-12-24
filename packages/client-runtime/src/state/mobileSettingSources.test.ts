@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -6,9 +7,10 @@ import { mSource } from "gt-i18n";
 import { expect, it } from "vite-plus/test";
 
 import {
-  clearSettingInProjects,
+  clearSettingsInProjects,
   mobileSettingSources,
-  resetSettingWrites,
+  resetSettingsWrites,
+  restoreDefaults,
   type SourcesTarget,
   withProjectFiles,
 } from "./mobileSettingSources.ts";
@@ -47,11 +49,9 @@ it("lists the projects with their own value, and drops one without touching the 
   expect(source.note).toMatch(/ · 1 project differs$/);
   expect(source.projects).toMatchObject([{ projectId: app, label: "App", environment: null }]);
 
-  const [write] = clearSettingInProjects(
-    [target(mac, settings).environment],
-    source.projects,
+  const [write] = clearSettingsInProjects([target(mac, settings).environment], source.projects, [
     source.key,
-  );
+  ]);
   const cleared = applyServerSettingsPatch(settings, write!.patch);
   expect(cleared.projectSettingsOverrides[app]).toEqual({ defaultAutoPull: true });
   expect(streaming([target(mac, cleared)]).projects).toEqual([]);
@@ -62,7 +62,7 @@ it("resets a project to its environment, and an environment to the default", () 
   expect(streaming([project])).toMatchObject({ note: "This project", resettable: true });
   const followed = applyServerSettingsPatch(
     settings,
-    resetSettingWrites([project], "responseStreamingMode")[0]!.patch,
+    resetSettingsWrites([project], ["responseStreamingMode"])[0]!.patch,
   );
   expect(streaming([target(mac, followed, app)])).toMatchObject({ resettable: false });
 
@@ -71,9 +71,9 @@ it("resets a project to its environment, and an environment to the default", () 
     promptSuggestionsEnabled: !DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled,
   };
   expect(
-    resetSettingWrites(
+    resetSettingsWrites(
       [target(mac, customized), target(linux, DEFAULT_SERVER_SETTINGS)],
-      "promptSuggestionsEnabled",
+      ["promptSuggestionsEnabled"],
     ),
   ).toEqual([
     {
@@ -109,4 +109,42 @@ it("shows each place when they disagree, and what a repository's t3.json sets", 
     mSource,
   );
   expect(fromFile).toMatchObject({ value: "New worktree", note: "t3.json", resettable: false });
+});
+
+it("restores a page's defaults without the managed settings or the projects' values", () => {
+  const customized: ServerSettings = {
+    ...settings,
+    enableAgentBrowserAccess: !DEFAULT_SERVER_SETTINGS.enableAgentBrowserAccess,
+    promptSuggestionsEnabled: !DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled,
+  };
+  const managed = target(mac, customized);
+  const targets = [
+    {
+      ...managed,
+      environment: {
+        ...managed.environment,
+        serverConfig: {
+          settings: customized,
+          managedPolicy: {
+            organization: "Example Corp",
+            lockedSettings: ["promptSuggestionsEnabled"],
+          } as ManagedPolicySummary,
+        },
+      },
+    },
+  ];
+  const unchanged = target(linux, DEFAULT_SERVER_SETTINGS);
+  const restore = restoreDefaults(
+    mobileSettingSources("threads", [...targets, unchanged], false, groups, mSource),
+    [...targets, unchanged],
+    null,
+    mSource,
+  )!;
+  expect(restore.writes.map(({ environmentId }) => environmentId)).toEqual([mac]);
+  const restored = applyServerSettingsPatch(customized, restore.writes[0]!.patch);
+
+  expect(restored.enableAgentBrowserAccess).toBe(DEFAULT_SERVER_SETTINGS.enableAgentBrowserAccess);
+  expect(restored.promptSuggestionsEnabled).toBe(customized.promptSuggestionsEnabled);
+  expect(restored.projectSettingsOverrides).toEqual(settings.projectSettingsOverrides);
+  expect(restore.question.message).toMatch(/ on mac\. Projects keep their own values\.$/);
 });
