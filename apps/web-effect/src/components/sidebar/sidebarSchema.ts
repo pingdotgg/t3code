@@ -511,6 +511,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ChangedEnvironmentFilter: { excluded: Schema.Array(EnvironmentId) },
   UpdatedProjectQuery: { value: Schema.String },
   SelectedProjectFilter: { project: Schema.NullOr(ScopedProjectRef) },
+  /** The chip naming the project filter; a keyboard press keeps focus in the header. */
+  PressedClearProjectScope: { keyboard: Schema.Boolean },
   ToggledProjectInFilter: { project: ScopedProjectRef },
   ClosedProjectFilter: {},
   /** A project-menu action (pin, unpin, project-settings) from a project filter row. */

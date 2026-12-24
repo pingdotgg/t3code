@@ -15,4 +15,10 @@ describe("FontFamilyPicker", () => {
       "JetBrains Mono",
     ]);
   });
+
+  it("finds the default by its translated label typed without accents, as apps/web (#63632)", () => {
+    assert.deepStrictEqual(fontPickerItems(["Inter"], "predeter", "SF Pro", "Prédéterminée"), [
+      "__default__",
+    ]);
+  });
 });

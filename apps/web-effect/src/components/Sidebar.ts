@@ -164,6 +164,7 @@ import { SidebarDef } from "./sidebar/sidebarDef.ts";
 import { searchQueriesOf } from "./sidebar/sidebarStored.ts";
 import {
   listedDrafts,
+  ProjectScopeTriggerRef,
   SearchInputRef,
   shelfKeyOf,
   TreeButtonRef,
@@ -232,6 +233,7 @@ import {
   movedFocusedThread,
   projectMenuAction,
   revealedSelectedThread,
+  clearedProjectScope,
   resizeByKey,
   RunSidebarOperations,
   SaveThreadGroups,
@@ -1101,6 +1103,7 @@ export const SidebarNoDeps = SidebarDef.make({
         projectFilterOpen: false,
         projectQuery: "",
       }),
+    PressedClearProjectScope: ($, { keyboard }) => $.combine(clearedProjectScope(keyboard)),
     ToggledProjectInFilter: ($, { project }) =>
       $.combine(scopedTo(toggledProject($.model.projectScope, project), project)),
     PressedProjectQueryKey: ($, { key, shift }) => {
@@ -2011,6 +2014,13 @@ export const SidebarNoDeps = SidebarDef.make({
     const recent = showsRecentSearches(model, recentQueries);
     const recentAt =
       model.recentHighlight === null ? -1 : recentQueries.indexOf(model.recentHighlight);
+    const emptyShown =
+      !recent &&
+      !derived.searching &&
+      derived.folders === null &&
+      nothingActive &&
+      shownDrafts.length === 0 &&
+      (derived.settledCount === 0 || scoped.length > 0);
     const listChildren = recent
       ? [
           ...recentQueries.map((query, index) =>
@@ -2122,10 +2132,7 @@ export const SidebarNoDeps = SidebarDef.make({
               activeKey: h.props.activeDraftKey ?? null,
               fileDragOver: model.draftFileDrop ?? null,
             }),
-            derived.folders === null &&
-            nothingActive &&
-            shownDrafts.length === 0 &&
-            (derived.settledCount === 0 || scoped.length > 0)
+            emptyShown
               ? h.li
                   .key("empty")
                   .class(
@@ -2526,7 +2533,9 @@ export const SidebarNoDeps = SidebarDef.make({
                           label: projectScopeLabel,
                           element: SidebarIconButton(h, {
                             label: projectScopeLabel,
-                            element: popover.trigger({ element: h.button }),
+                            element: popover.trigger({
+                              element: h.button.ref(ProjectScopeTriggerRef),
+                            }),
                             size: 7,
                             active: model.projectFilterOpen,
                           }).children(
@@ -2584,6 +2593,28 @@ export const SidebarNoDeps = SidebarDef.make({
                 }),
               ),
             ),
+            scoped.length > 0 &&
+              !emptyShown &&
+              h.div.class("mt-1 flex px-2").children(
+                sidebarTip(h, {
+                  id: "project-scope-chip",
+                  label: m(msg("Show all projects")),
+                  element: Button(h, { variant: "outline", size: "xs" })
+                    .class("max-w-full")
+                    .on("click", ({ pointerType }) =>
+                      SidebarMessage.PressedClearProjectScope({ keyboard: pointerType === "" }),
+                    )
+                    .children(
+                      h.span.class("sr-only").children(m(msg("Show all projects"))),
+                      LucideIcon(h, ListFilter, { size: 16 }).attr("aria-hidden", "true"),
+                      h.span
+                        .class("truncate")
+                        .attr("dir", "auto")
+                        .children(scoped.map((project) => project.title).join(", ")),
+                      LucideIcon(h, X, { size: 16 }).attr("aria-hidden", "true"),
+                    ),
+                }),
+              ),
           ),
 
           // Folders dropped from the OS file manager open as projects; rows take file drops first.
@@ -2680,6 +2711,7 @@ export const SidebarNoDeps = SidebarDef.make({
                             id: "settings",
                             label: m(msg("Settings")),
                             element: SidebarIconButton(h, {
+                              shrinks: true,
                               label: m(msg("Settings")),
                               onPress: SidebarMessage.PressedOpenSettings(),
                               active:
@@ -2702,6 +2734,7 @@ export const SidebarNoDeps = SidebarDef.make({
                               id: "pull-requests",
                               label: m(msg("Pull requests")),
                               element: SidebarIconButton(h, {
+                                shrinks: true,
                                 label: m(msg("Pull requests")),
                                 onPress: SidebarMessage.PressedNavigate({
                                   target: "pull-requests",
@@ -2716,6 +2749,7 @@ export const SidebarNoDeps = SidebarDef.make({
                                 msg({ context: "sidebar link to the list of issues" })`Issues`,
                               ),
                               element: SidebarIconButton(h, {
+                                shrinks: true,
                                 label: m(
                                   msg({ context: "sidebar link to the list of issues" })`Issues`,
                                 ),
@@ -2727,6 +2761,7 @@ export const SidebarNoDeps = SidebarDef.make({
                               id: "usage",
                               label: m(msg("Usage")),
                               element: SidebarIconButton(h, {
+                                shrinks: true,
                                 label: m(msg("Usage")),
                                 onPress: SidebarMessage.PressedNavigate({ target: "usage" }),
                                 active: h.props.activeRouteTag === "Usage",
@@ -2736,8 +2771,6 @@ export const SidebarNoDeps = SidebarDef.make({
                     shownUndoNotice !== null
                       ? UndoNotice(h, m, shownUndoNotice, undoShortcut)
                       : null,
-                    // In a browser it shows only while connected machines or providers can update.
-                    SidebarUpdatePill(h, {}),
                     model.hostPressures.length > 0 &&
                       SidebarHostPressureWarning(h, {
                         key: "host-pressure",
@@ -2766,6 +2799,8 @@ export const SidebarNoDeps = SidebarDef.make({
                                 shift: false,
                               }),
                       }),
+                    // In a browser it shows only while connected machines or providers can update.
+                    SidebarUpdatePill(h, {}),
                   ),
             }),
           ),

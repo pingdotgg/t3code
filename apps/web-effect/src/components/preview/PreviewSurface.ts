@@ -2161,7 +2161,7 @@ function MoreMenu(
   const items = [
     ...(find === null ? [] : [{ value: "find", label: m(msg("Find on page")) }]),
     { value: "hard-reload", label: m(msg("Hard reload")) },
-    ...(native ? [{ value: "devtools", label: m(msg("Open DevTools")) }] : []),
+    ...(native ? [{ value: "devtools", label: m(msg("Toggle DevTools")) }] : []),
     {
       value: "device-toolbar",
       label: options.deviceToolbarOpen
@@ -2225,7 +2225,7 @@ function MoreMenu(
                 ),
             Menu.Item(h, menu, { value: "hard-reload" }).children(m(msg("Hard reload"))),
             native
-              ? Menu.Item(h, menu, { value: "devtools" }).children(m(msg("Open DevTools")))
+              ? Menu.Item(h, menu, { value: "devtools" }).children(m(msg("Toggle DevTools")))
               : null,
             Menu.Item(h, menu, { value: "device-toolbar" }).children(
               options.deviceToolbarOpen

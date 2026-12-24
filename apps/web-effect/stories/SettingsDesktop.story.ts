@@ -381,6 +381,32 @@ it.effect(
 );
 
 it.effect(
+  "Tailscale HTTPS sets up without Network access, before Tailscale is detected, as apps/web (#64023)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const tailscale = HtmlLocator.role("switch", { name: "Enable Tailscale HTTPS" });
+      yield* play.expect(tailscale).toHaveAttribute("aria-checked", "false");
+      yield* play.click(tailscale);
+      yield* play.expect(Locator.text("Set up Tailscale HTTPS?")).toExist();
+      yield* play.expect(Locator.text("Pending MagicDNS endpoint")).toExist();
+    }).pipe(
+      Effect.provide(
+        desktopApp("/settings/access", {
+          getServerExposureState: async () => ({
+            mode: "local-only",
+            endpointUrl: null,
+            advertisedHost: null,
+            tailscaleServeEnabled: false,
+            tailscaleServePort: 443,
+          }),
+          getAdvertisedEndpoints: async () => [],
+        }),
+      ),
+    ),
+);
+
+it.effect(
   "the desktop's General settings turn T3 Connect join request notifications off, as apps/web (#61647)",
   () =>
     Effect.gen(function* () {

@@ -12,6 +12,8 @@ import { readStoredText, writeStoredText } from "./storage.ts";
 // apps/web's uiStateStore, which both apps read and write under its key: the sidebar's folders,
 // filter and manual order, the default pairing endpoint and the last merge method.
 const UI_STATE_KEY = "t3code:ui-state:v1";
+// apps/web's per-tab copy of the project filter, so a reload keeps this tab's own filter.
+const TAB_PROJECT_SCOPE_KEY = "t3code:sidebar-project-scope:v1";
 const LEGACY_UI_STATE_KEYS = [
   "t3code:renderer-state:v8",
   "t3code:renderer-state:v7",
@@ -140,6 +142,25 @@ export const readUiState = (): UiState => {
   return lastRead.state;
 };
 
+const decodeStrings = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.Unknown)),
+);
+const writeTabProjectScope = (keys: ReadonlyArray<string>) =>
+  writeStoredText(TAB_PROJECT_SCOPE_KEY, JSON.stringify(keys), "session");
+
+/**
+ * apps/web's readInitialState project filter: this tab's own copy, which a reload keeps. A new tab
+ * or app launch starts from the shared copy and seeds its own from it.
+ */
+export const readTabProjectScopeKeys = (): ReadonlyArray<string> => {
+  const raw = readStoredText(TAB_PROJECT_SCOPE_KEY, "session");
+  const own = raw === null ? Option.none() : decodeStrings(raw);
+  if (Option.isSome(own)) return stringsOf(own.value);
+  const shared = readUiState().sidebarProjectScopeKeys;
+  writeTabProjectScope(shared);
+  return shared;
+};
+
 /** apps/web's persistState file. */
 const serializeUiState = (state: UiState) =>
   JSON.stringify({
@@ -227,6 +248,9 @@ export const UpdateUiState = Command.make(
     Effect.sync(() => {
       const before = readUiState();
       const after = applyUiStateChange(before, change);
+      if (change._tag === "SetProjectScopeKeys" || change._tag === "SetEnvironmentFilter") {
+        writeTabProjectScope(stringsOf(change.keys));
+      }
       if (after !== before && writeStoredText(UI_STATE_KEY, serializeUiState(after))) {
         for (const key of LEGACY_UI_STATE_KEYS) writeStoredText(key, null);
       }

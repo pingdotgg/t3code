@@ -1586,16 +1586,25 @@ function browseOf(
   );
 }
 
-// One update and the render after it ask for the same groups; build them once per Model.
-const builtGroups = new WeakMap<
-  CommandPaletteModel,
-  {
-    readonly props: CommandPaletteProps;
-    readonly m: M;
-    readonly results: PaletteResults;
-    readonly groups: ReturnType<typeof buildGroups>;
-  }
->();
+interface BuiltGroups {
+  readonly model: CommandPaletteModel;
+  readonly props: CommandPaletteProps;
+  readonly m: M;
+  readonly results: PaletteResults;
+  readonly groups: ReturnType<typeof buildGroups>;
+}
+
+/** The fields only the highlight moves; the groups read `activeIndex` only to widen content search. */
+const sameRowsModel = (a: CommandPaletteModel, b: CommandPaletteModel) =>
+  a === b ||
+  ((Object.keys(a) as Array<keyof CommandPaletteModel>).every(
+    (key) => key === "activeIndex" || key === "activeItem" || a[key] === b[key],
+  ) &&
+    contentSearchShown(a.searchVisible, a.activeIndex) ===
+      contentSearchShown(b.searchVisible, b.activeIndex));
+
+// Moving the highlight changes the Model but not its rows, so the last build is kept for it.
+let lastBuilt: BuiltGroups | null = null;
 
 function groupsFor(
   props: CommandPaletteProps,
@@ -1603,9 +1612,9 @@ function groupsFor(
   m: M,
   results: PaletteResults,
 ) {
-  const built = builtGroups.get(model);
+  const built = lastBuilt;
   if (
-    built !== undefined &&
+    built !== null &&
     built.props === props &&
     built.m === m &&
     built.results.messages === results.messages &&
@@ -1616,12 +1625,13 @@ function groupsFor(
     built.results.browse === results.browse &&
     built.results.discovery === results.discovery &&
     built.results.servers === results.servers &&
-    built.results.previewUrl === results.previewUrl
+    built.results.previewUrl === results.previewUrl &&
+    sameRowsModel(built.model, model)
   ) {
     return built.groups;
   }
   const groups = buildGroups(props, model, m, results);
-  builtGroups.set(model, { props, m, results, groups });
+  lastBuilt = { model, props, m, results, groups };
   return groups;
 }
 

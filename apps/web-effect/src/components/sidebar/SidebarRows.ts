@@ -675,16 +675,21 @@ const trackRowFocus = (li: H["li"], row: string) =>
     .on("focusin", ({ within }) => (within ? undefined : SidebarMessage.FocusedThreadRow({ row })))
     .on("focusout", ({ within }) => (within ? undefined : SidebarMessage.LeftThreadRow({ row })));
 
-function surfaceClass(view: RowView, recede: boolean) {
+/** `tinted`: the row sits in a colored group, whose own tint mutes the draft's amber. */
+function surfaceClass(view: RowView, recede: boolean, tinted = false) {
   return [
     "group relative w-full cursor-pointer select-none overflow-hidden rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     view.isActive
       ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
       : view.isSelected
         ? "bg-sidebar-row-selected text-sidebar-foreground"
-        : recede
-          ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-          : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+        : view.hasDraft
+          ? tinted
+            ? "bg-warning/8 text-sidebar-foreground hover:bg-warning/12"
+            : "bg-warning/4 text-sidebar-foreground hover:bg-warning/8"
+          : recede
+            ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+            : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
     view.dragged
       ? "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg"
       : "",
@@ -1059,7 +1064,8 @@ function OutlineLines(h: H, view: RowView, thread: SidebarThread) {
       bottom: underTitleLine,
     },
     titleLine: "middle",
-    keepLines: ["bottom"],
+    // Kept whenever a card line is kept, or an end item draws so the provider icon stays put.
+    keepLines: layout.keepLines.length > 0 || endLead !== undefined ? ["bottom"] : [],
     hasContent: (token) => present(node(token)),
   });
   const draw = (tokens: ReadonlyArray<SidebarRowToken> | null) =>
@@ -1525,6 +1531,8 @@ export function SlimRow(
               ),
             ];
   const receded = section === "settled";
+  // A thread dragged on its own can land in another group, so it drops its tint.
+  const tinted = !!outline?.tint && ctx.model.settings.groupTint === true && !view.dragged;
   const row = trackRowFocus(h.li, key);
   // A member that shows its pull request reads it live while near view, as a card does.
   const lease = shows(view.layout, "pullRequest") ? rowLease(thread, view.livePullRequest) : null;
@@ -1535,8 +1543,7 @@ export function SlimRow(
     .class(
       "list-none",
       outline === null ? "" : "relative ps-5",
-      // A thread dragged on its own can land in another group, so it drops its tint.
-      outline?.tint && ctx.model.settings.groupTint === true && !view.dragged
+      tinted && outline?.tint
         ? [
             "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
             outline.last ? "before:rounded-b-md" : "",
@@ -1564,7 +1571,7 @@ export function SlimRow(
             ),
       rowSurface(h, view, state, thread, section)
         .class(
-          surfaceClass(view, receded),
+          surfaceClass(view, receded, tinted),
           multiline ? "flex flex-col justify-center py-1.5" : "flex h-9 items-center",
           outline === null ? "px-2.5" : "ps-3 pe-2.5",
         )

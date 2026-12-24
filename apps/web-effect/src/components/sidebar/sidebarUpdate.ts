@@ -112,6 +112,7 @@ import {
   listedDrafts,
   sidebarTreeRows,
   focusTarget,
+  ProjectScopeTriggerRef,
   shelfKeyOf,
   SearchInputRef,
   ThreadRowRef,
@@ -750,6 +751,14 @@ export const environmentFilterChanged = (excluded: ReadonlyArray<EnvironmentId>)
       .emit(SidebarEvents.ChangedEnvironmentFilter({ excluded }))
       .emit(SidebarEvents.ChangedProjectScope({ keys }));
   });
+
+/** Clearing unmounts the filter chip; a keyboard press hands focus to the filter trigger. */
+export const clearedProjectScope = (keyboard: boolean) =>
+  SidebarDef.update(($) =>
+    keyboard
+      ? $.combine(scopedTo([])).run(HtmlCommand.focus(ProjectScopeTriggerRef, silent))
+      : $.combine(scopedTo([])),
+  );
 
 /**
  * apps/web's route reveal: history, the palette and links can open a thread the project filter

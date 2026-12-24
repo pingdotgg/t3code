@@ -13,7 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
-import { thread } from "../testkit/FakeServer.ts";
+import { project, thread } from "../testkit/FakeServer.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
 const threeThreads = [
@@ -154,4 +154,53 @@ it.effect(
         .expect(HtmlLocator.role("button", { name: /^Settled/ }))
         .toHaveAttribute("aria-expanded", "false");
     }).pipe(Effect.provide(sidebarApp)),
+);
+
+it.effect(
+  "the sidebar names its active project filter and clears it in one click, as apps/web (#63694)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const chip = HtmlLocator.role("button", { name: /^Show all projects/ });
+      const scopeTrigger = HtmlLocator.role("button", { name: "Projects" });
+      yield* play.expect(chip).toBeAbsent();
+      yield* play.click(scopeTrigger);
+      yield* play.click(HtmlLocator.role("option", { name: "docs-site" }));
+      yield* play.expect(row("Write the docs")).toExist();
+      yield* play.expect(row("Try Effect UI")).toBeAbsent();
+      yield* play.expect(Locator.inside(chip, Locator.text("docs-site"))).toExist();
+
+      yield* play.click(chip);
+      yield* play.expect(chip).toBeAbsent();
+      yield* play.expect(row("Try Effect UI")).toExist();
+
+      // A keyboard press unmounts the chip, so focus moves to the filter's trigger.
+      yield* play.click(scopeTrigger);
+      yield* play.click(HtmlLocator.role("option", { name: "docs-site" }));
+      yield* play.fire(chip, "click", { ...pointer, button: 0, pointerType: "" });
+      yield* play.expect(chip).toBeAbsent();
+      yield* play.expect(scopeTrigger).toBeFocused();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/threads/thread-1",
+            primary: {
+              shell: {
+                projects: [
+                  project({ id: "proj-1" }),
+                  project({ id: "proj-2", title: "docs-site", workspaceRoot: "/workspace/docs" }),
+                ],
+                threads: [
+                  ...threeThreads,
+                  thread({ id: "thread-4", projectId: "proj-2", title: "Write the docs" }),
+                ],
+              },
+            },
+          }),
+          ImageLightbox.layer,
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );

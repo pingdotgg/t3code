@@ -1,5 +1,6 @@
 import {
   type PullRequestListEntry,
+  type PullRequestListProjectError,
   type PullRequestStack,
   PullRequestUnavailableError,
 } from "@t3tools/contracts/pullRequest";
@@ -31,6 +32,8 @@ export interface PullRequestsOptions {
   readonly approvalAdvisory?: boolean;
   /** The host holds its activity reads until `releaseActivity`, as a slow host does. */
   readonly holdActivity?: boolean;
+  /** The projects whose hosts refused a search, for every search (a query) the list sends. */
+  readonly searchErrors?: ReadonlyArray<PullRequestListProjectError>;
 }
 
 const VIEWER = "julius";
@@ -121,7 +124,7 @@ export const install = (
               .toLowerCase()
               .includes(q),
         ),
-      errors: [],
+      errors: q === undefined ? [] : (options.searchErrors ?? []),
       truncated: false,
       nextCursors: {},
     });

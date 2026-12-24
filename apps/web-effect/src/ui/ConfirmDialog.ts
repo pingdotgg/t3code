@@ -1,4 +1,5 @@
 import type * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
 import * as Schema from "effect/Schema";
 import { msg, type M as Messages } from "gt-i18n";
 
@@ -43,6 +44,8 @@ export const Root = <M>(
     readonly onConfirm: M;
     readonly onCancel: M;
     readonly key?: string | undefined;
+    /** Scrolls between the question and the buttons. */
+    readonly details?: View.Children<M, never> | null | undefined;
   },
 ) => {
   const { m, state } = options;
@@ -62,6 +65,7 @@ export const Root = <M>(
                   .class("whitespace-pre-line")
                   .children(question.description),
           ),
+          options.details == null ? null : Dialog.Panel(h).children(options.details),
           Dialog.Footer(h).children(
             Button(h, { variant: "outline", onPress: options.onCancel }).children(
               question?.cancelLabel ?? m(msg("Cancel")),

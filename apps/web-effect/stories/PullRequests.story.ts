@@ -15,6 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { CLEAN_MAIN_CHECKOUT, project, thread } from "../testkit/FakeServer.ts";
+import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { actor, initialMemoryPullRequests } from "../testkit/fixtures/SourceControl.ts";
 import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
 
@@ -607,4 +608,71 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect(
+  "a search a host refused says it could not finish rather than that nothing matches, as apps/web (#64080)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(Locator.text("Could not finish searching for “zzz-none”", { exact: true }))
+        .toExist();
+      yield* play
+        .expect(
+          Locator.text(
+            "codething-mvp: o/r could not be read due to a rate limit. Try again later. 1 more project could not be searched.",
+            { exact: true },
+          ),
+        )
+        .toExist();
+      yield* play.expect(Locator.text("Nothing matches “zzz-none”")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/pull-requests?q=zzz-none",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              pullRequests: {
+                hosted: hosted(),
+                searchErrors: [
+                  {
+                    projectId: ProjectId.make("proj-1"),
+                    projectTitle: "codething-mvp",
+                    message: "o/r could not be read due to a rate limit. Try again later.",
+                  },
+                  {
+                    projectId: ProjectId.make("proj-2"),
+                    projectTitle: "docs",
+                    message: "o/docs could not be read.",
+                  },
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect("the comment order is remembered across pull requests, in apps/web's key (#62633)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(row(142));
+    yield* play.click(HtmlLocator.role("button", { name: "Show oldest comments first" }));
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Show newest comments first" }))
+      .toExist();
+    const { local } = yield* storedLocally;
+    assert.strictEqual(local?.["t3code:pull-request-comment-order:v1"], '"oldest"');
+    // Another pull request opens in the same order.
+    yield* play.click(row(138));
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Show newest comments first" }))
+      .toExist();
+  }).pipe(Effect.provide(pullRequestsApp())),
 );

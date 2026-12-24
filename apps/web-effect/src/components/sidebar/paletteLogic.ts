@@ -1028,13 +1028,13 @@ function currentThreadLeadItems(input: PaletteContext): ReadonlyArray<PaletteIte
     input.linkPullRequestAvailable === true && {
       id: "action:link-pull-request",
       label: input.m(msg("Link pull request to thread")),
-      keywords: ["link", "pull request", "pr", "attach", "stack"],
+      keywords: ["link", "pull request", "pr", "merge request", "mr", "attach", "stack"],
       action: { _tag: "LinkPullRequest", thread: thread.ref },
     },
     input.linkPullRequestAvailable === true && {
       id: "action:open-thread-pull-requests",
       label: input.m(msg("Show linked items")),
-      keywords: ["pull requests", "issues", "linked", "stack", "prs"],
+      keywords: ["pull requests", "merge requests", "issues", "linked", "stack", "prs", "mrs"],
       disabled: (thread.pullRequests?.length ?? 0) === 0 && (thread.issues?.length ?? 0) === 0,
       action: { _tag: "ShowLinkedItems", thread: thread.ref },
     },

@@ -3,8 +3,10 @@
 // Every msg() keeps apps/web's text and $context byte for byte, so its translations apply.
 // Plain-string search terms list host names, which stay English.
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg } from "gt-i18n";
 
+import { SUPPORTED_LOCALES } from "../../i18n/messages.ts";
 import type { CoreSettingsSearchEntry } from "./CoreSettingsSearch.ts";
 
 export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> = [
@@ -612,6 +614,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
       msg(
         "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
       ),
+      ...languageSearchTerms(SUPPORTED_LOCALES),
     ],
   },
   {

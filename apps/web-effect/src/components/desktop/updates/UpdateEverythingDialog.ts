@@ -1,4 +1,5 @@
 import type * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 
@@ -32,6 +33,8 @@ export interface UpdateEverythingDialogOptions<M> {
   readonly title?: string | undefined;
   readonly confirmLabel?: string | undefined;
   readonly notes?: ReadonlyArray<string> | undefined;
+  /** This app's release notes, when the run installs its update. */
+  readonly releaseNotes?: View.Children<M, never> | null | undefined;
   /** Shown in place of running-thread counts; disables the confirm button. */
   readonly disabledReason?: string | null | undefined;
   /** The confirmed work is starting; it cannot be cancelled from here. */
@@ -68,7 +71,9 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
   const busy = options.busy === true;
   const running = options.running;
   const hasNothingToUpdate = options.title === undefined && updating.length === 0;
-  const hasBody = notes.length > 0 || updating.length > 0 || skipped.length > 0;
+  const releaseNotes = options.releaseNotes ?? null;
+  const hasBody =
+    notes.length > 0 || updating.length > 0 || skipped.length > 0 || releaseNotes !== null;
   const description = [
     options.version === null
       ? null
@@ -188,6 +193,12 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
                         ]),
                       ),
                   ),
+              releaseNotes === null
+                ? null
+                : h.section
+                    .attr("aria-label", m(msg("Update release notes")))
+                    .class("border-t pt-3")
+                    .children(releaseNotes),
             ),
           Dialog.Footer(h).children(
             disabledReason !== null

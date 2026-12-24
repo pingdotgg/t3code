@@ -62,7 +62,7 @@ export const pullRequestCopyTarget = (url: string, m: M): CopyReferenceTarget =>
     paletteTitle: m(
       msg`Copy ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} link`,
     ),
-    keywords: ["copy", "pull request", "pr", "mr", "link", "url", "reference"],
+    keywords: ["copy", "pull request", "pr", "merge request", "mr", "link", "url", "reference"],
     successTitle: m(
       msg`${select({ term }, { mr: "MR", cr: "Change request", other: "PR" })} link copied`,
     ),

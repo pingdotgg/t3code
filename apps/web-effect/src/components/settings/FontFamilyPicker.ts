@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
@@ -44,7 +45,8 @@ export function fontPickerItems(
 ): ReadonlyArray<string> {
   const needle = query.trim().toLowerCase();
   return [
-    ...(defaultFamily.toLowerCase().includes(needle) || defaultLabel.toLowerCase().includes(needle)
+    ...(defaultFamily.toLowerCase().includes(needle) ||
+    foldSearchText(defaultLabel).includes(foldSearchText(needle))
       ? [DEFAULT_FONT_VALUE]
       : []),
     ...families.filter((family) => needle.length === 0 || family.toLowerCase().includes(needle)),

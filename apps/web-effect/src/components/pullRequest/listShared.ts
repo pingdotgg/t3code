@@ -165,7 +165,7 @@ const OptionBody = <M>(h: Html.H<M>, option: FilterOption) => [
           .style(option.dot === null ? {} : { backgroundColor: option.dot })
       : OptionIcon(h, option.icon),
   h.span
-    .class("min-w-0 flex-1 truncate")
+    .class("min-w-0 flex-1 truncate text-left")
     .attr("dir", textDirection(option.label))
     .children(option.label),
   option.detail === undefined
