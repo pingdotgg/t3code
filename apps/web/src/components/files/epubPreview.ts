@@ -990,14 +990,14 @@ export async function openEpub(archive: JSZip) {
       for (const par of find(overlay, "smil:par").slice(0, 4096)) {
         const audio = par.children.find((child) => child.name === "smil:audio");
         const target = par.children.find((child) => child.name === "smil:text")?.attrs.src;
-        const textPath = target?.split("#", 1)[0];
-        if (!textPath || localPath(archive, narrationPath, textPath) !== path || !audio) continue;
+        const location = target && resolve(narrationPath, target);
+        if (!location || chapters[location.index]?.path !== path || !audio) continue;
         const begin = mediaTime(audio.attrs.clipBegin) ?? 0;
         const end = mediaTime(audio.attrs.clipEnd);
         if (end !== undefined && end <= begin) continue;
         const src = await resource(localPath(archive, narrationPath, audio.attrs.src ?? ""));
         if (!src) continue;
-        const anchor = target && resolve(narrationPath, target)?.anchor;
+        const { anchor } = location;
         cues.push({
           src,
           begin,

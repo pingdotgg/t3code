@@ -1,6 +1,7 @@
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 
-// Prefer a literal filename only if it resolves to a chapter in the reading order.
+// Nonbreaking spaces can belong to a filename, so the literal name wins, but only
+// when it is a chapter: a book can also ship a padded copy outside the reading order.
 export function resolveEpubLocation(
   base: string,
   href: string,
@@ -15,11 +16,9 @@ export function resolveEpubLocation(
     const target = lookup(candidate);
     return target ? chapterIndex.get(target) : undefined;
   };
-  const literal = trimAsciiWhitespace(rawPath);
-  const trimmed = rawPath.trim();
   const index = samePage
     ? (current ?? chapterIndex.get(base))
-    : (chapter(literal) ?? (literal !== trimmed ? chapter(trimmed) : undefined));
+    : (chapter(trimAsciiWhitespace(rawPath)) ?? chapter(rawPath.trim()));
   if (index === undefined) return;
   let anchor = fragment;
   if (anchor) {
