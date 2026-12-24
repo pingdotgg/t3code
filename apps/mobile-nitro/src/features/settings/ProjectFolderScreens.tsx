@@ -36,7 +36,7 @@ import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -320,6 +320,8 @@ export function ProjectFolderScreen() {
   const [fieldKey, setFieldKey] = useState(0);
   const { saving, write } = useProjectFolderChange();
   const [browsing] = useState(createBrowseNavigationCoordinator);
+  // A folder still loading must not land in the kept path after leaving.
+  useEffect(() => () => browsing.invalidate(), [browsing]);
   // A picked folder is not in the field until it loaded; adding would take the one before it.
   const [opening, setOpening] = useState(false);
   const workspaceRoot = checkout?.workspaceRoot ?? "";
@@ -359,7 +361,10 @@ export function ProjectFolderScreen() {
     if (text === query) return;
     browsing.invalidate();
     setOpening(false);
-    setDraft(resolvePastedPath(query, text));
+    const path = resolvePastedPath(query, text);
+    setDraft(path);
+    // The field keeps its own text, so a pasted path that replaces what was there draws a new one.
+    if (path !== text) setFieldKey((key) => key + 1);
     setError(null);
   };
   // Loads the folder before showing it, so the list doesn't blink empty in between.

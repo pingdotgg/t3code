@@ -68,12 +68,12 @@ async function writeAll(
   if (failures.length > 0) alert(mNow(msg("Could not save settings")), failures.join("\n\n"));
 }
 
-/** The model new threads of a project start with, and how to change or reset it. */
-export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
-  const m = useMessages();
-  const environments = useAtomValue(settingsTargetsAtom);
-  const configs = useAtomValue(environmentServerConfigsAtom);
-  const writers = useAtomValue(settingsWritersAtom);
+/** A project's checkouts with the models each can run now. */
+function readModelTargets(
+  environments: Atom.Type<typeof settingsTargetsAtom>,
+  members: ReadonlyArray<EnvironmentProject>,
+  configs: Atom.Type<typeof environmentServerConfigsAtom>,
+) {
   const targets = resolveMobileSettingsTargets(environments, members);
   const models = targets.map((target) => {
     const config = configs.get(target.environment.environmentId) ?? null;
@@ -87,10 +87,26 @@ export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
       canRun: (selection: ModelSelection) => find(selection) !== null,
     } as const;
   });
+  return { models, targets };
+}
+
+/** The model new threads of a project start with, and how to change or reset it. */
+export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
+  const m = useMessages();
+  const environments = useAtomValue(settingsTargetsAtom);
+  const configs = useAtomValue(environmentServerConfigsAtom);
+  const writers = useAtomValue(settingsWritersAtom);
+  const { models, targets } = readModelTargets(environments, members, configs);
   const state = projectModelState(models, m);
   const labelOf = (id: string) =>
     environments.find((entry) => entry.environmentId === id)?.label ?? id;
   const save = (selection: ModelSelection) => {
+    // The picker keeps this callback while it is open, so read what is there now.
+    const { models, targets } = readModelTargets(
+      appAtomRegistry.get(settingsTargetsAtom),
+      members,
+      appAtomRegistry.get(environmentServerConfigsAtom),
+    );
     const missing = environmentWithoutModel(models, selection);
     if (missing !== null) {
       alert(

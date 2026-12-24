@@ -17,7 +17,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";
 import { T, useGT } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Keyboard } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -67,6 +67,8 @@ export function SettingsProjectFolderRouteScreen({
   const [error, setError] = useState<string | null>(null);
   const { saving, write } = useProjectFolderChange();
   const [browsing] = useState(createBrowseNavigationCoordinator);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a folder still loading must not land in the kept path after leaving
+  useEffect(() => () => browsing.invalidate(), [browsing]);
   // A picked folder is not in the field until it loaded; adding would take the one before it.
   const [opening, setOpening] = useState(false);
   const loadFolder = useAtomQueryRunner(filesystemEnvironment.browse, {
