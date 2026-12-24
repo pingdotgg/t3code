@@ -13,13 +13,14 @@ import {
   createRuntimeCommand,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   RelayClientEnvironmentRecord,
   RelayHostRequest,
   RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import * as Runtime from "../../lib/runtime";

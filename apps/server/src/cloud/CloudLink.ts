@@ -1,9 +1,9 @@
-import {
-  type EnvironmentCloudLinkStateResult,
-  type EnvironmentCloudTunnelResult,
-  type EnvironmentCloudPreferencesRequest,
-  type EnvironmentCloudRelayConfigResult,
-} from "@t3tools/contracts";
+import type {
+  EnvironmentCloudLinkStateResult,
+  EnvironmentCloudTunnelResult,
+  EnvironmentCloudPreferencesRequest,
+  EnvironmentCloudRelayConfigResult,
+} from "@t3tools/contracts/environmentHttp";
 import {
   RelayCloudEnvironmentHealthProofPayload,
   type RelayCloudEnvironmentHealthRequest,
@@ -31,6 +31,7 @@ import {
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   decodeRelayJwt,
+  importRelayMintPublicKey,
   normalizeRelayIssuer,
   RELAY_HEALTH_REQUEST_TYP,
   RELAY_HEALTH_RESPONSE_TYP,
@@ -38,7 +39,6 @@ import {
   RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
   RELAY_MINT_REQUEST_TYP,
   RELAY_MINT_RESPONSE_TYP,
-  verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import { isSecureRelayUrl, normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Cause from "effect/Cause";
@@ -46,8 +46,6 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Hex from "effect/encoding/Hex";
-import * as Signature from "effect/crypto/Signature";
-import * as Jwk from "effect/jose/Jwk";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -61,7 +59,9 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpServer from "effect/http/HttpServer";
 
@@ -80,6 +80,7 @@ import {
   setCliDesiredCloudLink,
 } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
+import * as CloudMintKeys from "./CloudMintKeys.ts";
 import {
   AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   CLOUD_DIRECT_ACCESS,
@@ -87,6 +88,7 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
+  CLOUD_MINT_KEY_MANIFEST,
   CLOUD_MINT_PUBLIC_KEY,
   decodeConfirmedOrigin,
   decodeRuntimeConfig,
@@ -145,7 +147,7 @@ const RELAY_CONFIG_FIELD_MESSAGES = {
   relayIssuer: "Relay issuer must be a secure absolute HTTPS URL.",
   environmentCredential: "Relay environment credential is required.",
   cloudUserId: "Cloud user id is required.",
-  cloudMintPublicKey: "Cloud mint public key must be a valid Ed25519 public key.",
+  cloudMintPublicKey: "Cloud mint public key must be a valid Ed25519 or ML-DSA-65 public key.",
 } as const;
 
 export class CloudLinkRelayConfigInvalidError extends Schema.TaggedError<CloudLinkRelayConfigInvalidError>()(
@@ -212,6 +214,15 @@ export class CloudLinkProofRejectedError extends Schema.TaggedError<CloudLinkPro
 ) {
   override get message(): string {
     return `Invalid cloud ${this.request} request.`;
+  }
+}
+
+export class CloudLinkProofUnavailableError extends Schema.TaggedError<CloudLinkProofUnavailableError>()(
+  "CloudLinkProofUnavailableError",
+  { request: SignedRelayRequest },
+) {
+  override get message(): string {
+    return `Cloud ${this.request} request cannot be checked yet; retry later.`;
   }
 }
 
@@ -302,6 +313,7 @@ const isPermanentLinkError = Schema.is(
     CloudLinkAuthorizationMissingError,
     CloudLinkProofRejectedError,
     CloudLinkProofReplayedError,
+    CloudLinkProofUnavailableError,
     CloudLinkTunnelSupersededError,
   ]),
 );
@@ -351,7 +363,7 @@ export function consumeCloudReplayGuards(input: {
 function validateCloudMintPublicKey(
   publicKey: string,
 ): Effect.Effect<void, CloudLinkRelayConfigInvalidError> {
-  return Jwk.importSpki(publicKey.replace(/\\n/g, "\n"), "EdDSA").pipe(
+  return importRelayMintPublicKey(publicKey).pipe(
     Effect.asVoid,
     Effect.mapError(
       (cause) => new CloudLinkRelayConfigInvalidError({ field: "cloudMintPublicKey", cause }),
@@ -406,6 +418,7 @@ export type CloudLinkError =
   | CloudLinkOriginInvalidError
   | CloudLinkProofRejectedError
   | CloudLinkProofReplayedError
+  | CloudLinkProofUnavailableError
   | CloudLinkRelayConfigInvalidError
   | CloudLinkTunnelSupersededError;
 
@@ -498,6 +511,7 @@ export class CloudLink extends Context.Service<
       RelayEnvironmentHealthResponse,
       | CloudLinkProofRejectedError
       | CloudLinkProofReplayedError
+      | CloudLinkProofUnavailableError
       | CloudLinkInternalError
       | EnvironmentAuth.ServerAuthInternalError
       | ManagedLimits.ManagedPolicyRefusedError
@@ -508,6 +522,7 @@ export class CloudLink extends Context.Service<
       RelayEnvironmentMintResponse,
       | CloudLinkProofRejectedError
       | CloudLinkProofReplayedError
+      | CloudLinkProofUnavailableError
       | CloudLinkInternalError
       | EnvironmentAuth.ServerAuthInternalError
       | ManagedLimits.ManagedPolicyRefusedError
@@ -530,6 +545,7 @@ export class CloudLink extends Context.Service<
         readonly relayUrl: string;
         readonly requestId: string;
         readonly challenge: string;
+        readonly directAccess?: boolean | undefined;
       },
     ) => Effect.Effect<
       boolean,
@@ -585,7 +601,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const forgetAwarenessLink = options?.forgetAwarenessLink ?? Effect.void;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
-  const signature = yield* Signature.Signature;
+  const mintKeys = yield* CloudMintKeys.CloudMintKeys;
   const signingKey = yield* EnvironmentSigningKey;
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -691,6 +707,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       endpoint: request.endpoint,
       origin,
       scopes: linkProofScopes(request),
+      mintKeyAlgorithms: yield* mintKeys.pinnableAlgorithms,
     } satisfies RelayEnvironmentLinkProofPayload;
     return yield* signingKey
       .sign({
@@ -872,17 +889,28 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
       yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
 
-      yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
-      yield* secrets.set(
-        RELAY_ISSUER_SECRET,
-        stringToBytes(payload.relayIssuer ?? payload.relayUrl),
+      // Written together, so mint key requests never send one relay the other's credential.
+      yield* mintKeys.replaceLink(
+        Effect.gen(function* () {
+          // The old link goes first, so a failed or interrupted relink leaves the machine unlinked
+          // rather than linked with the new URL and the old credential.
+          yield* secrets.remove(CLOUD_LINKED_USER_ID);
+          yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+          yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
+          yield* secrets.set(
+            RELAY_ISSUER_SECRET,
+            stringToBytes(payload.relayIssuer ?? payload.relayUrl),
+          );
+          yield* secrets.set(
+            RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+            stringToBytes(payload.environmentCredential),
+          );
+          yield* secrets.remove(CLOUD_LINK_REVOKED);
+          // Pin first: the followed manifest is bound to the old pin, so a failed write keeps it in force.
+          yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
+          yield* secrets.remove(CLOUD_MINT_KEY_MANIFEST);
+        }),
       );
-      yield* secrets.set(
-        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-        stringToBytes(payload.environmentCredential),
-      );
-      yield* secrets.remove(CLOUD_LINK_REVOKED);
-      yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
       }
@@ -941,7 +969,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const makeLinkProof = (
     parsedOrigin: ReturnType<typeof parseManagedEndpointLocalOrigin>,
     relayUrl: string,
-    challenge: string,
+    {
+      challenge,
+      directAccess,
+    }: Pick<RelayEnvironmentLinkChallengeResponse, "challenge" | "directAccess">,
     mode: CliDesiredLinkMode,
   ) =>
     makeCloudLinkProof({
@@ -953,7 +984,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         providerKind: mode === "managed" ? "cloudflare_tunnel" : "manual",
       },
       origin: parsedOrigin.origin,
-      directAccess: mode !== "publish_only",
+      directAccess: directAccess === true && mode !== "publish_only",
     });
 
   /** Installs the credentials from a relay link response. The caller holds the link-state lock. */
@@ -1005,7 +1036,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         },
         schema: RelayEnvironmentLinkChallengeResponse,
       });
-      const proof = yield* makeLinkProof(parsedOrigin, relayUrl, challenge.challenge, mode);
+      const proof = yield* makeLinkProof(parsedOrigin, relayUrl, challenge, mode);
       const link = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-links`,
         token: token.accessToken,
@@ -1014,7 +1045,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           notificationsEnabled: true,
           liveActivitiesEnabled: true,
           managedTunnelsEnabled,
-          directAccessEnabled: mode !== "publish_only",
+          directAccessEnabled: challenge.directAccess === true && mode !== "publish_only",
         },
         schema: RelayEnvironmentLinkResponse,
         timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
@@ -1039,6 +1070,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         readonly relayUrl: string;
         readonly requestId: string;
         readonly challenge: string;
+        readonly directAccess?: boolean | undefined;
       },
     ) {
       const parsedOrigin = yield* Effect.try({
@@ -1051,12 +1083,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           if (!(yield* HostEnrollment.isCurrentHostRequest(request.requestId).pipe(withSecrets))) {
             return false;
           }
-          const proof = yield* makeLinkProof(
-            parsedOrigin,
-            request.relayUrl,
-            request.challenge,
-            "managed",
-          );
+          const proof = yield* makeLinkProof(parsedOrigin, request.relayUrl, request, "managed");
           const link = yield* relayClientRequest({
             url: `${request.relayUrl}/v1/host-requests/${encodeURIComponent(request.requestId)}/link`,
             payload: { proof },
@@ -1586,7 +1613,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
               secrets.remove(RELAY_URL_SECRET),
               secrets.remove(RELAY_ISSUER_SECRET),
               secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-              secrets.remove(CLOUD_MINT_PUBLIC_KEY),
+              // Pin before manifest: verification reads them in the other order (CloudMintKeys.ts).
+              mintKeys.replaceLink(
+                secrets
+                  .remove(CLOUD_MINT_PUBLIC_KEY)
+                  .pipe(Effect.andThen(secrets.remove(CLOUD_MINT_KEY_MANIFEST))),
+              ),
               secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
               secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
               secrets.remove(CLOUD_DIRECT_ACCESS),
@@ -1882,15 +1914,6 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
 
   const answerHealthRequest = Effect.fn("environment.cloud.health")(
     function* (request: RelayCloudEnvironmentHealthRequest) {
-      const cloudMintPublicKey = yield* secrets
-        .get(CLOUD_MINT_PUBLIC_KEY)
-        .pipe(
-          Effect.flatMap((bytes) =>
-            Option.isSome(bytes)
-              ? Effect.succeed(bytesToString(bytes.value))
-              : Effect.fail(new EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError({})),
-          ),
-        );
       const relayIssuer = yield* secrets
         .get(RELAY_ISSUER_SECRET)
         .pipe(
@@ -1914,13 +1937,16 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const linkedCloudUserId = yield* readInstalledCloudUserId;
       const now = yield* DateTime.now;
       const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
-      const proofOption = yield* verifyRelayJwt(RelayCloudEnvironmentHealthProofPayload, {
-        publicKey: cloudMintPublicKey,
+      const verified = yield* mintKeys.verify(RelayCloudEnvironmentHealthProofPayload, {
         token: request.proof,
         typ: RELAY_HEALTH_REQUEST_TYP,
         issuer: normalizeRelayIssuer(relayIssuer),
         audience: `t3-env:${environmentId}`,
-      }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
+      });
+      if (verified._tag === "Unavailable") {
+        return yield* new CloudLinkProofUnavailableError({ request: "health" });
+      }
+      const proofOption = CloudMintKeys.verifiedClaims(verified);
       if (
         Option.isNone(proofOption) ||
         proofOption.value.environmentId !== environmentId ||
@@ -1984,15 +2010,6 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
 
   const mintCredential = Effect.fn("environment.cloud.mintCredential")(
     function* (request: RelayCloudMintCredentialRequest) {
-      const cloudMintPublicKey = yield* secrets
-        .get(CLOUD_MINT_PUBLIC_KEY)
-        .pipe(
-          Effect.flatMap((bytes) =>
-            Option.isSome(bytes)
-              ? Effect.succeed(bytesToString(bytes.value))
-              : Effect.fail(new EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError({})),
-          ),
-        );
       const relayIssuer = yield* secrets
         .get(RELAY_ISSUER_SECRET)
         .pipe(
@@ -2016,13 +2033,16 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const linkedCloudUserId = yield* readInstalledCloudUserId;
       const now = yield* DateTime.now;
       const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
-      const proofOption = yield* verifyRelayJwt(RelayCloudMintCredentialProofPayload, {
-        publicKey: cloudMintPublicKey,
+      const verified = yield* mintKeys.verify(RelayCloudMintCredentialProofPayload, {
         token: request.proof,
         typ: RELAY_MINT_REQUEST_TYP,
         issuer: normalizeRelayIssuer(relayIssuer),
         audience: `t3-env:${environmentId}`,
-      }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
+      });
+      if (verified._tag === "Unavailable") {
+        return yield* new CloudLinkProofUnavailableError({ request: "mint" });
+      }
+      const proofOption = CloudMintKeys.verifiedClaims(verified);
       if (
         Option.isNone(proofOption) ||
         proofOption.value.environmentId !== environmentId ||
@@ -2153,9 +2173,12 @@ export const layer = Layer.effect(
       forgetAwarenessLink: awarenessRelay.forgetLink,
     }),
   ),
-);
+).pipe(Layer.provide(CloudMintKeys.layer));
 
 export const layerWithAwarenessCatchUp = (
   requestAwarenessCatchUp: () => Effect.Effect<void> = () => Effect.void,
   forgetAwarenessLink: Effect.Effect<void> = Effect.void,
-) => Layer.effect(CloudLink, make({ requestAwarenessCatchUp, forgetAwarenessLink }));
+) =>
+  Layer.effect(CloudLink, make({ requestAwarenessCatchUp, forgetAwarenessLink })).pipe(
+    Layer.provide(CloudMintKeys.layer),
+  );

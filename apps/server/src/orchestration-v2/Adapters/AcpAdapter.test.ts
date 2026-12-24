@@ -3,21 +3,21 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
+import { McpServerName } from "@t3tools/contracts/agentTools";
 import {
   CheckpointId,
   EnvironmentId,
-  McpServerName,
-  type ModelSelection,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2UserInputQuestion,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
-  type ProviderUserInputAnswers,
-  type RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2TurnItem,
+  OrchestrationV2UserInputQuestion,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderUserInputAnswers, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
@@ -30,7 +30,6 @@ import {
   type AcpAdapterOptions,
   type AcpPromptBackgroundActivity,
   acpPerTurnPromptUsage,
-  acpPostSettleWakeEvidence,
   acpScopedNativeId,
   acpToolCallDiffPatch,
   makeAcpAdapter,
@@ -822,8 +821,6 @@ describe("AcpAdapter", () => {
         let promptCount = 0;
         const acp = yield* openAcpHarness({
           flavor: {
-            extractBackgroundTaskId: (t) =>
-              t.toolCallId === "tool-call-idle-error-monitor" ? "idle-error-monitor" : undefined,
             extractSubagentUpdate: (t) =>
               t.toolCallId === "tool-call-idle-error-subagent"
                 ? {
@@ -848,12 +845,6 @@ describe("AcpAdapter", () => {
                   kind: "execute",
                   status: "in_progress",
                   rawInput: { command: ["long-running-tool"] },
-                }),
-                u.tcu("tool-call-idle-error-monitor", {
-                  title: "Monitor",
-                  kind: "execute",
-                  status: "in_progress",
-                  rawInput: { command: ["background-monitor"] },
                 }),
                 u.tcu("tool-call-idle-error-subagent", {
                   title: "Subagent",
@@ -901,10 +892,6 @@ describe("AcpAdapter", () => {
           "running",
         );
         assert.equal(byNative("tool-call-idle-error-1").at(-1)?.status, "failed");
-        assert.deepEqual(
-          byNative("tool-call-idle-error-monitor").map((i) => i.status),
-          ["running"],
-        );
         const childItems = byNative("task-idle-error:tool:tool-call-idle-error-child");
         assert.deepEqual(
           childItems.map((i) => i.status),
@@ -1100,7 +1087,6 @@ describe("AcpAdapter", () => {
           instanceId,
           threadId,
           flavor: {
-            supportsCompaction: true,
             rewriteUserText: (text) =>
               prepareAttachments ? Effect.succeed(text) : prepare.pipe(Effect.as(text)),
             ...(prepareAttachments
@@ -1304,7 +1290,7 @@ describe("AcpAdapter", () => {
         const acp = yield* openAcpHarness({
           instanceId,
           threadId,
-          flavor: { supportsCompaction: true },
+          flavor: { compactViaAdvertisedCommand: true },
           runtime: {
             onPrompt: () =>
               ++ordinal === 2
@@ -1312,6 +1298,9 @@ describe("AcpAdapter", () => {
                 : Effect.succeed(END_TURN),
           },
         });
+        yield* acp
+          .controller()
+          .emitAvailableCommands([{ name: "compact", description: "Compact" }]);
         const run = Effect.fn("nativeCompact.run")(function* (
           text: string,
           expected = "completed",
@@ -2471,7 +2460,7 @@ describe("AcpAdapter", () => {
       noticed: 2,
     },
     {
-      name: "stays quiet when every HTTP server is bridged through the Labs MCP gateway",
+      name: "stays quiet when every HTTP server is bridged through the MCP gateway",
       advertisesHttp: false,
       acceptsHttpMcpServers: undefined,
       includeUnbridgedHttp: false,
@@ -2570,7 +2559,7 @@ describe("AcpAdapter", () => {
             ),
           Array.from({ length: noticed }, () => ({
             message:
-              "MCP servers skipped: linear, sentry\n\nThis agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. Local command servers and signed-in servers routed through the Labs MCP gateway still work.",
+              "MCP servers skipped: linear, sentry\n\nThis agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. Local command servers and signed-in servers routed through the MCP gateway still work.",
             level: "warning" as const,
           })),
         );
@@ -3289,64 +3278,6 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("applies the thread's model after a late session/load that lands during open", () =>
-    Effect.gen(function* () {
-      const adoptionHandled = yield* Deferred.make<void>();
-      const adopted = yield* Deferred.make<void>();
-      const published: Array<ReadonlyArray<EffectAcpSchema.SessionConfigOption>> = [];
-      let publications = 0;
-      const instanceId = ProviderInstanceId.make("acp-test-late-load");
-      const acp = yield* openAcpHarness({
-        instanceId,
-        modelSelection: { instanceId, model: "composer-2" },
-        initialNativeThreadId: SESSION_ID,
-        ensureThread: false,
-        flavor: {
-          onSessionEvent: (event) =>
-            event._tag === "SessionSetupAdopted"
-              ? Deferred.succeed(adoptionHandled, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-          onSessionConfigurationUpdate: (configOptions) =>
-            (publications++ === 0 ? Deferred.await(adoptionHandled) : Effect.void).pipe(
-              Effect.andThen(Effect.sync(() => published.push(configOptions))),
-              Effect.andThen(
-                configOptions.some((o) => o.category === "model")
-                  ? Deferred.succeed(adopted, undefined)
-                  : Effect.void,
-              ),
-            ),
-        },
-        runtime: {
-          configOptions: [],
-          onStart: Effect.fn("lateLoad.onStart")(function* (ctrl) {
-            yield* Effect.yieldNow.pipe(
-              Effect.andThen(
-                ctrl.emit({
-                  _tag: "SessionSetupAdopted",
-                  result: acpStartResult(SESSION_ID, { configOptions: DEFAULT_CONFIG_OPTIONS() }),
-                }),
-              ),
-              Effect.forkDetach,
-            );
-            return acpStartResult(SESSION_ID, { configOptions: [] });
-          }),
-        },
-      });
-      yield* Deferred.await(adopted);
-      const thread = yield* acp.harness.ensureThread();
-      const writesBefore = acp.controller().configWrites().length;
-      yield* thread.turn("go");
-      assert.isTrue(
-        acp
-          .controller()
-          .configWrites()
-          .slice(writesBefore)
-          .some((w) => w.configId === "model" && w.value === "composer-2"),
-      );
-      assert.isTrue(published.at(-1)?.some((o) => o.category === "model"));
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("creates a fresh ACP identity when recovering an exhausted target", () =>
     Effect.gen(function* () {
       let newCalls = 0;
@@ -3373,6 +3304,59 @@ describe("AcpAdapter", () => {
         "completed",
       );
       assert.equal(newCalls, 2);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not resend delivered T3 instructions when the native session is reopened", () =>
+    Effect.gen(function* () {
+      const open = (initialNativeThreadId?: string) =>
+        openAcpHarness({
+          ensureThread: initialNativeThreadId === undefined,
+          ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+          runtime: { onResumeSession: (id) => Effect.succeed(acpStartResult(id)) },
+        });
+      const delivered = yield* Effect.gen(function* () {
+        const acp = yield* open();
+        yield* acp.thread.turn("Say hi");
+        assert.include(promptText(acp.controller().prompts().at(-1)), "<t3_code_instructions>");
+        return acp.thread.currentProviderThread();
+      }).pipe(Effect.scoped);
+
+      const reopened = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+      const providerThread = yield* reopened.harness.session.resumeThread({
+        providerThread: delivered,
+        modelSelection: reopened.modelSelection,
+        runtimePolicy: reopened.runtimePolicy,
+      });
+      assert.equal(providerThread.nativeThreadRef?.nativeId, delivered.nativeThreadRef?.nativeId);
+      yield* reopened.harness.session.startTurn(
+        yield* reopened.turnInputFor(providerThread, "Say bye", 2),
+      );
+      yield* reopened.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2);
+      const prompt = promptText(reopened.controller().prompts().at(-1));
+      assert.include(prompt, "Say bye");
+      assert.notInclude(prompt, "<t3_code_instructions>");
+      assert.notInclude(prompt, "<runtime_info>");
+
+      // A compaction before the reopened session's first prompt must survive the next reopen too.
+      const idle = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+      yield* idle.harness.session.resumeThread({
+        providerThread: delivered,
+        modelSelection: idle.modelSelection,
+        runtimePolicy: idle.runtimePolicy,
+      });
+      yield* idle.controller().emitSessionUpdate(u.compact("compact-idle", "completed"));
+      const compacted = yield* idle.harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.sessionScoped === true,
+      );
+      const afterCompaction = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+      yield* afterCompaction.harness.session.startTurn(
+        yield* afterCompaction.turnInputFor(compacted.providerThread, "Go on", 3),
+      );
+      yield* afterCompaction.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 3);
+      const resent = promptText(afterCompaction.controller().prompts().at(-1));
+      assert.include(resent, "<t3_code_instructions>");
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -3921,7 +3905,6 @@ describe("AcpAdapter", () => {
       const acp = yield* openAcpHarness({
         instanceId,
         threadId,
-        flavor: { interruptPromptOnCancel: true },
         runtime: {
           onPrompt: Effect.fn("sseStop.onPrompt")(function* (_p, _o, ctrl) {
             const conn = yield* ctrl.mcpConnect({ serverId: "t3-code" });
@@ -3991,15 +3974,12 @@ describe("AcpAdapter", () => {
         const acp = yield* openAcpHarness({
           runtimeMode,
           clientTerminals: {},
-          flavor: {
-            interruptPromptOnCancel: true,
-            ...(antigravity
-              ? {
-                  approvalPresentation: antigravityApprovalPresentation,
-                  normalizeToolCall: normalizeAntigravityToolCall,
-                }
-              : {}),
-          },
+          flavor: antigravity
+            ? {
+                approvalPresentation: antigravityApprovalPresentation,
+                normalizeToolCall: normalizeAntigravityToolCall,
+              }
+            : {},
           runtime: {
             onPrompt: (_p, _o, ctrl) =>
               ctrl.emitSessionUpdate(tool).pipe(Effect.andThen(Effect.never)),
@@ -4060,7 +4040,6 @@ describe("AcpAdapter", () => {
           cwd: workspace,
           runtimeMode: "auto-accept-edits",
           clientTerminals: {},
-          flavor: { interruptPromptOnCancel: true },
           runtime: { onPrompt: () => Effect.never },
         });
         const t1 = yield* acp.thread.startTurn("edit");
@@ -4151,6 +4130,7 @@ describe("AcpAdapter", () => {
         runtime: (index) => ({
           onPrompt: Effect.fn("rollback.onPrompt")(function* (_p, _o, ctrl) {
             if (index === 0) yield* Deferred.await(promptGate);
+            yield* ctrl.emitAvailableCommands([]);
             yield* ctrl.emitText("done");
             return END_TURN;
           }),
@@ -4691,13 +4671,7 @@ describe("AcpAdapter", () => {
         flavor: {
           deferFinalizeForBackgroundWork: true,
           restartRuntimeAfterInterrupt: true,
-          ...(preserve
-            ? {
-                restartRuntimeOnEveryInterrupt: true,
-                terminateRuntimeProcessGroupOnInterrupt: true,
-                preserveRuntimeOnSettledInterrupt: true,
-              }
-            : {}),
+          preserveRuntimeOnSettledInterrupt: preserve,
           extractSubagentUpdate: makeBgSubagentExtractor(() => phase),
         },
         runtime: {
@@ -4788,228 +4762,32 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  const monitorMutation = (ids: ReadonlyArray<string>) => (text: string) =>
-    ids.flatMap((id) =>
-      text.includes(`Monitor "${id}" ended`)
-        ? [{ taskId: id, status: "completed" as const, appendOutput: "" }]
-        : [],
-    );
-
-  it.effect.each(["unpolled", "polled"] as const)(
-    "staggered pre-settle completion waits for native wake output when task B is %s",
-    (taskB) =>
-      Effect.gen(function* () {
-        const promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
-        let applyMutation: AcpAdapterExtensionContext["applyBackgroundTaskMutation"] | undefined;
-        const acp = yield* openAcpHarness({
-          continuation: true,
-          flavor: {
-            enablePostSettleContinuation: true,
-            extractBackgroundTaskId: (t) =>
-              t.toolCallId.startsWith("tool-call-monitor-")
-                ? t.toolCallId.replace("tool-call-", "task-")
-                : undefined,
-            extractBackgroundToolMutation: monitorMutation(["task-monitor-a", "task-monitor-b"]),
-            registerExtensions: (ctx) =>
-              Effect.sync(() => void (applyMutation = ctx.applyBackgroundTaskMutation)),
-          },
-          runtime: { onPrompt: () => Deferred.await(promptGate) },
-        });
-        const t1 = yield* acp.thread.startTurn("turn 1");
-        yield* t1.awaitStarted();
-        for (const [id, title, taskId] of [
-          ["tool-call-monitor-a", "Monitor: staggered A", "task-monitor-a"],
-          ["tool-call-monitor-b", "Monitor: staggered B", "task-monitor-b"],
-        ] as const) {
-          yield* emit(
-            acp.controller(),
-            u.tc(id, title, "execute", "pending", { rawInput: {} }),
-            u.tcu(id, { status: "in_progress" }),
-          );
-          yield* applyMutation!({ sessionId: SESSION_ID, taskId, status: "running" });
-        }
-        yield* applyMutation!({
-          sessionId: SESSION_ID,
-          taskId: "task-monitor-a",
-          status: "completed",
-        });
-        assert.lengthOf(acp.offers, 0);
-        if (taskB === "polled")
-          yield* acp.controller().emitSessionUpdate(u.done("tool-call-monitor-b"));
-        yield* Deferred.succeed(promptGate, END_TURN);
-        assert.equal((yield* t1.awaitTerminal()).status, "completed");
-        assert.lengthOf(acp.offers, 0);
-
-        if (taskB === "unpolled") {
-          const bEndNotice = {
-            sessionId: SESSION_ID,
-            update: u.user('Monitor "task-monitor-b" ended: [monitor ended: exit 0]'),
-          };
-          assert.isFalse(
-            acpPostSettleWakeEvidence(bEndNotice, {
-              extractBackgroundToolMutation: monitorMutation(["task-monitor-b"]),
-            }),
-          );
-          yield* acp.controller().emitSessionUpdate(bEndNotice.update);
-          assert.lengthOf(acp.offers, 0);
-        }
-        assert.isTrue(yield* acp.harness.session.hasPendingBackgroundWork!);
-        yield* acp.controller().emitSessionUpdate(u.msg("Both background tasks finished."));
-        assert.lengthOf(acp.offers, 1);
-      }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect(
-    "two-turn in-turn monitors never open a wake run or retain turn-1 injected-turn ack chatter",
-    () =>
-      Effect.gen(function* () {
-        const gates: Array<Deferred.Deferred<EffectAcpSchema.PromptResponse>> = [];
-        const started = yield* Queue.unbounded<void>();
-        let applyMutation: AcpAdapterExtensionContext["applyBackgroundTaskMutation"] | undefined;
-        const acp = yield* openAcpHarness({
-          continuation: true,
-          flavor: {
-            enablePostSettleContinuation: true,
-            extractBackgroundTaskId: (t) =>
-              t.toolCallId.startsWith("tool-call-monitor-")
-                ? t.toolCallId.replace("tool-call-", "task-")
-                : undefined,
-            extractBackgroundToolMutation: monitorMutation(["task-monitor-1", "task-monitor-2"]),
-            extractBackgroundTaskCompletion: (t) => {
-              const match = /^tool-call-fetch-([12])$/.exec(t.toolCallId);
-              if (!match) return [];
-              const idx = match[1]!;
-              return [
-                {
-                  taskId: `task-monitor-${idx}`,
-                  status: t.status === "completed" ? "completed" : "running",
-                  appendOutput:
-                    t.status === "completed"
-                      ? idx === "1"
-                        ? "MONITOR_LISTING_TOKEN"
-                        : "MONITOR_LISTING_TOKEN_2"
-                      : "",
-                },
-              ];
-            },
-            registerExtensions: (ctx) =>
-              Effect.sync(() => void (applyMutation = ctx.applyBackgroundTaskMutation)),
-          },
-          runtime: {
-            onPrompt: Effect.fn("inTurnMonitor.onPrompt")(function* () {
-              const gate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
-              gates.push(gate);
-              yield* Queue.offer(started, undefined);
-              return yield* Deferred.await(gate);
-            }),
-          },
-        });
-        const pendingWork = acp.harness.session.hasPendingBackgroundWork!;
-        const runMonitoredTurn = Effect.fn("runMonitoredTurn")(function* (idx: 1 | 2) {
-          const turn = yield* acp.thread.startTurn(`turn ${idx}`);
-          yield* Queue.take(started);
-          const taskId = `task-monitor-${idx}`;
-          yield* emit(
-            acp.controller(),
-            u.tc(`tool-call-monitor-${idx}`, `Monitor: turn ${idx}`, "execute", "pending", {
-              rawInput: {},
-            }),
-            u.tcu(`tool-call-monitor-${idx}`, { status: "in_progress" }),
-          );
-          yield* applyMutation!({ sessionId: SESSION_ID, taskId, status: "running" });
-          yield* emit(
-            acp.controller(),
-            u.tc(`tool-call-fetch-${idx}`, "get_command_or_subagent_output", "other", "pending", {
-              rawInput: { task_id: taskId },
-            }),
-            u.done(`tool-call-fetch-${idx}`, {
-              rawOutput: {
-                output: idx === 1 ? "MONITOR_LISTING_TOKEN" : "MONITOR_LISTING_TOKEN_2",
-              },
-            }),
-            u.msg(`Monitor ${idx} listing ready in-turn.`),
-          );
-          yield* applyMutation!({ sessionId: SESSION_ID, taskId, status: "completed" });
-          assert.lengthOf(acp.offers, 0);
-          yield* Deferred.succeed(gates[idx - 1]!, END_TURN);
-          assert.equal((yield* turn.awaitTerminal()).status, "completed");
-        });
-
-        yield* runMonitoredTurn(1);
-        yield* emit(
-          acp.controller(),
-          u.user(
-            '<monitor-event taskId="task-monitor-1">Monitor "task-monitor-1" ended</monitor-event>',
-          ),
-          u.thought("Already summarized."),
-          u.msg("Already summarized above."),
-        );
-        yield* Effect.yieldNow;
-        assert.lengthOf(acp.offers, 0);
-        assert.isFalse(yield* pendingWork);
-
-        yield* runMonitoredTurn(2);
-        assert.lengthOf(acp.offers, 0);
-        assert.isFalse(yield* pendingWork);
-      }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect(
-    "durably poisons start and resume when required hard teardown is unavailable (including mid-prompt with preserveRuntimeOnSettledInterrupt)",
-    () =>
-      Effect.gen(function* () {
-        const acp = yield* openAcpHarness({
-          flavor: {
-            restartRuntimeAfterInterrupt: true,
-            restartRuntimeOnEveryInterrupt: true,
-            terminateRuntimeProcessGroupOnInterrupt: true,
-            preserveRuntimeOnSettledInterrupt: true,
-          },
-          runtime: { onPrompt: () => Effect.never },
-        });
-        const t1 = yield* acp.thread.startTurn("turn 1");
-        yield* t1.awaitStarted();
-        for (const eff of [
-          t1.interrupt(),
-          acp.thread.startTurn("turn 2"),
-          acp.harness.session.resumeThread({
-            providerThread: acp.thread.currentProviderThread(),
-            modelSelection: acp.modelSelection,
-            runtimePolicy: acp.runtimePolicy,
-          }),
-        ]) {
-          const exit = yield* Effect.exit(eff);
-          assert.isTrue(Exit.isFailure(exit));
-          if (Exit.isFailure(exit)) assert.include(Cause.pretty(exit.cause), "session is poisoned");
-        }
-      }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect.each(["joined", "abandoned"] as const)(
-    "hard teardown completes and reloads once when caller Stop is %s",
+    "a stalled Stop holds the next turn when its caller %s",
     (mode) =>
       Effect.gen(function* () {
-        const teardownStarted = yield* Deferred.make<void>();
-        const releaseTeardown = yield* Deferred.make<void>();
+        const cancelStarted = yield* Deferred.make<void>();
+        const releaseCancel = yield* Deferred.make<void>();
+        const promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        let promptCount = 0;
         let resumeCalls = 0;
         const onReopen = (id: string) => {
           resumeCalls += 1;
           return Effect.succeed(acpStartResult(id));
         };
         const acp = yield* openAcpHarness({
-          flavor: {
-            interruptPromptOnCancel: true,
-            restartRuntimeAfterInterrupt: true,
-            terminateRuntimeProcessGroupOnInterrupt: true,
-          },
+          flavor: { restartRuntimeAfterInterrupt: true },
           runtime: (index) => ({
             sessionId: `mock-session-${index + 1}`,
-            terminateProcessGroup: Deferred.succeed(teardownStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseTeardown)),
-            ),
+            onCancel: () =>
+              Deferred.succeed(cancelStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseCancel)),
+                Effect.uninterruptible,
+              ),
             onLoadSession: onReopen,
             onResumeSession: onReopen,
-            onPrompt: index === 0 ? () => Effect.never : () => Effect.succeed(END_TURN),
+            onPrompt: () =>
+              promptCount++ === 0 ? Deferred.await(promptGate) : Effect.succeed(END_TURN),
           }),
         });
         const t1 = yield* acp.thread.startTurn("turn 1");
@@ -5017,27 +4795,26 @@ describe("AcpAdapter", () => {
         const interruptFiber = yield* t1
           .interrupt({ requestRuntimeRestart: true })
           .pipe(Effect.forkScoped);
-        yield* Deferred.await(teardownStarted);
+        yield* Deferred.await(cancelStarted);
 
         if (mode === "abandoned") yield* Fiber.interrupt(interruptFiber);
-        const startFiber = yield* acp.thread.startTurn("turn 2").pipe(Effect.forkScoped);
-        if (mode === "joined") {
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-          assert.isUndefined(startFiber.pollUnsafe());
-          assert.equal(acp.spawnCount(), 1);
-          assert.equal(resumeCalls, 0);
-        }
-        yield* Deferred.succeed(releaseTeardown, undefined);
-        if (mode === "joined") {
-          yield* Fiber.join(interruptFiber);
-          assert.isTrue(
-            Exit.isSuccess(yield* Effect.exit(t1.interrupt({ requestRuntimeRestart: true }))),
-          );
-        }
+        yield* Deferred.succeed(promptGate, { stopReason: "cancelled" });
+        assert.equal((yield* t1.awaitTerminal()).status, "interrupted");
+        // Runs turn 2 inside the fork until it suspends: at the barrier, or finished without one.
+        const startFiber = yield* acp.thread
+          .startTurn("turn 2")
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const startedDuringStop = startFiber.pollUnsafe() !== undefined;
+        const spawnsDuringStop = acp.spawnCount();
+        yield* Deferred.succeed(releaseCancel, undefined);
+        assert.isFalse(startedDuringStop);
+        assert.equal(spawnsDuringStop, 1);
+        if (mode === "joined") yield* Fiber.join(interruptFiber);
         assert.equal((yield* (yield* Fiber.join(startFiber)).awaitTerminal()).status, "completed");
-        assert.equal(acp.spawnCount(), 2);
-        assert.equal(resumeCalls, 1);
+        if (mode === "joined") {
+          assert.equal(acp.spawnCount(), 2);
+          assert.equal(resumeCalls, 1);
+        }
       }).pipe(Effect.provide(layerTest)),
   );
 

@@ -570,6 +570,7 @@ const make = Effect.gen(function* () {
       status: effectiveStatus(row, now),
       expiresAt: row.expiresAt,
       challenge,
+      ...(challenge === null ? {} : { directAccess: true }),
     }) satisfies RelayHostRequestHostView;
 
   const challengeRequest = (row: HostRequestRow) => ({

@@ -1,15 +1,15 @@
+import { EnvironmentCloudEndpointUnavailableError } from "@t3tools/contracts/environmentHttp";
 import {
-  EnvironmentCloudEndpointUnavailableError,
   EnvironmentHttpBadRequestError,
   EnvironmentHttpConflictError,
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentConnectHttp";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";

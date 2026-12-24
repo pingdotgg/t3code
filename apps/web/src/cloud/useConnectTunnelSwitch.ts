@@ -5,7 +5,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -15,7 +15,7 @@ import { relayEnvironmentDiscovery } from "../state/relay";
 import { useAtomCommand } from "../state/use-atom-command";
 import { switchEnvironmentTunnel } from "./linkEnvironmentAtoms";
 import { refreshManagedTunnelUsage } from "./managedRelayState";
-import { relayFailureReason } from "./relayFailureReason";
+import { relayFailureReason } from "@t3tools/client-runtime/relay";
 
 /** Turns machines' tunnels on and off, and remembers which machine is waiting for a free one. */
 export function useConnectTunnelSwitch() {

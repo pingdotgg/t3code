@@ -1,5 +1,5 @@
 import type { ManagedTunnelUpgrade } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type RelayClientEnvironmentRecord,
   T3CHAT_PLAN_TUNNEL_LIMITS,

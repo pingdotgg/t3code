@@ -12,14 +12,14 @@ import {
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { AuthRelayWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthRelayWriteScope,
   type EnvironmentConnectReachability,
-  type EnvironmentId,
   connectReachabilityHelpUrl,
   formatConnectReachable,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   connectionRoutes,
   hasSavedBearerRoute,
@@ -62,9 +62,12 @@ import {
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
+import { accessSettingTarget, connectOffQuestion } from "@t3tools/client-runtime/access-settings";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { useAccessSettingsEnvironment } from "./AccessSettingsSection";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
-import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
+import { t3ConnectMcpUrl } from "@t3tools/client-runtime/t3-connect-state";
 import { useManagedRelayEnvironments, useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useConnectTunnelSwitch } from "~/cloud/useConnectTunnelSwitch";
 import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
@@ -388,6 +391,7 @@ export function SavedBackendListRow({
               hostLabel={environment.label}
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
+              reloadsToRetry={environment.connection.signInMissing === true}
               onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
             />
           ) : null}
@@ -810,6 +814,11 @@ function ConfiguredCloudLinkRow({
     messages,
   );
   const turnOn = useT3ConnectTurnOn(environmentId);
+  const accessSettings = useAccessSettingsEnvironment(environmentId);
+  const connectOffBlocked =
+    accessSettings?.connection.throughTunnel === true
+      ? (accessSettingTarget("connect", accessSettings)?.blocked.off ?? null)
+      : null;
   // Turning on needs relay configuration permission; turning off works from anywhere.
   const showSwitch = turnOn.kind !== "on-host" || connectOn;
   const [isUpdating, setIsUpdating] = useState(false);
@@ -882,8 +891,21 @@ function ConfiguredCloudLinkRow({
 
   const updateConnect = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
+    const question =
+      enabled || accessSettings === undefined
+        ? null
+        : connectOffQuestion([accessSettings], messages);
+    if (question !== null) {
+      const confirmed = await requestConfirmDialog(`${question.title}\n${question.message}`, {
+        variant: "destructive",
+      });
+      if (confirmed !== true) return;
+    }
     setIsUpdating(true);
-    const ok = await reconcileCloudState({ connect: enabled, publish: publishAgentActivity });
+    const ok = await reconcileCloudState(
+      { connect: enabled, publish: publishAgentActivity },
+      !enabled && accessSettings?.connection.throughTunnel === true,
+    );
     if (ok) {
       toastManager.add({
         type: "success",
@@ -963,8 +985,19 @@ function ConfiguredCloudLinkRow({
             ) : (
               <CloudLinkSwitch
                 checked={connectOn}
-                disabled={switchDisabled || connectNeedsConfigure}
-                disabledReason={disabledReason ?? (connectNeedsConfigure ? configureReason : null)}
+                disabled={
+                  switchDisabled ||
+                  connectNeedsConfigure ||
+                  (connectOn && connectOffBlocked !== null)
+                }
+                disabledReason={
+                  disabledReason ??
+                  (connectNeedsConfigure
+                    ? configureReason
+                    : connectOn && connectOffBlocked !== null
+                      ? messages(connectOffBlocked)
+                      : null)
+                }
                 onCheckedChange={(enabled) => void updateConnect(enabled)}
               />
             )

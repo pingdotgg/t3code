@@ -16,13 +16,14 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   RelayClientEnvironmentRecord,
   RelayHostRequest,
   RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
@@ -48,7 +49,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
-import { Switch } from "./controls.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 
 const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -178,7 +179,7 @@ function HostRequestRows() {
         color={theme.clerkForegroundMuted}
         layout={{ paddingLeft: 24, paddingRight: 24, paddingTop: 32, paddingBottom: 16 }}
       >
-        {m(msg("Machines waiting to join")).toLocaleUpperCase()}
+        {m(msg("Machines waiting to join")).toUpperCase()}
       </Text>
       <View layout={{ height: 1 }} style={{ background: theme.clerkBorder }} />
       {requests.error !== null ? (
@@ -520,6 +521,7 @@ Trace ID: ${{ traceId }}`)
                 {access === "none" ? null : (
                   <Switch
                     key="tunnel"
+                    accessibilityTitle={m(msg`Tunnel for ${{ machine: environment.label }}`)}
                     value={access === "tunnel"}
                     disabled={switching || switchingId !== null}
                     onChange={(enabled) => void toggleTunnel(environment, enabled)}
@@ -563,7 +565,7 @@ Trace ID: ${{ traceId }}`)
           color={theme.clerkForegroundMuted}
           layout={{ paddingLeft: 24, paddingRight: 24, paddingTop: 32, paddingBottom: 16 }}
         >
-          {m(msg("Registered servers")).toLocaleUpperCase()}
+          {m(msg("Registered servers")).toUpperCase()}
         </Text>
         <View layout={{ height: 1 }} style={{ background: theme.clerkBorder }} />
       </View>

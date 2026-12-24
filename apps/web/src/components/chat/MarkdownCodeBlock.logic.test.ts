@@ -65,6 +65,7 @@ describe("extractFenceTitle", () => {
     ["docs/cafe\u0301.md", "docs/cafe\u0301.md"],
     [".gitignore", ".gitignore"],
     ["./.npmrc {2}", "./.npmrc"],
+    [".github/workflows/ci.yml", ".github/workflows/ci.yml"],
     [".NET app.cs", "app.cs"],
     ["(auth)/[slug]/page.tsx", "(auth)/[slug]/page.tsx"],
     ["[[...slug]].tsx", "[[...slug]].tsx"],
@@ -72,6 +73,7 @@ describe("extractFenceTitle", () => {
     ["$postId.tsx", "$postId.tsx"],
     ["(Next.js 15) [Node.js 22] +1.5 $1.5M app/page.tsx", "app/page.tsx"],
     ["... metadata", null],
+    ["C:\\repo\\src\\App.tsx {1,3}", "C:\\repo\\src\\App.tsx"],
   ])("labels %j as %j", (meta, title) => {
     expect(extractFenceTitle(meta)).toBe(title);
   });
