@@ -154,7 +154,7 @@ describe("markdownToWiki", () => {
 describe("saving a description unchanged", () => {
   it("gives Jira back what it had", () => {
     for (const wiki of [
-      "h2. Why\nIt is *broken*, _really_, C#\n\n* a\n** b\n## c\n\n----\n\n||h||\n|x|",
+      "h2. Why\nIt is *broken*, _really_, C#\n\n* a\n** b\n## c\n\n----\n\n||h||\n|`x`|",
       "[~jsmith] see [^log_file_.txt], !shot.png|thumbnail! and {color:#ff0000}*red*{color}",
       "GET /users/\\{id} costs \\*5\\* &nbsp;H~2~O `x` {{it's}}",
       "[*Docs* and {{a_b}}|https://example.com/a)b] {{ x }} https://example.com/a_b_",
