@@ -34,6 +34,7 @@ vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
+    { key: "ctrl+shift+u", command: "chat.citeSelection" },
     { key: "mod+shift+]", command: "thread.next" },
     { key: "mod+f", command: "preview.find", when: "previewFocus" },
     { key: "mod+f", command: "chat.find", when: "!previewFocus" },
@@ -90,6 +91,16 @@ describe("HtmlRenderDocument", () => {
     await expect.element(cite).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(onCite).toHaveBeenCalledWith("Revenue");
+    await expect.element(cite).not.toBeInTheDocument();
+
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await expect.element(cite).toHaveFocus();
+    expect(onCite).toHaveBeenCalledTimes(1);
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
     await expect.element(cite).not.toBeInTheDocument();
   });
 

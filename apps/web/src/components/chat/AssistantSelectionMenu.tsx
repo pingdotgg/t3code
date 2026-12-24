@@ -8,13 +8,14 @@ export function AssistantSelectionMenu({
   ref,
   className = "fixed",
   onBlur,
+  onKeyUp,
   citeButtonRef,
   tooLong,
   onCite,
   onAskInSideChat,
   onRead,
   dismiss,
-}: Pick<ComponentPropsWithRef<"div">, "ref" | "className" | "onBlur"> & {
+}: Pick<ComponentPropsWithRef<"div">, "ref" | "className" | "onBlur" | "onKeyUp"> & {
   citeButtonRef?: Ref<HTMLButtonElement>;
   tooLong: boolean;
   onCite: MouseEventHandler<HTMLButtonElement> | undefined;
@@ -28,6 +29,7 @@ export function AssistantSelectionMenu({
     <div
       ref={ref}
       onBlur={onBlur}
+      onKeyUp={onKeyUp}
       role="toolbar"
       aria-label={gt`Selection actions`}
       className={`${className} z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg`}

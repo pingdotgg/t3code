@@ -58,7 +58,7 @@ import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
-import { shortcutConflictKey } from "~/keybindings";
+import { resolveShortcutCommand, shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -393,6 +393,7 @@ export function HtmlRenderDocument(props: {
   const [selection, setSelection] = useState<ReturnType<typeof readHtmlRenderSelection>>(null);
   const tooLong = selection && selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const menuRef = useRef<HTMLDivElement>(null);
+  const citeButtonRef = useRef<HTMLButtonElement>(null);
   const selectionAction = (action: ((text: string) => boolean) | undefined) =>
     action &&
     (() => {
@@ -436,15 +437,15 @@ export function HtmlRenderDocument(props: {
     shiftKey: shortcut.shiftKey,
     altKey: shortcut.altKey,
   });
+  const canForward = (command: KeybindingCommand) =>
+    HTML_RENDER_SHORTCUT_COMMANDS.has(command) ||
+    (command === "chat.citeSelection" && !!props.onCite && !!selection && !tooLong);
   const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
-    .filter((binding) => !HTML_RENDER_SHORTCUT_COMMANDS.has(binding.command))
+    .filter((binding) => !canForward(binding.command))
     .map((binding) => resolve(binding.shortcut));
   const shortcutsByKey = new Map<string, HtmlRenderShortcut>();
   for (const { command, shortcut } of keybindings) {
-    if (
-      HTML_RENDER_SHORTCUT_COMMANDS.has(command) &&
-      (shortcut.metaKey || shortcut.ctrlKey || shortcut.modKey)
-    ) {
+    if (canForward(command) && (shortcut.metaKey || shortcut.ctrlKey || shortcut.modKey)) {
       shortcutsByKey.set(shortcutConflictKey(shortcut), resolve(shortcut));
     }
   }
@@ -518,14 +519,17 @@ export function HtmlRenderDocument(props: {
       props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
       return;
     }
-    if (frame.ownerDocument.activeElement !== frame) return;
+    const active = frame.ownerDocument.activeElement;
     if (props.onCite || props.onAskInSideChat) {
       const selected = readHtmlRenderSelection(event.data);
       if (selected !== undefined) {
-        setSelection(selected);
+        if (active === frame || (selected === null && !menuRef.current?.contains(active))) {
+          setSelection(selected);
+        }
         return;
       }
     }
+    if (active !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
     if (key?.key === "Escape") {
@@ -542,6 +546,11 @@ export function HtmlRenderDocument(props: {
     }
     if (key !== undefined) {
       if (isShortcut(key)) {
+        // A page can report any key. Move focus only, and wait for a trusted release in the host.
+        if (resolveShortcutCommand(key, keybindings) === "chat.citeSelection") {
+          citeButtonRef.current?.focus({ preventScroll: true });
+          return;
+        }
         frame.dispatchEvent(
           new view.KeyboardEvent("keydown", { ...key, view, bubbles: true, cancelable: true }),
         );
@@ -576,9 +585,6 @@ export function HtmlRenderDocument(props: {
         sandbox="allow-scripts allow-forms"
         // Lets a page's video or image viewer take the screen.
         allow="fullscreen"
-        onBlur={(event) => {
-          if (!menuRef.current?.contains(event.relatedTarget)) setSelection(null);
-        }}
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);
@@ -624,6 +630,14 @@ export function HtmlRenderDocument(props: {
             });
             menu.style.left = `${(position.x - box.left) / zoom}px`;
             menu.style.top = `${(position.y - box.top) / zoom}px`;
+          }}
+          citeButtonRef={citeButtonRef}
+          onKeyUp={(event) => {
+            if (
+              event.isTrusted &&
+              resolveShortcutCommand(event.nativeEvent, keybindings) === "chat.citeSelection"
+            )
+              citeButtonRef.current?.click();
           }}
           className="absolute w-max max-w-full"
           onBlur={(event) => {

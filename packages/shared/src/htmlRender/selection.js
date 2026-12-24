@@ -2,6 +2,7 @@ import { SELECTION_METHOD } from "./protocol.ts";
 
 if (window.parent !== window || window.ReactNativeWebView) {
   let pending = false;
+  let shown = false;
   function report() {
     pending = false;
     const selection = document.getSelection();
@@ -13,6 +14,10 @@ if (window.parent !== window || window.ReactNativeWebView) {
         ? selection.toString().trim().slice(0, 8001)
         : "";
     const rect = text ? range.getBoundingClientRect() : null;
+    send(text, rect);
+  }
+  function send(text, rect) {
+    shown = !!text;
     const message = {
       jsonrpc: "2.0",
       method: SELECTION_METHOD,
@@ -22,6 +27,12 @@ if (window.parent !== window || window.ReactNativeWebView) {
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- React Native accepts a single serialized message.
     else window.ReactNativeWebView.postMessage(JSON.stringify(message));
   }
+  function dismiss() {
+    if (shown) send("", null);
+  }
+  // Neither leaving the frame nor scrolling a nested panel changes the selected range.
+  window.addEventListener("blur", dismiss);
+  document.addEventListener("scroll", dismiss, true);
   document.addEventListener("selectionchange", () => {
     if (!pending) requestAnimationFrame(report);
     pending = true;
