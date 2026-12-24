@@ -65,6 +65,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["routes/$threadId.tsx", "routes/$threadId.tsx"],
     ["config/.caf\u00e9", "config/.caf\u00e9"],
     ["config/.cafe\u0301", "config/.cafe\u0301"],
+    ["./src/**/*.ts", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -317,6 +318,11 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("/home/u/a.ts#L12")).toBe(true);
   });
 
+  it("leaves wildcard paths as inline code", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("/tmp/*.log")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("./src/**/*.ts")).toBe(false);
+  });
+
   it.each([
     "src/routes/[id=integer]/+page.svelte",
     "src/routes/[id=integer]/+page.ts:3:5",
@@ -455,8 +461,11 @@ describe("absoluteFilePathMatches", () => {
   it.each([
     ["see /home/u/issue#12/log.txt now", []],
     ["see /Users/me/What?.md now", []],
+    ["see /tmp/*.log now", []],
+    ["see /tmp/a.md—*.log now", []],
+    ["see /tmp/a.md—*b.md* now", ["/tmp/a.md"]],
     ["Did you read /home/u/a.ts?", ["/home/u/a.ts"]],
-  ])("skips a path with `#` or `?` in a name in %s", (text, paths) => {
+  ])("skips a path with `#`, `?` or `*` in a name in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
   });
 });
