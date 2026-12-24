@@ -61,7 +61,7 @@ export function olderHistoryChange(
   event: OrchestrationV2DomainEvent,
   latestLocalTurnOrdinal: number | null,
 ): "any-page" | RunId | null {
-  const statusOf = (runId: RunId) => projection.runs.find((run) => run.id === runId)?.status;
+  const statusOf = (runId: RunId) => projection.runs.findLast((run) => run.id === runId)?.status;
   switch (event.type) {
     case "run.updated":
       return statusOf(event.payload.id) === event.payload.status ? null : "any-page";
