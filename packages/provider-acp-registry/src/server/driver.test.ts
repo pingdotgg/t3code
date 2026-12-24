@@ -19,9 +19,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -787,6 +791,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     config: Parameters<typeof decodeSettings>[0],
     distribution: "local" | "npx",
     startsOnlyInServerCwd = false,
+    // Resolves the command through the real catalog, from an executable override it returns.
+    override?: (
+      agentPath: string,
+    ) => Effect.Effect<string, PlatformError.PlatformError, Scope.Scope>,
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -795,31 +803,65 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const agentPath = path.join(directory, "agent.mjs");
     const logPath = path.join(directory, "directories.log");
     yield* fileSystem.writeFileString(agentPath, directoryLoggingAgentSource);
+    const commandPath = override === undefined ? undefined : yield* override(agentPath);
+    const catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] =
+      commandPath === undefined
+        ? {
+            ...catalogWithInspection({
+              status: "ready",
+              agentId: "test-agent",
+              version: distribution === "local" ? null : "1.0.0",
+              distribution,
+            }),
+            resolve: (_settings, cwd) =>
+              Effect.succeed({
+                distribution,
+                spawn: {
+                  command: process.execPath,
+                  args: [agentPath, logPath, ...(startsOnlyInServerCwd ? [serverCwd] : [])],
+                  cwd,
+                },
+              }),
+          }
+        : yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+            cacheDir: directory,
+            toolsDir: path.join(directory, "tools"),
+            registryUrl: "https://registry.test/registry.json",
+          }).pipe(
+            Effect.provideService(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    new Response(
+                      JSON.stringify({
+                        version: "1.0.0",
+                        agents: [
+                          {
+                            id: "test-agent",
+                            name: "Test Agent",
+                            version: "1.0.0",
+                            description: "ACP Registry test agent",
+                            distribution: {
+                              npx: { package: "@example/acp@1.0.0", args: [logPath] },
+                            },
+                          },
+                        ],
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
     const instance = yield* AcpRegistryDriver.create({
       instanceId: identity.instanceId,
       displayName: identity.displayName,
       enabled: true,
       environment: [],
-      config: decodeSettings(config),
-    }).pipe(
-      Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
-        ...catalogWithInspection({
-          status: "ready",
-          agentId: "test-agent",
-          version: distribution === "local" ? null : "1.0.0",
-          distribution,
-        }),
-        resolve: (_settings, cwd) =>
-          Effect.succeed({
-            distribution,
-            spawn: {
-              command: process.execPath,
-              args: [agentPath, logPath, ...(startsOnlyInServerCwd ? [serverCwd] : [])],
-              cwd,
-            },
-          }),
-      }),
-    );
+      config: decodeSettings(commandPath === undefined ? config : { ...config, commandPath }),
+    }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
     const probed = yield* instance.snapshot.streamChanges.pipe(
       Stream.filter((snapshot) => snapshot.models.some((model) => model.slug === "probed")),
       Stream.runHead,
@@ -878,6 +920,36 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         expect(seen.workspaceEntries).toEqual([]);
         expect(seen.launched).toEqual(seen.workspaces);
       }
+    }),
+  );
+
+  it.effect("starts a relative executable override in an empty directory", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const seen = yield* probeDirectories(
+        { agentId: "test-agent" },
+        "npx",
+        false,
+        Effect.fnUntraced(function* (agentPath) {
+          // Below the server's directory, so the relative path leads nowhere from another one.
+          const directory = yield* fileSystem.makeTempDirectoryScoped({
+            directory: path.join(process.cwd(), "node_modules"),
+            prefix: "acp-driver-override-",
+          });
+          const wrapper = path.join(directory, "agent");
+          yield* fileSystem.writeFileString(
+            wrapper,
+            `#!/bin/sh\nexec "${process.execPath}" "${agentPath}" "$@"\n`,
+          );
+          yield* fileSystem.chmod(wrapper, 0o755);
+          return path.relative(process.cwd(), wrapper);
+        }),
+      );
+      expect(seen.launches).toBeGreaterThan(1);
+      expect(seen.workspaces).not.toContain(seen.serverCwd);
+      expect(seen.workspaceEntries).toEqual([]);
+      expect(seen.launched).toEqual(seen.workspaces);
     }),
   );
 
