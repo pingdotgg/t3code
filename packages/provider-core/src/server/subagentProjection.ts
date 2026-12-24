@@ -16,6 +16,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRef,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -340,6 +341,25 @@ export function subagentResultForRun(
   return result;
 }
 
+/**
+ * A run's failure as an agent reads it. A usage limit also names the limited instance, its reset,
+ * and the way to continue elsewhere. The text outlives the failure and is written before recovery
+ * arms, so it never promises a resume.
+ */
+export function providerFailureText(
+  failure: OrchestrationV2ProviderFailure,
+  providerInstanceId: ProviderInstanceId | undefined,
+): string {
+  if (failure.class !== "usage_limit") return failure.message;
+  const instance =
+    providerInstanceId === undefined ? "" : ` on provider instance ${providerInstanceId}`;
+  const reset =
+    failure.resetAt == null
+      ? "Its reset time is unknown, so do not count on T3 Code resuming the limited thread."
+      : `It resets at ${failure.resetAt}. T3 Code resumes the limited thread after that only if automatic resume is on.`;
+  return `${failure.message}\n\nThis is a usage limit${instance}. ${reset} To continue on another instance with the history kept, move the limited thread with t3_thread_configure, then t3_thread_send to it.`;
+}
+
 function resultOfRun(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
   run: OrchestrationV2Run,
@@ -385,11 +405,15 @@ function resultOfRun(
       ? (message?.text ?? turnItem.text)
       : undefined;
   const report = message?.text ?? turnItem?.text;
+  const failureText =
+    failure?.type === "error"
+      ? providerFailureText(failure.failure, run.providerInstanceId)
+      : undefined;
   const text =
-    (failure?.type === "error"
+    (failureText !== undefined
       ? reportBeforeFailure === undefined
-        ? failure.failure.message
-        : `${failure.failure.message}\n\nLast assistant message before the run failed:\n\n${reportBeforeFailure}`
+        ? failureText
+        : `${failureText}\n\nLast assistant message before the run failed:\n\n${reportBeforeFailure}`
       : undefined) ??
     withStopNotice(
       projection,

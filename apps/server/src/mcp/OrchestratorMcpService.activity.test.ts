@@ -1059,6 +1059,63 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
     );
   });
 
+  it.effect("readThread names the instance and reset of a usage limit", () => {
+    const shell = makeShell({ threadId: childThreadId, title: "Limited", status: "failed" });
+    const run = makeRun({ id: activeRunId, ordinal: 1, status: "failed" });
+    const projection = makeProjection(shell, {
+      runs: [{ ...run, providerInstanceId: customCodexInstanceId }],
+    });
+    const row = makeTimelineRow({
+      position: 1,
+      visibility: "local",
+      sourceThreadId: childThreadId,
+      sourceItemId: TurnItemId.make("turn-item-mcp-limited"),
+      runId: activeRunId,
+      title: null,
+      content: "",
+    });
+    const failure = {
+      class: "usage_limit" as const,
+      message: "Try again later.",
+      code: null,
+      retryable: true,
+      resetAt: "2026-08-04T15:00:00.000Z",
+    };
+    if (row.item.type !== "reasoning") throw new Error("Expected a reasoning item");
+    const item: OrchestrationV2TurnItem = {
+      ...row.item,
+      type: "error",
+      status: "failed",
+      failure,
+    };
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const read = yield* service.readThread(
+        { ...makeScope(), thread: undefined },
+        { threadId: childThreadId, view: "activity" },
+      );
+      expect(read.items[0]?.text).toContain(failure.message);
+      expect(read.items[0]?.text).toContain(customCodexInstanceId);
+      expect(read.items[0]?.text).toContain(failure.resetAt);
+    }).pipe(
+      Effect.provide(
+        layerService({
+          getThreadRecords: () => Effect.succeed(projection),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+          getThreadShell: () => Effect.succeed(shell),
+          getTimelinePage: () =>
+            Effect.succeed({
+              items: [{ ...row, item }],
+              totalItems: 1,
+              hasMore: false,
+              hasEarlier: false,
+            }),
+          getRunCount: () => Effect.succeed(1),
+        }),
+      ),
+    );
+  });
+
   it.effect("readThread and sendToThread reach threads in other projects", () =>
     Effect.gen(function* () {
       let parentShell: OrchestrationV2ThreadShell | null = null;

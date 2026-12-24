@@ -68,7 +68,7 @@ import {
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
 } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type ProviderInteractionMode,
   type RuntimeMode,
@@ -124,6 +124,7 @@ import * as ContextHandoffService from "../orchestration-v2/ContextHandoffServic
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  providerFailureText,
   subagentResultForRun,
   subagentStopNotice,
   delegatedTaskProgress,
@@ -1370,7 +1371,10 @@ function withoutWebhookSigningSecret(toolInput: unknown): unknown {
 
 const COMMAND_PREFIX = "$ ";
 
-function turnItemText(item: OrchestrationV2TurnItem): string | null {
+function turnItemText(
+  item: OrchestrationV2TurnItem,
+  runInstanceIds: ReadonlyMap<RunId, ProviderInstanceId>,
+): string | null {
   switch (item.type) {
     case "notification":
       return [item.summary, item.detail].filter((part) => part !== undefined).join("\n");
@@ -1441,7 +1445,10 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "system_notice":
       return item.message;
     case "error":
-      return item.failure.message;
+      return providerFailureText(
+        item.failure,
+        item.runId === null ? undefined : runInstanceIds.get(item.runId),
+      );
     case "compaction":
       return item.summary ?? null;
     case "handoff":
@@ -1514,9 +1521,10 @@ function timelineItem(input: {
   readonly textOffset?: number;
   readonly pastedTextSources: string;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
+  readonly runInstanceIds: ReadonlyMap<RunId, ProviderInstanceId>;
 }): OrchestratorMcpThreadTimelineItem {
   const { item } = input.row;
-  const itemText = turnItemText(item);
+  const itemText = turnItemText(item, input.runInstanceIds);
   const text =
     itemText === null ? null : withoutWebhookUrlToken(itemText + input.pastedTextSources);
   const offset = textPageStart(text, input.textOffset ?? 0);
@@ -4325,6 +4333,26 @@ const make = Effect.gen(function* () {
         { concurrency: 1 },
       );
       const messagesByThreadId = new Map(sourceMessages);
+      const limitedRunIdsByThread = new Map<ThreadId, Array<RunId>>();
+      for (const { item, sourceThreadId } of timeline.items) {
+        if (item.type !== "error" || item.failure.class !== "usage_limit" || item.runId === null)
+          continue;
+        const ids = limitedRunIdsByThread.get(sourceThreadId) ?? [];
+        ids.push(item.runId);
+        limitedRunIdsByThread.set(sourceThreadId, ids);
+      }
+      const limitedRuns = yield* Effect.forEach(
+        [...limitedRunIdsByThread],
+        ([threadId, runIds]) =>
+          threadManagement.getThreadRecords(threadId, ["runs"], { runIds }).pipe(
+            Effect.map(({ runs }) => runs),
+            Effect.mapError(threadManagementFailure),
+          ),
+        { concurrency: 1 },
+      );
+      const runInstanceIds = new Map(
+        limitedRuns.flat().map((run) => [run.id, run.providerInstanceId] as const),
+      );
       const firstPage =
         input.afterPosition === undefined &&
         input.itemId === undefined &&
@@ -4359,6 +4387,7 @@ const make = Effect.gen(function* () {
           row,
           maxChars,
           messagesByThreadId,
+          runInstanceIds,
           pastedTextSources:
             exactActivity && row.item.type === "user_message"
               ? ContextHandoffService.pastedTextSources(row.item, attachmentsDir)
