@@ -44,6 +44,7 @@ const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 // the default four-thread pool to the rest of the server.
 const FILE_READ_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
+const decodeBase64 = Schema.decodeUnknownSync(Schema.Uint8ArrayFromBase64);
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
 const isGitMetadataName = (segment: string) => {
@@ -537,12 +538,17 @@ export const make = Effect.gen(function* () {
               relativePath: input.relativePath,
               resolvedPath: realTargetPath,
             });
-          if (fileBytes.includes(0)) return yield* binaryFileError();
+          const base64 = input.encoding === "base64";
+          if (!base64 && fileBytes.includes(0)) return yield* binaryFileError();
           // Fatal decoding rejects invalid UTF-8, since U+FFFD contents would corrupt the file on save.
           // Streaming decode drops a character the byte limit split, instead of rejecting it.
           const contents = yield* Effect.try({
             try: () =>
-              new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
+              base64
+                ? fileBytes.toString("base64")
+                : new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, {
+                    stream: truncated,
+                  }),
             catch: binaryFileError,
           });
           return {
@@ -687,6 +693,7 @@ export const make = Effect.gen(function* () {
       !input.contents.startsWith(UTF8_BOM) &&
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
+    const base64 = input.encoding === "base64";
 
     if (input.ifRevisions !== undefined) {
       // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
@@ -729,7 +736,7 @@ export const make = Effect.gen(function* () {
     yield* Effect.tryPromise({
       // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
       try: () =>
-        NodeFSP.writeFile(realTargetPath, contents, {
+        NodeFSP.writeFile(realTargetPath, base64 ? decodeBase64(input.contents) : contents, {
           flag:
             NodeFS.constants.O_WRONLY |
             NodeFS.constants.O_CREAT |
