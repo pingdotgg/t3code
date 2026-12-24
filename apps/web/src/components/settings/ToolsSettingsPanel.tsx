@@ -179,15 +179,22 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const agentServersLockedReason = isManagedSettingPath(policy, "disabledAgentMcpServers")
     ? managed
     : undefined;
+  const failureLockedReason = (failure: (typeof failures)[number]) =>
+    isManagedSettingPath(policy, mcpFailureSettingPath(failure)) ||
+    (failure.definedBy === "project" && isManagedSettingPath(policy, `mcpServers.${failure.name}`))
+      ? managed
+      : undefined;
+  const [removeAllState, setRemoveAllState] = useState<{
+    readonly status: "confirm" | "busy";
+    readonly servers: ReadonlyArray<RemovableMcpFailure>;
+  } | null>(null);
   // The same server can fail in several providers or projects; Remove all removes it once.
-  const removableFailures = settings
+  const removableFailures: ReadonlyArray<RemovableMcpFailure> = settings
     ? [
         ...new Map(
           failures.flatMap((failure) => {
             const source = mcpFailureSource(settings, failure);
-            const locked = isManagedSettingPath(policy, mcpFailureSettingPath(failure))
-              ? managed
-              : undefined;
+            const locked = failureLockedReason(failure);
             const disabled =
               locked !== undefined ||
               (failure.definedBy === "project" ? !canWriteSettings : !canEdit);
@@ -210,16 +217,24 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           id="mcp-failures"
           title={gt`Needs attention`}
           headerAction={
-            <RemoveAllMcpServers environmentId={environmentId} servers={removableFailures} />
+            removableFailures.length >= 2 ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={removeAllState !== null}
+                onClick={() => setRemoveAllState({ status: "confirm", servers: removableFailures })}
+              >
+                <Trash2Icon aria-hidden />
+                <T>Remove all</T>
+              </Button>
+            ) : null
           }
         >
           {failures.map((failure) => {
             const { name, provider, signIn, definedBy, projectId } = failure;
             const checkout = projectId ? checkouts.get(projectId) : undefined;
             const source = mcpFailureSource(settings, failure);
-            const locked = isManagedSettingPath(policy, mcpFailureSettingPath(failure))
-              ? managed
-              : undefined;
+            const locked = failureLockedReason(failure);
             return (
               <SettingsRow
                 key={mcpFailureKey(failure)}
@@ -409,6 +424,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         </FoldedSettingsSection>
       ) : null}
       {servers.dialog}
+      <RemoveAllMcpServersDialog
+        environmentId={environmentId}
+        state={removeAllState}
+        onStateChange={setRemoveAllState}
+      />
     </SettingsPageContainer>
   );
 }
@@ -599,30 +619,42 @@ function McpServerRows({
   );
 }
 
-function RemoveAllMcpServers({
+interface RemovableMcpFailure {
+  readonly key: string;
+  readonly name: string;
+  readonly source: McpServerSource;
+}
+
+function RemoveAllMcpServersDialog({
   environmentId,
-  servers,
+  state,
+  onStateChange,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly servers: ReadonlyArray<{
-    readonly key: string;
-    readonly name: string;
-    readonly source: McpServerSource;
-  }>;
+  readonly state: {
+    readonly status: "confirm" | "busy";
+    readonly servers: ReadonlyArray<RemovableMcpFailure>;
+  } | null;
+  readonly onStateChange: (
+    next: {
+      readonly status: "confirm" | "busy";
+      readonly servers: ReadonlyArray<RemovableMcpFailure>;
+    } | null,
+  ) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
-  // The list is fixed when the dialog opens: rows leave Needs attention as they are removed.
-  const [confirmed, setConfirmed] = useState(servers);
+  const confirmed = state?.servers ?? [];
   const count = confirmed.length;
+  const busy = state?.status === "busy";
   const remove = async () => {
-    setRemoving("busy");
+    if (state === null) return;
+    onStateChange({ status: "busy", servers: state.servers });
     const failed: Array<{ name: string; description: string }> = [];
     // One at a time: each removal saves settings, and HTTP servers sign out first.
-    for (const { name, source } of confirmed) {
+    for (const { name, source } of state.servers) {
       const result = await removeMcpServer(name, source, {
         signOut: (input) => signOut({ environmentId, input }),
         save: (patch) => save({ environmentId, input: { patch } }),
@@ -631,7 +663,7 @@ function RemoveAllMcpServers({
         failed.push({ name, description: formatEnvironmentQueryError(result.cause, m) });
       }
     }
-    setRemoving(null);
+    onStateChange(null);
     const [firstFailure] = failed;
     toastManager.add(
       firstFailure === undefined
@@ -647,66 +679,44 @@ function RemoveAllMcpServers({
     );
   };
 
-  if (removing === null && servers.length < 2) return null;
   return (
-    <>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={removing !== null}
-        onClick={() => {
-          setConfirmed(servers);
-          setRemoving("confirm");
-        }}
-      >
-        <Trash2Icon aria-hidden />
-        <T>Remove all</T>
-      </Button>
-      <AlertDialog
-        open={removing !== null}
-        onOpenChange={(open) => {
-          if (!open && removing !== "busy") setRemoving(null);
-        }}
-      >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{gt`Remove ${plural({ count }, { one: part`${{ count }} MCP server`, other: part`${{ count }} MCP servers` })}?`}</AlertDialogTitle>
-            <AlertDialogDescription>
-              <span className="block">
-                <T>
-                  T3 Code signs out of servers it holds a sign-in for, unless another configuration
-                  uses that sign-in. Servers from your agents' own configs stay there, and you can
-                  turn them back on under Found in your agents.
-                </T>
-              </span>
-              <span className="mt-2 block max-h-40 overflow-y-auto">
-                {confirmed.map(({ key, name }) => (
-                  <span key={key} className="block break-all">
-                    {name}
-                  </span>
-                ))}
-              </span>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose
-              disabled={removing === "busy"}
-              render={<Button variant="outline" disabled={removing === "busy"} />}
-            >
-              <T>Cancel</T>
-            </AlertDialogClose>
-            <Button
-              variant="destructive"
-              disabled={removing === "busy"}
-              onClick={() => void remove()}
-            >
-              {removing === "busy" && <Spinner size="sm" />}
-              <T>Remove all</T>
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
-    </>
+    <AlertDialog
+      open={state !== null}
+      onOpenChange={(open) => {
+        if (!open && !busy) onStateChange(null);
+      }}
+    >
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{gt`Remove ${plural({ count }, { one: part`${{ count }} MCP server`, other: part`${{ count }} MCP servers` })}?`}</AlertDialogTitle>
+          <AlertDialogDescription>
+            <span className="block">
+              <T>
+                T3 Code signs out of servers it holds a sign-in for, unless another configuration
+                uses that sign-in. Servers from your agents' own configs stay there, and you can
+                turn them back on under Found in your agents.
+              </T>
+            </span>
+            <span className="mt-2 block max-h-40 overflow-y-auto">
+              {confirmed.map(({ key, name }) => (
+                <span key={key} className="block break-all">
+                  {name}
+                </span>
+              ))}
+            </span>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose disabled={busy} render={<Button variant="outline" disabled={busy} />}>
+            <T>Cancel</T>
+          </AlertDialogClose>
+          <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
+            {busy && <Spinner size="sm" />}
+            <T>Remove all</T>
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
   );
 }
 
