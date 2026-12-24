@@ -76,7 +76,7 @@ function singleSession(records: readonly UsageRecord[], tail: readonly UsageReco
 export function shareClaudeRecords(
   records: readonly UsageRecord[],
   tail: readonly UsageRecord[],
-  pool: Map<string, UsageRecord>,
+  pool: Pick<Map<string, UsageRecord>, "get" | "set">,
   owner?: string,
 ): Pick<CachedFile, "records" | "sessionId"> {
   const sessionId = owner ?? singleSession(records, tail);
@@ -400,6 +400,8 @@ export function decodeScanCache(
       const row = rows[i];
       if (!Array.isArray(row)) return null;
       if (sessionId !== undefined && row.length === 3) {
+        // Rejecting a source also invalidates forks that reference it. Only a live
+        // transcript can restore usage unique to a rejected fork.
         const [path, start, count] = row;
         const source = cache.get(path);
         if (

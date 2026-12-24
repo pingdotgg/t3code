@@ -382,6 +382,18 @@ export const make = Effect.gen(function* () {
   let persistedFileCacheVersion = -1;
   let dedupeCollisionVersion = 0;
   const claudeRecords = new Map<string, UsageRecord>();
+  // Overlapping scans can share pending records, but only setFileCache may
+  // retain them after the scan. A newer read may win before we publish.
+  const pendingClaude = new Set<Map<string, UsageRecord>>();
+  const findClaudeRecord = (key: string) => {
+    const cached = claudeRecords.get(key);
+    if (cached !== undefined) return cached;
+    for (const pending of pendingClaude) {
+      const record = pending.get(key);
+      if (record !== undefined) return record;
+    }
+    return undefined;
+  };
   const dedupeKeyCounts = new Map<string, number>();
   const fileRollupCache = new WeakMap<CachedFile, Map<string, PreAggregatedFileRollup>>();
   // Uncached reads that other windows' scans can join until their owner publishes.
@@ -1411,7 +1423,11 @@ export const make = Effect.gen(function* () {
     mtimeMs: number,
     provider: UsageProviderKind,
     format: TranscriptUsageFormat<unknown>,
-    coldReadOwner: { readonly token: object; readonly paths: string[] },
+    coldReadOwner: {
+      readonly token: object;
+      readonly paths: string[];
+      readonly claude: Map<string, UsageRecord>;
+    },
   ): Effect.fn.Return<{
     readonly records: readonly UsageRecord[];
     readonly malformedRecords: readonly number[];
@@ -1458,7 +1474,10 @@ export const make = Effect.gen(function* () {
       );
       return {
         ...result,
-        ...shareClaudeRecords(records, result.tailRecords, claudeRecords),
+        ...shareClaudeRecords(records, result.tailRecords, {
+          get: (key) => coldReadOwner.claude.get(key) ?? findClaudeRecord(key),
+          set: (key, record) => coldReadOwner.claude.set(key, record),
+        }),
       };
     };
     if (cached === undefined) {
@@ -1647,13 +1666,19 @@ export const make = Effect.gen(function* () {
         fileName === undefined ? undefined : { fileName },
       ),
     );
-    const coldReadOwner = { token: {}, paths: [] as string[] };
+    const coldReadOwner = {
+      token: {},
+      paths: [] as string[],
+      claude: new Map<string, UsageRecord>(),
+    };
     const releaseColdReads = () => {
+      pendingClaude.delete(coldReadOwner.claude);
       for (const filePath of coldReadOwner.paths) {
         if (coldReads.get(filePath)?.owner === coldReadOwner.token) coldReads.delete(filePath);
       }
     };
     const { read, parsedFiles } = yield* Effect.gen(function* () {
+      if (provider === "claude") pendingClaude.add(coldReadOwner.claude);
       const read = yield* Effect.forEach(
         files,
         (file) =>
