@@ -49,6 +49,7 @@ const THREAD_ID = ThreadId.make("relay-thread");
 const SECOND_THREAD_ID = ThreadId.make("relay-thread-2");
 const PROJECT_ID = ProjectId.make("relay-project");
 const NOW = "2026-09-04T12:00:00.000Z";
+const signIn = { taskId: "login", kind: "command", awaited: true, needsUserAction: true } as const;
 
 function shell(overrides: Partial<OrchestrationV2ThreadShell> = {}): OrchestrationV2ThreadShell {
   return {
@@ -322,11 +323,16 @@ describe("AgentAwarenessRelay", () => {
       desktop.active = false;
       const renamed = { ...failed, title: "Renamed" };
       yield* publish(renamed);
-      yield* publish({ ...renamed, latestRunId: RunId.make("next") });
+      yield* publish({ ...renamed, pendingBackgroundTasks: [signIn] });
+      const restored = { ...renamed, updatedAt: DateTime.add(failed.updatedAt, { seconds: 1 }) };
+      yield* publish(restored);
+      yield* publish({ ...restored, latestRunId: RunId.make("next") });
       const phases = publications.map(({ state }) => state?.phase);
-      assert.deepEqual(phases, ["running", "failed", "failed", "failed"]);
+      assert.deepEqual(phases.slice(0, 3), ["running", "failed", "failed"]);
+      assert.deepEqual(phases.slice(3), ["waiting_for_input", "failed", "failed"]);
       const alerts = publications.map(({ state }) => state?.alertDisposition);
-      assert.deepEqual(alerts, [undefined, "silent", "silent", undefined]);
+      assert.deepEqual(alerts, [undefined, "silent", "silent", undefined, "silent", undefined]);
+      assert.equal(publications[4]?.state?.updatedAt, NOW);
     }),
   );
 
@@ -337,17 +343,15 @@ describe("AgentAwarenessRelay", () => {
         const { relay, publish, currentShell, publications } = yield* makeTestRelay();
         const waitOn = (id: string, at: string) => {
           const time = DateTime.makeUnsafe(at);
-          const login = { taskId: "login", kind: "command", needsUserAction: true } as const;
+          if (kind === "background") {
+            const pendingBackgroundTasks = [{ ...signIn, needsUserActionAt: at }];
+            return Ref.set(currentShell, shell({ updatedAt: time, pendingBackgroundTasks }));
+          }
           return Ref.set(
             currentShell,
             shell({
               updatedAt: time,
-              pendingBackgroundTasks:
-                kind === "background" ? [{ ...login, needsUserActionAt: at }] : [],
-              pendingRuntimeRequest:
-                kind === "background"
-                  ? null
-                  : { id: RuntimeRequestId.make(id), kind, createdAt: time },
+              pendingRuntimeRequest: { id: RuntimeRequestId.make(id), kind, createdAt: time },
             }),
           );
         };
@@ -771,8 +775,7 @@ describe("AgentAwarenessRelay", () => {
           yield* makeTestRelay();
         desktop.active = true;
         yield* relay.start();
-        const login = { taskId: "login", kind: "command", needsUserAction: true } as const;
-        const waiting = shell({ pendingBackgroundTasks: [login] });
+        const waiting = shell({ pendingBackgroundTasks: [signIn] });
         yield* publish(waiting);
         assert.equal(publications[0]?.state?.phase, "waiting_for_input");
         desktop.active = false;
@@ -796,9 +799,9 @@ describe("AgentAwarenessRelay", () => {
         assert.equal(publications[before]?.state?.alertDisposition, "silent");
         assert.equal(publications[before]?.state?.updatedAt, publications[0]?.state?.updatedAt);
         const needsUserActionAt = "2026-09-04T12:01:00.000Z";
-        const second = { ...login, taskId: "second", needsUserActionAt };
+        const second = { ...signIn, taskId: "second", needsUserActionAt };
         const updatedAt = DateTime.makeUnsafe(needsUserActionAt);
-        yield* publish(shell({ updatedAt, pendingBackgroundTasks: [login, second] }));
+        yield* publish(shell({ updatedAt, pendingBackgroundTasks: [signIn, second] }));
         assert.equal(publications.at(-1)?.state?.updatedAt, needsUserActionAt);
         assert.isUndefined(publications.at(-1)?.state?.alertDisposition);
         yield* publish({ ...waiting, updatedAt: DateTime.add(updatedAt, { seconds: 1 }) });

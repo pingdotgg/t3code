@@ -482,6 +482,30 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // A project rename emits no thread event, so the sweep re-reads waiting threads. The thread's time
   // can move without a new wait, so a rename keeps the published time and Android does not re-alert.
   const publishedAlerts = new Map<ThreadId, Map<string, PublishedAlert>>();
+  const prunePublishedAlerts = (threadId: ThreadId, source: AgentAwarenessThread | null) => {
+    const alerts = publishedAlerts.get(threadId);
+    if (!alerts) return;
+    if (!source || source.archivedAt !== null) {
+      publishedAlerts.delete(threadId);
+      return;
+    }
+    const open = new Set<string>();
+    if (source.status === "completed" || source.status === "failed") {
+      open.add(`${source.status}:${source.latestRunId ?? ""}`);
+    }
+    for (const task of source.pendingBackgroundTasks ?? []) {
+      if (task.needsUserAction) {
+        open.add(
+          `waiting_for_input:${backgroundWaitId(task.taskId, task.needsUserActionAt ?? "")}`,
+        );
+      }
+    }
+    for (const key of alerts.keys()) {
+      if (source.pendingRuntimeRequest && key.startsWith("request:")) continue;
+      if (!open.has(key)) alerts.delete(key);
+    }
+    if (alerts.size === 0) publishedAlerts.delete(threadId);
+  };
   const subagentRequests = new Map<ThreadId, ThreadId>();
   // Removals and terminal updates the relay has not confirmed. Persisted because a restart loses
   // the hold and retry timers, and nothing else re-sends them; the relay would show a live row
@@ -677,6 +701,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const visit = { threadId, at: -Infinity };
     publishingVisit = visit;
     const threadShell = yield* readAwarenessThread(threadId);
+    prunePublishedAlerts(threadId, threadShell);
     visit.at = Math.max(visit.at, threadShell?.lastVisitedAt?.epochMilliseconds ?? -Infinity);
     const pending = pendingAlerts.get(threadId);
 
@@ -713,20 +738,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           (pending !== undefined && pending.latest.updatedAt > state.updatedAt) ||
           (yield* desktopActive) ||
           visit.at >= Date.parse(state.updatedAt);
-        if (alerts.size > 0) {
-          const open = new Set<string>();
-          for (const task of source?.pendingBackgroundTasks ?? []) {
-            if (task.needsUserAction) {
-              open.add(
-                `waiting_for_input:${backgroundWaitId(task.taskId, task.needsUserActionAt ?? "")}`,
-              );
-            }
-          }
-          for (const key of alerts.keys()) {
-            if (request && key.startsWith("request:")) continue;
-            if (!open.has(key)) alerts.delete(key);
-          }
-        }
         alerts.set(identity, { updatedAt: state.updatedAt, silent });
         publishedAlerts.set(sourceId, alerts);
         if (silent) {
@@ -967,9 +978,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     } else {
       heartbeatDueByWorkingThread.delete(threadId);
     }
-    if ((state === null || isHeartbeatPhase(state.phase)) && !subagentRequests.has(threadId)) {
-      publishedAlerts.delete(threadId);
-    }
     yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
       new Map(publishedStates).set(threadId, publishIdentity),
     );
@@ -1008,7 +1016,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     if (threadShell === null || requestId === undefined) {
       if (previous === undefined) return;
       subagentRequests.delete(threadId);
-      publishedAlerts.delete(threadId);
       yield* enqueueTopLevelPublish(previous);
       return;
     }
@@ -1025,10 +1032,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     for (const [childId, parentId] of subagentRequests) {
       if (parentId !== topLevelThreadId) continue;
       const child = yield* readAwarenessThread(childId);
+      prunePublishedAlerts(childId, child);
       const wait = waitingUser(child);
       if (child === null || wait === null) {
         subagentRequests.delete(childId);
-        publishedAlerts.delete(childId);
         continue;
       }
       // The newest wait is the one to announce.
