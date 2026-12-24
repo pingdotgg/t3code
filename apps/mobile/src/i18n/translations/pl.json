@@ -9669,8 +9669,6 @@
   "e7fa4b36cd271dda": "Automatyczne balansowanie",
   "36a3e7febd54104c": "Sprawdzanie komputerów…",
   "8dd709b3f5480f2a": "Najmniej obciążony komputer",
-  "4d30492b2a57572e": "Przeniesiono na mniej obciążony komputer",
-  "87acec7c6a16d463": "Projekt jeszcze się tam ładuje. Wyślij ponownie, aby tam zacząć.",
   "78f1a93496fc08c7": "To ustawienie dotyczy całego środowiska i nie może być nadpisane przez projekt.",
   "2cd5344147152fed": "Połącz wybrane checkouty albo zaktualizuj ich środowiska, aby zapisać nadpisanie projektu.",
   "7adfab5b775b2fbe": ["Połącz ", ["environment"], ", aby zapisać to ustawienie."],
@@ -9736,8 +9734,5 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
-  "c795fc8d513ff584": "Nie zapisano modelu",
-  "41cac572ea32b8f2": [["environment"], " nie ma tego modelu. Wybierz inny."],
-  "0d673477030ed83e": [["environment"], " nie ma tego modelu. Wybierz w filtrze jedno środowisko albo inny model."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
 }

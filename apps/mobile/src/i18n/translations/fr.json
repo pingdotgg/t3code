@@ -9058,8 +9058,6 @@
   "e7fa4b36cd271dda": "Répartition automatique",
   "36a3e7febd54104c": "Vérification des machines…",
   "8dd709b3f5480f2a": "Machine la moins chargée",
-  "4d30492b2a57572e": "Déplacé vers une machine moins chargée",
-  "87acec7c6a16d463": "Le projet s’y charge encore. Renvoyez pour y démarrer.",
   "78f1a93496fc08c7": "Ce paramètre s’applique à tout l’environnement et ne peut pas être remplacé par un projet.",
   "2cd5344147152fed": "Connectez les checkouts sélectionnés, ou mettez à jour leurs environnements, pour enregistrer un remplacement pour le projet.",
   "7adfab5b775b2fbe": ["Connectez ", ["environment"], " pour enregistrer ce paramètre."],
@@ -9113,8 +9111,5 @@
   "bb1270b2126e33f3": ["Sur ", ["count"], " environnements"],
   "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
-  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
-  "c795fc8d513ff584": "Modèle non enregistré",
-  "41cac572ea32b8f2": [["environment"], " n’a pas ce modèle. Choisissez-en un autre."],
-  "0d673477030ed83e": [["environment"], " n’a pas ce modèle. Choisissez un seul environnement avec le filtre, ou un autre modèle."]
+  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."]
 }

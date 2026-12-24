@@ -9190,8 +9190,6 @@
   "e7fa4b36cd271dda": "Automatisch verteilen",
   "36a3e7febd54104c": "Rechner werden geprüft…",
   "8dd709b3f5480f2a": "Am wenigsten ausgelasteter Rechner",
-  "4d30492b2a57572e": "Auf einen freieren Rechner verschoben",
-  "87acec7c6a16d463": "Das Projekt wird dort noch geladen. Sende erneut, um dort zu starten.",
   "78f1a93496fc08c7": "Diese Einstellung gilt umgebungsweit und kann nicht von einem Projekt überschrieben werden.",
   "2cd5344147152fed": "Verbinde die ausgewählten Checkouts oder aktualisiere ihre Umgebungen, um eine Projektüberschreibung zu speichern.",
   "7adfab5b775b2fbe": ["Verbinde ", ["environment"], ", um diese Einstellung zu speichern."],
@@ -9251,8 +9249,5 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
-  "c795fc8d513ff584": "Modell nicht gespeichert",
-  "41cac572ea32b8f2": [["environment"], " hat dieses Modell nicht. Wähle ein anderes."],
-  "0d673477030ed83e": [["environment"], " hat dieses Modell nicht. Wähle im Filter eine einzelne Umgebung oder ein anderes Modell."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
 }

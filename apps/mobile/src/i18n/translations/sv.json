@@ -8798,8 +8798,6 @@
   "e7fa4b36cd271dda": "Balansera automatiskt",
   "36a3e7febd54104c": "Kontrollerar datorer…",
   "8dd709b3f5480f2a": "Minst belastade datorn",
-  "4d30492b2a57572e": "Flyttad till en mindre belastad dator",
-  "87acec7c6a16d463": "Projektet läses fortfarande in. Skicka igen för att starta där.",
   "78f1a93496fc08c7": "Inställningen gäller hela miljön och kan inte åsidosättas av ett projekt.",
   "2cd5344147152fed": "Anslut de valda utcheckningarna, eller uppdatera deras miljöer, för att spara en projektåsidosättning.",
   "7adfab5b775b2fbe": ["Anslut ", ["environment"], " för att spara inställningen."],
@@ -8853,8 +8851,5 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
-  "c795fc8d513ff584": "Modellen sparades inte",
-  "41cac572ea32b8f2": [["environment"], " har inte den här modellen. Välj en annan."],
-  "0d673477030ed83e": [["environment"], " har inte den här modellen. Välj en enda miljö i filtret eller en annan modell."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
 }
