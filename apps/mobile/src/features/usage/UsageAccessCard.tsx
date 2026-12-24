@@ -65,7 +65,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
         detail={gt`Pick the agents whose usage T3 Code may read.`}
       />
       <View className="gap-5">
-        <SettingsSection footer={gt`You can change this in Settings → Providers.`}>
+        <SettingsSection separated footer={gt`You can change this in Settings → Providers.`}>
           {agents.map(({ key, driver, name, iconUrl }) => (
             <ListRowLayout
               key={key}

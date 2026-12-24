@@ -70,7 +70,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
           {m(msg("Pick the agents whose usage T3 Code may read."))}
         </Text>
       </View>
-      <GroupedSection footer={m(msg("You can change this in Settings → Providers."))}>
+      <GroupedSection separated footer={m(msg("You can change this in Settings → Providers."))}>
         {agents.map((agent) => (
           <UsageAccessRow
             key={agent.key}
