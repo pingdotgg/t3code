@@ -121,10 +121,14 @@ export function parseGitHubRepositorySelector(
       return null;
     }
   }
-  const scpPath = /^[^-@/\\:\s][^/\\:\s]*@[^@:/\s]+:(.+)$/.exec(trimmed)?.[1];
-  if (scpPath !== undefined) {
-    const host = gitHubApiHostForRemote(trimmed);
-    const [owner, name, ...rest] = withoutGitSuffix(scpPath).split("/").filter(Boolean);
+  const scp = /^[^-@/\\:\s][^/\\:\s]*@([^@:/\s]+):(.+)$/.exec(trimmed);
+  if (scp !== null) {
+    const sshHost = scp[1]!.toLowerCase();
+    if (!isGitHubHost(sshHost)) return null;
+    // A GitHub Enterprise host can't be recognised by name; trust it when it is the configured one.
+    const host =
+      gitHubApiHostForRemote(trimmed) ?? (sshHost === defaultHost.toLowerCase() ? sshHost : null);
+    const [owner, name, ...rest] = withoutGitSuffix(scp[2]!).split("/").filter(Boolean);
     return host !== null && owner && name && rest.length === 0 ? { host, owner, name } : null;
   }
   const parts = withoutGitSuffix(trimmed).split("/").filter(Boolean);

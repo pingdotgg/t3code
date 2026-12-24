@@ -83,6 +83,8 @@ describe("parseGitHubRepositorySelector", () => {
         { host: "github.com-evil.example", owner: "acme", name: "web" },
       ],
       ["git@gitlab.com:acme/web.git", null],
+      ["git@github.com#other:acme/web", null],
+      ["git@github.com?x:acme/web", null],
       ["git@github.com:acme", null],
       ["git@github.com:acme/web/tree", null],
     ] as const) {
@@ -92,6 +94,14 @@ describe("parseGitHubRepositorySelector", () => {
         selector,
       );
     }
+    assert.deepStrictEqual(
+      parseGitHubRepositorySelector("git@GHE.corp.example:acme/web.git", "ghe.corp.example"),
+      { host: "ghe.corp.example", owner: "acme", name: "web" },
+    );
+    assert.strictEqual(
+      parseGitHubRepositorySelector("git@other.corp.example:acme/web.git", "ghe.corp.example"),
+      null,
+    );
   });
 });
 
