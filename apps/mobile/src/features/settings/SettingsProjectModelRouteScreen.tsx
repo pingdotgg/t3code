@@ -43,8 +43,9 @@ export function useProjectModel(project: ReturnType<typeof useSelectedProject>) 
     const find = (from: typeof options, { instanceId, model }: ModelSelection) => {
       const provider = config?.providers.find((entry) => entry.instanceId === instanceId);
       const slug = findSelectedModel(provider, model)?.slug ?? model;
+      // By slug: the saved default's own row keeps the alias it was saved with.
       return from.find(
-        ({ selection }) => selection.instanceId === instanceId && selection.model === slug,
+        (option) => option.selection.instanceId === instanceId && option.slug === slug,
       );
     };
     return {
