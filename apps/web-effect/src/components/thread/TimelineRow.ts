@@ -97,6 +97,7 @@ import {
   Download,
   Eye,
   GitFork,
+  GitMerge,
   GitPullRequest,
   Hammer,
   LayoutGrid,
@@ -4595,6 +4596,7 @@ const DIVIDER_ICONS = {
   eraser: Eraser,
   monitorUp: MonitorUp,
   handoff: ArrowRightLeft,
+  merged: GitMerge,
 } as const;
 
 /** A provider instance a handoff names: its driver's mark and its display name. */
@@ -4655,7 +4657,7 @@ function modelSwitchNote<Msg>(
 function systemDivider<Msg, R>(
   h: Html.H<Msg>,
   options: {
-    readonly icon: Extract<ThreadRow, { _tag: "Divider" }>["icon"];
+    readonly icon: keyof typeof DIVIDER_ICONS | "none";
     readonly label: string;
     /** Text, or the endpoint chips a handoff centers beside its label. */
     readonly detail: string | View.Content<Msg, R> | null;
@@ -4812,6 +4814,17 @@ export function pendingHandoffDivider<Msg>(
       modelNames,
       instances,
     ),
+    failed: false,
+    action: null,
+  });
+}
+
+/** apps/web PendingMergeBackRow: a fork's merged context, until the next message takes it along. */
+export function pendingMergeBackDivider<Msg>(h: Html.H<Msg>, m: M) {
+  return systemDivider<Msg, never>(h, {
+    icon: "merged",
+    label: m(msg("Context merged back. Your next message will include it.")),
+    detail: null,
     failed: false,
     action: null,
   });

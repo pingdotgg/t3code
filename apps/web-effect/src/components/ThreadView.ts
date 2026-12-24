@@ -238,7 +238,7 @@ import {
   ThreadTimeline,
   type ThreadTimelineEvents,
 } from "./thread/ThreadTimeline.ts";
-import { pendingHandoffDivider } from "./thread/TimelineRow.ts";
+import { pendingHandoffDivider, pendingMergeBackDivider } from "./thread/TimelineRow.ts";
 import { ThreadNow, ThreadSyncStatus } from "./thread/ThreadNow.ts";
 import {
   closedFind,
@@ -4471,6 +4471,11 @@ const ThreadViewBase = Html.component({
                 providerInstancesOf(serverConfig),
               ),
             ),
+        // A send in flight is already taking the merged context along.
+        meta?.mergeBackPending === true &&
+          !h.isRunning(SendMessage) &&
+          h.reads.directSends.length === 0 &&
+          h.div.key("pending-merge-back").children(pendingMergeBackDivider(h, m)),
         ThreadNow(h, {
           key: "thread-now",
           props: {
