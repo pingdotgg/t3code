@@ -91,3 +91,40 @@ it("joins ASCII keycap emoji bases with their missing combining keycap mark", ()
     join([part("1", 0, [400], 0), part("2", 1, [401], 0), part("\uFE0F\u20E3", 2, [3, 0])]),
   ).toHaveLength(2);
 });
+
+it("joins right-to-left emoji runs in document order and shrinks them to fit", () => {
+  const rtl = (text: string, docStart: number, x: number, id = 0) => ({
+    ...run(text, docStart, [0]),
+    rtl: true,
+    docEnd: docStart + text.length,
+    glyphs: [{ id, x, y: 20, cluster: 0, advance: 8 }],
+  });
+  const fit = {
+    font: "",
+    measureText: () => ({ width: 50 }),
+  } as unknown as OffscreenCanvasRenderingContext2D;
+  const page = (primitives: GlyphRunPrimitive[]) =>
+    withWholeMissingGlyphs({ pageIndex: 0, width: 100, height: 100, primitives }, fit).primitives;
+  const [family, ...rest] = page([
+    rtl("\u{1F467}", 12, 10),
+    rtl("\u200D", 11, 20, 2),
+    rtl("\u{1F469}", 9, 20),
+    rtl("\u200D", 8, 30, 2),
+    rtl("\u{1F468}", 6, 30),
+  ]);
+  expect(rest).toEqual([]);
+  expect(family).toMatchObject({
+    text: "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}",
+    docStart: 6,
+    docEnd: 14,
+    rtl: true,
+  });
+  expect(family?.kind === "glyphRun" && family.glyphs.map((g) => [g.x, g.cluster])).toEqual([
+    [10, 14],
+    [20, 11],
+    [20, 7],
+    [30, 4],
+    [30, 0],
+  ]);
+  expect(family).toMatchObject({ fallbackFont: "8.96px sans-serif" });
+});
