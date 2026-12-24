@@ -45,47 +45,66 @@ async function publishRelease({
   const prerelease = channel !== "stable" || isPrerelease;
   const assets = resolveAssets(files);
 
-  // GitHub looks up drafts by tag only through GraphQL.
-  async function findRelease() {
-    const [published, { repository }] = await Promise.all([
-      repos.getReleaseByTag({ ...repo, tag }).catch((error) => {
-        if (error.status !== 404) throw error;
-      }),
-      github.graphql(
-        `query ($owner: String!, $repo: String!, $tag: String!) {
-          repository(owner: $owner, name: $repo) { release(tagName: $tag) { databaseId } }
-        }`,
-        { ...repo, tag },
-      ),
-    ]);
-    if (published) return published.data;
-    if (!repository.release) return undefined;
-    return (await repos.getRelease({ ...repo, release_id: repository.release.databaseId })).data;
-  }
-
-  // A failed request can still have created the draft, and a blind retry would leave two.
-  async function createDraft(fields) {
+  // For reads and for writes that give the same result twice. Creating a release is neither.
+  async function retry(request) {
     for (let attempt = 1; ; attempt++) {
       try {
-        const request = { retries: 0 };
-        return (await repos.createRelease({ ...repo, ...fields, draft: true, request })).data;
+        return await request();
       } catch (error) {
-        if (error.status < 500 || attempt === 3) throw error;
-        core.warning(`Could not create the release: ${error.message}`);
-        await sleep(10_000);
-        const created = await findRelease();
-        if (created) return created;
+        if (error.status < 500 || attempt === 4) throw error;
+        core.warning(`Retrying a GitHub request: ${error.message}`);
+        await sleep(attempt * 2_000);
       }
     }
   }
 
+  // GitHub looks up drafts by tag only through GraphQL.
+  const findRelease = () =>
+    retry(async () => {
+      const [published, { repository }] = await Promise.all([
+        repos.getReleaseByTag({ ...repo, tag }).catch((error) => {
+          if (error.status !== 404) throw error;
+        }),
+        github.graphql(
+          `query ($owner: String!, $repo: String!, $tag: String!) {
+          repository(owner: $owner, name: $repo) { release(tagName: $tag) { databaseId } }
+        }`,
+          { ...repo, tag },
+        ),
+      ]);
+      if (published) return published.data;
+      if (!repository.release) return undefined;
+      return (await repos.getRelease({ ...repo, release_id: repository.release.databaseId })).data;
+    });
+
+  // Never sent twice: a failed request can still have created a draft that lookups do not
+  // show yet, and a second one would leave two. A later re-run finds and reuses it.
+  async function createDraft(fields) {
+    try {
+      const request = { retries: 0 };
+      return (await repos.createRelease({ ...repo, ...fields, draft: true, request })).data;
+    } catch (error) {
+      if (error.status < 500) throw error;
+      core.warning(`GitHub may not have created the release: ${error.message}`);
+      for (let attempt = 1; attempt <= 6; attempt++) {
+        await sleep(5_000);
+        const created = await findRelease();
+        if (created) return created;
+      }
+      throw error;
+    }
+  }
+
   const listAssets = (release_id) =>
-    github.paginate(repos.listReleaseAssets, { ...repo, release_id, per_page: 100 });
+    retry(() => github.paginate(repos.listReleaseAssets, { ...repo, release_id, per_page: 100 }));
+
+  const updateRelease = async (fields) =>
+    (await retry(() => repos.updateRelease({ ...repo, ...fields }))).data;
 
   const deleteAssets = (stale) =>
     Promise.all(
       stale.map(({ id }) =>
-        repos.deleteReleaseAsset({ ...repo, asset_id: id }).catch((error) => {
+        retry(() => repos.deleteReleaseAsset({ ...repo, asset_id: id })).catch((error) => {
           if (error.status !== 404) throw error;
         }),
       ),
@@ -155,31 +174,40 @@ async function publishRelease({
 
   const found = await findRelease();
 
-  // A public release is only ever completed. Its files stay as they are, because people are
-  // downloading them and a rebuild would not match the checksums already published.
+  // A public release is never changed: people are downloading its files, and a rebuilt one
+  // would not match the checksums already published. Android apps are optional extras.
   if (found && !found.draft) {
-    const missing = await missingAssets(found.id);
-    await deleteAssets((await listAssets(found.id)).filter(({ state }) => state !== "uploaded"));
-    await Promise.all(missing.map((asset) => upload(found, asset)));
-    await assertComplete(found.id);
-    core.notice(`${tag} was already public. Added ${missing.length} missing files.`);
+    if (found.target_commitish !== target) {
+      throw new Error(`${tag} is already public from ${found.target_commitish}, not ${target}.`);
+    }
+    const missing = (await missingAssets(found.id)).filter(([name]) => !name.endsWith(".apk"));
+    if (missing.length > 0) {
+      throw new Error(
+        `${tag} is already public without ${missing.map(([name]) => name).join(", ")}. Delete the release before running this again.`,
+      );
+    }
+    core.notice(`${tag} was already public and is unchanged.`);
     return;
   }
 
   const body = fs.existsSync(notesFile)
     ? fs.readFileSync(notesFile, "utf8")
     : (
-        await repos.generateReleaseNotes({
-          ...repo,
-          tag_name: tag,
-          target_commitish: target,
-          previous_tag_name: previousTag || undefined,
-        })
+        await retry(() =>
+          repos.generateReleaseNotes({
+            ...repo,
+            tag_name: tag,
+            target_commitish: target,
+            previous_tag_name: previousTag || undefined,
+          }),
+        )
       ).data.body;
   // GitHub rejects a body over 125,000 characters.
+  // GITHUB_TOKEN cannot target a commit whose workflow files GitHub finds on no branch it
+  // compares, which a branch preview can be. A draft never gets a tag, and its notes name the commit.
   const fields = {
     tag_name: tag,
-    target_commitish: target,
+    target_commitish: channel === "preview" ? undefined : target,
     name,
     body: body.slice(0, 124_999),
     prerelease,
@@ -187,8 +215,7 @@ async function publishRelease({
   let draft;
   if (found) {
     core.info(`Reusing draft ${found.id} from an earlier attempt.`);
-    draft = (await repos.updateRelease({ ...repo, ...fields, release_id: found.id, draft: true }))
-      .data;
+    draft = await updateRelease({ ...fields, release_id: found.id, draft: true });
     await deleteAssets(await listAssets(found.id));
   } else {
     draft = await createDraft(fields);
@@ -204,8 +231,7 @@ async function publishRelease({
     core.info(`${tag} stays a draft: ${draft.html_url}`);
     return;
   }
-  const { data: published } = await repos.updateRelease({
-    ...repo,
+  const published = await updateRelease({
     release_id: draft.id,
     // GitHub drops a draft's tag when an update leaves it out.
     tag_name: tag,

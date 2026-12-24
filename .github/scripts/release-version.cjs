@@ -52,7 +52,8 @@ function compareVersions(left, right) {
     return { core: core.split("."), prerelease: prerelease?.split(".") };
   });
   for (let i = 0; i < 3; i++) {
-    if (a.core[i] !== b.core[i]) return a.core[i] - b.core[i];
+    const difference = a.core[i] - b.core[i];
+    if (difference !== 0) return difference;
   }
   if (!a.prerelease || !b.prerelease) return (a.prerelease ? 0 : 1) - (b.prerelease ? 0 : 1);
   for (let i = 0; i < Math.max(a.prerelease.length, b.prerelease.length); i++) {

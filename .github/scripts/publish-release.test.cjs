@@ -18,12 +18,17 @@ const nightly = {
 const draftWith = (...assets) => ({
   id: 1,
   tag_name: tag,
+  target_commitish: "commit",
   draft: true,
   assets: assets.map(([name, state = "uploaded"], index) => ({ id: index + 1, name, state })),
 });
 
 // `faults` maps an operation to the failures it returns first. "lost" applies the change anyway.
-async function publish(t, { release = {}, existing = [], faults = {}, patterns = FILES, notes }) {
+// `hiddenLookups` is how many lookups miss a draft created during the run.
+async function publish(
+  t,
+  { release = {}, existing = [], faults = {}, hiddenLookups = 0, patterns = FILES, notes },
+) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "t3-publish-release-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   for (const file of FILES) fs.writeFileSync(path.join(directory, file), file);
@@ -75,11 +80,16 @@ async function publish(t, { release = {}, existing = [], faults = {}, patterns =
       assert.ok(found.draft || !fields.draft, "a public release went back to draft");
       Object.assign(found, fields);
       assertPublicIsComplete();
+      fail("update", "lost");
       return { data: view(found) };
     },
     listReleaseAssets: async ({ release_id }) => ({ data: byId(release_id).assets }),
     async deleteReleaseAsset({ asset_id }) {
       for (const found of releases) {
+        assert.ok(
+          found.draft || found.assets.every(({ id }) => id !== asset_id),
+          "deleted a public file",
+        );
         found.assets = found.assets.filter(({ id }) => id !== asset_id);
       }
     },
@@ -88,6 +98,7 @@ async function publish(t, { release = {}, existing = [], faults = {}, patterns =
     const { pathname, searchParams } = new URL(url);
     const found = byId(Number(pathname.slice(1)));
     const name = searchParams.get("name");
+    assert.ok(found.draft, "uploaded to a public release");
     for await (const _chunk of body);
     if (found.assets.some((asset) => asset.name === name)) {
       return new Response("exists", { status: 422 });
@@ -108,6 +119,7 @@ async function publish(t, { release = {}, existing = [], faults = {}, patterns =
         paginate: async (list, params) => (await list(params)).data,
         graphql: async (_query, params) => {
           const found = releases.find((r) => r.tag_name === params.tag);
+          if (found?.id >= 100 && hiddenLookups-- > 0) return { repository: { release: null } };
           return { repository: { release: found ? { databaseId: found.id } : null } };
         },
       },
@@ -153,8 +165,9 @@ for (const [title, options, expected] of [
   test(title, async (t) => {
     const { error, releases, names } = await publish(t, options);
     assert.ifError(error);
-    const [{ draft, prerelease, make_latest, body }] = releases;
+    const [{ draft, prerelease, make_latest, body, target_commitish }] = releases;
     assert.deepEqual([draft, prerelease, make_latest, body], expected);
+    assert.equal(target_commitish, options.release?.channel === "preview" ? undefined : "commit");
     assert.deepEqual(names, [ALL]);
   });
 }
@@ -163,6 +176,7 @@ test("failed requests are retried without a second release or a missing file", a
   const { error, releases, names } = await publish(t, {
     faults: {
       create: ["lost"],
+      update: ["lost"],
       "app.dmg": ["refused", "refused"],
       SHA256SUMS: ["lost"],
     },
@@ -190,17 +204,39 @@ test("a re-run replaces everything on the draft an earlier attempt left", async 
   assert.ok(releases[0].assets.every(({ id }) => id >= 100));
 });
 
-test("a re-run of a public release adds what is missing and keeps the rest", async (t) => {
-  const published = { ...draftWith(["app.dmg"], ["SHA256SUMS"]), draft: false, body: "Edited" };
-  const { error, releases, names } = await publish(t, { existing: [published], notes: "Notes" });
-  assert.ifError(error);
-  assert.deepEqual([releases[0].draft, releases[0].body], [false, "Edited"]);
-  assert.deepEqual(names, [ALL]);
+test("a lost create is never sent again", async (t) => {
+  const seen = await publish(t, { faults: { create: ["lost"] }, hiddenLookups: 3 });
+  assert.ifError(seen.error);
   assert.deepEqual(
-    releases[0].assets.slice(0, 2).map(({ id }) => id),
-    [1, 2],
+    seen.releases.map(({ draft }) => draft),
+    [false],
+  );
+
+  const unseen = await publish(t, { faults: { create: ["lost"] }, hiddenLookups: 99 });
+  assert.match(unseen.error.message, /HTTP 502/);
+  assert.deepEqual(
+    unseen.releases.map(({ draft }) => draft),
+    [true],
   );
 });
+
+for (const [title, { assets = ["app.dmg", "nightly.yml", "SHA256SUMS"], ...options }, error] of [
+  ["a complete public release is left alone", {}, undefined],
+  ["an incomplete one is an error", { assets: ["app.dmg"] }, /without nightly\.yml, SHA256SUMS/],
+  ["one from another commit is an error", { release: { target: "other" } }, /already public from/],
+]) {
+  test(`re-run of a public release: ${title}`, async (t) => {
+    const published = {
+      ...draftWith(...assets.map((name) => [name])),
+      draft: false,
+      body: "Edited",
+    };
+    const result = await publish(t, { ...options, existing: [published], notes: "Notes" });
+    if (error) assert.match(result.error.message, error);
+    else assert.ifError(result.error);
+    assert.deepEqual(result.releases, [published]);
+  });
+}
 
 test("a listed file that was not built stops the release before it is created", async (t) => {
   const { error, releases } = await publish(t, { patterns: [...FILES, "*.exe"] });

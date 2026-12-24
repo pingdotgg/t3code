@@ -413,9 +413,6 @@ jobs:
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 5
     environment: *relay_environment
-    env:
-      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
       # With a nearly full sparse checkout, actions/checkout fetches file contents in
       # a second round trip, about 8s slower than one shallow fetch.
@@ -458,6 +455,9 @@ jobs:
       - name: Read production relay tracing config
         shell: bash
         working-directory: infra/relay
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           output="$(npx alchemy state read T3CodeRelay/prod/PublishClientConfig --backend cloudflare --log-level error --no-input | sed -n '/^{/,$p')"
@@ -1103,22 +1103,22 @@ jobs:
 
       # Updater manifests and blockmaps are what electron-updater consumes.
       # They are only listed for channels an updater is meant to follow.
+      # Publishing fails when a pattern matches nothing, so each platform and
+      # architecture gets its own.
       - id: release_files
         name: Resolve release asset list
         shell: bash
         run: |
           {
             echo 'files<<EOF'
-            echo 'release-assets/*.dmg'
-            echo 'release-assets/*.zip'
-            echo 'release-assets/*.AppImage'
-            echo 'release-assets/*.deb'
-            echo 'release-assets/*.exe'
+            printf 'release-assets/T3-Code-*%s\n' \
+              {arm64,x64}.{dmg,zip,exe} {arm64,x86_64}.AppImage {arm64,amd64}.deb
+            printf 'release-assets/t3-*%s\n' \
+              -{darwin-arm64,linux-arm64,linux-x64}.tar.gz -win32-{arm64,x64}.zip
             if [[ "${{ needs.preflight.outputs.release_channel }}" != "preview" ]]; then
               echo 'release-assets/*.blockmap'
               echo 'release-assets/*.yml'
             fi
-            echo 'release-assets/*.tar.gz'
             # A failed or timed-out fetch can leave partial bytes, so list the APK
             # only when this attempt's fetch succeeded and Play had one ready.
             if [[ "${{ steps.android_apk.outcome }}" == "success" ]]; then
@@ -1180,7 +1180,6 @@ jobs:
           IS_PRERELEASE: ${{ needs.preflight.outputs.is_prerelease }}
           FILES: ${{ steps.release_files.outputs.files }}
         with:
-          retries: 3
           script: |
             const { publishRelease } = require('./.github/scripts/publish-release.cjs');
             await publishRelease({
