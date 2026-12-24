@@ -341,3 +341,42 @@ it("outlines a hovered element inside a display:contents wrapper that sets overf
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   wrapper.remove();
 });
+
+// regression: #30117 input over a same-origin iframe, such as a Storybook story, went to its page
+it("selects an element inside a same-origin iframe", () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const inner = frame.contentDocument;
+  const view = inner?.defaultView;
+  if (!inner || !view) throw new Error("iframe document not reachable");
+  const button = inner.createElement("button");
+  inner.body.append(button);
+  // jsdom has no layout.
+  frame.getBoundingClientRect = () => new DOMRect(200, 50, 400, 300);
+  Object.defineProperties(frame, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { value: 300 },
+    clientWidth: { value: 400 },
+    clientHeight: { value: 300 },
+  });
+  button.getBoundingClientRect = () => new DOMRect(10, 10, 100, 40);
+  document.elementsFromPoint = () => [frame];
+  inner.elementsFromPoint = () => [button];
+  const shadowRoot = startAnnotation();
+  const editor = shadowRoot.querySelector("textarea")?.closest<HTMLElement>('[style*="display"]');
+  expect(editor?.style.display).toBe("none");
+
+  const press = new view.PointerEvent("pointerdown", {
+    button: 0,
+    clientX: 50,
+    clientY: 30,
+    bubbles: true,
+    cancelable: true,
+  });
+  button.dispatchEvent(press);
+
+  expect(press.defaultPrevented).toBe(true);
+  expect(editor?.style.display).not.toBe("none");
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  frame.remove();
+});
