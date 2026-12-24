@@ -93,10 +93,11 @@ import { mergeListSlices, parseResumePoint } from "../sourceControl/mergedListPa
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 import * as ServerConfig from "../config.ts";
-import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
+import { makeScratchRoot, scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -979,9 +980,13 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const projects = yield* ProjectService.ProjectService;
   const fileSystem = yield* FileSystem.FileSystem;
-  const scratchFolder = scratchFolderRoot(
-    (yield* ServerConfig.ServerConfig).baseDir,
-    yield* Path.Path,
+  const { baseDir } = yield* ServerConfig.ServerConfig;
+  const vcsDrivers = yield* VcsDriverRegistry.VcsDriverRegistry;
+  const scratchFolder = scratchFolderRoot(baseDir, yield* Path.Path);
+  const { scratchRoot } = yield* makeScratchRoot(
+    vcsDrivers
+      .detect({ cwd: baseDir })
+      .pipe(Effect.map((handle) => (handle?.kind === "git" ? handle.repository.rootPath : null))),
   );
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const sourceControlProviders = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
@@ -1116,22 +1121,26 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.map((resolved) => new Map(resolved)));
   });
 
-  let realScratchFolder: string | null = null;
-  // The No project shell among `shells`, when it holds clones a listing has to leave out. It can
-  // be stored at a symlinked scratch folder's target, looked up only if another project could be it.
+  let realScratchFolder: string | undefined;
+  // The No project shell among `shells`, when it holds clones a listing has to leave out. Resolving
+  // the No project root asks Git and the disk, so only a project at the scratch path gets that far.
   const scratchProjectWithClones = Effect.fnUntraced(function* (
     shells: ReadonlyArray<OrchestrationProjectShell>,
   ) {
-    const scratch = shells.find((project) => project.workspaceRoot === scratchFolder);
-    if (scratch !== undefined) return scratch;
-    const holdsClones = shells.filter((project) =>
+    const holdClones = shells.filter((project) =>
       project.trackedFolders?.some((folder) => folder.discovered === true),
     );
-    if (holdsClones.length === 0) return undefined;
-    realScratchFolder ??= yield* fileSystem
-      .realPath(scratchFolder)
-      .pipe(Effect.orElseSucceed(() => null));
-    return holdsClones.find((project) => project.workspaceRoot === realScratchFolder);
+    const at = (root: string) => holdClones.find((project) => project.workspaceRoot === root);
+    if (holdClones.length === 0) return undefined;
+    if (at(scratchFolder) === undefined) {
+      // A symlinked scratch folder can keep No project at its target. Looked up once per server.
+      realScratchFolder ??= yield* fileSystem
+        .realPath(scratchFolder)
+        .pipe(Effect.orElseSucceed(() => scratchFolder));
+      if (at(realScratchFolder) === undefined) return undefined;
+    }
+    // None when No project is off, and a project at that path is then one of the user's own.
+    return Option.getOrUndefined(Option.map(yield* scratchRoot, at));
   });
 
   /**

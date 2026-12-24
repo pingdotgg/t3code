@@ -16,6 +16,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -328,9 +329,10 @@ it.effect(
 
 it.effect("leaves clones in No project threads out of listings but still reads through them", () =>
   Effect.gen(function* () {
-    // The harness's T3 home is /tmp.
-    const clone = "/tmp/scratch/thread/app";
-    const cloneOfApp = "/tmp/scratch/thread/other";
+    const fileSystem = yield* FileSystem.FileSystem;
+    const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "pr-scratch-" });
+    const clone = `${baseDir}/scratch/thread/app`;
+    const cloneOfApp = `${baseDir}/scratch/thread/other`;
     const added = "/work/added";
     const repositories: Record<string, string> = {
       [clone]: "acme/clone",
@@ -338,10 +340,11 @@ it.effect("leaves clones in No project threads out of listings but still reads t
       [added]: "acme/added",
     };
     const detailCwds: Array<string> = [];
-    const service = yield* makeService({
+    const makeScratchService = makeService({
+      baseDir,
       projects: [
         {
-          ...project({ id: "scratch", title: "No project", workspaceRoot: "/tmp/scratch" }),
+          ...project({ id: "scratch", title: "No project", workspaceRoot: `${baseDir}/scratch` }),
           trackedFolders: [
             { name: "app", path: clone, discovered: true },
             { name: "other", path: cloneOfApp, discovered: true },
@@ -384,9 +387,10 @@ it.effect("leaves clones in No project threads out of listings but still reads t
               }).repositoryIdentity!,
         ),
     });
+    const service = yield* makeScratchService;
     const scratch = "scratch" as ProjectId;
-    const listed = (input: Partial<PullRequestListInput>) =>
-      service
+    const listed = (input: Partial<PullRequestListInput>, from = service) =>
+      from
         .list({ state: "open", ...input })
         .pipe(
           Effect.map(({ entries }) =>
@@ -405,7 +409,14 @@ it.effect("leaves clones in No project threads out of listings but still reads t
       number: 1,
     });
     assert.deepStrictEqual(detailCwds, [clone]);
-  }),
+
+    // No project is off when the T3 home is inside a repository, so this is a project like any other.
+    yield* fileSystem.makeDirectory(`${baseDir}/.git/objects`, { recursive: true });
+    yield* fileSystem.makeDirectory(`${baseDir}/.git/refs`);
+    yield* fileSystem.writeFileString(`${baseDir}/.git/HEAD`, "ref: refs/heads/main\n");
+    const inRepository = yield* listed({}, yield* makeScratchService);
+    assert.include(inRepository, "scratch acme/clone");
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>

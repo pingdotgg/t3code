@@ -52,6 +52,8 @@ export interface PullRequestServiceHarnessOptions {
   readonly providers: ReadonlyArray<PullRequestProviderApi>;
   readonly sourceControlRegistrations?: ReadonlyArray<SourceControlProviderRegistry.SourceControlProviderRegistration>;
   readonly resolveRepositoryIdentity?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"]["resolve"];
+  /** The T3 home; `/tmp` by default. */
+  readonly baseDir?: string;
   readonly onProjectRead?: () => void;
   readonly onListShells?: () => void;
   readonly onReadCacheInvalidate?: (scope: string) => Effect.Effect<void>;
@@ -106,7 +108,7 @@ export function makePullRequestServiceHarness(
 
     const layerDatabase = SqlitePersistence.layerMemory;
     const layerServerSettings = ServerSettingsService.layerTest(input.settings);
-    const layerServerConfig = ServerConfig.layerTest("/repo", "/tmp").pipe(
+    const layerServerConfig = ServerConfig.layerTest("/repo", input.baseDir ?? "/tmp").pipe(
       Layer.provide(NodeServices.layer),
     );
 
@@ -194,6 +196,10 @@ export function makePullRequestServiceHarness(
             ),
           ).pipe(Layer.provide(layerBaseProjectService));
 
+    const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(
+      Layer.provide(VcsProcess.layer),
+      Layer.provide(NodeServices.layer),
+    );
     const registrations = defaultSourceControlRegistrations(input.sourceControlRegistrations);
     const layerSourceControlRegistry = Layer.effect(
       SourceControlProviderRegistry.SourceControlProviderRegistry,
@@ -204,10 +210,7 @@ export function makePullRequestServiceHarness(
           layerServerConfig,
           layerServerSettings,
           TestSourceControlHost.layer(),
-          VcsDriverRegistry.layer.pipe(
-            Layer.provide(VcsProcess.layer),
-            Layer.provide(NodeServices.layer),
-          ),
+          layerVcsDriverRegistry,
         ),
       ),
     );
@@ -240,6 +243,7 @@ export function makePullRequestServiceHarness(
       layerObservedProjectService,
       layerServerSettings,
       layerServerConfig,
+      layerVcsDriverRegistry,
       NodeServices.layer,
       layerSourceControlRegistry,
       layerIdentityResolver,
