@@ -1,3 +1,4 @@
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
 import {
   MessageId,
@@ -352,3 +353,84 @@ export const yieldTicks = (ticks: number): Effect.Effect<void> =>
   Effect.gen(function* () {
     for (let tick = 0; tick < ticks; tick++) yield* Effect.yieldNow;
   });
+
+export const subagentStarted = (input: {
+  readonly taskId: string;
+  readonly toolUseId?: string;
+  readonly description?: string;
+  readonly isBackgrounded?: boolean;
+  readonly spawnDepth?: number;
+  readonly prompt?: string;
+  readonly runId?: string;
+  readonly skipTranscript?: boolean;
+  readonly ambient?: boolean;
+}) =>
+  F.taskStarted({
+    taskId: input.taskId,
+    ...(input.toolUseId === undefined ? {} : { toolUseId: input.toolUseId }),
+    description: input.description ?? "Audit recent commits",
+    subagentType: "general-purpose",
+    isBackgrounded: input.isBackgrounded ?? true,
+    taskType: "local_agent",
+    prompt: input.prompt ?? "Audit the last five commits.",
+    ...(input.spawnDepth === undefined ? {} : { spawnDepth: input.spawnDepth }),
+    ...(input.runId === undefined ? {} : { runId: input.runId }),
+    ...(input.skipTranscript === undefined ? {} : { skipTranscript: input.skipTranscript }),
+    ...(input.ambient === undefined ? {} : { ambient: input.ambient }),
+  });
+
+export const subagentAssistant = (input: {
+  readonly parentToolUseId: string;
+  readonly text?: string;
+  readonly bashToolUseId?: string;
+  readonly messageId?: string;
+  readonly model?: string;
+}): ReadonlyArray<SDKMessage> => {
+  const frames: Array<SDKMessage> = [];
+  if (input.text !== undefined) {
+    frames.push(
+      F.assistantText(input.text, {
+        parentToolUseId: input.parentToolUseId,
+        ...(input.messageId === undefined ? {} : { messageId: input.messageId }),
+        ...(input.model === undefined ? {} : { model: input.model }),
+      }),
+    );
+  }
+  if (input.bashToolUseId !== undefined) {
+    frames.push(
+      F.assistantToolUse(
+        { id: input.bashToolUseId, name: "Bash", input: { command: "git log -5" } },
+        { parentToolUseId: input.parentToolUseId },
+      ),
+    );
+  }
+  return frames;
+};
+
+export const subagentRouting = (
+  events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+  toolUseIds: ReadonlyArray<string>,
+) => {
+  const childThreadId = events.find((e) => e.type === "subagent.updated")?.subagent.childThreadId;
+  const toolThreadIds = new Map<string, Set<ThreadId | undefined>>();
+  for (const id of toolUseIds) toolThreadIds.set(id, new Set());
+  for (const e of events) {
+    if (e.type !== "turn_item.updated") continue;
+    const nativeId = e.turnItem.nativeItemRef?.nativeId;
+    if (typeof nativeId === "string" && toolThreadIds.has(nativeId)) {
+      toolThreadIds.get(nativeId)!.add(e.turnItem.threadId);
+    }
+  }
+  const assistantTexts = (threadId: ThreadId | null | undefined) => [
+    ...new Map(
+      events.flatMap((e) =>
+        e.type === "message.updated" &&
+        e.message.role === "assistant" &&
+        e.message.threadId === threadId
+          ? [[e.message.id, e.message.text] as const]
+          : [],
+      ),
+    ).values(),
+  ];
+  return { childThreadId, toolThreadIds, assistantTexts };
+};
