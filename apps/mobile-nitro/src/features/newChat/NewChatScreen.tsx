@@ -1,5 +1,6 @@
 import {
   adoptNewThreadPlacement,
+  balancedSendDeadline,
   draftBalanceAtom,
   newThreadPlacementAtom,
 } from "@t3tools/client-runtime/load-balancing";
@@ -37,6 +38,7 @@ import {
 import {
   composerDraftsAtom,
   forgetNewChatTarget,
+  readComposerDraft,
   setNewChatTarget,
 } from "../../state/composerDrafts.ts";
 import { showWorktreeCommands } from "../settings/worktreeCommandsSheet.tsx";
@@ -46,6 +48,7 @@ import {
   balanceNewChat,
   copyNewChatSettings,
   defaultWorkspaceMode,
+  draftStaysOnMachine,
   pickBalancedProject,
   type NewChatDraft,
   newChatDraftAtom,
@@ -105,6 +108,27 @@ function WorkspaceIcon(props: { readonly worktree: boolean }) {
   );
 }
 
+/** The first message on its way, where the thread shows it next. */
+function SendingMessage(props: { readonly text: string }) {
+  const theme = useTheme();
+  const m = useMessages();
+  return (
+    <View layout={{ alignSelf: "stretch", alignItems: "flex-end", paddingLeft: 32, gap: 6 }}>
+      <View
+        layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 10, paddingBottom: 10 }}
+        style={{ background: theme.userBubble, cornerRadius: 20 }}
+      >
+        <Text fontSize={16} color={theme.userBubbleForeground} numberOfLines={8}>
+          {props.text}
+        </Text>
+      </View>
+      <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+        {m(msg("Sending…"))}
+      </Text>
+    </View>
+  );
+}
+
 interface SendTarget {
   readonly project: EnvironmentProject;
   readonly draft: NewChatDraft;
@@ -123,7 +147,7 @@ async function readSendTarget(
   const refs = await executeAtomQuery(
     appAtomRegistry,
     vcsEnvironment.listRefs({ environmentId, input: { cwd: project.workspaceRoot, limit: 100 } }),
-    { reportFailure: false, signal: AbortSignal.timeout(5_000) },
+    { reportFailure: false, signal: AbortSignal.timeout(2_000) },
   );
   if (refs._tag === "Failure") return null;
   const tracksGitRepositories = (project.trackedFolders?.length ?? 0) > 0;
@@ -159,6 +183,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
+  // The message while a send looks for a less busy machine, shown as sent in place of the hero.
+  const [sendingText, setSendingText] = useState<string | null>(null);
   const [openingScratch, setOpeningScratch] = useState(false);
   // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
   // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
@@ -364,9 +390,15 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       !readEnvironmentReady(environmentId)
     )
       return null;
-    if (appAtomRegistry.get(draftBalanceAtom(draft.threadId)).auto) {
-      const target = await pickBalancedProject(draft.threadId, project);
-      sendTargetRef.current = target === null ? null : await readSendTarget(draft, target);
+    if (
+      appAtomRegistry.get(draftBalanceAtom(draft.threadId)).auto &&
+      !draftStaysOnMachine(draft.threadId, project)
+    ) {
+      setSendingText(readComposerDraft(draftKey).text.trim());
+      const deadline = balancedSendDeadline();
+      const target = await Promise.race([pickBalancedProject(draft.threadId, project), deadline]);
+      sendTargetRef.current =
+        target === null ? null : await Promise.race([readSendTarget(draft, target), deadline]);
     }
     const refusal = await approveWorktreeCommands(
       sendTargetRef.current?.project ?? project,
@@ -609,7 +641,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     </View>
   );
   const accessory =
-    project === null ? null : (
+    project === null || sendingText !== null ? null : (
       // The composer stacks this 6pt above the bar; apps/mobile leaves 4.
       <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
         {editing ? contextControls : null}
@@ -648,8 +680,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           paddingBottom: 24,
         }}
       >
-        <View layout={{ flexGrow: 1 }} />
-        {target === null ? (
+        {sendingText === null ? <View layout={{ flexGrow: 1 }} /> : null}
+        {sendingText !== null ? (
+          <SendingMessage text={sendingText} />
+        ) : target === null ? (
           <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
             {m(msg("Connect an environment in Settings to start a thread."))}
           </Text>
@@ -753,6 +787,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           accessory={accessory}
           onFocusChange={setFocused}
           beforeSend={prepareSend}
+          hidesDraft={sendingText !== null}
+          onSendStopped={() => setSendingText(null)}
           onSend={send}
         />
       )}
