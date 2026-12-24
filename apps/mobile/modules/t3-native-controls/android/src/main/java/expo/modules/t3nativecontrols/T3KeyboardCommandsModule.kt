@@ -6,6 +6,8 @@ import android.view.Window
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 
@@ -14,12 +16,26 @@ class T3KeyboardCommandsModule : Module() {
     Name("T3KeyboardCommands")
 
     View(T3KeyboardCommandsView::class) {
-      Prop("enabledCommands") { view: T3KeyboardCommandsView, commands: List<String> ->
-        view.enabledCommands = commands.toSet()
+      Prop("shortcuts") { view: T3KeyboardCommandsView, shortcuts: List<T3KeyboardShortcut> ->
+        view.shortcuts = shortcuts
       }
-      Events("onCommand")
+      Prop("recording") { view: T3KeyboardCommandsView, recording: Boolean ->
+        view.recording = recording
+      }
+      Events("onCommand", "onRecordKey")
     }
   }
+}
+
+/** One of the app's enabled shortcuts; `mod` is Ctrl or Meta. */
+class T3KeyboardShortcut : Record {
+  @Field var command: String = ""
+  @Field var title: String = ""
+  @Field var key: String = ""
+  @Field var mod: Boolean = false
+  @Field var ctrl: Boolean = false
+  @Field var shift: Boolean = false
+  @Field var alt: Boolean = false
 }
 
 class T3KeyboardCommandsView(
@@ -27,9 +43,13 @@ class T3KeyboardCommandsView(
   appContext: AppContext
 ) : ExpoView(context, appContext) {
   private val onCommand by EventDispatcher()
-  var enabledCommands = emptySet<String>()
+  private val onRecordKey by EventDispatcher()
+  var shortcuts = emptyList<T3KeyboardShortcut>()
+
+  /** Reports the next keys to JS, which has cleared the shortcuts meanwhile. */
+  var recording = false
   private val jumpModifier = JumpModifierTracker { held ->
-    if (held && !enabledCommands.contains("thread.jump.1")) return@JumpModifierTracker false
+    if (held && shortcuts.none { it.command == "thread.jump.1" }) return@JumpModifierTracker false
     onCommand(mapOf("command" to if (held) "threadJumpHold" else "threadJumpRelease"))
     true
   }
@@ -65,8 +85,25 @@ class T3KeyboardCommandsView(
 
   private fun handleKeyEvent(event: KeyEvent): Boolean {
     jumpModifier.onKeyEvent(event)
-    val command = commandFor(event)?.takeIf { enabledCommands.contains(it) } ?: return false
-    onCommand(mapOf("command" to command))
+    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
+    val key = keyName(event) ?: return false
+    val mod = event.isCtrlPressed || event.isMetaPressed
+    if (recording) {
+      onRecordKey(
+        mapOf(
+          "key" to key,
+          "mod" to mod,
+          "ctrl" to false,
+          "shift" to event.isShiftPressed,
+          "alt" to event.isAltPressed,
+        )
+      )
+      return true
+    }
+    val shortcut = shortcuts.firstOrNull {
+      it.key == key && (it.mod || it.ctrl) == mod && it.shift == event.isShiftPressed && it.alt == event.isAltPressed
+    } ?: return false
+    onCommand(mapOf("command" to shortcut.command))
     return true
   }
 
@@ -77,21 +114,22 @@ class T3KeyboardCommandsView(
     if (!hasWindowFocus) jumpModifier.release()
   }
 
-  private fun commandFor(event: KeyEvent): String? {
-    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || !event.isCtrlPressed) {
-      return null
+  /** The key's name in a saved shortcut, or null for a modifier and keys with no character. */
+  private fun keyName(event: KeyEvent): String? =
+    when (event.keyCode) {
+      KeyEvent.KEYCODE_DPAD_UP -> "arrowup"
+      KeyEvent.KEYCODE_DPAD_DOWN -> "arrowdown"
+      KeyEvent.KEYCODE_DPAD_LEFT -> "arrowleft"
+      KeyEvent.KEYCODE_DPAD_RIGHT -> "arrowright"
+      KeyEvent.KEYCODE_ESCAPE -> "escape"
+      KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "enter"
+      KeyEvent.KEYCODE_TAB -> "tab"
+      KeyEvent.KEYCODE_DEL -> "backspace"
+      // By position, as AZERTY types these digits only with Shift.
+      in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> (event.keyCode - KeyEvent.KEYCODE_0).toString()
+      // Without modifiers, so Ctrl and Shift leave the key's own character.
+      else -> event.getUnicodeChar(0).takeIf { it >= 0x20 }?.toChar()?.lowercase()
     }
-    return when {
-      event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
-        "copyThreadReference"
-      event.keyCode == KeyEvent.KEYCODE_H && event.isShiftPressed && !event.isAltPressed ->
-        "cycleHost"
-      event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 &&
-        !event.isShiftPressed && !event.isAltPressed ->
-        "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"
-      else -> null
-    }
-  }
 }
 
 /**

@@ -6,19 +6,60 @@ public final class T3KeyboardCommandsModule: Module {
     Name("T3KeyboardCommands")
 
     View(T3KeyboardCommandsView.self) {
-      Prop("enabledCommands") { (view: T3KeyboardCommandsView, commands: [String]) in
-        view.setEnabledCommands(commands)
+      Prop("shortcuts") { (view: T3KeyboardCommandsView, shortcuts: [T3KeyboardShortcut]) in
+        view.setShortcuts(shortcuts)
       }
-      Events("onCommand")
+      Prop("recording") { (view: T3KeyboardCommandsView, recording: Bool) in
+        view.recording = recording
+      }
+      Events("onCommand", "onRecordKey")
     }
+  }
+}
+
+/// One of the app's enabled shortcuts; `mod` is Command.
+struct T3KeyboardShortcut: Record {
+  @Field var command = ""
+  @Field var title = ""
+  @Field var key = ""
+  @Field var mod = false
+  @Field var ctrl = false
+  @Field var shift = false
+  @Field var alt = false
+
+  var input: String {
+    switch key {
+    case "arrowup": return UIKeyCommand.inputUpArrow
+    case "arrowdown": return UIKeyCommand.inputDownArrow
+    case "arrowleft": return UIKeyCommand.inputLeftArrow
+    case "arrowright": return UIKeyCommand.inputRightArrow
+    case "escape": return UIKeyCommand.inputEscape
+    case "enter": return "\r"
+    default: return key
+    }
+  }
+
+  var modifiers: UIKeyModifierFlags {
+    var flags: UIKeyModifierFlags = []
+    if mod { flags.insert(.command) }
+    if ctrl { flags.insert(.control) }
+    if shift { flags.insert(.shift) }
+    if alt { flags.insert(.alternate) }
+    return flags
   }
 }
 
 public final class T3KeyboardCommandsView: ExpoView {
   let onCommand = EventDispatcher()
-  private var enabledCommands = Set<String>()
+  let onRecordKey = EventDispatcher()
+  private var shortcuts: [T3KeyboardShortcut] = []
+  private var shortcutCommands: [UIKeyCommand] = []
+  /// Reports the next keys to JS, which has cleared the shortcuts meanwhile.
+  var recording = false {
+    didSet { keyMonitor?.onKey = recording ? { [weak self] key in self?.recordKey(key) } : nil }
+  }
   private let shortcutInputView = UIView(frame: .zero)
-  private var jumpModifierMonitor: T3JumpModifierMonitor?
+  private var keyMonitor: T3JumpModifierMonitor?
   private var jumpModifierReported = false
 
   public override var canBecomeFirstResponder: Bool { true }
@@ -27,7 +68,8 @@ public final class T3KeyboardCommandsView: ExpoView {
   public override var inputView: UIView? { shortcutInputView }
 
   public override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    if action == #selector(openCommandPalette) || action == #selector(paletteNext) || action == #selector(palettePrevious) || action == #selector(paletteDismiss),
+    if action == #selector(runShortcut(_:)),
+       let id = (sender as? UIKeyCommand)?.propertyList as? String, id.contains("palette") || id == "commandPalette",
        let input = window?.t3FirstResponder as? UITextInput,
        input.markedTextRange != nil {
       return false
@@ -35,70 +77,50 @@ public final class T3KeyboardCommandsView: ExpoView {
     return super.canPerformAction(action, withSender: sender)
   }
 
-  public override var keyCommands: [UIKeyCommand]? {
-    let isPad = UIDevice.current.userInterfaceIdiom == .pad
-    var commands = [
-      enabledCommand("newTask", input: "n", modifiers: .command, action: #selector(newTask), title: "New Task"),
-      enabledCommand("focusSearch", input: "f", modifiers: .command, action: #selector(focusSearch), title: "Find"),
-      isPad
-        ? enabledCommand("commandPalette", input: "k", modifiers: .command, action: #selector(openCommandPalette), title: "Command Palette")
-        : enabledCommand("focusSearch", input: "k", modifiers: .command, action: #selector(focusSearch), title: "Focus Search"),
-      enabledCommand("paletteNext", input: UIKeyCommand.inputDownArrow, modifiers: [], action: #selector(paletteNext), title: "Next Result"),
-      enabledCommand("palettePrevious", input: UIKeyCommand.inputUpArrow, modifiers: [], action: #selector(palettePrevious), title: "Previous Result"),
-      enabledCommand("paletteDismiss", input: UIKeyCommand.inputEscape, modifiers: [], action: #selector(paletteDismiss), title: "Close Command Palette"),
-      enabledCommand("back", input: "[", modifiers: .command, action: #selector(goBack), title: "Back"),
-      enabledCommand("files", input: "f", modifiers: [.command, .shift], action: #selector(openFiles), title: "Open Files"),
-      enabledCommand("terminal", input: "t", modifiers: [.command, .shift], action: #selector(openTerminal), title: "Open Terminal"),
-      enabledCommand("review", input: "r", modifiers: [.command, .shift], action: #selector(openReview), title: "Open Review"),
-      enabledCommand(
-        "copyThreadReference",
-        input: "c",
-        modifiers: [.command, .shift],
-        action: #selector(copyThreadReference),
-        title: "Copy PR Link or Thread"
-      ),
-      enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar), title: "Toggle Sidebar"),
-      enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: "Next Machine"),
-    ].compactMap { $0 }
-    if isPad {
-      commands += (1...9).compactMap { index in
-        enabledCommand(
-          "thread.jump.\(index)",
-          input: String(index),
-          modifiers: .command,
-          action: #selector(jumpToThread(_:)),
-          title: "Go to Thread \(index)"
-        )
-      }
-    }
-    return commands
-  }
+  public override var keyCommands: [UIKeyCommand]? { shortcutCommands }
 
-  func setEnabledCommands(_ commands: [String]) {
-    enabledCommands = Set(commands)
+  func setShortcuts(_ next: [T3KeyboardShortcut]) {
+    shortcuts = next
+    shortcutCommands = next.map { shortcut in
+      let command = UIKeyCommand(
+        title: shortcut.title,
+        image: nil,
+        action: #selector(runShortcut(_:)),
+        input: shortcut.input,
+        modifierFlags: shortcut.modifiers,
+        propertyList: shortcut.command
+      )
+      command.discoverabilityTitle = shortcut.title
+      command.wantsPriorityOverSystemBehavior = true
+      return command
+    }
     if isFirstResponder {
       resignFirstResponder()
     }
     reclaimFirstResponderIfAvailable()
   }
 
-  private func enabledCommand(
-    _ identifier: String,
-    input: String,
-    modifiers: UIKeyModifierFlags,
-    action: Selector,
-    title: String
-  ) -> UIKeyCommand? {
-    guard enabledCommands.contains(identifier) else { return nil }
-    return command(input, modifiers: modifiers, action: action, title: title)
+  @objc private func runShortcut(_ sender: UIKeyCommand) {
+    guard let command = sender.propertyList as? String else { return }
+    emit(command)
+  }
+
+  private func recordKey(_ key: UIKey) {
+    guard let name = T3JumpModifierMonitor.name(of: key) else { return }
+    let flags = key.modifierFlags
+    onRecordKey([
+      "key": name,
+      "mod": flags.contains(.command),
+      "ctrl": flags.contains(.control),
+      "shift": flags.contains(.shift),
+      "alt": flags.contains(.alternate),
+    ])
   }
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
-    if UIDevice.current.userInterfaceIdiom == .pad {
-      jumpModifierMonitor = T3JumpModifierMonitor { [weak self] held in
-        self?.jumpModifierChanged(held)
-      }
+    keyMonitor = T3JumpModifierMonitor { [weak self] held in
+      self?.jumpModifierChanged(held)
     }
     inputAssistantItem.leadingBarButtonGroups = []
     inputAssistantItem.trailingBarButtonGroups = []
@@ -136,38 +158,8 @@ public final class T3KeyboardCommandsView: ExpoView {
     reclaimFirstResponderIfAvailable()
   }
 
-  private func command(
-    _ input: String,
-    modifiers: UIKeyModifierFlags,
-    action: Selector,
-    title: String
-  ) -> UIKeyCommand {
-    let command = UIKeyCommand(input: input, modifierFlags: modifiers, action: action)
-    command.discoverabilityTitle = title
-    command.wantsPriorityOverSystemBehavior = true
-    return command
-  }
-
-  @objc private func newTask() { emit("newTask") }
-  @objc private func openCommandPalette() { emit("commandPalette") }
-  @objc private func paletteNext() { emit("paletteNext") }
-  @objc private func palettePrevious() { emit("palettePrevious") }
-  @objc private func paletteDismiss() { emit("paletteDismiss") }
-  @objc private func jumpToThread(_ sender: UIKeyCommand) {
-    guard let input = sender.input else { return }
-    emit("thread.jump.\(input)")
-  }
-  @objc private func focusSearch() { emit("focusSearch") }
-  @objc private func goBack() { emit("back") }
-  @objc private func openFiles() { emit("files") }
-  @objc private func openTerminal() { emit("terminal") }
-  @objc private func openReview() { emit("review") }
-  @objc private func copyThreadReference() { emit("copyThreadReference") }
-  @objc private func handleToggleSidebar() { emit("toggleSidebar") }
-  @objc private func cycleHost() { emit("cycleHost") }
-
   private func jumpModifierChanged(_ held: Bool) {
-    if held, !enabledCommands.contains("thread.jump.1") { return }
+    if held, !shortcuts.contains(where: { $0.command == "thread.jump.1" }) { return }
     if held == jumpModifierReported { return }
     jumpModifierReported = held
     emit(held ? "threadJumpHold" : "threadJumpRelease")
@@ -214,6 +206,8 @@ final class T3JumpModifierMonitor {
   }()
 
   private let onChange: (Bool) -> Void
+  /// Set while the settings page records a shortcut; gets every key but a modifier.
+  var onKey: ((UIKey) -> Void)?
   private var held = false
   private var observer: NSObjectProtocol?
 
@@ -237,10 +231,28 @@ final class T3JumpModifierMonitor {
     for monitor in monitors.allObjects { monitor.observe(event) }
   }
 
+  /// The key's name in a saved shortcut, or nil for a modifier and keys with no character.
+  static func name(of key: UIKey) -> String? {
+    switch key.keyCode {
+    case .keyboardUpArrow: return "arrowup"
+    case .keyboardDownArrow: return "arrowdown"
+    case .keyboardLeftArrow: return "arrowleft"
+    case .keyboardRightArrow: return "arrowright"
+    case .keyboardEscape: return "escape"
+    case .keyboardReturnOrEnter, .keypadEnter: return "enter"
+    case .keyboardTab: return "tab"
+    case .keyboardDeleteOrBackspace: return "backspace"
+    default:
+      let character = key.charactersIgnoringModifiers.lowercased()
+      return character.count == 1 ? character : nil
+    }
+  }
+
   private func observe(_ event: UIPressesEvent) {
     for press in event.allPresses {
       guard let key = press.key else { continue }
       let isCommand = key.keyCode == .keyboardLeftGUI || key.keyCode == .keyboardRightGUI
+      if press.phase == .began { onKey?(key) }
       switch press.phase {
       case .began:
         if isCommand {

@@ -147,6 +147,7 @@ import {
   ScheduledTaskBranchPickerRouteScreen,
   ScheduledTaskThreadPickerRouteScreen,
 } from "./features/settings/ScheduledTaskPickerScreens";
+import { SettingsKeyboardShortcutsRouteScreen } from "./features/settings/SettingsKeyboardShortcutsRouteScreen";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
 import {
@@ -222,6 +223,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsLanguage: msg("Language"),
   SettingsProjectOverview: msg("Projects"),
   SettingsKeyboard: msg("Keyboard"),
+  SettingsKeyboardShortcuts: msg("Keyboard shortcuts"),
   SettingsVoice: msg("Voice"),
   SettingsVoiceAdvanced: msg("Advanced"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
@@ -420,6 +422,11 @@ const SETTINGS_SCREENS = {
   SettingsKeyboard: createNativeStackScreen({
     screen: SettingsKeyboardRouteScreen,
     linking: "settings/keyboard",
+    options: settingsPage(),
+  }),
+  SettingsKeyboardShortcuts: createNativeStackScreen({
+    screen: SettingsKeyboardShortcutsRouteScreen,
+    linking: "settings/keyboard/shortcuts",
     options: settingsPage(),
   }),
   SettingsVoice: createNativeStackScreen({

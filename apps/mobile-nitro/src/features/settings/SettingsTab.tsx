@@ -32,6 +32,7 @@ import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
+import { KeyboardShortcutsScreen } from "./KeyboardShortcutsScreen.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
@@ -340,6 +341,11 @@ export function SettingsTab() {
         name="McpServer"
         component={McpServerScreen}
         options={{ title: m(msg("MCP servers")) }}
+      />
+      <SettingsStack.Screen
+        name="KeyboardShortcuts"
+        component={KeyboardShortcutsScreen}
+        options={{ title: m(msg("Keyboard shortcuts")) }}
       />
       <SettingsStack.Screen
         name="McpServerVariable"

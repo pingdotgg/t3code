@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { nativeHardwareShortcuts } from "@t3tools/client-runtime/hardware-shortcuts";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
@@ -34,6 +37,8 @@ import {
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands";
 import { threadJumpHints } from "./threadKeyboardShortcuts";
+import { SHORTCUT_PLATFORM, shortcutRecorder } from "./shortcutRecorder";
+import { hardwareShortcutsAtom } from "../../state/preferences";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 
 const EMPTY_COPY_FEEDBACK: GitActionProgress = {
@@ -42,6 +47,14 @@ const EMPTY_COPY_FEEDBACK: GitActionProgress = {
   description: null,
 };
 const COPY_FEEDBACK_DISMISS_MS = 3_000;
+
+const TERMINAL_CONTROL_COMMANDS = [
+  "commandPalette",
+  "newTask",
+  "focusSearch",
+  "back",
+  "toggleSidebar",
+] as const;
 
 const CommandPaletteContext = createContext<ReactNode>(null);
 
@@ -128,6 +141,14 @@ export function HardwareKeyboardCommandProvider({
       commands.add("review");
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
+    if (Platform.OS === "ios" && !Platform.isPad) {
+      commands.delete("commandPalette");
+      for (const command of THREAD_JUMP_KEYBINDING_COMMANDS) commands.delete(command);
+    }
+    // A terminal needs Ctrl with a letter for itself.
+    if (Platform.OS === "android" && pathname.split("/")[4] === "terminal") {
+      for (const command of TERMINAL_CONTROL_COMMANDS) commands.delete(command);
+    }
     return [...commands];
   }, [activeThreadRef, pathname, registeredCommands, navigation]);
 
@@ -207,9 +228,28 @@ export function HardwareKeyboardCommandProvider({
     [closePalette, onCommand, paletteOpen, pathname],
   );
 
+  const recording = useSyncExternalStore(
+    shortcutRecorder.subscribe,
+    shortcutRecorder.isRecording,
+    shortcutRecorder.isRecording,
+  );
+  const overrides = useAtomValue(hardwareShortcutsAtom);
+  const shortcuts = useMemo(
+    () =>
+      recording
+        ? []
+        : nativeHardwareShortcuts(enabledCommands, overrides, SHORTCUT_PLATFORM, messages),
+    [recording, enabledCommands, overrides, messages],
+  );
+
   return (
     <CommandPaletteContext value={palette}>
-      <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onCommand}>
+      <T3KeyboardCommands
+        shortcuts={shortcuts}
+        onCommand={onCommand}
+        recording={recording}
+        onRecordKey={shortcutRecorder.deliver}
+      >
         {children}
       </T3KeyboardCommands>
       <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />
