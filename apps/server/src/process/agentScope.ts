@@ -226,18 +226,18 @@ export const make = Effect.gen(function* () {
    * that failed, so retrying afterwards could start an agent twice.
    */
   const scopeRefusal = Effect.fn("agentScope.scopeRefusal")(function* (scope: AgentSystemdScope) {
+    // A nearly full directory refuses only some scopes, so a passing probe would prove nothing.
+    const disk = yield* Effect.promise(() => statfs(scope.runtimeDir).catch(() => undefined));
+    // A tmpfs without a size limit reports no blocks at all.
+    if (disk !== undefined && disk.blocks > 0 && disk.bavail * disk.bsize < MIN_RUNTIME_DIR_BYTES) {
+      return { reason: "XDG_RUNTIME_DIR is almost full" };
+    }
     const probed = yield* probeScope(scope.systemdRun, scope.slice, scope.options);
     if (probed._tag === "None") return { reason: "systemd-run did not start or timed out" };
     const { code, stderr } = probed.value;
-    if (code !== 0)
-      return { reason: "systemd refused the scope", exitCode: code, cause: stderr.trim() };
-    // A nearly full directory refuses only some scopes, so the launch could still fail.
-    const disk = yield* Effect.promise(() => statfs(scope.runtimeDir).catch(() => undefined));
-    // A tmpfs without a size limit reports no blocks at all.
-    if (disk === undefined || disk.blocks === 0) return undefined;
-    return disk.bavail * disk.bsize < MIN_RUNTIME_DIR_BYTES
-      ? { reason: "XDG_RUNTIME_DIR is almost full" }
-      : undefined;
+    return code === 0
+      ? undefined
+      : { reason: "systemd refused the scope", exitCode: code, cause: stderr.trim() };
   });
 
   const readCgroupFile = (controlGroup: string, file: string) =>
