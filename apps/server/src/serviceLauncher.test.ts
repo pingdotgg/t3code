@@ -37,6 +37,7 @@ import {
   disabledServiceTask,
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_PROTOCOL,
+  SERVICE_LAUNCHER_REVISION,
   SERVICE_STOP_MARKER_FILE,
 } from "./cloud/serviceProtocol.ts";
 
@@ -868,6 +869,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
 assert.equal(context.protocol, ${SERVICE_LAUNCHER_PROTOCOL});
 assert.equal(context.waitsForMigrations, true);
+assert.equal(context.launcherRevision, ${SERVICE_LAUNCHER_REVISION});
 if (context.update?.status === "pending") {
   const state = JSON.parse(readFileSync(${JSON.stringify(statePath)}, "utf8"));
   assert.equal(state.activeVersion, "1.0.0");
@@ -1041,6 +1043,86 @@ if (context.update?.status === "pending") {
         assert.equal(yield* fs.readFileString(unit.path), expected);
         assert.equal(unit.loadedContents, expected);
         assert.equal(unit.reloads, 2);
+      }),
+  );
+
+  it.effect(
+    "repoints the unit before removing a slow backup copy so a relaunch does not wait on unlink",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-repoint-order-" });
+        const statePath = path.join(root, "runtime", "service-state.json");
+        const databasePath = path.join(root, "userdata", "state.sqlite");
+        yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
+        yield* fs.writeFileString(databasePath, "before trial");
+        const unit = yield* fakeServiceUnit(fs, path, root, "1.0.0", renderBootServiceUnit);
+        const childSource = `
+const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
+if (context.update?.status === "pending") {
+  process.on("message", (message) => {
+    if (message.type === "committed") process.send("committed");
+  });
+  process.send({ type: "prepared", updateId: context.update.id });
+}
+setInterval(() => {}, 1_000);
+`;
+        for (const version of ["1.0.0", "1.1.0"]) {
+          yield* writeFakeRuntime(
+            fs,
+            path,
+            path.join(root, "runtime", "versions", version),
+            childSource,
+          );
+        }
+        yield* Effect.promise(() =>
+          writeServiceState(statePath, {
+            protocol: SERVICE_LAUNCHER_PROTOCOL,
+            activeVersion: "1.0.0",
+            update: {
+              id: "slow-unlink",
+              fromVersion: "1.0.0",
+              targetVersion: "1.1.0",
+              dbPath: databasePath,
+              status: "pending",
+            },
+          }),
+        );
+        const removeStarted = Promise.withResolvers<void>();
+        const releaseRemove = Promise.withResolvers<void>();
+        const committed = Promise.withResolvers<void>();
+        const launcher = new Launcher(
+          root,
+          yield* Effect.promise(() => readServiceState(statePath)),
+          {
+            serviceUnit: unit,
+            onChildSpawn: (child) => {
+              child.on("message", (message) => {
+                if (message === "committed") committed.resolve();
+              });
+            },
+            removeBackupStaging: async (stagingDir) => {
+              removeStarted.resolve();
+              await releaseRemove.promise;
+              await NodeFSP.rm(stagingDir, { recursive: true, force: true });
+            },
+          },
+        );
+        const running = launcher.run();
+        try {
+          yield* Effect.promise(() => Promise.all([committed.promise, removeStarted.promise]));
+          // Unit is already repointed and reloaded while the slow unlink is still blocked,
+          // and stopping the launcher does not wait for the unlink to finish.
+          assert.equal(unit.reloads, 1);
+          assert.equal(unit.loadedContents, renderBootServiceUnit(unitPlan(root, "1.1.0")));
+          yield* Effect.promise(() => launcher.stop("SIGTERM"));
+          yield* Effect.promise(() => running);
+        } finally {
+          releaseRemove.resolve();
+          yield* Effect.promise(() => launcher.stop("SIGTERM")).pipe(Effect.ignore);
+          yield* Effect.promise(() => running).pipe(Effect.ignore);
+        }
       }),
   );
 

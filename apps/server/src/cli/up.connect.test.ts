@@ -44,6 +44,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               Effect.fail(new BootService.BootServiceCommandError({ step: "restart" })),
             ),
           ),
+          relaunch: () => Effect.succeed("skipped" as const),
           install: () => Effect.die("an installed, current service is not reinstalled"),
           uninstall: Effect.succeed(false),
         });

@@ -1,10 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Shared with the standalone launcher, which has no Effect runtime.
-// oxlint-disable effecttsgo/global-timers -- Bounded cross-process lease acquisition in the standalone launcher.
 // oxlint-disable effecttsgo/global-date -- The standalone launcher has no Effect clock for its acquisition deadline.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
 
 // Coarse boot time: a lease from an earlier boot is dead even when its PID is live again.
 const bootEpochSeconds = () => Math.round(Date.now() / 1000 - NodeOS.uptime());
@@ -12,10 +12,18 @@ const bootEpochSeconds = () => Math.round(Date.now() / 1000 - NodeOS.uptime());
 /** Serialize durable selection and unit writes, never manager stop/start commands. */
 export async function acquireServiceSelectionLock(
   selectionPath: string,
-  options?: { readonly waitForRetry?: () => Promise<void> },
+  options?: {
+    readonly waitForRetry?: () => Promise<void>;
+    readonly signal?: AbortSignal;
+    readonly retryMs?: number;
+  },
 ): Promise<() => void> {
   const waitForRetry =
-    options?.waitForRetry ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    options?.waitForRetry ??
+    (() =>
+      NodeTimersPromises.setTimeout(options?.retryMs ?? 50, undefined, {
+        signal: options?.signal,
+      }));
   const directory = NodePath.dirname(selectionPath);
   NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const lock = selectionPath + ".selection-lock";
@@ -40,6 +48,7 @@ export async function acquireServiceSelectionLock(
   try {
     NodeFS.writeFileSync(NodePath.join(candidate, owner), "", { mode: 0o600 });
     while (true) {
+      options?.signal?.throwIfAborted();
       try {
         // Publish the owner atomically; rename cannot replace another populated directory.
         NodeFS.renameSync(candidate, lock);

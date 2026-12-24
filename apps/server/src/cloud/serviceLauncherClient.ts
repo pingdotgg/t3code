@@ -31,6 +31,8 @@ import {
   decodeServiceLauncherContext,
   decodeServiceLauncherParentMessage,
   SERVICE_LAUNCHER_CONTEXT_ENV,
+  SERVICE_LAUNCHER_PROTOCOL,
+  SERVICE_LAUNCHER_REVISION,
   SERVICE_UNIT_ENV,
   serviceUnitLogPathOf,
   type ServiceLauncherChildMessage,
@@ -122,9 +124,12 @@ export class ServiceLauncherClient extends Context.Service<
   ServiceLauncherClient,
   {
     readonly managed: boolean;
-    /** The supervising launcher's protocol. A remote update never replaces the launcher,
-        so it can be older than this runtime's own. */
+    /** The supervising launcher's protocol. A trial commits under the running launcher before any
+        relaunch, so the protocol can be older than this runtime's own. */
     readonly protocol: SupportedLauncherProtocol | undefined;
+    /** True when this trial start runs under an outdated protocol-4 launcher that should be
+        replaced once the trial commits. */
+    readonly relaunchAfterTrialCommit?: boolean;
     readonly requestUpdate: (input: {
       readonly targetVersion: string;
       readonly dbPath: string;
@@ -474,6 +479,11 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
     );
 
   const pending = context?.update?.status === "pending" ? context.update : undefined;
+  const relaunchAfterTrialCommit =
+    context !== undefined &&
+    context.protocol === SERVICE_LAUNCHER_PROTOCOL &&
+    pending !== undefined &&
+    (context.launcherRevision ?? 0) < SERVICE_LAUNCHER_REVISION;
   const outcome =
     context?.update === undefined || context.update.status === "pending"
       ? undefined
@@ -512,6 +522,7 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
   return ServiceLauncherClient.of({
     managed,
     protocol: context?.protocol,
+    relaunchAfterTrialCommit,
     requestUpdate,
     prepareTrial,
   });

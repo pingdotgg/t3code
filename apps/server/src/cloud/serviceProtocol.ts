@@ -4,6 +4,11 @@ import type { ServerSelfUpdateOutcome } from "@t3tools/contracts/server";
 // replaces only the child, so an installed protocol-3 launcher stays until a local update or
 // service install restarts the service.
 export const SERVICE_LAUNCHER_PROTOCOL = 4 as const;
+/**
+ * Bump for a launcher fix that installed services need: the next remote update then restarts the
+ * service once after its trial commits. Unlike the protocol, it never affects compatibility.
+ */
+export const SERVICE_LAUNCHER_REVISION = 1 as const;
 /** Launchers this runtime runs under. Protocol 3 has the same IPC and durable format, and
     refusing it stops every remote update until someone opens a shell on the host. */
 export type SupportedLauncherProtocol = 3 | typeof SERVICE_LAUNCHER_PROTOCOL;
@@ -110,6 +115,37 @@ export function serviceUnitProgramOf(contents: string): string | undefined {
   return task === undefined ? undefined : unquoteWindowsArgument(task);
 }
 
+/**
+ * The launcher version named by a runtime program path, `"launcher-copy"` when
+ * it uses the fixed macOS launcher copy (`runtime/launcher/t3`), or `undefined`.
+ */
+export function serviceProgramLauncherVersionOf(
+  program: string,
+):
+  | { readonly kind: "version"; readonly version: string }
+  | { readonly kind: "launcher-copy" }
+  | undefined {
+  if (/[\\/]runtime[\\/]launcher[\\/]t3$/i.test(program)) {
+    return { kind: "launcher-copy" };
+  }
+  const version = /[\\/]runtime[\\/]versions[\\/]([^\\/]+)[\\/]t3(?:\.exe)?$/i.exec(program)?.[1];
+  return version !== undefined && isExactServiceVersion(version)
+    ? { kind: "version", version }
+    : undefined;
+}
+
+export function serviceUnitLauncherVersionOf(
+  contents: string,
+):
+  | { readonly kind: "version"; readonly version: string; readonly program: string }
+  | { readonly kind: "launcher-copy"; readonly program: string }
+  | undefined {
+  const program = serviceUnitProgramOf(contents);
+  if (program === undefined) return undefined;
+  const parsed = serviceProgramLauncherVersionOf(program);
+  return parsed === undefined ? undefined : { ...parsed, program };
+}
+
 export interface PendingServiceUpdate {
   readonly id: string;
   readonly fromVersion: string;
@@ -133,6 +169,8 @@ export interface ServiceLauncherContext {
   /** The launcher restarts its trial deadline on `migrating`. Absent means unknown: the first
       nightlies that do so, from 0.1.18-nightly.20261219.6465 on, do not say it. */
   readonly waitsForMigrations?: boolean;
+  /** Revision of the supervising launcher. Absent on launchers predating this field. */
+  readonly launcherRevision?: number;
 }
 
 export type ServiceLauncherChildMessage =
@@ -358,11 +396,18 @@ export function decodeServiceLauncherContext(value: string): ServiceLauncherCont
   if (parsed.childVersion !== selectedVersion) {
     return undefined;
   }
+  const launcherRevision =
+    typeof parsed.launcherRevision === "number" &&
+    Number.isInteger(parsed.launcherRevision) &&
+    parsed.launcherRevision >= 1
+      ? parsed.launcherRevision
+      : undefined;
   return {
     protocol: parsed.protocol,
     childVersion: parsed.childVersion,
     ...(update === undefined ? {} : { update }),
     ...(parsed.waitsForMigrations === true ? { waitsForMigrations: true } : {}),
+    ...(launcherRevision === undefined ? {} : { launcherRevision }),
   };
 }
 

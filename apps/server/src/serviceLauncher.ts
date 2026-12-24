@@ -38,6 +38,7 @@ import {
   SERVICE_SERVING_LOCK_FILE,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
+  SERVICE_LAUNCHER_REVISION,
   SERVICE_STATE_FILE,
   SERVICE_RESTART_PENDING_FILE,
   SERVICE_STOP_MARKER_FILE,
@@ -65,8 +66,11 @@ const DISK_SPACE_RETRY_MS = 30_000;
 // A CLI command that has the database open finishes within the busy timeout servers use.
 const DATABASE_LOCK_WAIT_MS = 5_000;
 // A replacement started by a handoff waits up to two minutes for the stopping launcher.
+// Poll quickly at first so a normal Windows relaunch picks up the released lock within 50 ms.
+const FAST_LOCK_RETRY_MS = 50;
+const FAST_LOCK_ATTEMPTS = 40;
 const LOCK_RETRY_MS = 500;
-const LOCK_ATTEMPTS = 240;
+const LOCK_ATTEMPTS = FAST_LOCK_ATTEMPTS + 236;
 // Match contracts' SERVER_EXIT_CODE_STATE_DIR_OWNED without depending on Effect.
 const STATE_DIR_OWNED_EXIT_CODE = 78;
 const STATE_DIR_OWNER_POLL_MS = 30_000;
@@ -1157,12 +1161,7 @@ async function restoreDatabaseBackup(
   for (const directory of directories) await syncDirectory(directory);
 }
 
-async function discardDatabaseBackup(
-  baseDir: string,
-  updateId: string,
-  removeStaging: (stagingDir: string) => Promise<void> = (stagingDir) =>
-    NodeFSP.rm(stagingDir, { recursive: true, force: true }),
-): Promise<void> {
+async function stageDatabaseBackupForRemoval(baseDir: string, updateId: string): Promise<string> {
   const backupDir = databaseBackupDir(baseDir, updateId);
   const stagingDir = `${backupDir}.staging`;
   // Recovery trusts the published directory as a complete snapshot while the update is pending.
@@ -1170,6 +1169,16 @@ async function discardDatabaseBackup(
     await NodeFSP.rename(backupDir, stagingDir);
     await syncDirectory(NodePath.dirname(backupDir));
   }
+  return stagingDir;
+}
+
+async function discardDatabaseBackup(
+  baseDir: string,
+  updateId: string,
+  removeStaging: (stagingDir: string) => Promise<void> = (stagingDir) =>
+    NodeFSP.rm(stagingDir, { recursive: true, force: true }),
+): Promise<void> {
+  const stagingDir = await stageDatabaseBackupForRemoval(baseDir, updateId);
   await removeStaging(stagingDir).catch(() => undefined);
 }
 
@@ -1589,7 +1598,9 @@ export class Launcher {
       if (attempt >= LOCK_ATTEMPTS) {
         throw new Error("Another T3 Code service launcher still runs for this T3 home.");
       }
-      await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+      await new Promise((resolve) =>
+        setTimeout(resolve, attempt <= FAST_LOCK_ATTEMPTS ? FAST_LOCK_RETRY_MS : LOCK_RETRY_MS),
+      );
     }
     return undefined;
   }
@@ -1613,6 +1624,15 @@ export class Launcher {
 
   #discardDatabaseBackup(updateId: string): Promise<void> {
     return discardDatabaseBackup(this.#baseDir, updateId, this.#removeBackupStaging);
+  }
+
+  /** Retires the published backup immediately and removes the staged copy in the background. */
+  async #discardDatabaseBackupInBackground(updateId: string): Promise<void> {
+    const stagingDir = await stageDatabaseBackupForRemoval(this.#baseDir, updateId);
+    const remove =
+      this.#removeBackupStaging ??
+      ((directory: string) => NodeFSP.rm(directory, { recursive: true, force: true }));
+    void remove(stagingDir).catch(() => undefined);
   }
 
   // Diagnostics are best-effort: a full log filesystem must not stop the launcher waiting for space.
@@ -1799,16 +1819,21 @@ export class Launcher {
     }
     const update = this.#state.update;
     if (update?.status !== "pending") {
-      if (update?.status === "committed") {
-        await this.#discardDatabaseBackup(update.id).catch(() => undefined);
-      } else if (update !== undefined) {
+      if (update !== undefined && update.status !== "committed") {
         // Recovery can land between recording the rollback and renaming the snapshot.
         await this.#retainDatabaseBackup(update.id, update.reason ?? update.status);
+      }
+      const hasCommittedBackup = update?.status === "committed";
+      if (hasCommittedBackup && (await this.#serviceStartDiskSpaceBlocker()) !== undefined) {
+        await this.#discardDatabaseBackup(update.id).catch(() => undefined);
       }
       try {
         await this.#startChild(this.#state.activeVersion, "active", update);
       } finally {
         if (update !== undefined) await this.#repointServiceUnit(this.#state.activeVersion);
+        if (hasCommittedBackup) {
+          await this.#discardDatabaseBackupInBackground(update.id).catch(() => undefined);
+        }
       }
       return;
     }
@@ -1864,6 +1889,7 @@ export class Launcher {
       childVersion: version,
       ...(update === undefined ? {} : { update }),
       waitsForMigrations: true,
+      launcherRevision: SERVICE_LAUNCHER_REVISION,
     };
     const spawnArguments = runtimeSpawnArguments(paths);
     const appendStdout = this.#output === undefined && isRegularFile(1);
@@ -2064,13 +2090,14 @@ export class Launcher {
     child.role = "active";
     // The commit is already durable, so answer before the cleanup: the trial waits only
     // 30 seconds for this reply, and dropping the backup can take longer than that.
+    // Repoint before discarding the backup so a launcher relaunch never waits on unlink.
     try {
       await sendMessage(child.process, { type: "committed", updateId: committed.id }).catch(
         () => undefined,
       );
     } finally {
-      await this.#discardDatabaseBackup(committed.id).catch(() => undefined);
       await this.#repointServiceUnit(committed.targetVersion);
+      await this.#discardDatabaseBackupInBackground(committed.id).catch(() => undefined);
     }
   }
 

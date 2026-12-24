@@ -7,15 +7,21 @@ launchd, or Task Scheduler and is the only runtime writer of durable service sta
 request updates over inherited IPC and never rewrite their service definition. Foreground CLI
 processes do not self-update.
 
-Remote updates replace only the server child, not the launcher, so every existing background service
-lags behind after a launcher-protocol bump. Keep new server runtimes compatible with the previous
+Remote updates replace only the server child, so the running launcher stays in charge through commit
+or rollback. Once it has committed and repointed the service definition, a server whose protocol-4
+launcher has an older revision asks the service manager for one restart, before it opens the
+activation gates, so the restart never interrupts admitted work. Bump the launcher revision only for
+a launcher fix worth that extra downtime. A restart that cannot be queued falls back to activating
+under the old launcher until the next update. Only a trial start asks for it, so it cannot loop. The
+old launcher still runs the update that replaces it, and a protocol-3 launcher stays until a local
+update or service install. Keep new server runtimes compatible with the previous
 launcher protocol unless impossible, and validate protocol compatibility during preflight.
 
-Older launchers give a trial a fixed deadline, and a fix to it never reaches a service that already
-runs one. So a launcher that waits for migrations says so in its context, and without that the
+Older launchers give a trial a fixed deadline, and a fix to it cannot help the update that replaces
+such a launcher. So a launcher that waits for migrations says so in its context, and without that the
 staged target's preflight refuses a remote update that is likely to outlast the deadline and points
 at `t3 update --yes`. Do not infer this from the protocol, which did not change, or from the
-installed unit: a committed update repoints the unit while the old launcher keeps running. The first
+installed unit: a committed update repoints the unit while the old launcher can keep running. The first
 nightlies that wait do not say so and are treated like older launchers. That refuses only a retry
 after a timeout, since they have already run the migrations that are too slow. A local
 `t3 update` passes the same arguments, but must never be refused this way: it has no deadline and is
