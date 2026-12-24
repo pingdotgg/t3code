@@ -410,7 +410,9 @@ function numberInContext(
         return undefined;
       return `${value}${suffix}`;
     }
-    const prefix = intWords(words.slice(0, -1));
+    const scale = words.at(-3);
+    const joinedByAnd = words.at(-2) === "and" && (scale === "hundred" || SCALES.has(scale ?? ""));
+    const prefix = intWords(words.slice(0, joinedByAnd ? -2 : -1));
     if (prefix !== undefined) {
       // "twenty first" is 21st, but "one third" is a fraction.
       const rest = prefix % 100n;
