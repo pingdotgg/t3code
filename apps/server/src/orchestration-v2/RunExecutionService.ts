@@ -1342,10 +1342,12 @@ export const layer: Layer.Layer<
           failure,
           threadDisposition: "reusable",
         });
-        const loadProviderThread = Effect.gen(function* () {
-          if (input.loadPendingBackgroundTasks === undefined) return input.providerThread;
+        const loadProviderThread = Effect.fnUntraced(function* (
+          providerThread: OrchestrationV2ProviderThread,
+        ) {
+          if (input.loadPendingBackgroundTasks === undefined) return providerThread;
           const pendingBackgroundTasks = yield* input.loadPendingBackgroundTasks();
-          return { ...input.providerThread, pendingBackgroundTasks };
+          return { ...providerThread, pendingBackgroundTasks };
         });
         const responseStreamingMode = yield* Effect.gen(function* () {
           const responseStreamingMode = yield* serverSettings.getSettings.pipe(
@@ -1377,7 +1379,7 @@ export const layer: Layer.Layer<
                 run: input.run,
                 rootNode: input.rootNode,
                 checkpointScope: input.checkpointScope,
-                providerThread: yield* loadProviderThread,
+                providerThread: yield* loadProviderThread(input.providerThread),
                 attempt: input.attempt,
                 terminal: makeFailedTerminalEvent(
                   makeProviderFailure({
@@ -2774,7 +2776,7 @@ export const layer: Layer.Layer<
                   ? Exit.succeed(true)
                   : yield* Effect.exit(input.shouldStartProviderTurn());
               if (Exit.isSuccess(shouldStart) && !shouldStart.value) return null;
-              const providerThread = yield* loadProviderThread;
+              const providerThread = yield* loadProviderThread(input.providerThread);
               yield* Ref.update(latestProviderThread, (latest) =>
                 latest === input.providerThread ? providerThread : latest,
               );
@@ -2873,14 +2875,16 @@ export const layer: Layer.Layer<
         const stopLateTurn = Stream.runHead(turnWatch.events).pipe(
           Effect.timeoutOption("30 seconds"),
           Effect.andThen(
-            Effect.suspend(() =>
-              turnAbandoned && turnStop === undefined
-                ? // Stored at once, so a message sent meanwhile finds the turn.
-                  Effect.all([stopAnnouncedTurn, storeTurn(null)], {
-                    concurrency: "unbounded",
-                  }).pipe(Effect.andThen(storeLateStop(announcedTurn)))
-                : Effect.void,
-            ),
+            Effect.suspend(() => {
+              if (!turnAbandoned || turnStop !== undefined) return Effect.void;
+              // Set before the store below can look, or it would skip the turn.
+              if (announcedTurn !== null && !isTerminalProviderTurnStatus(announcedTurn.status))
+                stoppingTurn = announcedTurn;
+              // Stored at once, so a message sent meanwhile finds the turn.
+              return Effect.all([stopAnnouncedTurn, storeTurn(null)], {
+                concurrency: "unbounded",
+              }).pipe(Effect.andThen(storeLateStop(announcedTurn)));
+            }),
           ),
           Effect.ignoreCause,
           Effect.forkIn(scope),
@@ -2902,7 +2906,13 @@ export const layer: Layer.Layer<
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(Effect.all([stopAnnouncedTurn, Ref.get(latestProviderThread)])),
+              Effect.andThen(
+                // Work can end while the turn is being stopped, so its list is read after that.
+                Effect.all([
+                  stopAnnouncedTurn,
+                  Effect.flatMap(Ref.get(latestProviderThread), loadProviderThread),
+                ]),
+              ),
               Effect.flatMap(([failedTurn, providerThread]) =>
                 Ref.get(latestTurnItemOrdinal).pipe(
                   Effect.flatMap((latestItemOrdinal) =>
