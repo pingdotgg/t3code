@@ -1825,7 +1825,7 @@ export class Launcher {
       }
       const hasCommittedBackup = update?.status === "committed";
       if (hasCommittedBackup && (await this.#serviceStartDiskSpaceBlocker()) !== undefined) {
-        await this.#discardDatabaseBackup(update.id);
+        await this.#discardDatabaseBackup(update.id).catch(() => undefined);
       }
       try {
         await this.#startChild(this.#state.activeVersion, "active", update);

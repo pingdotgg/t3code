@@ -125,6 +125,7 @@ it.layer(NodeServices.layer)("service state persistence", (it) => {
     "home probe error",
     "database probe error",
     "pending update",
+    "committed backup discard fails",
     "update handoff",
     "trial exit",
     "failed trial start",
@@ -183,10 +184,17 @@ setInterval(() => {}, 1_000);
           childSource,
         );
       }
+      if (scenario === "committed backup discard fails") {
+        // A populated .staging directory makes rename fail with ENOTEMPTY/EEXIST on all platforms.
+        yield* fs.makeDirectory(backupPath, { recursive: true });
+        yield* fs.writeFileString(path.join(backupPath, "database"), "before trial");
+        yield* fs.makeDirectory(`${backupPath}.staging`, { recursive: true });
+        yield* fs.writeFileString(path.join(`${backupPath}.staging`, "blocker"), "blocked");
+      }
       yield* Effect.promise(() =>
         writeServiceState(statePath, {
           protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.0.0",
+          activeVersion: scenario === "committed backup discard fails" ? "1.1.0" : "1.0.0",
           ...([
             "startup",
             "log write fails",
@@ -196,7 +204,9 @@ setInterval(() => {}, 1_000);
             "stop",
           ].includes(scenario)
             ? {}
-            : { update: pending }),
+            : scenario === "committed backup discard fails"
+              ? { update: { ...pending, status: "committed" } }
+              : { update: pending }),
         }),
       );
       let low = [
@@ -205,6 +215,7 @@ setInterval(() => {}, 1_000);
         "home probe error",
         "database probe error",
         "pending update",
+        "committed backup discard fails",
         "stop",
       ].includes(scenario);
       let recovered = false;
@@ -287,7 +298,9 @@ setInterval(() => {}, 1_000);
       }
       assert.equal(
         yield* fs.exists(backupPath),
-        scenario === "trial exit" || scenario === "failed trial start",
+        scenario === "trial exit" ||
+          scenario === "failed trial start" ||
+          scenario === "committed backup discard fails",
       );
       if (scenario === "trial exit")
         assert.equal(yield* fs.readFileString(databasePath), "migrated");
@@ -303,7 +316,9 @@ setInterval(() => {}, 1_000);
       const state = yield* Effect.promise(() => readServiceState(statePath));
       assert.equal(
         state.activeVersion,
-        ["pending update", "update handoff"].includes(scenario) ? "1.1.0" : "1.0.0",
+        ["pending update", "committed backup discard fails", "update handoff"].includes(scenario)
+          ? "1.1.0"
+          : "1.0.0",
       );
       assert.equal(
         state.update?.status,
@@ -313,13 +328,14 @@ setInterval(() => {}, 1_000);
           "home probe error": undefined,
           "database probe error": undefined,
           "pending update": "committed",
+          "committed backup discard fails": "committed",
           "update handoff": "committed",
           "trial exit": "rolled-back",
           "failed trial start": "failed",
         }[scenario],
       );
       assert.equal(yield* fs.readFileString(databasePath), "before trial");
-      assert.isFalse(yield* fs.exists(backupPath));
+      assert.equal(yield* fs.exists(backupPath), scenario === "committed backup discard fails");
       assert.equal(
         yield* fs.exists(`${backupPath}.retained`),
         scenario === "trial exit" || scenario === "failed trial start",
