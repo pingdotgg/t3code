@@ -49,6 +49,13 @@ import {
 } from "./AddProviderScreens.tsx";
 import { ProviderSecretScreen, ProviderVariableScreen } from "./ProviderSecretScreens.tsx";
 import { ProviderEnvironmentsScreen } from "./ProviderEnvironmentsScreen.tsx";
+import {
+  CustomModelChoiceScreen,
+  CustomModelCopyScreen,
+  CustomModelOptionScreen,
+  CustomModelScreen,
+} from "./CustomModelScreens.tsx";
+import { ProviderModelsScreen } from "./ProviderModelsScreen.tsx";
 import { ProviderScreen } from "./ProviderScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
@@ -247,6 +254,31 @@ export function SettingsTab() {
         options={{
           title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
         }}
+      />
+      <SettingsStack.Screen
+        name="ProviderModels"
+        component={ProviderModelsScreen}
+        options={{ title: m(msg("Models")) }}
+      />
+      <SettingsStack.Screen
+        name="CustomModel"
+        component={CustomModelScreen}
+        options={{ title: m(msg("Custom model")) }}
+      />
+      <SettingsStack.Screen
+        name="CustomModelOption"
+        component={CustomModelOptionScreen}
+        options={{ title: m(msg("Option")) }}
+      />
+      <SettingsStack.Screen
+        name="CustomModelChoice"
+        component={CustomModelChoiceScreen}
+        options={{ title: m(msg("Choice")) }}
+      />
+      <SettingsStack.Screen
+        name="CustomModelCopy"
+        component={CustomModelCopyScreen}
+        options={{ title: m(msg("Copy options")) }}
       />
       <SettingsStack.Screen
         name="ProviderSecret"

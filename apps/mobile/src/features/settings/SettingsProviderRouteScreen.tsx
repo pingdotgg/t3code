@@ -66,11 +66,13 @@ import {
   ProviderEnvironmentSection,
   ProviderSetupSections,
 } from "./ProviderFields";
+import { ProviderModelsRow } from "./ProviderModelsRow";
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
 import { ProviderAccount } from "./ProviderAccount";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram";
+import { ProviderUsageAccess } from "./ProviderUsageAccess";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 export function SettingsProviderRouteScreen({
@@ -460,6 +462,11 @@ function ProviderDetail(props: {
         {!locked && provider && canManageProviderAccount(provider) ? (
           <ProviderAccount environment={environment} provider={provider} />
         ) : null}
+        <ProviderUsageAccess
+          instance={instance}
+          disabled={disabled}
+          onApply={(next) => void saveNow(next)}
+        />
         {managedCodex ? null : (
           <ProviderProgramSection
             environment={environment}
@@ -516,6 +523,11 @@ function ProviderDetail(props: {
             onApply={(next) => void saveNow(next)}
           />
         )}
+        <ProviderModelsRow
+          environment={environment}
+          description={description}
+          providers={providers}
+        />
         <ProviderEnvironmentSection
           description={description}
           disabled={disabled}

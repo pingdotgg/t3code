@@ -651,7 +651,14 @@ export const ReadPullRequestResult = Schema.Struct({
     description: "unresolvedThreads is a lower bound.",
   }),
   body: Schema.optional(Schema.String),
-  checkRuns: Schema.optional(Schema.Array(PullRequestCheck)),
+  checkRuns: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ ...PullRequestCheck.fields, description: Schema.optional(Schema.String) }),
+    ),
+  ),
+  passedAndSkippedRunsCursor: Schema.optional(Schema.String).annotate({
+    description: "Set when checkRuns leaves out passed, skipped and neutral runs. Lists every run.",
+  }),
   artifacts: Schema.optional(
     Schema.Struct({
       items: Schema.Array(
@@ -691,6 +698,9 @@ export const ReadPullRequestResult = Schema.Struct({
         Schema.Array(
           Schema.Struct({
             ...ReadComment.fields,
+            fullTextCursor: Schema.optional(Schema.String).annotate({
+              description: "Set when body is shortened. Reads this comment in full.",
+            }),
             id: Schema.String,
             kind: PullRequestCommentKind,
             path: Schema.NullOr(Schema.String),
