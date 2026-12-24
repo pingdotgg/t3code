@@ -1860,11 +1860,11 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect("skips the rows already delivered at a tied boundary before applying the limit", () =>
     Effect.gen(function* () {
-      // Twenty pull requests share the boundary instant, then five are older. GitHub's search
+      // Twenty pull requests share the boundary instant, then a hundred are older. GitHub's search
       // has no qualifier for a row number, so the boundary always comes back from its start.
       const repository = { nameWithOwner: "acme/web" };
       const tied = rows(20, 1, () => ({ repository }));
-      const older = rows(5, 21, () => ({ updatedAt: "2026-07-01T00:00:00Z", repository }));
+      const older = rows(100, 21, () => ({ updatedAt: "2026-07-01T00:00:00Z", repository }));
       mockedExecute.mockImplementation((call) => {
         const variables = call.kind === "graphql" ? (call.variables ?? {}) : {};
         const q = String(variables["q"] ?? "");
@@ -1962,6 +1962,37 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(page.items.map((item) => item.number)).toEqual([21, 22, 23]);
         expect(page.truncated).toBe(true);
       }
+
+      // A full page comes back short by the delivered rows instead of reading a second one. Where
+      // most of a page was delivered before, it reads on.
+      const fullPage = (updatedBefore: string, seen: ReadonlyArray<number>) =>
+        cli.searchPullRequests({
+          cwd: "/w",
+          host: "github.com",
+          repositories: ["acme/web"],
+          state: "open",
+          involvement: "all",
+          viewer: "bilal",
+          limit: 100,
+          cursor: {
+            updatedBefore,
+            delivered: seen.length,
+            seenAt: seen.map((number) => ({ repository: "acme/web", number })),
+          },
+        });
+      mockedExecute.mockClear();
+      const short = yield* fullPage("2026-07-02T00:00:00Z", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+      expect(short.truncated).toBe(true);
+      const shortNumbers = short.items.map((item) => item.number);
+      const rest = yield* fullPage(
+        "2026-07-01T00:00:00Z",
+        shortNumbers.filter((number) => number > 20),
+      );
+      expect(rest.truncated).toBe(false);
+      expect([...shortNumbers, ...rest.items.map((item) => item.number)]).toEqual(
+        Array.from({ length: 110 }, (_, index) => index + 11),
+      );
     }),
   );
 

@@ -539,6 +539,7 @@ const FILES_VIEWED_MAX_PAGES = 5;
 const FILES_VIEWED_PER_REQUEST = 100;
 
 const NODE_ID_CACHE_CAPACITY = 128;
+const SEARCH_SEEN_ROWS_TO_ABSORB = 10;
 
 const REVIEW_THREAD_PAGES = 10;
 const CHECK_CONTEXT_PAGES = 10;
@@ -661,6 +662,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly query?: string | undefined;
       readonly cursor?: ProviderAcrossListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
+      /** Rows without mergeability, labels and review requests, which GitHub is slow to answer. */
+      readonly brief?: boolean | undefined;
     }) => Effect.Effect<GitHubPullRequestSearchBatch, GitHubPullRequestApiError>;
 
     /** The next `searchPullRequests` asks for everything, also of rows that did not move. */
@@ -2443,6 +2446,7 @@ export const make = Effect.gen(function* () {
                   first: pageRows(rows),
                   after,
                   stats: true,
+                  brief: false,
                 }).pipe(Effect.map((result) => toPage(toPullRequestRows(result.search, legacy))))
               : (legacy ? client.PullRequestListLegacy : client.PullRequestList)({
                   owner,
@@ -2451,6 +2455,7 @@ export const make = Effect.gen(function* () {
                   first: pageRows(after === null ? Math.min(rows, requestedRows) : rows),
                   after,
                   stats: true,
+                  brief: false,
                 }).pipe(
                   Effect.map((result) =>
                     toPage(toPullRequestRows(result.repository?.pullRequests, legacy)),
@@ -2558,24 +2563,31 @@ export const make = Effect.gen(function* () {
       );
       const stacks = input.host.toLowerCase() === "github.com";
       const legacy = yield* isLegacy(input.host);
+      const brief = input.brief === true;
       let endedShort = false;
+      const wanted = Math.min(input.limit + 1, PULL_REQUEST_SEARCH_MAX_ROWS) + seenAt.size;
       const {
         items: rawItems,
         rawCount,
         truncated,
       } = yield* collect(
-        Math.min(input.limit + 1, PULL_REQUEST_SEARCH_MAX_ROWS) + seenAt.size,
+        // A full page says whether more follow. A second request for the few rows that delivered
+        // ones displaced takes about a second, so the batch comes back that much short instead.
+        seenAt.size <= SEARCH_SEEN_ROWS_TO_ABSORB
+          ? Math.min(wanted, PULL_REQUEST_SEARCH_MAX_ROWS)
+          : wanted,
         (after, rows) => {
           const list = { q: query, first: pageRows(rows), after };
           const whole = (
             stacks
-              ? client.PullRequestSearchWithStacks({ ...list, stats: false })
+              ? client.PullRequestSearchWithStacks({ ...list, stats: false, brief })
               : (legacy ? client.PullRequestSearchLegacy : client.PullRequestSearch)({
                   ...list,
                   stats: false,
+                  brief,
                 })
           ).pipe(Effect.map(({ search }) => search));
-          return (stacks ? lists.search(list, whole) : whole).pipe(
+          return (stacks && !brief ? lists.search(list, whole) : whole).pipe(
             graphql({ ...input, operation: "searchPullRequests" }),
             Effect.map((search) => {
               const page = toPullRequestRows(search, legacy);
