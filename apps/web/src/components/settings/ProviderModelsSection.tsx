@@ -162,10 +162,13 @@ export function ProviderModelsSection({
     setIsAdding(false);
   };
 
+  /** An order sent while a removal is being saved, which `modelOrder` may not show yet. */
+  const sentOrder = useRef<ReadonlyArray<string> | null>(null);
   // Runs after the removal is saved, so it reads the lists as they are by then.
   const forgetModel = useStableCallback((slug: string) => {
-    if (canWritePreferences && modelOrder.includes(slug)) {
-      onModelOrderChange(modelOrder.filter((model) => model !== slug));
+    const order = sentOrder.current ?? modelOrder;
+    if (canWritePreferences && order.includes(slug)) {
+      onModelOrderChange(order.filter((model) => model !== slug));
     }
     if (canWriteFavorites && favoriteModels.includes(slug)) {
       onFavoriteModelsChange(favoriteModels.filter((model) => model !== slug));
@@ -178,6 +181,7 @@ export function ProviderModelsSection({
       setEditingSlug(null);
     }
     setError(null);
+    sentOrder.current = null;
     if (await onChange(customModels.filter((entry) => entry.slug !== slug))) forgetModel(slug);
   };
 
@@ -210,7 +214,9 @@ export function ProviderModelsSection({
   const handleMove = (slug: string, direction: -1 | 1) => {
     if (!canWritePreferences) return;
     const next = moveProviderModel(rows, slug, direction === -1 ? "up" : "down");
-    if (next !== null) onModelOrderChange(next);
+    if (next === null) return;
+    sentOrder.current = next;
+    onModelOrderChange(next);
   };
 
   const handleToggleEdit = useStableCallback((slug: string) => {
