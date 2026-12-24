@@ -35,12 +35,10 @@ import { useState, useSyncExternalStore } from "react";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { useTheme } from "../../ui/theme.ts";
 import { alert, confirm, prompt } from "../../ui/uikit.ts";
-import { ValueRow } from "./controls.tsx";
+import { ActionRow, StatusRow, ValueRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { settingAvailability } from "@t3tools/client-runtime/state/scoped-server-settings";
 import type { ScopedSettings } from "./useScopedSettingsTargets.ts";
@@ -188,7 +186,6 @@ function RetentionRow({
 
 export function StorageCleanupSections({ page }: SectionProps) {
   const m = useMessages();
-  const theme = useTheme();
   const [running, setRunning] = useState(false);
   const { selectedTargets: environments, targets } = page;
   const pending = targets.some(({ environment }) => !environments.includes(environment));
@@ -239,6 +236,7 @@ export function StorageCleanupSections({ page }: SectionProps) {
   return (
     <>
       <GroupedSection
+        separated
         title={m(msg("Storage cleanup"))}
         footer={note ?? m(msg("Browser captures and old logs past this age are deleted."))}
       >
@@ -250,17 +248,19 @@ export function StorageCleanupSections({ page }: SectionProps) {
         <RetentionRow page={page} label={m(msg("Rotated logs"))} setting="logsAfterDays" />
       </GroupedSection>
       {reporting.length > 0 ? (
-        <GroupedSection title={m(msg("Last cleanup"))}>
+        <GroupedSection separated title={m(msg("Last cleanup"))}>
           {reporting.map((environment) => (
             <LastCleanupRow key={environment.environmentId} environment={environment} />
           ))}
-          <GroupedRow
+          <ActionRow
             icon="trash"
-            title={running ? m(msg("Deleting…")) : m(msg("Delete now"))}
-            tint={theme.danger}
+            title={m(msg("Delete now"))}
+            busyTitle={m(msg("Deleting…"))}
+            busy={running}
+            spinner
+            destructive
             // A run started now would use the rules from before the save.
-            disabled={running || pending || runnable.length === 0}
-            accessory={running ? <ActivityIndicator /> : null}
+            disabled={pending || runnable.length === 0}
             onPress={() => void deleteNow()}
           />
         </GroupedSection>
@@ -283,10 +283,10 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
   const report = AsyncResult.isSuccess(query) ? query.value : null;
   const symbolOf = useEnvironmentSymbol();
   return (
-    <GroupedRow
+    <StatusRow
       icon={symbolOf(environment.environmentId)}
       title={environment.label}
-      detail={
+      value={
         AsyncResult.isFailure(query)
           ? m(msg("Unavailable"))
           : AsyncResult.isSuccess(query)
@@ -296,7 +296,6 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
       {...(report === null
         ? {}
         : {
-            chevron: true,
             onPress: () => alert(environment.label, storageCleanupRunDetails(report, nowMs, m)),
           })}
     />

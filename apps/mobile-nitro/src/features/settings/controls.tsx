@@ -557,7 +557,7 @@ export function StatusRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 12,
+        gap: props.icon === undefined ? 12 : 14,
         minHeight: 48,
         paddingLeft: 18,
         paddingRight: 18,
