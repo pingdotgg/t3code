@@ -328,7 +328,9 @@ export function ComposerDictationButton(props: {
                   : gt`Start dictation`
       }
       disabled={(busy && !cleaningUp) || (!recording && !cleaningUp && props.disabled)}
-      icon={recording ? "stop.fill" : "mic"}
+      // The spinner covers it; it keeps a press on "Skip cleanup" from starting the mic if cleanup
+      // ends before the finger lifts.
+      icon={recording || cleaningUp ? "stop.fill" : "mic"}
       loading={busy}
       onCancel={busy || recording ? props.onCancel : undefined}
       onPress={

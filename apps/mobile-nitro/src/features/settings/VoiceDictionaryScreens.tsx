@@ -3,6 +3,7 @@ import {
   addSpeechTerms,
   mergeSpeechWords,
   removeSpeechAlias,
+  removeSpeechTerm,
 } from "@t3tools/client-runtime/speech-preferences";
 import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 import { msg } from "gt-i18n";
@@ -76,7 +77,11 @@ function WordListPage(props: {
     const fill = (text: string) =>
       setField(({ revision }) => ({ revision: revision + 1, initial: text, draft: text }));
     fill("");
-    if (!(await dictionary.edit(props.add(draft)))) fill(draft);
+    if (await dictionary.edit(props.add(draft))) return;
+    // What was typed meanwhile stays.
+    setField((current) =>
+      current.draft === "" ? { revision: current.revision + 1, initial: draft, draft } : current,
+    );
   };
   const latestAdd = useRef(add);
   useLayoutEffect(() => {
@@ -199,7 +204,7 @@ export function VoiceWordScreen() {
           destructive
           disabled={locked}
           onPress={() => {
-            void dictionary.edit((current) => current.filter((entry) => entry.term !== term));
+            void dictionary.edit((current) => removeSpeechTerm(current, term));
             navigation.goBack();
           }}
         />

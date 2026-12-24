@@ -8,6 +8,8 @@ import {
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import {
@@ -21,6 +23,13 @@ import { useSettingsWriter } from "./useSettingsWriter";
 const targetKey = (target: ScopedMobileSettingsTarget) =>
   `${target.environment.environmentId}:${target.projectId ?? ""}`;
 
+interface PendingWrite {
+  readonly write: number;
+  readonly patch: ServerSettingsPatch;
+  /** The settings held when the environment confirmed the write, which can be before its update. */
+  readonly confirmedOver?: ServerSettings | undefined;
+}
+
 /**
  * Server settings of everything the Settings filter selects. A write goes to every target and
  * shows at once; `write` resolves false, after saying why, when an environment didn't save it.
@@ -32,9 +41,7 @@ export function useScopedServerSettings() {
     useSettingsEnvironmentFilter();
   const writable = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const save = useSettingsWriter();
-  const [unsaved, setUnsaved] = useState<
-    ReadonlyMap<string, { readonly write: number; readonly patch: ServerSettingsPatch }>
-  >(new Map());
+  const [unsaved, setUnsaved] = useState<ReadonlyMap<string, PendingWrite>>(new Map());
   const writes = useRef(0);
   const projectSelected = selectedProjectKey !== null;
   const project = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -44,8 +51,9 @@ export function useScopedServerSettings() {
   );
   const targets = saved.map((target) => {
     const pending = unsaved.get(targetKey(target));
-    return pending
-      ? { ...target, settings: { ...target.settings, ...pending.patch } as ServerSettings }
+    return (pending && pending.confirmedOver === undefined) ||
+      pending?.confirmedOver === target.environment.serverConfig.settings
+      ? { ...target, settings: { ...target.settings, ...pending?.patch } as ServerSettings }
       : target;
   });
 
@@ -79,7 +87,21 @@ export function useScopedServerSettings() {
         planMobileScopedSettingsPatch([target], projectSelected, patch),
       ),
     );
-    setUnsaved((current) => new Map([...current].filter(([, pending]) => pending.write !== id)));
+    const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+    setUnsaved((current) => {
+      const next = new Map(current);
+      for (const { target } of changes) {
+        const key = targetKey(target);
+        const pending = next.get(key);
+        if (pending?.write !== id) continue;
+        const confirmedOver = done
+          ? presentations.get(target.environment.environmentId)?.serverConfig?.settings
+          : undefined;
+        if (confirmedOver === undefined) next.delete(key);
+        else next.set(key, { ...pending, confirmedOver });
+      }
+      return next;
+    });
     return done;
   };
 

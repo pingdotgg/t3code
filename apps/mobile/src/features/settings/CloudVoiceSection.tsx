@@ -95,10 +95,9 @@ export function CloudVoiceStatus({ environment, active }: Props & { active: Clou
   return (
     <VoiceStatusRow
       label={`${CLOUD_SPEECH_LABELS[active.provider]}${active.provider === "openrouter" ? ` · ${active.model}` : ""}`}
+      oneLine
       description={
-        usable
-          ? gt`Audio is sent through ${{ environment: environment.label }} using its API key.`
-          : gt`Not connected`
+        usable ? gt`Audio goes through ${{ environment: environment.label }}` : gt`Not connected`
       }
     />
   );

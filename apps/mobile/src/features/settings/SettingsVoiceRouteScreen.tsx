@@ -1,6 +1,7 @@
 import { ReadAloudSection } from "./ReadAloudSection";
 import { type M, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { THIS_DEVICE, voiceDestinationMenu } from "@t3tools/client-runtime/voice-destination-menu";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
@@ -11,7 +12,6 @@ import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-na
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { type AppSymbolName } from "../../components/ui/AppSymbol";
-import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
@@ -23,23 +23,16 @@ import {
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import {
   chooseVoiceDestination,
-  cloudVoiceConnectionAtom,
-  voiceConnectionAtom,
+  voiceDestinationEnvironmentsAtom,
   voiceGrantAtom,
   hasEnvironmentVoiceCapture,
 } from "../voice-input/voiceDestination";
-import {
-  EnvironmentVoiceStatus,
-  LocalModelChoice,
-  SpeechEngineSection,
-  VoiceStatusRow,
-} from "./VoiceModelSection";
+import { EnvironmentVoiceStatus, LocalModelChoice, SpeechEngineSection } from "./VoiceModelSection";
 import {
   SharedDictionarySection,
   VoiceCleanupSection,
@@ -55,6 +48,7 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import {
   deviceMicrophoneOrder,
@@ -101,7 +95,7 @@ const KINDS: Record<
   wired: {
     label: msg({ context: "microphone connection type" })`Wired`,
     row: msg("Other wired"),
-    rowDescription: msg("Headsets and USB microphones not listed here"),
+    rowDescription: msg("Headsets and USB microphones"),
     icon: "cable.connector",
   },
   bluetooth: {
@@ -109,8 +103,8 @@ const KINDS: Record<
     row: msg("Other Bluetooth"),
     rowDescription:
       Platform.OS === "android"
-        ? msg("Earbuds, headsets, and cars, including Android Auto, not listed here")
-        : msg("AirPods, headsets, and cars not listed here"),
+        ? msg("Earbuds, headsets and cars")
+        : msg("AirPods, headsets and cars"),
     icon: "headphones",
   },
   builtIn: {
@@ -127,14 +121,11 @@ const KINDS: Record<
   },
 };
 
-const UNAVAILABLE_EXPLANATION =
+/** What this phone would need to transcribe by itself. */
+const DEVICE_REQUIREMENT =
   Platform.OS === "android"
-    ? msg(
-        "Dictation on this device needs Android 12 or later and Google speech services that support your language. Your keyboard’s voice typing is separate.",
-      )
-    : msg(
-        "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
-      );
+    ? msg("Needs Android 12 and Google speech services")
+    : msg("Needs iOS 26 and a supported language");
 
 function saveDestination(id: EnvironmentId | null, m: M) {
   try {
@@ -151,44 +142,57 @@ function saveDestination(id: EnvironmentId | null, m: M) {
   }
 }
 
-function EnvironmentChoice({
-  environment,
-  selected,
-  onCloudOnly,
-}: {
-  environment: EnvironmentPresentation;
-  selected: boolean;
+/** Where dictation is transcribed: the current choice, and a menu to pick another. */
+function TranscribeOnRow(props: {
+  readonly selected: EnvironmentId | null;
   /** Called instead of a local grant when the environment only offers cloud transcription. */
-  onCloudOnly: () => void;
+  readonly onCloudOnly: (environmentId: EnvironmentId | null) => void;
 }) {
   const m = useMessages();
   const gt = useGT();
-  const local = useAtomValue(voiceConnectionAtom(environment.environmentId)) !== null;
-  const cloud = useAtomValue(cloudVoiceConnectionAtom(environment.environmentId)) !== null;
-  const usable = local || cloud;
+  const transcriber = useAtomValue(localVoiceTranscriberAtom);
+  const candidates = useAtomValue(voiceDestinationEnvironmentsAtom);
+  const environments = hasEnvironmentVoiceCapture ? candidates : [];
+  const { value, items } = voiceDestinationMenu(
+    {
+      deviceProblem: transcriber === null ? m(DEVICE_REQUIREMENT) : null,
+      selected: props.selected,
+      environments,
+    },
+    m,
+  );
+  const choose = (id: string) => {
+    if (id === (props.selected ?? THIS_DEVICE)) return;
+    const environment = environments.find(({ environmentId }) => environmentId === id);
+    if (environment === undefined) {
+      props.onCloudOnly(null);
+      saveDestination(null, m);
+      return;
+    }
+    const { environmentId, label, local } = environment;
+    if (!local) return props.onCloudOnly(environmentId);
+    void Dialog.confirm({
+      title: gt`Send microphone audio to ${{ environment: label }}?`,
+      message: gt`It transcribes your recordings. You can switch back at any time.`,
+      confirmText: gt`Use environment`,
+      onConfirm: () => {
+        props.onCloudOnly(null);
+        saveDestination(environmentId, m);
+      },
+    });
+  };
   return (
-    <ListChoiceRow
-      label={environment.label}
-      selected={selected}
-      disabled={!usable}
-      description={
-        environment.connection.phase !== "connected"
-          ? gt`Not connected`
-          : !usable
-            ? gt`Transcription unavailable`
-            : (environment.displayUrl ?? gt`Send finished recordings to this environment.`)
-      }
-      separated
-      onPress={() => {
-        if (selected) return;
-        if (!local) return onCloudOnly();
-        Dialog.confirm({
-          title: gt`Send microphone audio to ${{ environment: environment.label }}?`,
-          message: gt`Finished recordings will be sent to ${{ destination: environment.displayUrl ?? environment.label }} for transcription. You can switch back to This device at any time.`,
-          confirmText: gt`Use environment`,
-          onConfirm: () => saveDestination(environment.environmentId, m),
-        });
-      }}
+    <SettingsSelectRow
+      label={gt`Transcribe on`}
+      value={value}
+      actions={items.map(({ id, title, subtitle, selected, disabled }) => ({
+        id,
+        title,
+        subtitle,
+        state: selected ? ("on" as const) : ("off" as const),
+        ...(disabled ? { attributes: { disabled: true } } : {}),
+      }))}
+      onSelect={choose}
     />
   );
 }
@@ -237,23 +241,21 @@ function EnvironmentMethodSections({
 
 function useGrantEnvironment() {
   const grant = useAtomValue(voiceGrantAtom);
-  const { environments, isReady } = useEnvironments();
+  const { environments } = useEnvironments();
   const grantEnvironment = grant
     ? environments.find(
         (environment) => environment.environmentId === grant.destination.environmentId,
       )
     : undefined;
-  return { grant, environments, isReady, grantEnvironment };
+  return { grant, environments, grantEnvironment };
 }
 
 export function SettingsVoiceRouteScreen() {
   const gt = useGT();
-  const m = useMessages();
   const navigation = useNavigation();
-  const transcriber = useAtomValue(localVoiceTranscriberAtom);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const { grant, environments, isReady, grantEnvironment } = useGrantEnvironment();
+  const { grant, environments, grantEnvironment } = useGrantEnvironment();
   // An environment whose cloud sheet is open; it may not hold the grant yet.
   const [cloudSheet, setCloudSheet] = useState<EnvironmentId | null>(null);
   // A sheet whose environment lost cloud transcription is gone, so its pending choice is too.
@@ -265,26 +267,18 @@ export function SettingsVoiceRouteScreen() {
   const insets = useSafeAreaInsets();
   const { permission, request: requestPermission } = useMicrophonePermission();
   const destination = grant?.destination;
-  const status = !destination ? (
-    <VoiceStatusRow
-      label={gt`On-device transcription`}
-      description={
-        transcriber === "checking"
-          ? gt`Checking…`
-          : transcriber === null
-            ? gt`Not available on this device`
-            : gt`Ready`
-      }
-    />
-  ) : !hasEnvironmentVoiceCapture || !grantEnvironment ? null : destination.kind === "cloud" ? (
-    <CloudVoiceStatus environment={grantEnvironment} active={destination} />
-  ) : (
-    <EnvironmentVoiceStatus
-      key={grantEnvironment.environmentId}
-      environmentId={grantEnvironment.environmentId}
-      label={grantEnvironment.label}
-    />
-  );
+  // This phone needs no status: the menu says when it can't transcribe.
+  const status =
+    !destination || !hasEnvironmentVoiceCapture || !grantEnvironment ? null : destination.kind ===
+      "cloud" ? (
+      <CloudVoiceStatus environment={grantEnvironment} active={destination} />
+    ) : (
+      <EnvironmentVoiceStatus
+        key={grantEnvironment.environmentId}
+        environmentId={grantEnvironment.environmentId}
+        label={grantEnvironment.label}
+      />
+    );
 
   return (
     <SettingsScreen title={gt`Voice`}>
@@ -304,48 +298,12 @@ export function SettingsVoiceRouteScreen() {
             disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
             onValueChange={(dictationEnabled) => void savePreferences({ dictationEnabled })}
           />
-        </SettingsSection>
-        <SettingsSection title={gt`Transcribe on`}>
-          <ListChoiceRow
-            label={gt`This device`}
-            description={gt`Audio stays on this device and is transcribed here.`}
-            selected={!grant && !sheetEnvironment}
-            onPress={() => {
-              setCloudSheet(null);
-              saveDestination(null, m);
-            }}
+          <TranscribeOnRow
+            selected={sheetEnvironment?.environmentId ?? destination?.environmentId ?? null}
+            onCloudOnly={setCloudSheet}
           />
-          {hasEnvironmentVoiceCapture &&
-            environments.map((environment) => (
-              <EnvironmentChoice
-                key={environment.environmentId}
-                environment={environment}
-                selected={
-                  sheetEnvironment
-                    ? sheetEnvironment.environmentId === environment.environmentId
-                    : grant?.destination.environmentId === environment.environmentId
-                }
-                onCloudOnly={() => setCloudSheet(environment.environmentId)}
-              />
-            ))}
-          {isReady && grant && !grantEnvironment ? (
-            <ListChoiceRow
-              label={gt`Previously selected environment`}
-              description={gt`No longer paired`}
-              separated
-              selected
-              disabled
-              onPress={() => {}}
-            />
-          ) : null}
         </SettingsSection>
-        {status ? (
-          <SettingsSection
-            footer={!grant && transcriber === null ? m(UNAVAILABLE_EXPLANATION) : undefined}
-          >
-            {status}
-          </SettingsSection>
-        ) : null}
+        {status ? <SettingsSection>{status}</SettingsSection> : null}
         {sheetEnvironment ? (
           <CloudVoiceSheet
             environment={sheetEnvironment}
@@ -360,12 +318,7 @@ export function SettingsVoiceRouteScreen() {
         ) : null}
         {permission === "ask" || permission === "denied" ? (
           <SettingsSection
-            title={gt`Microphone access`}
-            footer={
-              permission === "ask"
-                ? gt`Allow microphone access to record and to see your microphones.`
-                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`
-            }
+            footer={permission === "denied" ? gt`Microphone access is off.` : undefined}
           >
             <SettingsActionRow
               icon="mic"
@@ -379,7 +332,7 @@ export function SettingsVoiceRouteScreen() {
           <SettingsSection>
             <SettingsSwitchRow
               label={gt`Raw audio`}
-              subtitle={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+              subtitle={gt`Sends the recording, not its text.`}
               value={
                 AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true
               }
@@ -392,7 +345,7 @@ export function SettingsVoiceRouteScreen() {
           <ListRow
             icon="slider.horizontal.3"
             label={gt`Advanced`}
-            description={gt`Models, cloud providers, microphones, and read aloud`}
+            description={gt`Models, microphones, read aloud`}
             onPress={() => navigation.navigate("SettingsVoiceAdvanced")}
           />
         </SettingsSection>
@@ -403,7 +356,7 @@ export function SettingsVoiceRouteScreen() {
 
 export function SettingsVoiceAdvancedRouteScreen() {
   const gt = useGT();
-  const { grant, environments, grantEnvironment } = useGrantEnvironment();
+  const { grant, grantEnvironment } = useGrantEnvironment();
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -465,21 +418,13 @@ export function SettingsVoiceAdvancedRouteScreen() {
       >
         {!hasEnvironmentVoiceCapture ? null : grantEnvironment ? (
           <EnvironmentMethodSections environment={grantEnvironment} grant={grant} />
-        ) : environments.length > 0 ? (
-          <Text className="px-2 text-sm text-foreground-muted">
-            {gt`Choose an environment under Transcribe on to manage its models and cloud provider.`}
-          </Text>
         ) : null}
         <VoiceRecognitionSection destination={grant?.destination} />
         <VoiceCleanupSection />
         <SharedDictionarySection />
         <SettingsSection
           title={gt`Microphones`}
-          footer={
-            Platform.OS === "android"
-              ? gt`Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it. Android may still use a different microphone if the preferred one can’t be routed.`
-              : gt`Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it.`
-          }
+          footer={gt`Uses the first connected one. Swipe left on a named one to forget it.`}
         >
           {entries.map((entry, index) => {
             const key = microphoneEntryKey(entry);
