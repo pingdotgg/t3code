@@ -171,7 +171,6 @@ export function EnvironmentsScreen() {
             />
           </View>
         ) : null}
-        <PullRequestRoutingSection key="pull-request-routing" />
         {presentations.length > 1 ? (
           <View key="load-balancing" layout={{ paddingTop: 24 }}>
             <LoadBalancingSection
@@ -182,6 +181,7 @@ export function EnvironmentsScreen() {
             />
           </View>
         ) : null}
+        <PullRequestRoutingSection key="pull-request-routing" />
       </ScrollPage>
     </View>
   );
