@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 
+import { attachmentFileExtension } from "../attachmentStore.ts";
 import { mp3Duration, mp3FrameAt } from "../speech/synthesisTimings.ts";
 
 // Codex chooses the audio MIME type from the saved path, even for files with no declared type.
@@ -123,7 +124,7 @@ function isAudioWebm(bytes: Buffer) {
 }
 
 // Codex budgets a turn's audio as 24 kHz PCM16 after decoding, not as bytes on disk.
-export const codexDecodedAudioBudget = 64 * 1024 * 1024;
+const codexDecodedAudioBudget = 64 * 1024 * 1024;
 const mp3ChunkBytes = 64 * 1024;
 
 function mp3AudioStart(bytes: Uint8Array) {
@@ -172,7 +173,7 @@ const mp3DecodedAudioBytes = Effect.fn("CodexAudio.mp3DecodedAudioBytes")(functi
 
 // Estimates a WAV or MP3's decoded 24 kHz PCM16 size. Other formats count their size on
 // disk, which underestimates compressed audio.
-export const codexDecodedAudioBytes = Effect.fn("CodexAudio.codexDecodedAudioBytes")(function* (
+const codexDecodedAudioBytes = Effect.fn("CodexAudio.codexDecodedAudioBytes")(function* (
   file: FileSystem.File,
   extension: string,
   size: number,
@@ -225,4 +226,49 @@ export const isCodexAudio = Effect.fn("CodexAudio.isCodexAudio")(function* (
     default:
       return false;
   }
+});
+
+const codexEncodedAudioBudget = 50 * 1024 * 1024;
+// Codex caps each audio data URL at 50 MiB, `data:audio/wav;base64,` prefix included. Base64 comes
+// in 4-character blocks, so reserving 24 gives the exact boundary for any 21-24 character prefix.
+const codexAudioFileBudget = ((codexEncodedAudioBudget - 24) / 4) * 3;
+
+/** The saved clips Codex can hear; none unless every clip and the request as a whole fit its limits. */
+export const codexNativeAudioPaths = Effect.fn("CodexAudio.codexNativeAudioPaths")(function* (
+  fileSystem: FileSystem.FileSystem,
+  paths: ReadonlyArray<string>,
+) {
+  const native = new Set<string>();
+  let audioBytes = 0;
+  let decodedAudioBytes = 0;
+  for (const path of paths) {
+    const extension = attachmentFileExtension(path);
+    // A queued message can outlive the original file size.
+    const audio = yield* Effect.gen(function* () {
+      const file = yield* fileSystem.open(path);
+      const size = Number((yield* file.stat).size);
+      if (!(yield* isCodexAudio(file, extension, size))) return undefined;
+      return {
+        size,
+        decoded:
+          size > codexEncodedAudioBudget - audioBytes
+            ? size
+            : yield* codexDecodedAudioBytes(file, extension, size),
+      };
+    }).pipe(
+      Effect.scoped,
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (audio === undefined) continue;
+    audioBytes += audio.size;
+    decodedAudioBytes += audio.decoded;
+    if (
+      audio.size > codexAudioFileBudget ||
+      audioBytes > codexEncodedAudioBudget ||
+      decodedAudioBytes > codexDecodedAudioBudget
+    )
+      return new Set<string>();
+    native.add(path);
+  }
+  return native;
 });

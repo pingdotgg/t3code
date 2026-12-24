@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { createModelSelection } from "@t3tools/shared/model";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { expect } from "vite-plus/test";
 
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -42,6 +43,8 @@ interface FakeCodexInput {
   requireCanonicalOutputPath?: boolean;
   requireDaybreakOff?: boolean;
   cliProbeVersion?: string | null | undefined;
+  /** Answer an app-server turn with the thread and turn parameters it received. */
+  echoAppServerTurn?: string;
 }
 
 function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
@@ -55,6 +58,29 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireDaybreakOff: input.requireDaybreakOff ?? false,
     cliProbeVersion: input.cliProbeVersion === undefined ? "0.174.0" : input.cliProbeVersion,
     output: input.output,
+    threadStarted: {
+      approvalPolicy: "never",
+      approvalsReviewer: "user",
+      cwd: "/tmp",
+      model: "test",
+      modelProvider: "openai",
+      sandbox: { type: "readOnly" },
+      thread: {
+        id: "thread",
+        sessionId: "thread",
+        projectId: null,
+        cliVersion: "0.177.0",
+        createdAt: 1,
+        updatedAt: 1,
+        cwd: "/tmp",
+        ephemeral: true,
+        modelProvider: "openai",
+        preview: "",
+        source: "appServer",
+        status: { type: "idle" },
+        turns: [],
+      },
+    },
   });
   return Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -84,6 +110,28 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "  process.stdout.write(JSON.stringify(check.mcpServers));",
         "  process.exit(0);",
         "}",
+        ...(input.echoAppServerTurn === undefined
+          ? []
+          : [
+              'if (args.includes("app-server")) {',
+              '  const { createInterface } = await import("node:readline");',
+              '  const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");',
+              "  const seen = { args };",
+              "  for await (const line of createInterface({ input: process.stdin })) {",
+              "    const { id, method, params } = JSON.parse(line);",
+              "    seen[method] = params;",
+              '    if (method === "initialize") send({ id, result: { userAgent: "codex/0.177.0", codexHome: "/tmp", platformFamily: "unix", platformOs: "linux" } });',
+              '    if (method === "thread/start") send({ id, result: check.threadStarted });',
+              '    if (method !== "turn/start") continue;',
+              `    NodeFS.writeFileSync(${JSON.stringify(input.echoAppServerTurn)}, JSON.stringify(seen));`,
+              '    const turn = { id: "turn", items: [], status: "inProgress" };',
+              "    send({ id, result: { turn } });",
+              '    send({ method: "item/completed", params: { threadId: "thread", turnId: "turn", completedAtMs: 1, item: { type: "agentMessage", id: "answer", text: check.output } } });',
+              '    send({ method: "turn/completed", params: { threadId: "thread", turn: { ...turn, status: "completed" } } });',
+              "  }",
+              "  process.exit(0);",
+              "}",
+            ]),
         'const originalArgs = ` ${args.join(" ")} `;',
         "let outputPath = null;",
         "let daybreak = true;",
@@ -157,6 +205,7 @@ function withFakeCodexEnv<A, E, R>(
   input: FakeCodexInput & {
     launchArgs?: string;
     models?: ReadonlyArray<string>;
+    audioModel?: string;
     defaultModel?: string;
     cliVersion?: string | null;
   },
@@ -179,6 +228,7 @@ function withFakeCodexEnv<A, E, R>(
           slug,
           name: slug,
           isCustom: false,
+          ...(slug === input.audioModel ? { supportsAudioInput: true } : {}),
           ...(slug === input.defaultModel ? { isDefault: true } : {}),
           capabilities: null,
         })),
@@ -211,6 +261,64 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
         }),
       );
     }),
+  );
+
+  it.effect.each([
+    { name: "an audio model hears it", audioModel: "gpt-6-luna", heard: true },
+    { name: "other models get text only", audioModel: undefined, heard: false },
+  ])("titles a voice message: $name", ({ audioModel, heard }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-codex-voice-" });
+      const echoAppServerTurn = path.join(directory, "turn.json");
+      const wav = encodeSpeechWav(new Float32Array(160));
+      const recordingPath = path.join(attachmentsDir, "voice.wav");
+      yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+      yield* fs.writeFile(recordingPath, wav);
+      const result = yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify({ title: "Login redirect" }),
+          mcpServers: [{ name: "shell", enabled: true }],
+          models: ["gpt-6-luna"],
+          ...(audioModel ? { audioModel } : {}),
+          echoAppServerTurn,
+        },
+        (textGeneration) =>
+          textGeneration.generateThreadTitle({
+            cwd: process.cwd(),
+            message: "",
+            modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna"),
+            attachments: [
+              {
+                type: "file",
+                id: "voice",
+                name: "recording-1734300000000.wav",
+                mimeType: "audio/wav",
+                sizeBytes: wav.byteLength,
+              },
+            ],
+          }),
+      );
+      expect(result.title).toBe("Login redirect");
+      expect(yield* fs.exists(echoAppServerTurn)).toBe(heard);
+      if (!heard) return;
+      const turn = JSON.parse(yield* fs.readFileString(echoAppServerTurn));
+      expect(turn["turn/start"].input).toEqual([
+        { type: "text", text: expect.any(String) },
+        { type: "localAudio", path: recordingPath },
+      ]);
+      expect(turn["thread/start"]).toMatchObject({
+        ephemeral: true,
+        sandbox: "read-only",
+        approvalPolicy: "never",
+      });
+      // The helper must not reach the user's tools.
+      expect(turn.args).toEqual(
+        expect.arrayContaining(["mcp_servers.shell.enabled=false", "features.hooks=false"]),
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.effect.each([

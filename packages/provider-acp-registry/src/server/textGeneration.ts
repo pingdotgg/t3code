@@ -8,6 +8,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import { makeAcpPromptAudioBlocks } from "@t3tools/provider-acp/server/promptAudio";
 import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
 import { flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
 
@@ -26,6 +27,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fs = yield* FileSystem.FileSystem;
+  const promptAudioBlocks = yield* makeAcpPromptAudioBlocks;
   const run: TextGenerationOperations.Runner = Effect.fn("AcpRegistryTextGeneration.run")(
     function* (request) {
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-text-" });
@@ -83,9 +85,14 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
           yield* runtime.setSessionModel(model);
         }
       }
+      const recordings = TextGenerationOperations.titleRecordings(request);
+      const audio =
+        started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true
+          ? yield* promptAudioBlocks(recordings)
+          : [];
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
       yield* runtime
-        .prompt({ prompt: [{ type: "text", text: request.prompt }] })
+        .prompt({ prompt: [{ type: "text", text: request.prompt }, ...audio] })
         .pipe(TextGenerationOperations.timeoutResponse(request));
       const text = [...(yield* Ref.get(messages)).values()].join("").trim();
       if (text.length === 0) {

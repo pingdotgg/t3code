@@ -7,6 +7,7 @@ import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {
@@ -49,6 +50,15 @@ export interface Request<S extends Schema.Top> {
       }
     | undefined;
 }
+
+/**
+ * The voice recordings a title model should hear. Branch names stay text-only: the first turn in
+ * a new worktree waits for them.
+ */
+export const titleRecordings = (request: Pick<Request<Schema.Top>, "operation" | "attachments">) =>
+  request.operation === "generateThreadTitle"
+    ? (request.attachments ?? []).filter((attachment) => voiceMessageDuration(attachment) !== null)
+    : [];
 
 const INVESTIGATION_TIMEOUT_MS = 15 * 60_000;
 

@@ -155,12 +155,7 @@ import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import {
-  codexAudioExtensions,
-  codexDecodedAudioBudget,
-  codexDecodedAudioBytes,
-  isCodexAudio,
-} from "../../provider/CodexAudio.ts";
+import { codexAudioExtensions, codexNativeAudioPaths } from "../../provider/CodexAudio.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -4962,29 +4957,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           } satisfies CodexSchema.V2UserInput;
         });
 
-        const codexEncodedAudioBudget = 50 * 1024 * 1024;
-        // Codex caps each audio data URL at 50 MiB, `data:audio/wav;base64,` prefix included. Base64 comes
-        // in 4-character blocks, so reserving 24 gives the exact boundary for any 21-24 character prefix.
-        const codexAudioFileBudget = ((codexEncodedAudioBudget - 24) / 4) * 3;
-
-        // A queued message can outlive the original file size.
-        const nativeAudioBytes = Effect.fn("CodexAdapter.nativeAudioBytes")(
-          function* (path: string, extension: string, remainingEncodedBytes: number) {
-            const file = yield* fileSystem.open(path);
-            const size = Number((yield* file.stat).size);
-            if (!(yield* isCodexAudio(file, extension, size))) return undefined;
-            return {
-              size,
-              decoded:
-                size > remainingEncodedBytes
-                  ? size
-                  : yield* codexDecodedAudioBytes(file, extension, size),
-            };
-          },
-          Effect.scoped,
-          Effect.orElseSucceed(() => undefined),
-        );
-
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
@@ -5007,9 +4979,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
           }
           let sendAudio: boolean | undefined;
-          let audioBytes = 0;
-          let decodedAudioBytes = 0;
-          let oversizedAudio = false;
+          const audioPaths: Array<string> = [];
           for (const attachment of message.attachments) {
             if (isProviderNativeImageAttachment(attachment)) {
               inputItems.push(yield* resolveCodexAttachment(attachment));
@@ -5030,36 +5000,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               attachment,
             });
             if (path === null) continue;
-            if (
-              oversizedAudio ||
-              audioBytes > codexEncodedAudioBudget ||
-              decodedAudioBytes > codexDecodedAudioBudget
-            ) {
-              continue;
-            }
-            const audio = yield* nativeAudioBytes(
-              path,
-              extension,
-              codexEncodedAudioBudget - audioBytes,
-            );
-            if (audio === undefined) continue;
-            oversizedAudio ||= audio.size > codexAudioFileBudget;
-            audioBytes += audio.size;
-            decodedAudioBytes += audio.decoded;
+            audioPaths.push(path);
             inputItems.push({ type: "localAudio", path });
           }
-          // Send audio natively only when every clip and the request as a whole fit Codex's limits.
-          if (
-            oversizedAudio ||
-            audioBytes > codexEncodedAudioBudget ||
-            decodedAudioBytes > codexDecodedAudioBudget
-          ) {
-            return inputItems.filter((item) => item.type !== "localAudio");
-          }
-          if (inputItems.length === 0) {
+          const nativeAudio = yield* codexNativeAudioPaths(fileSystem, audioPaths);
+          const nativeItems = inputItems.filter(
+            (item) => item.type !== "localAudio" || nativeAudio.has(item.path),
+          );
+          if (nativeItems.length === 0) {
             return yield* toProtocolError("Turn requires non-empty text or attachments.");
           }
-          return inputItems;
+          return nativeItems;
         });
 
         // Reasoning and assistant-text coalescers build these artifacts on every streamed update.

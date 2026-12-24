@@ -1,7 +1,6 @@
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -262,16 +261,9 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               "",
               input.prompt,
             ].join("\n");
-            // Branch names stay text-only: a new worktree's first turn waits for them.
-            const recordings =
-              operation === "generateThreadTitle"
-                ? input.attachments?.filter(
-                    (attachment) => voiceMessageDuration(attachment) !== null,
-                  )
-                : undefined;
             const blocks = yield* buildAntigravityPrompt({
               input: text,
-              attachments: recordings,
+              attachments: TextGenerationOperations.titleRecordings(input),
               resolveAttachmentPath: options.resolveAttachmentPath,
               promptCapabilities: started.initializeResult.agentCapabilities?.promptCapabilities,
             }).pipe(

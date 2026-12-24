@@ -26,6 +26,8 @@ import {
   probeAcpRegistryConfiguration,
 } from "@t3tools/provider-acp-registry/testing";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 
 const instanceId = ProviderInstanceId.make("acpRegistry_codex");
@@ -38,7 +40,7 @@ const localMockSettings = decodeSettings({
   commandArgs: [mockAgentPath],
 });
 const layerCatalog = AcpRegistrySupport.layerFromHost.pipe(
-  Layer.provide(TestProviderHost.layer()),
+  Layer.provideMerge(TestProviderHost.layer()),
   Layer.provide(FetchHttpClient.layer),
   Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(NodeCrypto.layer),
@@ -433,6 +435,57 @@ describe("ACP Registry probe", () => {
       expect(requests.filter((request) => request.method === "session/set_model")).toHaveLength(0);
       expect(requests.filter((request) => request.method === "session/delete")).toEqual([
         expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
+  it.live.each([
+    { name: "sends it when advertised", audio: "1", sent: true },
+    { name: "keeps text only otherwise", audio: "0", sent: false },
+  ])("titles a voice message: $name", ({ audio, sent }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const host = yield* ProviderHost.ProviderHost;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-title-voice-" });
+      const requestLogPath = NodePath.join(directory, "requests.ndjson");
+      const wav = encodeSpeechWav(new Float32Array(160));
+      const recording = {
+        type: "file" as const,
+        id: "voice",
+        name: "recording-1734300000000.wav",
+        mimeType: "audio/wav",
+        sizeBytes: wav.byteLength,
+      };
+      yield* fs.writeFile(host.resolveAttachmentPath(recording)!, wav);
+      const textGeneration = yield* makeAcpRegistryTextGeneration({
+        instanceId,
+        settings: localMockSettings,
+        environment: {
+          ...process.env,
+          T3_ACP_PROMPT_AUDIO: audio,
+          T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+          T3_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Login redirect"}',
+        },
+      });
+      yield* textGeneration.generateThreadTitle({
+        cwd: process.cwd(),
+        message: "",
+        attachments: [
+          { type: "image", id: "shot", name: "shot.png", mimeType: "image/png", sizeBytes: 9 },
+          recording,
+        ],
+        modelSelection: { instanceId, model: "default" },
+      });
+      const prompt = (yield* fs.readFileString(requestLogPath))
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .map((line) => JSON.parse(line))
+        .find((request) => request.method === "session/prompt");
+      expect(prompt.params.prompt).toEqual([
+        { type: "text", text: expect.any(String) },
+        ...(sent
+          ? [{ type: "audio", data: Buffer.from(wav).toString("base64"), mimeType: "audio/wav" }]
+          : []),
       ]);
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
