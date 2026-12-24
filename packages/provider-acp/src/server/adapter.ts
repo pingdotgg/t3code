@@ -3095,6 +3095,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               },
             };
           });
+        // The runtime replays startup metadata and can prefer a notification over
+        // an in-flight write's response. Read the picker it actually accepted.
+        const recordLivePicker = Effect.fnUntraced(function* (
+          target: AcpSessionRuntime.AcpSessionRuntime["Service"],
+          sessionId: string,
+          appliedModel?: string,
+        ) {
+          const picker = findModelConfigOption(yield* target.getConfigOptions);
+          const model = picker?.currentValue ?? appliedModel;
+          if (runtime === target && model !== undefined)
+            yield* recordSessionModel(sessionId, model);
+        });
         const lastPublishedCatalogKey = yield* Ref.make<{
           readonly epoch: number;
           readonly key: string | null;
@@ -3155,8 +3167,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           agentRequests.clear();
           nativeChildren.clear();
           yield* Ref.set(activeSessionSetup, setup);
-          const picker = findModelConfigOption(setup.sessionSetupResult.configOptions);
-          if (picker) yield* recordSessionModel(setup.sessionId, picker.currentValue);
+          yield* recordLivePicker(runtime, setup.sessionId);
           yield* resetPublishedCatalogKey;
         });
         const activeSelection = yield* Ref.make<ModelSelection | null>(null);
@@ -10039,6 +10050,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           yield* Ref.set(activeSelection, null);
           const requestedModel = modelSelection.model;
+          const target = runtime;
+          const syncPicker = recordLivePicker(target, startResult.sessionId);
+          const setConfigOption: typeof runtime.setConfigOption = (...args) =>
+            target.setConfigOption(...args).pipe(Effect.tap(syncPicker));
+          const setMode: typeof runtime.setMode = (modeId) =>
+            target.setMode(modeId).pipe(Effect.tap(syncPicker));
           // Invalid params is the agent refusing the value, and the runtime
           // raises the same code when the session's model option does not offer
           // it. Other failures, such as sign-in or a lost connection, keep their
@@ -10063,7 +10080,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ) {
                 return false;
               }
-              yield* runtime
+              yield* target
                 .setConfigOption(modelOption.id, requestedModel, {
                   resendCurrentValue: flavor.alwaysSetModel === true,
                 })
@@ -10079,7 +10096,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             } else {
               return false;
             }
-            yield* recordSessionModel(startResult.sessionId, requestedModel);
+            yield* recordLivePicker(target, startResult.sessionId, requestedModel);
             return true;
           });
           let modelPending = false;
@@ -10188,7 +10205,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
               if (!advertisedValues.includes(selection.value)) continue;
             }
-            yield* runtime.setConfigOption(selection.id, selection.value).pipe(
+            yield* setConfigOption(selection.id, selection.value).pipe(
               Effect.catchTags({
                 AcpRequestError: (error) =>
                   error.code === -32602
@@ -10214,12 +10231,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
             );
             if (!advertisedValues.includes(selection.value)) continue;
-            yield* runtime.setConfigOption(selection.id, selection.value);
+            yield* setConfigOption(selection.id, selection.value);
           }
           const policyMode = flavor.sessionModeForPolicy?.(runtimePolicy);
           const modeLocked = flavor.lockSessionModeToPolicy && policyMode !== undefined;
           if (policyMode !== undefined) {
-            yield* runtime.setMode(policyMode);
+            yield* setMode(policyMode);
           }
           const modeState = yield* runtime.getModeState;
           if (
@@ -10229,7 +10246,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             modeState?.availableModes.some((mode) => mode.id === modeSelection.value) === true &&
             modeState.currentModeId !== modeSelection.value
           ) {
-            yield* runtime.setMode(modeSelection.value);
+            yield* setMode(modeSelection.value);
           }
           const effectiveModeState = yield* runtime.getModeState;
           const effectiveConfigOptions = yield* runtime.getConfigOptions;
@@ -10259,7 +10276,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               isAcpPlanModeId(mode.id),
             );
             if (planMode !== undefined && effectiveModeState?.currentModeId !== planMode.id) {
-              yield* runtime.setMode(planMode.id);
+              yield* setMode(planMode.id);
             }
             for (const option of planSensitiveOptions) {
               const choices = option.options.flatMap((entry) =>
@@ -10267,7 +10284,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
               const requested = choices.find(isAcpPlanModeId);
               if (requested !== undefined && option.currentValue !== requested) {
-                yield* runtime.setConfigOption(option.id, requested);
+                yield* setConfigOption(option.id, requested);
               }
             }
           } else {
@@ -10281,7 +10298,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   (mode) => mode.id === nativeBuild.modeId,
                 ) === true
               ) {
-                yield* runtime.setMode(nativeBuild.modeId);
+                yield* setMode(nativeBuild.modeId);
               }
               for (const saved of nativeBuild.configOptions) {
                 const option = effectiveConfigOptions.find(
@@ -10297,7 +10314,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
                 );
                 if (option.currentValue !== saved.value && choices.includes(saved.value)) {
-                  yield* runtime.setConfigOption(option.id, saved.value);
+                  yield* setConfigOption(option.id, saved.value);
                 }
               }
               nativeBuildConfigurationBySessionId.delete(startResult.sessionId);

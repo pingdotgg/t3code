@@ -823,6 +823,59 @@ describe("AcpRegistryAdapter", () => {
         }).pipe(Effect.provide(layerTest)),
     );
 
+    it.effect.each([
+      { source: "startup", next: "initial" },
+      { source: "startup", next: "changed" },
+      { source: "provider response", next: "initial" },
+      { source: "provider response", next: "changed" },
+    ] as const)(
+      "uses the last $source picker value when requesting $next after withdrawal",
+      ({ source, next }) =>
+        Effect.gen(function* () {
+          const models = { currentModelId: "initial", availableModels: [] };
+          const changed = modelOpt("model", "changed", false, ["changed"]);
+          const { controller } = yield* openPicks({
+            turnModels: ["default", next],
+            ...(next === "initial" ? { rejectedModel: next } : {}),
+            ...(source === "provider response"
+              ? { storedOptions: [{ id: "provider", value: "other" }] }
+              : {}),
+            runtime: {
+              models,
+              ...(source === "startup"
+                ? {
+                    onStart: Effect.fn("picker.onStart")(function* (ctrl) {
+                      yield* ctrl.emitSessionUpdate({
+                        sessionUpdate: "config_option_update",
+                        configOptions: [changed],
+                      });
+                      return {
+                        ...startResult(ctrl.sessionId, defaultAcpInitializeResult()),
+                        sessionSetupResult: { sessionId: ctrl.sessionId, models },
+                      };
+                    }),
+                  }
+                : {
+                    configOptions: [
+                      selectOpt("provider", "_provider", "first", ["first", "other"]),
+                    ],
+                    onSetConfigOption: () => Effect.succeed({ configOptions: [changed] }),
+                  }),
+              onPrompt: (_p, _o, ctrl) =>
+                ctrl
+                  .emitSessionUpdate({ sessionUpdate: "config_option_update", configOptions: [] })
+                  .pipe(Effect.as(END_TURN)),
+            },
+          });
+          assert.lengthOf(controller.prompts(), next === "initial" ? 1 : 2);
+          assert.deepEqual(
+            controller.configWrites(),
+            source === "startup" ? [] : [{ configId: "provider", value: "other" }],
+          );
+          assert.isEmpty(controller.modelWrites());
+        }).pipe(Effect.provide(layerTest)),
+    );
+
     it.effect.each(["config", "legacy", "updated-config"] as const)(
       "rejects an unavailable explicit model in a %s catalog before inference",
       (catalog) => {
