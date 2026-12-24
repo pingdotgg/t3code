@@ -1,10 +1,16 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { DesktopPreviewColorScheme } from "@t3tools/contracts/ipc";
+import type {
+  DesktopPreviewAuthChallenge,
+  DesktopPreviewColorScheme,
+} from "@t3tools/contracts/ipc";
 import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
+import { T, useGT } from "gt-react";
 import { useShallow } from "zustand/react/shallow";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { guestRequests, previewBridge } from "~/components/preview/previewBridge";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
 import {
   preventThumbButtonFocus,
   takeThumbButtonNavigation,
@@ -12,6 +18,7 @@ import {
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useViewportSize } from "~/hooks/useViewportSize";
 import { cn } from "~/lib/utils";
 
@@ -118,7 +125,9 @@ export function HostedBrowserWebview(props: {
   );
   const recordingActive = useActiveBrowserRecordingTabIds().has(runtimeTabId);
   usePreviewBridge({ threadRef, tabId, runtimeTabId, serverDriven });
-  const viewerSize = useThreadPreviewState(threadRef).desktopByTabId[tabId]?.viewerSize ?? null;
+  const desktopState = useThreadPreviewState(threadRef).desktopByTabId[tabId];
+  const viewerSize = desktopState?.viewerSize ?? null;
+  const authChallenge = desktopState?.authChallenge ?? null;
 
   const serverColorScheme = serverRendering?.colorScheme;
   const serverZoomFactor = serverRendering?.zoomFactor;
@@ -524,6 +533,16 @@ export function HostedBrowserWebview(props: {
           </>
         ) : null}
       </div>
+      {active && authChallenge ? (
+        <DesktopAuthPrompt
+          key={authChallenge.id}
+          challenge={authChallenge}
+          webviewRef={webviewRef}
+          respond={(credentials) =>
+            void previewBridge?.respondToAuth(runtimeTabId, authChallenge.id, credentials)
+          }
+        />
+      ) : null}
       {active ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={1} /> : null}
     </div>
   );
@@ -541,5 +560,70 @@ function BrowserSurfaceGuard({ tabId, edge }: { readonly tabId: string; readonly
       onBlur={(event) => event.stopPropagation()}
       data-browser-surface-guard=""
     />
+  );
+}
+
+/** The desktop counterpart of the server browser's HTTP sign-in card. */
+function DesktopAuthPrompt(props: {
+  readonly challenge: DesktopPreviewAuthChallenge;
+  readonly webviewRef: RefObject<HTMLElement | null>;
+  readonly respond: (
+    credentials: { readonly username: string; readonly password: string } | null,
+  ) => void;
+}) {
+  const gt = useGT();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const { origin, realm, isProxy } = props.challenge;
+  // Typing in the page moves to the card; typing anywhere else in the app is left alone.
+  const focusUsername = useStableCallback((field: HTMLInputElement | null) => {
+    if (field && document.activeElement === props.webviewRef.current) {
+      field.focus({ preventScroll: true });
+    }
+  });
+  return (
+    <form
+      className="absolute inset-x-2 top-2 z-50 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-lg"
+      role="dialog"
+      aria-label={gt`Browser dialog`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        props.respond({ username, password });
+      }}
+    >
+      <p className="break-words text-sm">
+        {isProxy
+          ? realm
+            ? gt`The proxy ${{ origin }} asks you to sign in. It says: ${{ realm }}`
+            : gt`The proxy ${{ origin }} asks you to sign in.`
+          : realm
+            ? gt`${{ origin }} asks you to sign in. It says: ${{ realm }}`
+            : gt`${{ origin }} asks you to sign in.`}
+      </p>
+      <Input
+        ref={focusUsername}
+        aria-label={gt`Username`}
+        placeholder={gt`Username`}
+        autoComplete="off"
+        value={username}
+        onChange={(event) => setUsername(event.target.value)}
+      />
+      <Input
+        aria-label={gt`Password`}
+        placeholder={gt`Password`}
+        type="password"
+        autoComplete="off"
+        value={password}
+        onChange={(event) => setPassword(event.target.value)}
+      />
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={() => props.respond(null)}>
+          <T>Dismiss</T>
+        </Button>
+        <Button type="submit" size="sm">
+          <T>Accept</T>
+        </Button>
+      </div>
+    </form>
   );
 }
