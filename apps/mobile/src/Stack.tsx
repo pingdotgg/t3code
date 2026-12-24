@@ -1,3 +1,7 @@
+import {
+  ScheduledTaskDeliveriesRouteScreen,
+  ScheduledTaskDeliveryRouteScreen,
+} from "./features/settings/ScheduledTaskDeliveriesRouteScreens";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
 import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
@@ -232,6 +236,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
   SettingsScheduledTaskThread: msg("Destination"),
+  SettingsScheduledTaskDeliveries: msg("Deliveries"),
+  SettingsScheduledTaskDelivery: msg({ context: "one webhook request" })`Delivery`,
   SettingsClientStorage: msg("Client Storage"),
   SettingsDiagnostics: msg("Diagnostics"),
   SettingsUsageAccount: msg("Account"),
@@ -473,6 +479,14 @@ const SETTINGS_SCREENS = {
   }),
   SettingsScheduledTaskThread: createNativeStackScreen({
     screen: ScheduledTaskThreadPickerRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsScheduledTaskDeliveries: createNativeStackScreen({
+    screen: ScheduledTaskDeliveriesRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsScheduledTaskDelivery: createNativeStackScreen({
+    screen: ScheduledTaskDeliveryRouteScreen,
     options: settingsPage(),
   }),
   SettingsScheduledTaskModel: createNativeStackScreen({
