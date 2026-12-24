@@ -1,7 +1,6 @@
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 
-import type { PendingImagePaste } from "../../native/T3ComposerEditor.types";
 import {
   composerDraftImportsMoved,
   startComposerDraftOperation,
@@ -164,18 +163,15 @@ export function useSubmitAfterNativeImages(props: {
     pendingText,
     pasteImages,
     /** iOS: the editor accepted a paste for this draft, wherever the draft is once it is read. */
-    receiveImages: (): PendingImagePaste => {
+    receiveImages: (count: number) => {
       const operation = startComposerDraftOperation(draftKey, "receiving");
-      let receiving = 0;
-      return {
-        pending: (delta) => {
-          receiving += delta;
-          queue.imagesPending(delta);
-          if (receiving === 0) operation.finish();
-        },
-        paste: (uris) => {
-          if (!operation.signal.aborted) void pasteImages(uris, operation.draftKey());
-        },
+      queue.imagesPending(count);
+      return (uris: ReadonlyArray<string>) => {
+        if (uris.length > 0 && !operation.signal.aborted) {
+          void pasteImages(uris, operation.draftKey());
+        }
+        queue.imagesPending(-count);
+        operation.finish();
       };
     },
   };

@@ -5,17 +5,9 @@ import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { useComposerModelTokens } from "./useComposerModelTokens";
-import { requireNativeView } from "expo";
+import { requireNativeModule, requireNativeView } from "expo";
 import { useGT, useMessages } from "gt-react-native";
-import {
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type Ref,
-} from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import type { NativeSyntheticEvent, StyleProp, ViewProps, ViewStyle } from "react-native";
 import { StyleSheet } from "react-native";
 
@@ -42,11 +34,7 @@ import {
   type ComposerNativeEventSnapshot,
 } from "./composerEditorRevision";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
-import type {
-  ComposerEditorProps,
-  ComposerEditorSelection,
-  PendingImagePaste,
-} from "./T3ComposerEditor.types";
+import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
 
 const NATIVE_MODULE_NAME = "T3ComposerEditor";
 const EMPTY_SKILLS: NonNullable<ComposerEditorProps["skills"]> = [];
@@ -63,13 +51,19 @@ type NativeEditorEvent = NativeSyntheticEvent<{
 
 type NativePasteImagesEvent = NativeSyntheticEvent<{
   readonly uris: ReadonlyArray<string>;
-  readonly resetGeneration?: number;
+  readonly resetGeneration: number;
 }>;
 
 type NativePasteImagesPendingEvent = NativeSyntheticEvent<{
-  readonly delta: number;
-  readonly resetGeneration?: number;
+  readonly count: number;
+  readonly paste: number;
+  readonly resetGeneration: number;
 }>;
+
+interface NativeComposerModule {
+  /** Resolves once with the paste's files, leaving out images that could not be read. */
+  readonly readPastedImages: (paste: number) => Promise<ReadonlyArray<string>>;
+}
 
 type NativePasteTextEvent = NativeSyntheticEvent<
   NativeEditorEvent["nativeEvent"] & { readonly text: string }
@@ -248,16 +242,6 @@ export function ComposerEditor({
   // stale caret or stale text mid-typing.
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
   const resetGeneration = readResetGeneration();
-  // By the reset generation that accepted them: they finish even after the editor changed drafts.
-  const pendingPastesRef = useRef(new Map<number, { paste: PendingImagePaste; count: number }>());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a replaced native view cannot send its final image provider count
-  useLayoutEffect(() => {
-    const pendingPastes = pendingPastesRef.current;
-    return () => {
-      for (const { paste, count } of pendingPastes.values()) paste.pending(-count);
-      pendingPastes.clear();
-    };
-  }, []);
   // Native restarts its revision at a reset's stamp, so stamp it at the latest acknowledged event.
   // A rebase can produce the same text as a previously rejected update, at a newer caret revision.
   const dictationId = props.dictationEdit?.idFor(props.value);
@@ -411,26 +395,20 @@ export function ComposerEditor({
         applyNativeChange(event.nativeEvent, true);
       }}
       onComposerPasteImages={({ nativeEvent }) => {
-        const generation = nativeEvent.resetGeneration ?? readResetGeneration();
-        const pending = pendingPastesRef.current.get(generation);
-        if (pending) pending.paste.paste(nativeEvent.uris);
-        else if (generation === readResetGeneration()) onPasteImages?.(nativeEvent.uris);
+        if (nativeEvent.resetGeneration !== readResetGeneration()) return;
+        onPasteImages?.(nativeEvent.uris);
       }}
       onComposerPasteImagesPending={({ nativeEvent }) => {
-        const pendingPastes = pendingPastesRef.current;
-        const generation = nativeEvent.resetGeneration ?? readResetGeneration();
-        let pending = pendingPastes.get(generation);
-        if (!pending) {
-          if (nativeEvent.delta <= 0 || generation !== readResetGeneration()) return;
-          const paste = onPasteImagesPending?.();
-          if (!paste) return;
-          pending = { paste, count: 0 };
-          pendingPastes.set(generation, pending);
-        }
-        const delta = Math.max(-pending.count, nativeEvent.delta);
-        pending.count += delta;
-        if (pending.count === 0) pendingPastes.delete(generation);
-        if (delta) pending.paste.pending(delta);
+        const accepts = () => nativeEvent.resetGeneration === readResetGeneration();
+        const receive = accepts() ? onPasteImagesPending?.(nativeEvent.count) : undefined;
+        // Read through the module: iOS drops the view, and its events, when the composer hides.
+        void requireNativeModule<NativeComposerModule>(NATIVE_MODULE_NAME)
+          .readPastedImages(nativeEvent.paste)
+          .catch(() => [])
+          .then((uris) => {
+            if (receive) receive(uris);
+            else if (uris.length > 0 && accepts()) onPasteImages?.(uris);
+          });
       }}
       onComposerContextPress={(event) => props.onContextPress?.(event.nativeEvent)}
       onComposerPasteContext={(event) => {

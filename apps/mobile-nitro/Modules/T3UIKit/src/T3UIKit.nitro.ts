@@ -240,21 +240,31 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * The system photo picker (PHPickerViewController), multi-select up to the limit; picks are
-   * copied into the cache so they outlive the picker. Resolves empty when cancelled.
+   * copied into the cache so they outlive the picker. Resolves empty when cancelled. Like the other
+   * pickers, calls `onSelected` when something was chosen, before copying it.
    */
-  pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+  pickMedia(
+    options: AttachmentPickerOptions,
+    onSelected: () => void,
+  ): Promise<AttachmentPickResult>;
 
   /**
    * Takes a photo or records a video with audio. Resolves empty when cancelled;
    * rejects when there is no camera or access is denied.
    */
-  takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+  takePhoto(
+    options: AttachmentPickerOptions,
+    onSelected: () => void,
+  ): Promise<AttachmentPickResult>;
 
   /**
    * The document picker (UIDocumentPickerViewController) for any file, multi-select. Pictures in
    * an image MIME type under `maxImageBytes` come back as fitted images; the rest as files.
    */
-  pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+  pickDocuments(
+    options: AttachmentPickerOptions,
+    onSelected: () => void,
+  ): Promise<AttachmentPickResult>;
 
   /**
    * Copies `file://` URLs (pasted or dropped images) into the cache like the photo picker's picks,

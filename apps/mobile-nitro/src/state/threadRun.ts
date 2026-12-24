@@ -401,7 +401,7 @@ const unsentDraftKeysAtom = Atom.make((get) => {
   return [...keys];
 });
 
-// Watched apart from the drafts, so an import starting or ending does not look at every draft.
+// Watched apart from the drafts, so an import starting or ending does not look at every draft or thread.
 const movableImportKeysAtom = Atom.make((get) =>
   get(composerDraftsReadyAtom) && get(reviewCommentsReadyAtom) ? get(draftImportKeysAtom) : [],
 );
@@ -410,11 +410,16 @@ const movableImportKeysAtom = Atom.make((get) =>
 export function installMovedThreadDrafts(): () => void {
   void waitForComposerDraftsLoaded();
   void waitForReviewCommentsLoaded();
-  const unsubscribes = [unsentDraftKeysAtom, movableImportKeysAtom].map((draftKeysAtom) =>
+  const unsubscribes = [
+    {
+      draftKeysAtom: unsentDraftKeysAtom,
+      threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    },
+    { draftKeysAtom: movableImportKeysAtom },
+  ].map((watched) =>
     subscribeMovedThreadDrafts({
       registry: appAtomRegistry,
-      draftKeysAtom,
-      threadRefsAtom: environmentThreadShells.threadRefsAtom,
+      ...watched,
       threadShellAtom: environmentThreadShells.quietThreadShellAtom,
       catalogValueAtom: environmentCatalog.catalogValueAtom,
       move: (from, to) => {

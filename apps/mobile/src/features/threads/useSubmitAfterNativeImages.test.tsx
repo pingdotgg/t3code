@@ -143,17 +143,14 @@ it("sends once when dictation and pastes finish on the original draft", async ()
 it("holds a send for a paste the native editor still reads after its draft moved", async () => {
   using state = setup();
   state.showDraft("edit");
-  const paste = state.queue.receiveImages();
-  act(() => paste.pending(1));
+  let receive!: (uris: ReadonlyArray<string>) => void;
+  act(() => (receive = state.queue.receiveImages(1)));
   expect(state.queue.deferSend()).toBe(true);
 
   moveComposerDraftImports("edit", "thread");
   state.showDraft("thread");
   expect(state.queue.pendingImages).toBe(1);
-  act(() => {
-    paste.paste(["image"]);
-    paste.pending(-1);
-  });
+  act(() => receive(["image"]));
   expect(state.onPasteImages).toHaveBeenCalledExactlyOnceWith(["image"], "thread");
   expect(state.queue.isPending()).toBe(true);
   await state.finish(true);
@@ -164,13 +161,13 @@ it("holds a send for a paste the native editor still reads after its draft moved
 
 it("awaits a draft's own paste again once the composer returns to it", async () => {
   using state = setup();
-  const paste = state.queue.receiveImages();
-  act(() => paste.pending(1));
+  let receive!: (uris: ReadonlyArray<string>) => void;
+  act(() => (receive = state.queue.receiveImages(1)));
   state.showDraft("edit");
   expect(state.queue.isPending()).toBe(false);
 
   state.showDraft("draft");
   expect(state.queue.pendingImages).toBe(1);
-  act(() => paste.pending(-1));
+  act(() => receive([]));
   expect(state.queue.isPending()).toBe(false);
 });

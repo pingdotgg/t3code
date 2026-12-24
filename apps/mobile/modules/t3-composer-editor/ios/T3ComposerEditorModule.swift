@@ -107,6 +107,14 @@ public class T3ComposerEditorModule: Module {
     T3ComposerClipboard.attach(text: text, fragment: fragment, expectedText: expectedText)
   }
 
+  @JS
+  @MainActor
+  func readPastedImages(paste: Int) async -> [String] {
+    await withCheckedContinuation { continuation in
+      T3ComposerPastes.read(paste) { continuation.resume(returning: $0) }
+    }
+  }
+
   public func definition() -> ModuleDefinition {
     View(T3ComposerEditorView.self) {
       Prop("controlledDocumentJson") { (view: T3ComposerEditorView, documentJson: String) in

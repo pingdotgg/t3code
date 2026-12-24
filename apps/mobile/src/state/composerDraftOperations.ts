@@ -10,7 +10,7 @@ type ComposerDraftImport = "receiving" | "loading" | "picking";
 
 interface ComposerDraftOperation {
   readonly controller: AbortController;
-  readonly attaches: ComposerDraftImport | undefined;
+  attaches: ComposerDraftImport | undefined;
   draftKey: string;
   movedFrom?: string;
 }
@@ -73,6 +73,8 @@ export function startComposerDraftOperation(
 ): {
   readonly signal: AbortSignal;
   readonly draftKey: () => string;
+  /** The picker returned a selection, which now loads. */
+  readonly selected: () => void;
   readonly finish: () => void;
 } {
   const operation: ComposerDraftOperation = {
@@ -85,6 +87,9 @@ export function startComposerDraftOperation(
   return {
     signal: operation.controller.signal,
     draftKey: () => operation.draftKey,
+    selected: () => {
+      operation.attaches = "loading";
+    },
     finish: () => {
       removeOperation(operation);
       if (attaches) publishImportKeys();

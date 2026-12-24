@@ -94,7 +94,7 @@ type DraftImport = {
   /** Where the attachments land, which changes when the draft moves. Null: not an attachment. */
   target: DraftTarget | null;
   /** An open picker may still return nothing. */
-  readonly picking: boolean;
+  picking: boolean;
 };
 // Entries, not counts: a canceled edit and its replacement can use the same key while native
 // copies are still running.
@@ -134,7 +134,11 @@ async function runImport<Result>(key: string, entry: DraftImport, run: () => Pro
 
 // A picker can dismiss before its files have been copied into the draft.
 function trackImport<Input extends DraftTarget, Result>(
-  run: (input: Input, currentTarget: () => DraftTarget | null) => Promise<Result>,
+  run: (
+    input: Input,
+    currentTarget: () => DraftTarget | null,
+    onSelected: () => void,
+  ) => Promise<Result>,
   options?: { readonly picking: boolean },
 ) {
   return (input: Input) => {
@@ -144,8 +148,12 @@ function trackImport<Input extends DraftTarget, Result>(
       picking: options?.picking === true,
     };
     return runImport(key, entry, () =>
-      run(input, () =>
-        entry.target && readImports(entry.target.key).includes(entry) ? entry.target : null,
+      run(
+        input,
+        () => (entry.target && readImports(entry.target.key).includes(entry) ? entry.target : null),
+        () => {
+          entry.picking = false;
+        },
       ),
     );
   };
@@ -728,13 +736,12 @@ type PastedImages = { readonly fileURLs: ReadonlyArray<string>; readonly provide
 
 /**
  * apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks.
- * Call it when the editor accepts the paste, then the result once the images are read, or null
- * when the editor went away first.
+ * Call it when the editor accepts the paste, then the result once the images are read.
  */
 export function startPastedImages(
   input: DraftTarget & { readonly existingCount: number; readonly onFailure: () => void },
-): (images: PastedImages | null) => void {
-  const { promise, resolve } = Promise.withResolvers<PastedImages | null>();
+): (images: PastedImages) => void {
+  const { promise, resolve } = Promise.withResolvers<PastedImages>();
   void trackPastedImages({ ...input, images: promise });
   return resolve;
 }
@@ -744,14 +751,14 @@ const trackPastedImages = trackImport(importPastedImages);
 async function importPastedImages(
   input: DraftTarget & {
     readonly existingCount: number;
-    readonly images: Promise<PastedImages | null>;
+    readonly images: Promise<PastedImages>;
     readonly onFailure: () => void;
   },
   currentTarget: () => DraftTarget | null,
 ): Promise<void> {
   const images = await input.images;
   const start = currentTarget();
-  if (images === null || start === null) return;
+  if (start === null) return;
   const title = mNow(msg("Could not paste images"));
   const fail = (message: string) => {
     // Cancel the held send before trackImport releases the draft.
@@ -953,6 +960,7 @@ async function importPickedAttachments(
     readonly readExistingCount: () => number;
   },
   currentTarget: () => DraftTarget | null,
+  onSelected: () => void,
 ): Promise<void> {
   const { key, environmentId, source } = input;
   const title =
@@ -982,10 +990,10 @@ async function importPickedAttachments(
   try {
     result =
       source === "media"
-        ? await picker.pickMedia(options)
+        ? await picker.pickMedia(options, onSelected)
         : source === "camera"
-          ? await picker.takePhoto(options)
-          : await picker.pickDocuments(options);
+          ? await picker.takePhoto(options, onSelected)
+          : await picker.pickDocuments(options, onSelected);
   } catch (error) {
     if (!currentTarget()) return;
     if (source === "camera") return showCameraError(title, error);

@@ -259,7 +259,11 @@ export function subscribeMovedThreadDrafts(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   /** Keys of drafts holding something the user wrote. */
   readonly draftKeysAtom: Atom.Atom<ReadonlyArray<string>>;
-  readonly threadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
+  /**
+   * The threads worth following, which spares looking up saved drafts of threads that are gone.
+   * Leave it out for a few drafts in use right now, so changes to the thread list cost nothing.
+   */
+  readonly threadRefsAtom?: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
   readonly threadShellAtom: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<Pick<EnvironmentThreadShell, "handoff"> | null>;
@@ -267,13 +271,14 @@ export function subscribeMovedThreadDrafts(input: {
   /** Leaves both drafts alone when `to` already has one of its own. */
   readonly move: (from: ScopedThreadRef, to: ScopedThreadRef) => void;
 }): () => void {
-  const threadKeysAtom = Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
+  const threadKeysAtom =
+    input.threadRefsAtom && Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
   const movesAtom = Atom.make((get) => {
-    const threadKeys = get(threadKeysAtom);
+    const threadKeys = threadKeysAtom && get(threadKeysAtom);
     const moves: Array<readonly [ScopedThreadRef, ScopedThreadRef]> = [];
     for (const key of get(input.draftKeysAtom)) {
       const ref = parseScopedThreadKey(key);
-      if (!ref || !threadKeys.has(key)) continue;
+      if (!ref || threadKeys?.has(key) === false) continue;
       const handoff = get(input.threadShellAtom(ref))?.handoff;
       if (
         handoff?.state !== "departed" ||

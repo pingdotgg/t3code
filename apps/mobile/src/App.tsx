@@ -278,13 +278,18 @@ const appServiceDisposers = [
     shellStateAtom: environmentShell.stateAtom,
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   }),
-  // Watched apart, so typing does not look at imports nor an import at every draft.
-  ...[unsentComposerDraftKeysAtom, composerDraftImportKeysAtom].map((draftKeysAtom) =>
-    subscribeMovedThreadDrafts({
-      registry: appAtomRegistry,
-      draftKeysAtom,
-      threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+  // Watched apart, so typing does not look at imports nor an import at every draft or thread.
+  ...[
+    {
+      draftKeysAtom: unsentComposerDraftKeysAtom,
       threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    },
+    { draftKeysAtom: composerDraftImportKeysAtom },
+  ].map((watched) =>
+    subscribeMovedThreadDrafts({
+      ...watched,
+      registry: appAtomRegistry,
+      threadShellAtom: environmentThreadShells.quietThreadShellAtom,
       catalogValueAtom: environmentCatalog.catalogValueAtom,
       move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
     }),

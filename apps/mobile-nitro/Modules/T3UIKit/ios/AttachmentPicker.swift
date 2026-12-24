@@ -7,18 +7,24 @@ internal import UIKit
 internal import UniformTypeIdentifiers
 
 extension HybridT3UIKit {
-  func pickMedia(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
+  func pickMedia(options: AttachmentPickerOptions, onSelected: any Callback<(), Void>) throws
+    -> any Promise<AttachmentPickResult>
+  {
     return .async {
       let picked = await AttachmentPicker.presentPhotos(options)
+      if !picked.isEmpty { onSelected.callAndForget(()) }
       return await AttachmentPicker.copy(picked, options: options, fromDocuments: false)
     }
   }
 
-  func takePhoto(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
+  func takePhoto(options: AttachmentPickerOptions, onSelected: any Callback<(), Void>) throws
+    -> any Promise<AttachmentPickResult>
+  {
     return .async {
       guard let capture = try await AttachmentPicker.presentCamera(options) else {
         return AttachmentPickResult(attachments: [], failedNames: [])
       }
+      onSelected.callAndForget(())
       let pick: PendingPick
       switch capture {
       case .photo(let data):
@@ -35,9 +41,12 @@ extension HybridT3UIKit {
     }
   }
 
-  func pickDocuments(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
+  func pickDocuments(options: AttachmentPickerOptions, onSelected: any Callback<(), Void>) throws
+    -> any Promise<AttachmentPickResult>
+  {
     return .async {
       let picked = await AttachmentPicker.presentDocuments()
+      if !picked.isEmpty { onSelected.callAndForget(()) }
       return await AttachmentPicker.copy(picked, options: options, fromDocuments: true)
     }
   }

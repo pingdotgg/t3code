@@ -181,7 +181,7 @@ private constructor(
   private var onSelectionChange: Callback<(state: ComposerEditorState) -> Unit>? = null
   private var onFocusChange: Callback<(focused: Boolean) -> Unit>? = null
   private var onSubmit: Callback<(alternate: Boolean) -> Unit>? = null
-  private var onPasteImages: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>? = null
+  private var onPasteImages: Callback<(paste: Double, urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>? = null
   private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
   private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
@@ -203,7 +203,8 @@ private constructor(
       onPasteText?.callAndForget(pastedText, readDocument())
     }
     editor.onImagePaste = { urls, providerFailed ->
-      onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
+      // Read already, so there is no earlier report for the number to match.
+      onPasteImages?.callAndForget(0.0, urls.toTypedArray(), false, providerFailed)
     }
     editor.setOnFocusChangeListener { _, focused ->
       onFocusChange?.callAndForget(focused)
@@ -342,7 +343,7 @@ private constructor(
   }
 
   override fun setOnPasteImages(
-    listener: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>?,
+    listener: Callback<(paste: Double, urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>?,
   ) {
     onPasteImages = listener
     editor.hasImagePasteHandler = listener != null

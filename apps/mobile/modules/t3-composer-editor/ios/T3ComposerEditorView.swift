@@ -107,6 +107,36 @@ private final class ComposerBackGestureBlocker: UIPanGestureRecognizer, UIGestur
   }
 }
 
+/// Pastes being read, by id. They live outside the editor because iOS destroys it when the composer
+/// hides, such as while its thread moves to another machine. Main thread only.
+enum T3ComposerPastes {
+  private static var lastPaste = 0
+  private static var results: [Int: [String]] = [:]
+  private static var readers: [Int: ([String]) -> Void] = [:]
+
+  static func accept() -> Int {
+    lastPaste += 1
+    return lastPaste
+  }
+
+  static func finish(_ paste: Int, urls: [String]) {
+    if let reader = readers.removeValue(forKey: paste) {
+      reader(urls)
+    } else {
+      results[paste] = urls
+    }
+  }
+
+  /// Hands the result to `reader` once it is there. Each paste is read once.
+  static func read(_ paste: Int, reader: @escaping ([String]) -> Void) {
+    if let urls = results.removeValue(forKey: paste) {
+      reader(urls)
+    } else {
+      readers[paste] = reader
+    }
+  }
+}
+
 private final class ComposerTextView: UITextView {
   private static let pastedImageDirectoryName = "t3-composer-paste"
   private static let stalePastedImageAge: TimeInterval = 60 * 60
@@ -121,11 +151,10 @@ private final class ComposerTextView: UITextView {
     "undo:",
   ])
 
-  /// Called with the reset generation that accepted the paste, which names its draft to JS.
-  var onPasteImages: (([String], Int) -> Void)?
-  /// Change in how many pasted images are still loading: +n when a paste is accepted, -n once it settles.
-  var onPasteImagesPending: ((Int, Int) -> Void)?
-  var imagePasteGeneration = 0
+  var onPasteImages: (([String]) -> Void)?
+  /// A paste of this many images was accepted and is being read. What this returns gets the result
+  /// even after the editor is gone; without a listener it goes to `onPasteImages`.
+  var onPasteImagesPending: ((Int) -> ([String]) -> Void)?
   var onPasteContext: (([String: String]) -> Void)?
   var onPasteText: ((String, NSRange) -> Void)?
   var clipboardFragment = ""
@@ -292,7 +321,7 @@ private final class ComposerTextView: UITextView {
     if !images.isEmpty {
       let urls = images.compactMap(Self.writeTemporaryImage)
       if !urls.isEmpty {
-        onPasteImages?(urls, imagePasteGeneration)
+        onPasteImages?(urls)
         return
       }
     }
@@ -355,8 +384,9 @@ private final class ComposerTextView: UITextView {
 
   func loadAttachments(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
-    let generation = imagePasteGeneration
-    onPasteImagesPending?(providers.count, generation)
+    let finish = onPasteImagesPending?(providers.count) ?? { [weak self] urls in
+      if !urls.isEmpty { self?.onPasteImages?(urls) }
+    }
     let group = DispatchGroup()
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
@@ -405,26 +435,10 @@ private final class ComposerTextView: UITextView {
       }
     }
 
-    group.notify(queue: .main) { [weak self] in
-      let discardFiles = {
-        files.compactMap { $0.flatMap(URL.init(string:)) }.forEach { try? FileManager.default.removeItem(at: $0) }
-      }
-      guard let self else {
-        discardFiles()
-        return
-      }
-      defer { self.onPasteImagesPending?(-providers.count, generation) }
-      // After a reset the lock is another draft's; JS decides whether this paste still has one.
-      guard !self.isReadOnly || self.imagePasteGeneration != generation else {
-        discardFiles()
-        return
-      }
-      let urls = zip(images, files).compactMap { image, file in
+    group.notify(queue: .main) {
+      finish(zip(images, files).compactMap { image, file in
         file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
-      }
-      if !urls.isEmpty {
-        self.onPasteImages?(urls, generation)
-      }
+      })
     }
   }
 
@@ -711,13 +725,18 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
         edge.isHidden = true
       }
     }
-    textView.onPasteImages = { [weak self] urls, generation in
+    textView.onPasteImages = { [weak self] urls in
       guard let self else { return }
-      self.onComposerPasteImages(["uris": urls, "resetGeneration": generation])
+      self.onComposerPasteImages(["uris": urls, "resetGeneration": self.resetGeneration])
     }
-    textView.onPasteImagesPending = { [weak self] delta, generation in
-      guard let self else { return }
-      self.onComposerPasteImagesPending(["delta": delta, "resetGeneration": generation])
+    textView.onPasteImagesPending = { [weak self] count in
+      let paste = T3ComposerPastes.accept()
+      if let self {
+        self.onComposerPasteImagesPending([
+          "count": count, "paste": paste, "resetGeneration": self.resetGeneration,
+        ])
+      }
+      return { T3ComposerPastes.finish(paste, urls: $0) }
     }
     textView.onPasteContext = { [weak self] context in
       guard let self else { return }
@@ -899,7 +918,6 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     }
     if isReset {
       resetGeneration = document.resetGeneration
-      textView.imagePasteGeneration = resetGeneration
       // JS drops a paste from before the reset by generation, so the flush must not wait for it.
       lastPasteEventCount = 0
       endComposition()

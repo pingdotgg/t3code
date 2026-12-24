@@ -113,6 +113,10 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, "picking", async (operation) => {
       const result = await pickComposerMedia({
+        acceptSelection: () => {
+          operation.selected();
+          return true;
+        },
         existingCount: countAfterSelection(key, insertion),
         source,
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
@@ -139,6 +143,10 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, "picking", async (operation) => {
       const result = await pickComposerFiles({
+        acceptSelection: () => {
+          operation.selected();
+          return true;
+        },
         existingCount: countAfterSelection(key, insertion),
         maxBytes,
         resizeImages: await loadResizeImageAttachments(),

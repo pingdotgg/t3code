@@ -21,6 +21,7 @@ import {
   addPastedTextAttachment,
   clearDraftAttachments,
   draftImportsPending,
+  pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   startPastedImages,
@@ -41,6 +42,7 @@ const {
   runAttachmentUploadCycle,
   uploadCacheFile,
   importAttachmentFiles,
+  pickMedia,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -48,11 +50,13 @@ const {
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
+  pickMedia: vi.fn(),
 }));
 
 vi.mock("app-t3uikit", () => ({
   T3UIKit: class {
     importAttachmentFiles = importAttachmentFiles;
+    pickMedia = pickMedia;
   },
 }));
 vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
@@ -398,4 +402,44 @@ it("takes an image still being copied along when its queued message starts", asy
     expect(readDraftAttachments(key).map(({ name }) => name)).toEqual(["screen.png"]),
   );
   expect(draftImportsPending(key)).toBe(false);
+});
+
+it("keeps a chosen photo still being copied apart from an edit whose message starts", async () => {
+  const { beginQueuedRunEdit, composerDraftKey } = await import("./threadRun.ts");
+  const { environmentId } = environment("pick-exit", "offline", null);
+  const ref = { environmentId, threadId: ThreadId.make("thread") };
+  atoms.set(threadAtom, { projection: { runs: [{ id: runId, status: "queued" }] } });
+  const key = composerDraftKey(ref);
+  const copied = Promise.withResolvers<unknown>();
+  let select!: () => void;
+  pickMedia.mockImplementationOnce((_options: unknown, onSelected: () => void) => {
+    select = onSelected;
+    return copied.promise;
+  });
+  const picked = pickDraftAttachments({
+    key,
+    environmentId,
+    source: "media",
+    readExistingCount: () => 0,
+  });
+  select();
+  beginQueuedRunEdit(ref, {
+    runId,
+    messageId: MessageId.make("message"),
+    originalText: "Original",
+    existingAttachments: [],
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    followsThreadSelection: true,
+  });
+  setComposerDraftText(composerDraftKey(ref), "Original, edited");
+
+  atoms.set(threadAtom, { projection: { runs: [{ id: runId, status: "running" }] } });
+  copied.resolve({
+    attachments: [{ kind: "image", name: "photo.jpg", mimeType: "image/jpeg", sizeBytes: 3 }],
+    failedNames: [],
+  });
+  await picked;
+
+  expect(readComposerDraft(key).text).toBe("");
+  expect(readDraftAttachments(key).map(({ name }) => name)).toEqual(["photo.jpg"]);
 });

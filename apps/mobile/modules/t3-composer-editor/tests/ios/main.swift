@@ -341,9 +341,7 @@ deferredProvider.registerDataRepresentation(forTypeIdentifier: UTType.png.identi
   DispatchQueue.main.async { completion(deferredPNG, nil) }
   return nil
 }
-private var pendingDeltas: [Int] = []
-private let deferredEditor = ComposerTextView()
-deferredEditor.onPasteImagesPending = { pendingDeltas.append($0) }
+private var deferredView: T3ComposerEditorView? = T3ComposerEditorView()
 
 // Inline provider completion places the attachment callback before this main-queue check.
 DispatchQueue.main.async {
@@ -361,16 +359,22 @@ DispatchQueue.main.async {
         "The attachment must contain the pasted image's pixels")
   check(pasteEditor.text == "Keep this draft", "Image paste must preserve the draft text")
   print("Composer provider-paste checks passed")
-  deferredEditor.onPasteImages = { urls in
-    urls.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
-    DispatchQueue.main.async {
-      check(pendingDeltas == [1, -1], "A finished paste must settle its preparation: \(pendingDeltas)")
-      print("Composer paste-preparation checks passed")
-      check(gifProvider.canLoadObject(ofClass: UIImage.self), "A GIF provider must take the image paste path")
-      gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
-    }
+  let pasting = deferredView!
+  let editor = pasting.subviews.compactMap { $0 as? ComposerTextView }.first!
+  editor.paste(itemProviders: [deferredProvider])
+  guard let accepted = pasting.onComposerPasteImagesPending.payloads.last, let paste = accepted["paste"] as? Int else {
+    check(false, "An accepted paste must be reported before the provider finishes")
+    return
   }
-  deferredEditor.paste(itemProviders: [deferredProvider])
-  check(pendingDeltas == [1], "Preparation must be reported before the provider finishes: \(pendingDeltas)")
+  check(accepted["count"] as? Int == 1, "The report must count the images: \(accepted)")
+  // The composer hides while its thread moves, which takes the editor down before the read ends.
+  deferredView = nil
+  T3ComposerPastes.read(paste) { urls in
+    check(urls.count == 1, "A paste must outlive the editor that accepted it: \(urls)")
+    urls.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
+    print("Composer paste-preparation checks passed")
+    check(gifProvider.canLoadObject(ofClass: UIImage.self), "A GIF provider must take the image paste path")
+    gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
+  }
 }
 dispatchMain()

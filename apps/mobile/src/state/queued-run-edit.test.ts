@@ -198,7 +198,8 @@ describe("beginQueuedRunEdit", () => {
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-    const image = startComposerDraftOperation(threadKey, "loading");
+    const image = startComposerDraftOperation(threadKey, "picking");
+    image.selected();
     beginQueuedRunEdit(threadKey, edit([]), runs);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "changed");
 

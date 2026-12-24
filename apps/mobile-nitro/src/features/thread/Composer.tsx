@@ -867,8 +867,8 @@ export const Composer = memo(function Composer(props: {
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
-  // Pastes the native editor accepted and still reads. It hands them over in this order.
-  const readingPastes = useRef<Array<ReturnType<typeof startPastedImages>>>([]);
+  // Pastes the native editor accepted and still reads, by its number for them.
+  const readingPastes = useRef(new Map<number, ReturnType<typeof startPastedImages>>());
   const importsPending = useDraftImportsPending(draftKey);
   // A keyboard submit can arrive before React sees an import start or the new attachments.
   const attachmentsCurrent = () =>
@@ -2068,7 +2068,6 @@ export const Composer = memo(function Composer(props: {
                   );
                   return () => {
                     if (editor.current === handle) editor.current = null;
-                    for (const finish of readingPastes.current.splice(0)) finish(null);
                     props.onFocusChange?.(false);
                   };
                 }}
@@ -2102,7 +2101,7 @@ export const Composer = memo(function Composer(props: {
                       : undefined,
                   )
                 }
-                onPasteImages={(fileURLs, loading, providerFailed) => {
+                onPasteImages={(paste, fileURLs, loading, providerFailed) => {
                   const start = () =>
                     startPastedImages({
                       key: draftKey,
@@ -2110,13 +2109,14 @@ export const Composer = memo(function Composer(props: {
                       existingCount: keptAttachments.length,
                       onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
                     });
-                  if (loading && fileURLs.length === 0 && !providerFailed) {
-                    readingPastes.current.push(start());
+                  if (loading) {
+                    readingPastes.current.set(paste, start());
                     return;
                   }
                   const finish =
-                    readingPastes.current.shift() ??
+                    readingPastes.current.get(paste) ??
                     (editable || dictation.sendQueued ? start() : null);
+                  readingPastes.current.delete(paste);
                   finish?.({ fileURLs, providerFailed });
                 }}
                 onPasteText={(text, state) => void pasteText(text, state)}

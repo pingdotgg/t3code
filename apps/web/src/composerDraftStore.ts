@@ -5040,18 +5040,18 @@ export function subscribeMovedComposerDrafts(
   const unsubscribeDrafts = composerDraftStore.subscribe((state) =>
     input.registry.set(draftKeysAtom, draftKeysOf(state.draftsByThreadKey)),
   );
+  const move = (from: ScopedThreadRef, to: ScopedThreadRef) =>
+    composerDraftStore.getState().moveComposerContent(from, to);
   // Watched apart from the drafts, so typing does not look at images nor an image at every draft.
   const preparingKeysAtom = Atom.make(preparingComposerImageTargetKeys());
   const unsubscribePreparing = subscribePreparingComposerImages(() =>
     input.registry.set(preparingKeysAtom, preparingComposerImageTargetKeys()),
   );
-  const unsubscribeMoves = [draftKeysAtom, preparingKeysAtom].map((keysAtom) =>
-    subscribeMovedThreadDrafts({
-      ...input,
-      draftKeysAtom: keysAtom,
-      move: (from, to) => composerDraftStore.getState().moveComposerContent(from, to),
-    }),
-  );
+  const { threadRefsAtom: _allThreads, ...preparingInput } = input;
+  const unsubscribeMoves = [
+    subscribeMovedThreadDrafts({ ...input, draftKeysAtom, move }),
+    subscribeMovedThreadDrafts({ ...preparingInput, draftKeysAtom: preparingKeysAtom, move }),
+  ];
   return () => {
     for (const unsubscribe of unsubscribeMoves) unsubscribe();
     unsubscribePreparing();

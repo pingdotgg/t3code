@@ -28,12 +28,6 @@ export interface ComposerEditorHandle {
   flushPendingInput: () => Promise<boolean>;
 }
 
-export interface PendingImagePaste {
-  /** Images still being read: +n when accepted, -n once settled, after any `paste`. */
-  readonly pending: (delta: number) => void;
-  readonly paste: (uris: ReadonlyArray<string>) => void;
-}
-
 export interface ComposerEditorProps {
   readonly ref?: Ref<ComposerEditorHandle>;
   readonly value: string;
@@ -86,8 +80,11 @@ export interface ComposerEditorProps {
   };
   readonly onSelectionChange?: (selection: ComposerEditorSelection) => void;
   readonly onPasteImages?: (uris: ReadonlyArray<string>) => void;
-  /** iOS: the editor accepted a paste it still has to read; the result goes to what this returns. */
-  readonly onPasteImagesPending?: () => PendingImagePaste;
+  /**
+   * iOS: the editor accepted `count` images it still has to read. What this returns gets those that
+   * could be read, once, even after the editor changed drafts or went away.
+   */
+  readonly onPasteImagesPending?: (count: number) => (uris: ReadonlyArray<string>) => void;
   readonly onContextPress?: (reference: {
     readonly source: string;
     readonly start: number;
