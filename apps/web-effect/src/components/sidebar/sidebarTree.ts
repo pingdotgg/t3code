@@ -15,6 +15,7 @@ export const ThreadRowRef = Html.ref("SidebarThreadRow", "div");
 export const TreeButtonRef = Html.ref("SidebarTreeButton", "button");
 /** The thread search field. */
 export const SearchInputRef = Html.ref("SidebarSearchInput", "input");
+export const ProjectScopeTriggerRef = Html.ref("SidebarProjectScopeTrigger", "button");
 
 export type TreeToggle =
   | { readonly kind: "folder"; readonly project: ScopedProjectRef }
