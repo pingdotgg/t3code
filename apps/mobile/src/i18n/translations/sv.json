@@ -3193,6 +3193,11 @@
   "1fb72ef67210fc7b": "Ange ett namn för kontot.",
   "d9fa5c9ce5143da4": ["T3 Code använder namnet ", ["name"], " för själva leverantören. Välj ett annat för det här kontot."],
   "964bf1f1730cb384": [["provider"], " är inte installerat"],
+  "a7176246592abe76": "Endast visning",
+  "12be08143e973c23": "Av",
+  "e057f123111a678b": [["count", "plural", { "one": ["Varje minut"], "other": ["Var ", ["count"], ":e minut"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Varje sekund"], "other": ["Var ", ["count"], ":e sekund"] }]],
+  "bed764f3d7060bcc": "Innan cachen går ut",
   "a4656c0da1840e7b": [["names"], " kräver ", ["providerName"], " ", ["version"], " eller senare, men Homebrew-casken claude-code har bara ", ["latestVersion"], ". Byt till casken claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7503,6 +7508,11 @@
   "9211ab7bfcd695a8": "Din inloggning och trådhistoriken behålls.",
   "9b4d683af9160610": "Känslig",
   "9cd256a649ccf009": "Användningsåtkomst",
+  "7328ef5a5167c6e2": "Avancerat",
+  "85a695899f0fee37": "För Claude-trådar över 200 000 tokens. ”Innan cachen går ut” är i beta.",
+  "488894c9b68517b1": "Automatiska uppdateringar",
+  "0636e5ba7d87a000": "När ingen agent arbetar",
+  "47df001126c2c3d8": "Statuskontroller",
   "d9a5354fa8141ace": "Enheten är inte tillgänglig",
   "4dbdc71612e3ca08": "Leverantör",
   "9445febcf106dd58": "Leverantörsinstansen är inte längre tillgänglig på den här enheten.",
