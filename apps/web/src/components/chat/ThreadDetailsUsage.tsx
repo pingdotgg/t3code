@@ -575,7 +575,7 @@ function LimitRow({
           {displayed}%
         </span>
       </TooltipTrigger>
-      <TooltipPopup anchor={anchor} side="left" sideOffset={16}>
+      <TooltipPopup anchor={anchor} side="left" sideOffset={16} describesTrigger={false}>
         <div className="flex flex-col gap-0.5 text-muted-foreground">
           <span className="text-foreground">{title}</span>
           {details.map((detail) => (
@@ -685,7 +685,7 @@ export function UsageRow({
         </span>
       </TooltipTrigger>
       {/* Rows sit 8px inside the card; clear its edge instead of overlapping it. */}
-      <TooltipPopup side="left" sideOffset={16}>
+      <TooltipPopup side="left" sideOffset={16} describesTrigger={description.length === 0}>
         <div className="flex flex-col gap-0.5">
           {tooltip}
           {opensUsage ? <span className="text-muted-foreground">{gt`Open usage`}</span> : null}

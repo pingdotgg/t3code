@@ -277,3 +277,32 @@ it("does not leave a focused trigger's tooltip as loose text after the page for 
   const exposed = popup.closest('[aria-hidden="true"]') === null;
   expect(followsPage && exposed).toBe(false);
 });
+
+it("describes a focused trigger with its tooltip, next to the trigger's own description", async () => {
+  await using screen = await render(
+    <>
+      <p id="own">Own hint.</p>
+      <Tooltip>
+        <TooltipTrigger render={<button type="button" aria-describedby="own" />}>
+          Context
+        </TooltipTrigger>
+        <TooltipPopup>
+          <div className="flex flex-col">
+            <span>14,102 cached</span>
+            <span>Output: 4</span>
+          </div>
+        </TooltipPopup>
+      </Tooltip>
+      <button type="button">Next</button>
+    </>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "Context" });
+  await userEvent.keyboard("{Tab}");
+  await expect
+    .element(trigger)
+    .toHaveAccessibleDescription(/^Own hint\. 14,102 cached ?Output: 4$/);
+
+  await userEvent.keyboard("{Tab}");
+  await expect.element(trigger).toHaveAccessibleDescription("Own hint.");
+});
