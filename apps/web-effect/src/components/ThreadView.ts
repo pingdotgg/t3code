@@ -5186,6 +5186,10 @@ const ThreadViewBase = Html.component({
                             projectId: h.props.fallbackThread?.projectId,
                             threadPullRequests: h.props.fallbackThread?.pullRequests,
                             hasQueuedMessages: (meta?.queued.length ?? 0) > 0,
+                            // The shell reads `waiting` while background work holds the run open.
+                            owesWork:
+                              (meta?.queued.length ?? 0) > 0 ||
+                              h.props.fallbackThread?.status === "waiting",
                             pendingQuestion: meta?.pendingQuestions[0] ?? null,
                             answeringQuestion:
                               h.isRunning(RespondUserInput) || h.isRunning(DismissUserInput),

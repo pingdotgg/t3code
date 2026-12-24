@@ -12140,10 +12140,20 @@ export const ComposerNoDeps = ComposerDef.make({
           model.attachments.length === 0 &&
           model.pending.length === 0 &&
           model.replacing === null;
+        // apps/web sendAndNextChordMeanings: send-and-next shares its default chord with the queue
+        // and Send now, and while the thread looks like it means those, the chord stays here.
+        const sendsQueuedMessage =
+          command === "composer.sendAndNextThread" &&
+          resolveShortcutCommand(p, {
+            keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+            // The queued row resolves the chord it shows with this same context.
+            context: { terminalFocus: false, editableFocus: false },
+          }) === "thread.steerQueuedMessage";
         // Send-and-next takes the queue's Mod+Shift+Enter when sending needs a modifier.
         const steers =
           props.hasQueuedMessages === true &&
           (command === "thread.steerQueuedMessage" ||
+            sendsQueuedMessage ||
             (draftEmpty &&
               ((command === "composer.sendAlternate" && isPlainCtrlEnter(p)) ||
                 (command === "composer.sendAndNextThread" &&
@@ -12167,8 +12177,15 @@ export const ComposerNoDeps = ComposerDef.make({
             return ComposerMessage.PressedSendKey({ alternate: false, variant: "background" });
           case "composer.sendAndNewThread":
             return ComposerMessage.PressedSendKey({ alternate: false, variant: "newThread" });
-          case "composer.sendAndNextThread":
-            return ComposerMessage.PressedSendKey({ alternate: false, variant: "next" });
+          case "composer.sendAndNextThread": {
+            const followsUp =
+              sendsQueuedMessage ||
+              resolveComposerCommand(p, model, { ...props, isRunning: true }, true) ===
+                "composer.sendAlternate";
+            return followsUp && props.owesWork === true
+              ? ComposerMessage.PressedSendKey({ alternate: false })
+              : ComposerMessage.PressedSendKey({ alternate: false, variant: "next" });
+          }
           case "thread.editQueuedMessage":
             if (props.hasQueuedMessages === true) {
               return ComposerMessage.PressedShortcut({ command });

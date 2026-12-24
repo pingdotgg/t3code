@@ -257,6 +257,8 @@ export const ComposerProps = Schema.Struct({
   selectedModels: Schema.optional(Schema.Array(Schema.String)),
   /** The thread has queued messages, so Alt+ArrowUp and Mod+Shift+Enter act on them. */
   hasQueuedMessages: Schema.optional(Schema.Boolean),
+  /** Queued messages, or background work the thread waits on: send-and-next's chord stays here. */
+  owesWork: Schema.optional(Schema.Boolean),
   /** History the next send would summarize first; offers the Compact / Keep toggle. */
   compactBeforeSendTokens: Schema.optional(Schema.Number),
   /**
