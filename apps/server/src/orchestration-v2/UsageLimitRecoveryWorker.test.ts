@@ -179,17 +179,27 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
 );
 
 it.effect.each([
-  { name: "resumes early, and only once when refused", readings: [100, 0], resumes: true },
-  { name: "waits while the used-up window stays near its limit", readings: [100, 99] },
-  { name: "waits when the readings miss the limit", readings: [40, 41] },
-])("a thread armed until the reset $name", ({ readings, resumes = false }) =>
+  { name: "resumes early, then waits for the reset a refusal repeats", readings: [[100], [0]] },
+  {
+    name: "resumes early, then keeps its reset when a refusal has none",
+    readings: [[100], [0]],
+    refusedWithoutReset: true,
+  },
+  { name: "waits while the window stays near its limit", readings: [[100], [99]], waits: true },
+  { name: "waits when the readings miss the limit", readings: [[40], [41]], waits: true },
+  {
+    name: "waits while a reading omits another used-up window",
+    readings: [[100, 100], [0]],
+    waits: true,
+  },
+])("a thread armed until the reset $name", ({ readings, refusedWithoutReset, waits }) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
     const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 4 }));
     const driver = ProviderDriverKind.make("codex");
     const instanceId = ProviderInstanceId.make("codex");
     const usage = yield* SubscriptionRef.make<ReadonlyArray<ServerProvider>>([]);
-    const read = Effect.fnUntraced(function* (usedPercent: number) {
+    const read = Effect.fnUntraced(function* (usedPercents: ReadonlyArray<number>) {
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
       yield* SubscriptionRef.set(usage, [
         {
@@ -206,9 +216,13 @@ it.effect.each([
           skills: [],
           usageLimits: {
             checkedAt,
-            windows: [
-              { id: "primary", kind: "session", label: "Session", usedPercent, resetsAt: resetAt },
-            ],
+            windows: usedPercents.map((usedPercent, index) => ({
+              id: index === 0 ? "primary" : "secondary",
+              kind: index === 0 ? ("session" as const) : ("weekly" as const),
+              label: index === 0 ? "Session" : "Weekly",
+              usedPercent,
+              resetsAt: resetAt,
+            })),
           },
         },
       ]);
@@ -246,7 +260,10 @@ it.effect.each([
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("thread:early-refill");
       const getThread = orchestrator.getThreadProjection(threadId);
-      const hitLimit = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+      const hitLimit = Effect.fnUntraced(function* (
+        run: OrchestrationV2Run,
+        failureResetAt: string | null = resetAt,
+      ) {
         const at = yield* DateTime.now;
         yield* sink.write({
           events: [
@@ -279,7 +296,7 @@ it.effect.each([
                   message: "Limit reached.",
                   code: null,
                   retryable: null,
-                  resetAt,
+                  resetAt: failureResetAt,
                 },
               },
               at,
@@ -303,18 +320,26 @@ it.effect.each([
       });
       yield* Layer.build(UsageLimitRecoveryWorker.layer);
       yield* TestClock.adjust("1 minute");
-      for (const usedPercent of readings) yield* read(usedPercent);
+      for (const usedPercents of readings) yield* read(usedPercents);
       const { runs, thread } = yield* getThread;
-      assert.lengthOf(runs, resumes ? 2 : 1);
-      if (!resumes) return;
+      assert.lengthOf(runs, waits ? 1 : 2);
+      if (waits) return;
       assert.isNull(thread.snoozedUntil);
 
-      yield* hitLimit(runs[1]!);
-      yield* read(1);
+      yield* hitLimit(runs[1]!, refusedWithoutReset ? null : resetAt);
+      // Another refill does not start a second early try.
+      yield* read([100]);
+      yield* read([1]);
       yield* TestClock.setTime(Date.parse(resetAt) - 1);
       assert.lengthOf((yield* getThread).runs, 2);
       yield* TestClock.adjust("6 seconds");
-      assert.lengthOf((yield* getThread).runs, 3);
+      const resumed = (yield* getThread).runs;
+      assert.lengthOf(resumed, 3);
+
+      // The early refusal used up none of the 2, 5 and 15 minute retries.
+      yield* hitLimit(resumed[2]!, null);
+      yield* TestClock.adjust("130 seconds");
+      assert.lengthOf((yield* getThread).runs, 4);
     }).pipe(Effect.provide(layerTest));
   }),
 );

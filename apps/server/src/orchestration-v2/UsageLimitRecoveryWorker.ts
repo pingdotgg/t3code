@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -13,7 +12,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitRecoveryCommand, makeRefillTracker } from "./usageLimitRecovery.ts";
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
@@ -30,9 +29,9 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
-  // The window each waiting run was seen to exhaust.
-  let usedUp = new Map<string | null, string>();
-  let waiting = true;
+  const refills = makeRefillTracker();
+  let refillsSeen = 0;
+  let refillsHandled = 0;
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
@@ -41,34 +40,38 @@ const makeSweep = Effect.gen(function* () {
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
   yield* forkParked(
-    Stream.runForEach(registry.streamChanges, () => (waiting ? due.invalidate : Effect.void)),
+    Stream.fromEffect(registry.getProviders).pipe(
+      Stream.concat(registry.streamChanges),
+      Stream.runForEach((providers) =>
+        Effect.gen(function* () {
+          if (!refills.observe(providers, DateTime.toEpochMillis(yield* DateTime.now))) return;
+          refillsSeen++;
+          yield* due.invalidate;
+        }),
+      ),
+    ),
   );
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
+    const refill = refillsSeen;
+    const checkRefills = refill > refillsHandled;
     const preferences = yield* settings.getSettings;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
-      includePendingResumes: true,
+      includePendingResumes: checkRefills,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
     });
-    // Set before reading the providers, so a change after that read invalidates.
-    waiting = candidates.length > 0;
-    const providers = waiting ? yield* registry.getProviders : [];
-    const stillUsedUp: typeof usedUp = new Map();
     let acted = false;
     for (const thread of candidates) {
-      const provider = providers.find((entry) => entry.instanceId === thread.providerInstanceId);
-      const exhausted = exhaustedUsageWindow(provider, nowMs, thread.latestRunModel);
-      const windowId = exhausted?.id ?? usedUp.get(thread.latestRunId);
-      if (windowId !== undefined) stillUsedUp.set(thread.latestRunId, windowId);
-      const window = provider?.usageLimits?.windows.find(({ id }) => id === windowId);
-      // Only a window seen used up counts, and only once well below its limit: readings lag or miss
-      // limits, and a refused try would start the next one.
-      const refilled = !exhausted && (window?.usedPercent ?? 100) < 80;
+      // One early try per reset: a refused one waits for the reset it was sent ahead of.
+      const refilled =
+        checkRefills &&
+        thread.refusedContinuationOfRunId === undefined &&
+        refills.hasRefilled(thread, nowMs);
       const command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,
@@ -77,7 +80,7 @@ const makeSweep = Effect.gen(function* () {
         refilled,
       );
       if (command === null) continue;
-      // A failed early send waits for the next change instead of repeating every tick.
+      // A failed early send waits for the reset or another refill instead of repeating every tick.
       const early =
         command.type === "message.dispatch" && Date.parse(thread.usageLimitResetAt ?? "") > nowMs;
       acted ||= !early;
@@ -100,9 +103,9 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
-    usedUp = stillUsedUp;
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
+    refillsHandled = refill;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
     yield* due.record(readVersion, wakeAt ?? Infinity, nowMs);
   });
