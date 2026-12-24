@@ -11,6 +11,7 @@ import { rasterizeSvg } from "./uikit.ts";
 const loaders = new Map<string, ImageLoader>();
 const svgLoaders = new Map<string, ImageLoader>();
 const svgTextInFlight = new Map<string, Promise<string>>();
+const svgDiskRevalidated = new Set<string>();
 const ICO_URL =
   /^data:image\/(?:x-icon|vnd\.microsoft\.icon|ico)[;,]|^https?:[^?#]*\.ico(?:$|[?#])/i;
 const MAX_LOADERS = 300;
@@ -60,6 +61,41 @@ async function readCachedSvg(path: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Stale-while-revalidate for persistent SVGs at mutable URLs (e.g. `/registry/v1/latest/*.svg`).
+ * Runs at most once per cache path per app session without blocking the immediate cached decode.
+ */
+function scheduleSvgDiskRevalidation(
+  url: string,
+  cachePath: string,
+  cachedSvg: string,
+  pixelSize: number,
+): void {
+  if (svgDiskRevalidated.has(cachePath)) return;
+  svgDiskRevalidated.add(cachePath);
+  void (async () => {
+    try {
+      const freshSvg = await fetchSvgText(url);
+      if (freshSvg === cachedSvg) return;
+      // Validate before persisting so a bad upstream response never replaces a good cached icon.
+      await rasterizeSvg(freshSvg, pixelSize);
+      await t3Platform().writeCacheFile(cachePath, freshSvg);
+      for (const entryKey of Array.from(svgLoaders.keys())) {
+        if (!entryKey.startsWith("disk:")) continue;
+        const urlStart = entryKey.indexOf(":", 5);
+        if (urlStart !== -1 && entryKey.slice(urlStart + 1) === url) {
+          svgLoaders.delete(entryKey);
+        }
+      }
+      void svgImageLoaderFor(url, pixelSize, { diskCache: true })
+        .loadImage()
+        .catch(() => undefined);
+    } catch {
+      svgDiskRevalidated.delete(cachePath);
+    }
+  })();
 }
 
 const layoutBySize = new Map<
@@ -144,7 +180,9 @@ export function svgImageLoaderFor(
         const cachedSvg = await readCachedSvg(cachePath);
         if (cachedSvg !== undefined) {
           try {
-            return await rasterizeSvg(cachedSvg, pixelSize);
+            const png = await rasterizeSvg(cachedSvg, pixelSize);
+            scheduleSvgDiskRevalidation(url, cachePath, cachedSvg, pixelSize);
+            return png;
           } catch {
             void t3Platform()
               .removeCacheFiles(cachePath)
@@ -153,6 +191,7 @@ export function svgImageLoaderFor(
         }
         const svg = await fetchSvgText(url);
         const png = await rasterizeSvg(svg, pixelSize);
+        svgDiskRevalidated.add(cachePath);
         void t3Platform()
           .writeCacheFile(cachePath, svg)
           .catch(() => undefined);
