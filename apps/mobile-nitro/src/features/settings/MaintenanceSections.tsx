@@ -15,6 +15,8 @@ import {
   storageCleanupConfirmation,
   storageCleanupRunDetails,
   storageCleanupRunLine,
+  storageRetentionConfirmation,
+  storageRetentionDeletesMore,
   storageRetentionLabel,
 } from "@t3tools/client-runtime/storage-cleanup";
 import {
@@ -114,8 +116,24 @@ function RetentionRow({
   const days = shared(targets, (target) => target.settings.storageCleanup[setting]);
   const locked =
     disabled || managedSettingReason(targets, [`storageCleanup.${setting}`], m) !== undefined;
-  const save = (next: number | null) => {
+  const save = async (next: number | null) => {
     if (next === days) return;
+    if (
+      next !== null &&
+      storageRetentionDeletesMore(
+        targets.map((target) => target.settings.storageCleanup[setting]),
+        next,
+      ) &&
+      !(await confirm({
+        ...storageRetentionConfirmation(
+          next,
+          targets.map((target) => target.environment.label),
+          m,
+        ),
+        destructive: true,
+      }))
+    )
+      return;
     const storageCleanup: Partial<StorageCleanupSettings> = { [setting]: next };
     write({ storageCleanup });
   };
@@ -130,7 +148,7 @@ function RetentionRow({
       confirmText: mNow(msg("Save")),
     });
     const typed = text === undefined ? null : parseStorageRetentionDays(text);
-    if (typed !== null) save(typed);
+    if (typed !== null) await save(typed);
   };
   return (
     <ValueRow
@@ -152,9 +170,9 @@ function RetentionRow({
             { id: "other", title: m(msg("Other…")), group: "other", on: false },
           ]}
           onSelect={(id) => {
-            if (id === "off") save(null);
+            if (id === "off") void save(null);
             else if (id === "other") void enterDays();
-            else save(Number(id));
+            else void save(Number(id));
           }}
         />
       }

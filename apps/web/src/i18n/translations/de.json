@@ -11108,6 +11108,8 @@
   "c92f329cb0aeab31": "Jetzt löschen?",
   "1a1667a33dd15809": ["Alles, was deine Bereinigungsregeln auf ", ["environments"], " erfassen, wird gelöscht, auch Worktrees."],
   "3e148eb095a29ac1": "Löschen",
+  "b0761bfd0c1422fa": "Ältere Dateien löschen?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Dateien, die älter als ", ["count"], " Tag sind, werden auf ", ["environments"], " gelöscht."], "other": ["Dateien, die älter als ", ["count"], " Tage sind, werden auf ", ["environments"], " gelöscht."] }]],
   "a34c210fdd0ac8e8": [["count", "plural", { "one": ["Letzte Ausführung ", ["when"], ". ", ["bytes"], " freigegeben. ", ["count"], " Element konnte nicht entfernt werden."], "other": ["Letzte Ausführung ", ["when"], ". ", ["bytes"], " freigegeben. ", ["count"], " Elemente konnten nicht entfernt werden."] }]],
   "25e962f28e8be4fb": ["Letzte Ausführung ", ["when"], ". ", ["bytes"], " freigegeben."],
   "04c843c8b869cb4d": "Die letzte Ausführung konnte nicht geladen werden.",

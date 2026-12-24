@@ -11499,6 +11499,19 @@
   "c92f329cb0aeab31": "Usunąć teraz?",
   "1a1667a33dd15809": ["Zostanie usunięte wszystko, co pasuje do reguł czyszczenia na ", ["environments"], ", także worktree."],
   "3e148eb095a29ac1": "Usuń",
+  "b0761bfd0c1422fa": "Usunąć starsze pliki?",
+  "1ec121647c06613f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pliki starsze niż ", ["count"], " dzień zostaną usunięte na ", ["environments"], "."],
+        "few": ["Pliki starsze niż ", ["count"], " dni zostaną usunięte na ", ["environments"], "."],
+        "many": ["Pliki starsze niż ", ["count"], " dni zostaną usunięte na ", ["environments"], "."],
+        "other": ["Pliki starsze niż ", ["count"], " dnia zostaną usunięte na ", ["environments"], "."]
+      }
+    ]
+  ],
   "a34c210fdd0ac8e8": [
     [
       "count",

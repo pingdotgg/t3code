@@ -3246,6 +3246,8 @@
   "c92f329cb0aeab31": "지금 삭제할까요?",
   "1a1667a33dd15809": [["environments"], "에서 정리 규칙에 해당하는 모든 항목이 워크트리를 포함해 삭제됩니다."],
   "3e148eb095a29ac1": "삭제",
+  "b0761bfd0c1422fa": "오래된 파일을 삭제할까요?",
+  "1ec121647c06613f": [["count", "plural", { "other": [["environments"], "에서 ", ["count"], "일이 지난 파일이 삭제됩니다."] }]],
   "449bdf8b5897d197": [["count", "plural", { "other": ["작업 ", ["count"], "개를 위임함"] }]],
   "a0ab6f156dfbd7cf": [["count", "plural", { "other": ["작업 ", ["count"], "개 위임 시도함"] }]],
   "0e1af1cb6d4044af": [["count", "plural", { "other": ["스레드 ", ["count"], "개 중단 요청함"] }]],

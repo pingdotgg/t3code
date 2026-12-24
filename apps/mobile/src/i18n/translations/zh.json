@@ -3238,6 +3238,8 @@
   "c92f329cb0aeab31": "立即删除？",
   "1a1667a33dd15809": ["将删除 ", ["environments"], " 上符合清理规则的所有内容，包括工作树。"],
   "3e148eb095a29ac1": "删除",
+  "b0761bfd0c1422fa": "删除较旧的文件？",
+  "1ec121647c06613f": [["count", "plural", { "other": ["将删除 ", ["environments"], " 上超过 ", ["count"], " 天的文件。"] }]],
   "449bdf8b5897d197": [["count", "plural", { "other": ["已委派 ", ["count"], " 个任务"] }]],
   "a0ab6f156dfbd7cf": [["count", "plural", { "other": ["尝试委派 ", ["count"], " 个任务"] }]],
   "0e1af1cb6d4044af": [["count", "plural", { "other": ["已请求中断 ", ["count"], " 个会话"] }]],

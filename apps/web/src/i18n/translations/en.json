@@ -10330,6 +10330,8 @@
   "c92f329cb0aeab31": "Delete now?",
   "1a1667a33dd15809": ["Everything your cleanup rules match on ", ["environments"], " is deleted, including worktrees."],
   "3e148eb095a29ac1": "Delete",
+  "b0761bfd0c1422fa": "Delete older files?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Files older than ", ["count"], " day are deleted on ", ["environments"], "."], "other": ["Files older than ", ["count"], " days are deleted on ", ["environments"], "."] }]],
   "a34c210fdd0ac8e8": [["count", "plural", { "one": ["Last run ", ["when"], ". ", ["bytes"], " recovered. ", ["count"], " item couldn't be removed."], "other": ["Last run ", ["when"], ". ", ["bytes"], " recovered. ", ["count"], " items couldn't be removed."] }]],
   "25e962f28e8be4fb": ["Last run ", ["when"], ". ", ["bytes"], " recovered."],
   "04c843c8b869cb4d": "Could not load the last run.",

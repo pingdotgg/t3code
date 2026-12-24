@@ -10860,6 +10860,8 @@
   "c92f329cb0aeab31": "¿Eliminar ahora?",
   "1a1667a33dd15809": ["Se elimina todo lo que cumple tus reglas de limpieza en ", ["environments"], ", incluidos los worktrees."],
   "3e148eb095a29ac1": "Eliminar",
+  "b0761bfd0c1422fa": "¿Eliminar los archivos más antiguos?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Se eliminan de ", ["environments"], " los archivos con más de ", ["count"], " día."], "other": ["Se eliminan de ", ["environments"], " los archivos con más de ", ["count"], " días."] }]],
   "a34c210fdd0ac8e8": [["count", "plural", { "one": ["Última ejecución ", ["when"], ". ", ["bytes"], " recuperados. No se pudo quitar ", ["count"], " elemento."], "other": ["Última ejecución ", ["when"], ". ", ["bytes"], " recuperados. No se pudieron quitar ", ["count"], " elementos."] }]],
   "25e962f28e8be4fb": ["Última ejecución ", ["when"], ". ", ["bytes"], " recuperados."],
   "04c843c8b869cb4d": "No se pudo cargar la última ejecución.",

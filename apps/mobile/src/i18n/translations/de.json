@@ -3285,6 +3285,8 @@
   "c92f329cb0aeab31": "Jetzt löschen?",
   "1a1667a33dd15809": ["Alles, was deine Bereinigungsregeln auf ", ["environments"], " erfassen, wird gelöscht, auch Worktrees."],
   "3e148eb095a29ac1": "Löschen",
+  "b0761bfd0c1422fa": "Ältere Dateien löschen?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Dateien, die älter als ", ["count"], " Tag sind, werden auf ", ["environments"], " gelöscht."], "other": ["Dateien, die älter als ", ["count"], " Tage sind, werden auf ", ["environments"], " gelöscht."] }]],
   "449bdf8b5897d197": [["count", "plural", { "one": [["count"], " Aufgabe delegiert"], "other": [["count"], " Aufgaben delegiert"] }]],
   "a0ab6f156dfbd7cf": [["count", "plural", { "one": ["Versucht, ", ["count"], " Aufgabe zu delegieren"], "other": ["Versucht, ", ["count"], " Aufgaben zu delegieren"] }]],
   "0e1af1cb6d4044af": [["count", "plural", { "one": ["Unterbrechung für ", ["count"], " Thread angefordert"], "other": ["Unterbrechung für ", ["count"], " Threads angefordert"] }]],

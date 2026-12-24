@@ -3257,6 +3257,8 @@
   "c92f329cb0aeab31": "¿Eliminar ahora?",
   "1a1667a33dd15809": ["Se elimina todo lo que cumple tus reglas de limpieza en ", ["environments"], ", incluidos los worktrees."],
   "3e148eb095a29ac1": "Eliminar",
+  "b0761bfd0c1422fa": "¿Eliminar los archivos más antiguos?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Se eliminan de ", ["environments"], " los archivos con más de ", ["count"], " día."], "other": ["Se eliminan de ", ["environments"], " los archivos con más de ", ["count"], " días."] }]],
   "449bdf8b5897d197": [["count", "plural", { "one": ["Delegó ", ["count"], " tarea"], "other": ["Delegó ", ["count"], " tareas"] }]],
   "a0ab6f156dfbd7cf": [["count", "plural", { "one": ["Intentó delegar ", ["count"], " tarea"], "other": ["Intentó delegar ", ["count"], " tareas"] }]],
   "0e1af1cb6d4044af": [["count", "plural", { "one": ["Solicitó interrumpir ", ["count"], " hilo"], "other": ["Solicitó interrumpir ", ["count"], " hilos"] }]],

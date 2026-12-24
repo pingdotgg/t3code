@@ -90,3 +90,31 @@ export function storageCleanupConfirmation(environments: ReadonlyArray<string>, 
     confirmText: resolve(msg({ context: "verb, runs the cleanup" })`Delete`),
   };
 }
+
+/** Whether a new age deletes files an environment would have kept. */
+export function storageRetentionDeletesMore(
+  current: ReadonlyArray<number | null>,
+  next: number | null,
+): boolean {
+  return next !== null && current.some((days) => days === null || days > next);
+}
+
+export function storageRetentionConfirmation(
+  days: number,
+  environments: ReadonlyArray<string>,
+  resolve: M,
+) {
+  return {
+    title: resolve(msg("Delete older files?")),
+    message: resolve(
+      msg`${plural(
+        { count: days },
+        {
+          one: part`Files older than ${{ count: days }} day are deleted on ${{ environments: environments.join(", ") }}.`,
+          other: part`Files older than ${{ count: days }} days are deleted on ${{ environments: environments.join(", ") }}.`,
+        },
+      )}`,
+    ),
+    confirmText: resolve(msg({ context: "verb, runs the cleanup" })`Delete`),
+  };
+}

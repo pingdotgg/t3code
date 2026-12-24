@@ -3266,6 +3266,19 @@
   "c92f329cb0aeab31": "Usunąć teraz?",
   "1a1667a33dd15809": ["Zostanie usunięte wszystko, co pasuje do reguł czyszczenia na ", ["environments"], ", także worktree."],
   "3e148eb095a29ac1": "Usuń",
+  "b0761bfd0c1422fa": "Usunąć starsze pliki?",
+  "1ec121647c06613f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pliki starsze niż ", ["count"], " dzień zostaną usunięte na ", ["environments"], "."],
+        "few": ["Pliki starsze niż ", ["count"], " dni zostaną usunięte na ", ["environments"], "."],
+        "many": ["Pliki starsze niż ", ["count"], " dni zostaną usunięte na ", ["environments"], "."],
+        "other": ["Pliki starsze niż ", ["count"], " dnia zostaną usunięte na ", ["environments"], "."]
+      }
+    ]
+  ],
   "449bdf8b5897d197": [["count", "plural", { "few": ["Oddelegowano ", ["count"], " zadania"], "many": ["Oddelegowano ", ["count"], " zadań"], "one": ["Oddelegowano ", ["count"], " zadanie"], "other": ["Oddelegowano ", ["count"], " zadań"] }]],
   "a0ab6f156dfbd7cf": [["count", "plural", { "few": ["Próbowano oddelegować ", ["count"], " zadania"], "many": ["Próbowano oddelegować ", ["count"], " zadań"], "one": ["Próbowano oddelegować ", ["count"], " zadanie"], "other": ["Próbowano oddelegować ", ["count"], " zadań"] }]],
   "0e1af1cb6d4044af": [["count", "plural", { "few": ["Zażądano przerwań dla ", ["count"], " wątków"], "many": ["Zażądano przerwań dla ", ["count"], " wątków"], "one": ["Zażądano przerwań dla ", ["count"], " wątku"], "other": ["Zażądano przerwań dla ", ["count"], " wątków"] }]],

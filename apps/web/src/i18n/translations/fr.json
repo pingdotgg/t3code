@@ -10917,6 +10917,8 @@
   "c92f329cb0aeab31": "Supprimer maintenant ?",
   "1a1667a33dd15809": ["Tout ce qui correspond à vos règles de nettoyage sur ", ["environments"], " est supprimé, worktrees compris."],
   "3e148eb095a29ac1": "Supprimer",
+  "b0761bfd0c1422fa": "Supprimer les anciens fichiers ?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Les fichiers de plus de ", ["count"], " jour sont supprimés sur ", ["environments"], "."], "other": ["Les fichiers de plus de ", ["count"], " jours sont supprimés sur ", ["environments"], "."] }]],
   "a34c210fdd0ac8e8": [["count", "plural", { "one": ["Dernière exécution ", ["when"], ". ", ["bytes"], " récupérés. ", ["count"], " élément n’a pas pu être supprimé."], "other": ["Dernière exécution ", ["when"], ". ", ["bytes"], " récupérés. ", ["count"], " éléments n’ont pas pu être supprimés."] }]],
   "25e962f28e8be4fb": ["Dernière exécution ", ["when"], ". ", ["bytes"], " récupérés."],
   "04c843c8b869cb4d": "Impossible de charger la dernière exécution.",

@@ -10602,6 +10602,8 @@
   "c92f329cb0aeab31": "Ta bort nu?",
   "1a1667a33dd15809": ["Allt som dina rensningsregler matchar på ", ["environments"], " tas bort, även worktrees."],
   "3e148eb095a29ac1": "Ta bort",
+  "b0761bfd0c1422fa": "Ta bort äldre filer?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Filer äldre än ", ["count"], " dag tas bort på ", ["environments"], "."], "other": ["Filer äldre än ", ["count"], " dagar tas bort på ", ["environments"], "."] }]],
   "a34c210fdd0ac8e8": [["count", "plural", { "one": ["Senast körd ", ["when"], ". ", ["bytes"], " återvunnet. ", ["count"], " objekt kunde inte tas bort."], "other": ["Senast körd ", ["when"], ". ", ["bytes"], " återvunnet. ", ["count"], " objekt kunde inte tas bort."] }]],
   "25e962f28e8be4fb": ["Senast körd ", ["when"], ". ", ["bytes"], " återvunnet."],
   "04c843c8b869cb4d": "Kunde inte läsa in den senaste körningen.",

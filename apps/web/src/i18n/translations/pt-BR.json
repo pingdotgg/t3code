@@ -10822,6 +10822,8 @@
   "c92f329cb0aeab31": "Excluir agora?",
   "1a1667a33dd15809": ["Tudo que corresponde às suas regras de limpeza em ", ["environments"], " será excluído, incluindo worktrees."],
   "3e148eb095a29ac1": "Excluir",
+  "b0761bfd0c1422fa": "Excluir arquivos mais antigos?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Arquivos com mais de ", ["count"], " dia são excluídos de ", ["environments"], "."], "other": ["Arquivos com mais de ", ["count"], " dias são excluídos de ", ["environments"], "."] }]],
   "a34c210fdd0ac8e8": [["count", "plural", { "one": ["Última execução ", ["when"], ". ", ["bytes"], " recuperados. ", ["count"], " item não pôde ser removido."], "other": ["Última execução ", ["when"], ". ", ["bytes"], " recuperados. ", ["count"], " itens não puderam ser removidos."] }]],
   "25e962f28e8be4fb": ["Última execução ", ["when"], ". ", ["bytes"], " recuperados."],
   "04c843c8b869cb4d": "Não foi possível carregar a última execução.",

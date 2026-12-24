@@ -3251,6 +3251,8 @@
   "c92f329cb0aeab31": "Ta bort nu?",
   "1a1667a33dd15809": ["Allt som dina rensningsregler matchar på ", ["environments"], " tas bort, även worktrees."],
   "3e148eb095a29ac1": "Ta bort",
+  "b0761bfd0c1422fa": "Ta bort äldre filer?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Filer äldre än ", ["count"], " dag tas bort på ", ["environments"], "."], "other": ["Filer äldre än ", ["count"], " dagar tas bort på ", ["environments"], "."] }]],
   "449bdf8b5897d197": [["count", "plural", { "one": ["Delegerade ", ["count"], " uppgift"], "other": ["Delegerade ", ["count"], " uppgifter"] }]],
   "a0ab6f156dfbd7cf": [["count", "plural", { "one": ["Försökte delegera ", ["count"], " uppgift"], "other": ["Försökte delegera ", ["count"], " uppgifter"] }]],
   "0e1af1cb6d4044af": [["count", "plural", { "one": ["Begärde avbrott för ", ["count"], " tråd"], "other": ["Begärde avbrott för ", ["count"], " trådar"] }]],

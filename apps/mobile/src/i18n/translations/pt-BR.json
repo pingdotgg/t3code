@@ -3257,6 +3257,8 @@
   "c92f329cb0aeab31": "Excluir agora?",
   "1a1667a33dd15809": ["Tudo que corresponde às suas regras de limpeza em ", ["environments"], " será excluído, incluindo worktrees."],
   "3e148eb095a29ac1": "Excluir",
+  "b0761bfd0c1422fa": "Excluir arquivos mais antigos?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Arquivos com mais de ", ["count"], " dia são excluídos de ", ["environments"], "."], "other": ["Arquivos com mais de ", ["count"], " dias são excluídos de ", ["environments"], "."] }]],
   "449bdf8b5897d197": [["count", "plural", { "one": ["Delegou ", ["count"], " tarefa"], "other": ["Delegou ", ["count"], " tarefas"] }]],
   "a0ab6f156dfbd7cf": [["count", "plural", { "one": ["Tentou delegar ", ["count"], " tarefa"], "other": ["Tentou delegar ", ["count"], " tarefas"] }]],
   "0e1af1cb6d4044af": [["count", "plural", { "one": ["Pediu a interrupção de ", ["count"], " thread"], "other": ["Pediu a interrupção de ", ["count"], " threads"] }]],
