@@ -127,7 +127,7 @@ describe("markdownWithWideListItems", () => {
     ["\uFEFF-         first\r          second", "\uFEFF- first\r  second"],
     ["1. a\n   -      b\n   - c\n2. d", "1. a\n   - b\n   - c\n2. d"],
     ["> -         first\n>   - nested", "> - first\n>   - nested"],
-    ["-         <b>bold</b> rest", "- <b>bold</b> rest"],
+    ["-         <https://example.com>\n  - nested", "- <https://example.com>\n  - nested"],
   ])("gives %j as its text", (markdown, expected) => {
     expect(markdownWithWideListItems(markdown)).toBe(expected);
   });
@@ -148,7 +148,7 @@ describe("markdownWithWideListItems", () => {
       "a task, which would shift the task indexes",
       "-         first\n\n          - [ ] Same\n- [ ] Same",
     ],
-    ["HTML that would take in the lines after it", "-       <div>\n          more **bold**"],
+    ["HTML, which the phones do not draw", "-         a\n\n          <div>Important</div>"],
     ["a next line that would join its paragraph", "-         first\nsecond line"],
     ["a next line that would join it outside the quote", "> -         first\noutside"],
     ["a next line that would underline it", "-         first\n  -"],
