@@ -59,11 +59,10 @@ const layerFor = (options: { readonly readOnly: boolean }) =>
         },
       },
       workspace: {
-        // The dialog reads a chat link's path as written.
+        // A chat link to a file in the thread's folder reads it by its path in that folder.
         files: {
-          "/workspace/codething-mvp/src/math.ts":
-            "export const needle = 1;\nexport const hay = 2;\n",
-          "/workspace/codething-mvp/logo.png": "\u0089PNG",
+          "src/math.ts": "export const needle = 1;\nexport const hay = 2;\n",
+          "logo.png": "\u0089PNG",
         },
       },
     },
