@@ -14,6 +14,7 @@ import java.util.concurrent.Semaphore
 private const val BLOCK_BYTES = 256 * 1024
 private const val MAX_BLOCKS = 16
 private const val DOWNLOAD_TIMEOUT_MS = 20_000L
+private const val STALL_TIMEOUT_MS = 10_000
 
 // A chat can show many videos at once, and phones have few decoders.
 private val extractions = Semaphore(2)
@@ -58,8 +59,9 @@ private class RangedVideo(private val url: URL) : MediaDataSource() {
   private fun download(index: Long): ByteArray {
     val from = index * BLOCK_BYTES
     val connection = url.openConnection() as HttpURLConnection
-    connection.connectTimeout = remainingMs()
-    connection.readTimeout = remainingMs()
+    // The deadline is only checked between reads, so a stalled one must end by itself.
+    connection.connectTimeout = minOf(remainingMs(), STALL_TIMEOUT_MS)
+    connection.readTimeout = minOf(remainingMs(), STALL_TIMEOUT_MS)
     connection.setRequestProperty("Range", "bytes=$from-${from + BLOCK_BYTES - 1}")
     connection.setRequestProperty("Accept-Encoding", "identity")
     var complete = false
