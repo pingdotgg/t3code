@@ -231,10 +231,8 @@ export function useProjectScriptSettings(
         const updated = current.map((script) =>
           script.id === id ? next : releaseClaimedRoles(script, input),
         );
-        // A retried creation may have reached only some targets before failing.
-        return creating && !current.some((script) => script.id === id)
-          ? [...updated, next]
-          : updated;
+        // New here, or deleted while this edit waited for its turn, which must not drop the edit.
+        return current.some((script) => script.id === id) ? updated : [...updated, next];
       },
       id,
       input.keybinding,
