@@ -4637,6 +4637,7 @@ const ThreadViewBase = Html.component({
                 projectName: h.props.projectTitle,
                 theme: h.props.theme,
                 editor: model.editor,
+                keybindings: keybindingsOf(h.queries.config),
                 onClose: () => ThreadViewMessage.ClosedFileDialog(),
                 openInPanel: ThreadViewMessage.PressedFileDialogOpenInPanel(),
                 onEvent: (event) => {

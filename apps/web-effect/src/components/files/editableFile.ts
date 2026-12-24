@@ -258,7 +258,6 @@ export const RenderEditableFile = Mount.makeStream(
           const start = () => {
             if (instance !== file || editor !== null || !current.editable) return;
             const next: FileEditor = new edit.Editor<"file", CommentGroup, undefined>("file", {
-              searchPanel: "host",
               // The text document exists only once the editor attaches, as apps/web's onAttach.
               onAttach: (attached) => {
                 markersReady = true;
@@ -456,6 +455,8 @@ export const RenderEditableFile = Mount.makeStream(
           if (event.isComposing || event.keyCode === 229) return;
           event.preventDefault();
           dismiss();
+          // The blur leaves focus on the page, where the file dialog hears no keys.
+          node.closest<HTMLElement>('[data-slot="dialog-popup"]')?.focus({ preventScroll: true });
         };
         // Panel focus lands on the column's target and passes to the editor; the hand-off waits
         // a microtask, as apps/web's, because workspace focus checks that focus stayed there.

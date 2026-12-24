@@ -239,12 +239,22 @@ export const NO_FOCUS_CONTEXT: FocusContext = {
   keybindingCapture: false,
 };
 
+/** The file dialog over the chat, where focus counts as preview focus. */
+export const FILE_PREVIEW_DIALOG_ID = "file-preview-dialog";
+
 const focusContextOf = (active: Element | null): FocusContext =>
   active === null
     ? NO_FOCUS_CONTEXT
     : {
         terminalFocus: active.closest("[data-terminal-owner]") !== null,
-        previewFocus: active.closest("[data-preview-tab]") !== null,
+        // apps/web's isPreviewFocused: keys pressed in the file dialog are not for the chat behind
+        // it. Only focus inside it counts: this is read on focus changes, and none follows its close.
+        previewFocus:
+          active.closest("[data-preview-tab]") !== null ||
+          active.ownerDocument
+            .getElementById(FILE_PREVIEW_DIALOG_ID)
+            ?.closest('[data-slot="dialog-popup"]')
+            ?.contains(active) === true,
         keybindingCapture: active.closest("[data-keybinding-capture]") !== null,
       };
 
