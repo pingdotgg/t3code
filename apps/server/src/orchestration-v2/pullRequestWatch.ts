@@ -23,6 +23,8 @@ import * as Schema from "effect/Schema";
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
 /** How long a head may go without any check before the agent is told none reported. */
 export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
+/** How long an edited remark must stay unchanged before its final text is reported. */
+const EDIT_SETTLE_MS = 5 * 60_000;
 const LISTED_ITEMS = 10;
 const SNIPPET_LENGTH = 200;
 
@@ -36,6 +38,7 @@ export type PullRequestWatchChange =
     }
   | { readonly kind: "checks-awaiting-approval"; readonly checks: ReadonlyArray<PullRequestCheck> }
   | { readonly kind: "remarks"; readonly remarks: ReadonlyArray<PullRequestComment> }
+  | { readonly kind: "edited-remarks"; readonly remarks: ReadonlyArray<PullRequestComment> }
   | { readonly kind: "no-checks"; readonly minutes: number }
   | { readonly kind: "conflicting" }
   | { readonly kind: "needs-rebase" }
@@ -46,6 +49,9 @@ export interface PullRequestWatchReport {
   readonly next: ThreadPullRequestWatch;
   readonly exhausted: boolean;
 }
+
+export const isRemarksChange = (change: PullRequestWatchChange) =>
+  change.kind === "remarks" || change.kind === "edited-remarks";
 
 const isFailedCheck = (check: PullRequestCheck) =>
   check.status === "failure" || check.status === "cancelled";
@@ -132,6 +138,11 @@ function isReviewAcknowledgement(
   const failures = preMergeFailuresDigest(remark.body);
   return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
+
+type PendingEdit = NonNullable<ThreadPullRequestWatch["pendingEdits"]>[number];
+
+export const pullRequestEditSettled = (edit: PendingEdit, now: number) =>
+  now - Date.parse(edit.heldAt) >= EDIT_SETTLE_MS;
 
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
@@ -350,13 +361,37 @@ export function evaluatePullRequestWatch(
   const actionable = fresh.filter(
     (remark) => !isReviewAcknowledgement(remark, watch.reportedPreMergeFailures),
   );
-  for (const remark of actionable) {
+  // Bots rewrite one comment many times, so an edit of a remark from before the watermark waits
+  // until it stops changing. A remark the watch has not seen is news at once, edited or not.
+  const seenBefore = (remark: PullRequestComment) => {
+    const at = Date.parse(remark.createdAt);
+    return at < through || (at === through && watch.remarkIds.includes(remark.id));
+  };
+  const posted = actionable.filter((remark) => !seenBefore(remark));
+  const heldEdits = new Map(watch.pendingEdits?.map((edit) => [edit.id, edit]));
+  const settled: PullRequestComment[] = [];
+  const pendingEdits: PendingEdit[] = remarks === null ? [...heldEdits.values()] : [];
+  for (const remark of remarks ?? []) {
+    const edit = heldEdits.get(remark.id);
+    const isNewEdit = actionable.includes(remark) && seenBefore(remark);
+    if (!isNewEdit && (edit === undefined || fresh.includes(remark))) continue;
+    if (edit?.editedAt !== activeAt(remark)) {
+      pendingEdits.push({
+        id: remark.id,
+        editedAt: activeAt(remark),
+        heldAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+      });
+    } else if (pullRequestEditSettled(edit, now)) settled.push(remark);
+    else pendingEdits.push(edit);
+  }
+  for (const remark of [...posted, ...settled]) {
     if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;
     const digest = preMergeFailuresDigest(remark.body);
     if (digest !== null) reportedPreMergeFailures = { remarkId: remark.id, digest };
     else if (reportedPreMergeFailures?.remarkId === remark.id) reportedPreMergeFailures = undefined;
   }
-  if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
+  if (posted.length > 0) changes.push({ kind: "remarks", remarks: posted });
+  if (settled.length > 0) changes.push({ kind: "edited-remarks", remarks: settled });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
   const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
@@ -396,7 +431,7 @@ export function evaluatePullRequestWatch(
   // Null records an empty baseline; historical IDs are saved without waking the watch.
   const mergeQueueRemovalId = removal?.id ?? watch.mergeQueueRemovalId ?? null;
 
-  const commentsOnly = changes.length > 0 && changes.every((change) => change.kind === "remarks");
+  const commentsOnly = changes.length > 0 && changes.every(isRemarksChange);
   const progress = headMoved || (changes.length > 0 && !commentsOnly);
   const wakes = (progress ? 0 : watch.wakes) + (commentsOnly ? 1 : 0);
   return {
@@ -411,6 +446,7 @@ export function evaluatePullRequestWatch(
       awaitingApproval,
       remarksThrough,
       remarkIds,
+      ...(pendingEdits.length > 0 && { pendingEdits }),
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
       conflicting,
       rebaseRequired,
@@ -558,8 +594,9 @@ function changeLines(
         `- All ${change.count} ${change.required ? "required " : ""}${change.count === 1 ? "check" : "checks"} passed${context.commit}.`,
       ];
     case "remarks":
+    case "edited-remarks":
       return [
-        `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,
+        `- ${change.remarks.length} ${change.kind === "remarks" ? "new" : "edited"} ${change.remarks.length === 1 ? "comment" : "comments"}:`,
         ...listed(change.remarks, (remark) => {
           const where = remark.path === null ? "" : ` on ${remark.path}`;
           const body = snippet(remark.body);
@@ -594,6 +631,7 @@ const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
   "checks-finished": "checks finished",
   "checks-awaiting-approval": "checks await approval",
   remarks: "new comments",
+  "edited-remarks": "edited comments",
   "no-checks": "no checks reported",
   conflicting: "merge conflict",
   "needs-rebase": "rebase required",

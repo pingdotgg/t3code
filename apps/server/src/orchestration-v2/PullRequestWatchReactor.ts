@@ -57,6 +57,8 @@ import {
   evaluatePullRequestWatch,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
+  isRemarksChange,
+  pullRequestEditSettled,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
 
@@ -219,6 +221,12 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .sort()
     .join("\n");
 
+// Nothing on the host changes when an edited remark settles, so its deadline prompts a read.
+const editsDue = (group: WatchGroup, now: number) =>
+  group.targets.some(({ watch }) =>
+    watch.pendingEdits?.some((edit) => pullRequestEditSettled(edit, now)),
+  );
+
 function planRead(
   group: WatchGroup,
   last: LastRead | undefined,
@@ -240,6 +248,7 @@ function planRead(
     const read =
       last.inFlight ||
       !last.remarksComplete ||
+      editsDue(group, now) ||
       last.fingerprint !== group.fingerprint ||
       now - last.at >= QUIET_REREAD_MS;
     return { detail: read || checksDue, activity: read };
@@ -247,6 +256,7 @@ function planRead(
   const activity =
     last.remarks !== fingerprint.remarks ||
     !last.remarksComplete ||
+    editsDue(group, now) ||
     now - last.at >= FINGERPRINT_REREAD_MS;
   return {
     detail:
@@ -264,6 +274,9 @@ const checksBeforeOf = ({ watch }: WatchTarget) => ({
   ...(watch.pushedAt !== undefined && { pushedAtBefore: watch.pushedAt }),
 });
 
+const pendingEditsKey = ({ pendingEdits = [] }: ThreadPullRequestWatch) =>
+  pendingEdits.map(({ id, editedAt, heldAt }) => `${id} ${editedAt} ${heldAt}`).join("\n");
+
 function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatch): boolean {
   return (
     left.startedAt === right.startedAt &&
@@ -275,6 +288,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.awaitingApproval ?? []).join("\n") === (right.awaitingApproval ?? []).join("\n") &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
+    pendingEditsKey(left) === pendingEditsKey(right) &&
     left.reportedPreMergeFailures?.remarkId === right.reportedPreMergeFailures?.remarkId &&
     left.reportedPreMergeFailures?.digest === right.reportedPreMergeFailures?.digest &&
     left.conflicting === right.conflicting &&
@@ -716,7 +730,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const newWatch =
       last === undefined || group.targets.some((target) => !last.watches.has(watchKey(target)));
     let pending = newWatch ? undefined : last.pending;
-    const restart = last?.remarksComplete === false && !pending;
+    const restart = !pending && (last?.remarksComplete === false || editsDue(group, now));
     if (newWatch || restart || (fingerprint !== null && last.remarks !== fingerprint.remarks)) {
       // A new watch or changed host remarks needs a fresh view of every tail.
       threadTails.delete(group.key);
@@ -823,7 +837,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         pending = undefined;
       } else if (pending) {
         const since = Math.min(
-          ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
+          ...group.targets.flatMap(({ watch }) => [
+            Date.parse(watch.remarksThrough),
+            ...(watch.pendingEdits ?? []).map((edit) => Date.parse(edit.editedAt)),
+          ]),
         );
         for (const comment of page.comments) {
           if (Date.parse(comment.editedAt ?? comment.createdAt) >= since) {
@@ -909,7 +926,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             headSha: report.next.headSha,
             report,
           }),
-          includesRemarks: report.changes.some((change) => change.kind === "remarks"),
+          includesRemarks: report.changes.some(isRemarksChange),
         };
         // An ending watch keeps what this pass saw, so watching again starts from it.
         return hold(

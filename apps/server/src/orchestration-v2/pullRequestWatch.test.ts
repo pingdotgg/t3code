@@ -15,6 +15,8 @@ const evaluatePullRequestWatch = (
   ...args: Parameters<typeof evaluate> extends [...infer Head, number] ? Head : never
 ) => evaluate(...args, 0);
 
+const SETTLED = 5 * 60_000;
+
 const STARTED = "2026-10-02T12:00:00.000Z";
 
 const watch = (overrides: Partial<ThreadPullRequestWatch> = {}): ThreadPullRequestWatch => ({
@@ -845,7 +847,7 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
-  it("reports edits after the watermark once and counts them toward the wake limit", () => {
+  it("reports a settled edit once and counts it toward the wake limit", () => {
     const old = remark("greptile[bot]", "2026-10-02T11:00:00Z");
     const watching = watch({
       headSha: "aaaaaaaaaa",
@@ -854,13 +856,17 @@ describe("evaluatePullRequestWatch", () => {
     });
     assert.deepEqual(evaluatePullRequestWatch(watching, detail(), [old]).changes, []);
     const edited = { ...old, editedAt: "2026-10-02T12:06:00Z" };
-    const report = evaluatePullRequestWatch(watching, detail(), [edited]);
-    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [edited] }]);
+    const holding = evaluatePullRequestWatch(watching, detail(), [edited]);
+    assert.deepEqual(holding.changes, []);
+    const unread = evaluate(holding.next, detail(), null, SETTLED);
+    assert.deepEqual(unread.changes, []);
+    const report = evaluate(unread.next, detail(), [edited], SETTLED);
+    assert.deepEqual(report.changes, [{ kind: "edited-remarks", remarks: [edited] }]);
     assert.equal(report.next.remarksThrough, edited.editedAt);
     assert.deepEqual(report.next.remarkIds, [old.id]);
     assert.isTrue(report.exhausted);
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [edited]).changes, []);
-    const late = { ...edited, id: "late" };
+    const late = { ...edited, id: "late", createdAt: edited.editedAt };
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [edited, late]).changes, [
       { kind: "remarks", remarks: [late] },
     ]);
@@ -884,6 +890,11 @@ describe("evaluatePullRequestWatch", () => {
       return report.changes.filter((change) => change.kind === "remarks").length;
     });
     assert.deepEqual(reportedAsNew, [1, 0, 0, 0]);
+    const final = reads.at(-1)!;
+    assert.deepEqual(evaluate(watching, detail(), [final], SETTLED - 1).changes, []);
+    const report = evaluate(watching, detail(), [final], SETTLED);
+    assert.deepEqual(report.changes, [{ kind: "edited-remarks", remarks: [final] }]);
+    assert.deepEqual(evaluate(report.next, detail(), [final], 2 * SETTLED).changes, []);
   });
 
   it("does not treat a failed check read as a rerun", () => {
@@ -955,8 +966,10 @@ describe("evaluatePullRequestWatch", () => {
       ...codexSummary("completed", false, "✅ Completed"),
       editedAt: "2026-10-02T12:06:00Z",
     };
-    const result = evaluatePullRequestWatch(first.next, detail(), [completed]);
-    assert.deepEqual(result.changes, [{ kind: "remarks", remarks: [completed] }]);
+    const holding = evaluatePullRequestWatch(first.next, detail(), [completed]);
+    assert.deepEqual(holding.changes, []);
+    const result = evaluate(holding.next, detail(), [completed], SETTLED);
+    assert.deepEqual(result.changes, [{ kind: "edited-remarks", remarks: [completed] }]);
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
   });
 
@@ -974,16 +987,16 @@ describe("evaluatePullRequestWatch", () => {
       "All passed",
       limit + title,
     ].map((body, minute) => {
-      const report = evaluatePullRequestWatch(watching, detail(), [
-        {
-          ...remark("coderabbitai[bot]", "2026-10-02T12:05:00Z", body),
-          id: "summary",
-          kind: "issue-comment",
-          editedAt: `2026-10-02T12:1${minute}:00Z`,
-        },
-      ]);
-      watching = report.next;
-      return report.changes.length;
+      const summary: PullRequestComment = {
+        ...remark("coderabbitai[bot]", "2026-10-02T12:05:00Z", body),
+        id: "summary",
+        kind: "issue-comment",
+        editedAt: `2026-10-02T12:1${minute}:00Z`,
+      };
+      const read = evaluatePullRequestWatch(watching, detail(), [summary]);
+      const later = evaluate(read.next, detail(), [summary], SETTLED);
+      watching = later.next;
+      return read.changes.length + later.changes.length;
     });
     assert.deepEqual(wakes, [1, 0, 1, 0, 1, 1]);
   });

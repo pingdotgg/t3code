@@ -1428,6 +1428,85 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
+  // regression: #30342
+  it.effect("wakes once with the final text of an edited comment on a quiet host", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key, watch } = yield* createWatchedThread("settled-edit");
+      const at = watch.startedAt;
+      const remarkAt = (seconds: number) =>
+        DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + seconds * 1_000));
+      const posted: PullRequestComment = {
+        id: "status",
+        kind: "issue-comment",
+        author: { login: "status-bot[bot]", name: null, avatarUrl: null },
+        body: "Queued",
+        createdAt: remarkAt(1),
+        url: null,
+        path: null,
+        reviewState: null,
+      };
+      let comment = posted;
+      let activityReads = 0;
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: () =>
+                Effect.succeed({
+                  ...watchedPullRequestDetail({
+                    projectId: ProjectId.make(`${threadId}-project`),
+                    number: key.number,
+                    at,
+                  }),
+                  checks: [{ name: "lint", status: "success", description: null, url: null }],
+                }),
+              watchFingerprint: () =>
+                Effect.sync(() => ({ status: "same", remarks: comment.body })),
+              activity: (ref) =>
+                Effect.sync(() => {
+                  if (ref.projectId === `${threadId}-project`) activityReads += 1;
+                  return {
+                    comments: [comment],
+                    commentCount: 1,
+                    commentsTruncated: false,
+                    reviewThreads: [],
+                    commits: [],
+                  };
+                }),
+            }),
+          ),
+        ),
+      );
+      const wakes = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) => messages.flatMap((message) => (message.notification ? message.text : [])),
+      );
+      yield* reactor.sweep;
+      for (const [body, seconds] of [
+        ["Running", 120],
+        ["Finished", 240],
+      ] as const) {
+        yield* TestClock.adjust("2 minutes");
+        comment = { ...posted, body, editedAt: remarkAt(seconds) };
+        yield* reactor.sweep;
+      }
+      assert.lengthOf(yield* wakes, 1);
+      for (let sweep = 0; sweep < 5; sweep += 1) {
+        yield* TestClock.adjust("2 minutes");
+        yield* reactor.sweep;
+      }
+      const [first, second, ...rest] = yield* wakes;
+      assert.include(first, "1 new comment:");
+      assert.include(second, "1 edited comment:");
+      assert.include(second, "Finished");
+      assert.deepEqual(rest, []);
+      assert.equal(activityReads, 4);
+    }),
+  );
+
   it.effect("combines new approvals behind a busy turn only for the same watched head", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
