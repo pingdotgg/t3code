@@ -1637,10 +1637,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const sentMessages = useAtomValue(threadSentMessagesAtom(threadRef));
   const sentEntries = useMemo(
     () =>
-      sentMessages.map((message) =>
-        pendingMessageEntry({ ...threadRef, ...message, attachments: [] }),
-      ),
-    [sentMessages, threadRef],
+      sentMessages
+        .filter(({ messageId }) => !userMessages.some(({ id }) => id === messageId))
+        .map((message) => pendingMessageEntry({ ...threadRef, ...message, attachments: [] })),
+    [sentMessages, threadRef, userMessages],
   );
   const retryablePreparation = useMemo(
     () =>
@@ -1812,7 +1812,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       });
     }
     for (const sentEntry of sentEntries) {
-      if (presented.some((entry) => entry.id === sentEntry.id)) continue;
       listed.push({
         type: "user-message",
         key: sentEntry.id,

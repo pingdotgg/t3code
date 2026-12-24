@@ -22,7 +22,8 @@ interface SentEntry {
 const NO_ENTRIES: ReadonlyArray<SentEntry> = [];
 
 /**
- * Messages shown from the tap on Send until their thread holds the server's copy. Only a mounted
+ * Messages from the tap on Send until the server accepted them and their thread synced past that.
+ * The thread can hold the server's copy a little earlier, so a timeline skips those. Only a mounted
  * `messagesAtom` follows the thread, so a send that waits offline does not keep a thread loaded.
  */
 export function createSentThreadMessages(input: {
@@ -50,14 +51,18 @@ export function createSentThreadMessages(input: {
 
   const isOutstanding = (entry: SentEntry, state: EnvironmentThreadState) => {
     if (state.status === "deleted") return false;
-    // The timeline draws turn items, which can arrive after the message record.
-    const messages = Option.getOrUndefined(state.data)?.visibleTurnItems.flatMap(({ item }) =>
-      item.type === "user_message" ? [{ id: item.messageId }] : [],
-    );
-    const { messageId } = entry.message;
-    const write = { messageId, sequence: entry.accepted?.sequence };
-    if (threadHasCaughtUpTo(write, { sequence: state.sequence, messages })) return false;
     if (entry.accepted === undefined) return true;
+    const { sequence } = entry.accepted;
+    // The timeline draws turn items, which can arrive after the message record. Every update of
+    // the thread runs this, so only a server that reports no sequence has its rows walked.
+    const messages =
+      sequence === undefined
+        ? Option.getOrUndefined(state.data)?.visibleTurnItems.flatMap(({ item }) =>
+            item.type === "user_message" ? [{ id: item.messageId }] : [],
+          )
+        : undefined;
+    const write = { messageId: entry.message.messageId, sequence };
+    if (threadHasCaughtUpTo(write, { sequence: state.sequence, messages })) return false;
     // A sync that began after the server accepted the send would have brought it, so a server
     // restored from a backup no longer has it.
     if (state.status !== "live") {

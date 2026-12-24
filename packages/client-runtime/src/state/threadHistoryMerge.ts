@@ -48,6 +48,25 @@ export function oldestHistorySeam(
   return first && { seamItemId: first.sourceItemId, ordinal: first.item.ordinal };
 }
 
+/**
+ * Whether a page of the newest rows reaches back to the oldest row held, so that installing it
+ * drops no turn. A timeline that grew live can start before the page or fill the page's gap.
+ */
+export function pageReachesHeldRows(
+  held: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  page: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  gaps: ReadonlyArray<ThreadHistoryGap> = [],
+): boolean {
+  const oldest = oldestHistorySeam(held);
+  if (oldest === undefined) return true;
+  return (
+    page.some((row) => row.sourceItemId === oldest.seamItemId) &&
+    !gaps.some((gap) =>
+      held.some(({ item }) => item.ordinal > gap.afterOrdinal && item.ordinal < gap.ordinal),
+    )
+  );
+}
+
 /** Whether `cursor` still loads rows the timeline lacks: its top, or one of its gaps. */
 export function holdsHistoryCursor(history: ThreadHistoryMeta, cursor: string): boolean {
   return (

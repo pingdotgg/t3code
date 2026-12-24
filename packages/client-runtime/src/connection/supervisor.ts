@@ -1239,14 +1239,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const answersQuickly = (routeKind: ConnectionRouteKind | undefined) =>
     routeKind === "loopback" || routeKind === "lan";
 
-  // Nearby, a request without a reply more often means a busy host than a dead socket.
-  const mayHaveKilledSocket = (
-    signal: ConnectedLeaseSignal,
-    routeKind: ConnectionRouteKind | undefined,
-  ) =>
-    isResume(signal) ||
-    (signal._tag === "Wakeup" && signal.reason === "network-changed") ||
-    (signal._tag === "RequestUnanswered" && !answersQuickly(routeKind));
+  // A request without a reply is not listed: it more often means a slow request than a dead socket.
+  const mayHaveKilledSocket = (signal: ConnectedLeaseSignal) =>
+    isResume(signal) || (signal._tag === "Wakeup" && signal.reason === "network-changed");
 
   const probeTimeoutFor = (
     next: ConnectedLeaseSignal,
@@ -1419,7 +1414,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       let replacementDue: Fiber.Fiber<void> | undefined;
       let framesWhenArmed = 0;
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
-        if (replacement !== undefined || !mayHaveKilledSocket(signal, routeKind)) return;
+        if (replacement !== undefined || !mayHaveKilledSocket(signal)) return;
         if (replacementDue !== undefined) {
           if (!isLongResume(signal)) return;
           yield* Fiber.interrupt(replacementDue);

@@ -86,6 +86,7 @@ import {
   mergeRestoredHistoryMessagesIntoProjection,
   nextEarlierHistoryContinuationBudget,
   oldestHistorySeam,
+  pageReachesHeldRows,
   type ThreadHistoryGap,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
@@ -2000,7 +2001,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ) {
         return;
       }
-      // Installing a page would drop the older ones the user loaded.
+      // Installing a page would drop the older ones the user loaded, so do not ask for it.
       const held = yield* SubscriptionRef.get(state);
       if (held.status === "deleted" || held.history.expanded) return;
       const deferTurns = !(yield* Ref.get(deferTurnsDisabled));
@@ -2034,7 +2035,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (
             Option.isSome(current.data) &&
             (eventLogId !== snapshot.eventLogId ||
-              snapshot.snapshotSequence <= (yield* SubscriptionRef.get(lastSequence)))
+              snapshot.snapshotSequence <= (yield* SubscriptionRef.get(lastSequence)) ||
+              // The resume from the cursor brings the new rows without dropping these.
+              !pageReachesHeldRows(
+                current.data.value.visibleTurnItems,
+                snapshot.projection.visibleTurnItems,
+                history.gaps,
+              ))
           ) {
             return;
           }

@@ -144,6 +144,50 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
     },
   );
 
+  it.effect("keeps turns that grew live when the newest page starts after them", () => {
+    const box = Thread.box("env-thread-page-after-held", { serverConfig: paginatedServerConfig });
+    const rows = [1, 2, 3].map((n) => Thread.workItem(`grown-live-${n}`, null, n));
+    let requests = 0;
+
+    return Story.make({ name: "thread-page-after-held", hosts: [box] })(
+      Thread.open(box, {
+        bounded: () => {
+          requests += 1;
+          const turnItems = requests === 1 ? rows.slice(2) : rows;
+          return Thread.boundedSnapshot(
+            requests === 1 ? 9 : 11,
+            Thread.projection({ title: "Newest page", turnItems }),
+            3,
+            { historyCursor: "older-1", hasMoreHistory: true },
+          );
+        },
+      }),
+      Thread.mount(box, THREAD_ID),
+      Thread.acceptSub(box),
+      Thread.push(box, Thread.snapshot(7, Thread.projection({ turnItems: rows })), Thread.synced()),
+      Thread.await(box, THREAD_ID, { status: "live", sequence: 7 }),
+      Connection.setEndpoint(box, { socketOpenDelay: "1 second" }),
+      Story.Host.dropSockets(box),
+      Story.advance("1 second"),
+      Story.settle(),
+      Thread.expectHost(box, { boundedRequests: 1 }),
+      Story.advance("1 second"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+      Thread.push(box, Thread.titleEvent(THREAD, 9, "Resumed"), Thread.synced()),
+      Thread.await(box, THREAD_ID, { status: "live", title: "Resumed", sequence: 9 }),
+      Thread.expect(box, THREAD_ID, { visibleItems: rows.map((row) => row.id) }),
+
+      // This page reaches the oldest row.
+      Connection.setEndpoint(box, { socketOpenDelay: "10 seconds" }),
+      Story.Host.dropSockets(box),
+      Story.settle(),
+      Story.advance("5 seconds"),
+      Thread.await(box, THREAD_ID, { title: "Newest page", sequence: 11 }),
+      Story.advance("10 seconds"),
+    );
+  });
+
   it.effect("keeps the newest page when a snapshot the socket sent earlier lands after it", () => {
     const box = Thread.box("env-thread-late-snapshot", { serverConfig: paginatedServerConfig });
     const run = Thread.deferredRun("late-snapshot", 1, { itemCount: 3, lastOrdinal: 3 });
