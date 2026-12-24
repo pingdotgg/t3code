@@ -23,6 +23,13 @@ const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
   event.type.startsWith("provider-session.") ||
   (event.type === "turn-item.updated" && event.payload.type === "error");
 
+// Followed from here on: a window can be used up and refill before the next sweep.
+const startsLimitWait = (event: OrchestrationV2DomainEvent) =>
+  (event.type === "turn-item.updated" &&
+    event.payload.type === "error" &&
+    event.payload.failure.class === "usage_limit") ||
+  (event.type === "thread.metadata-updated" && event.payload.limitRecovery?.autoResume === true);
+
 const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -34,9 +41,17 @@ const makeSweep = Effect.gen(function* () {
   let refillsSeen = 0;
   let refillsHandled = 0;
   const due = DueHint.make();
+  const followRefills = Effect.gen(function* () {
+    if (refills !== null) return;
+    const tracker = makeRefillTracker();
+    refills = tracker;
+    tracker.observe(yield* registry.getProviders, DateTime.toEpochMillis(yield* DateTime.now));
+  });
   yield* forkParked(
     Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
-      affectsLimitRecovery(event) ? due.invalidate : Effect.void,
+      affectsLimitRecovery(event)
+        ? Effect.andThen(due.invalidate, startsLimitWait(event) ? followRefills : Effect.void)
+        : Effect.void,
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
@@ -106,11 +121,9 @@ const makeSweep = Effect.gen(function* () {
     if (acted) return;
     refillsHandled = refill;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
-    if (wakeAt === null) refills = null;
-    else if (refills === null) {
-      refills = makeRefillTracker();
-      refills.observe(yield* registry.getProviders, nowMs);
-    }
+    if (wakeAt !== null) yield* followRefills;
+    // A thread that began waiting during this sweep keeps its readings.
+    else if ((yield* due.version) === readVersion) refills = null;
     yield* due.record(readVersion, wakeAt ?? Infinity, nowMs);
   });
 });

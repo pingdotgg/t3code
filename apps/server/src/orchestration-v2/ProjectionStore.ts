@@ -7542,12 +7542,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND error.node_id IS json_extract(${run}.payload_json, '$.rootNodeId')
           ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
           LIMIT 1
-        ), 0)
-        AND ${standingResetOf(alias)} IS NULL`;
+        ), 0)`;
     };
 
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
+        // Startup waits for the active limits and does not retry them, so it skips this lookup.
+        const standingReset = (alias: string) =>
+          options.activeLimitsOnly ? sql`NULL` : standingResetOf(alias);
         const rows = yield* sql<{
           readonly payload_json: string;
           readonly updated_at: string;
@@ -7569,7 +7571,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
             END AS refusals,
-            ${standingResetOf("r")} AS standing_reset_at,
+            ${standingReset("r")} AS standing_reset_at,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
@@ -7603,9 +7605,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
             LIMIT 1
           )
-          ${refusedSourceOf("c1", "r")}
-          ${refusedSourceOf("c2", "c1")}
-          ${refusedSourceOf("c3", "c2")}
+          ${refusedSourceOf("c1", "r")} AND ${standingReset("c1")} IS NULL
+          ${refusedSourceOf("c2", "c1")} AND ${standingReset("c2")} IS NULL
+          ${refusedSourceOf("c3", "c2")} AND ${standingReset("c3")} IS NULL
           WHERE t.deleted_at IS NULL
             AND ${options.threadId === undefined ? sql`1` : sql`t.thread_id = ${options.threadId}`}
             AND t.provider_instance_id = r.provider_instance_id

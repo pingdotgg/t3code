@@ -190,6 +190,11 @@ it.effect.each([
     readings: [[100], [0]],
     newLimit: true,
   },
+  {
+    name: "resumes early when the window runs out and refills between two sweeps",
+    readings: [[100], [20]],
+    betweenSweeps: true,
+  },
   { name: "waits while the window stays near its limit", readings: [[100], [99]], waits: true },
   { name: "waits when the readings miss the limit", readings: [[40], [41]], waits: true },
   {
@@ -205,7 +210,7 @@ it.effect.each([
   },
 ])("a thread armed until the reset $name", (row) =>
   Effect.gen(function* () {
-    const { readings, refusedWithoutReset, newLimit, manualSnooze, waits } = row;
+    const { readings, refusedWithoutReset, newLimit, manualSnooze, betweenSweeps, waits } = row;
     const now = yield* DateTime.now;
     const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 4 }));
     const driver = ProviderDriverKind.make("codex");
@@ -238,7 +243,7 @@ it.effect.each([
           },
         },
       ]);
-      yield* TestClock.adjust("10 seconds");
+      if (!betweenSweeps) yield* TestClock.adjust("10 seconds");
     });
     const layerRegistry = Layer.effect(
       ProviderRegistry.ProviderRegistry,
@@ -339,10 +344,13 @@ it.effect.each([
           threadId,
           snoozedUntil: DateTime.formatIso(snoozedUntil),
         });
-      } else yield* arm(run.id, resetAt);
+      } else if (!betweenSweeps) yield* arm(run.id, resetAt);
       yield* Layer.build(UsageLimitRecoveryWorker.layer);
-      yield* TestClock.adjust("1 minute");
+      // The sweep at startup arms the thread; the next is due after both readings are in.
+      yield* TestClock.adjust(betweenSweeps ? "1 second" : "1 minute");
+      assert.isTrue((yield* getThread).thread.limitRecovery?.autoResume);
       for (const usedPercents of readings) yield* read(usedPercents);
+      if (betweenSweeps) yield* TestClock.adjust("10 seconds");
       const { runs, thread } = yield* getThread;
       assert.lengthOf(runs, waits ? 1 : 2);
       if (manualSnooze) {
@@ -351,6 +359,7 @@ it.effect.each([
       }
       if (waits) return;
       assert.isNull(thread.snoozedUntil);
+      if (betweenSweeps) return;
 
       if (newLimit) {
         yield* TestClock.adjust("1 hour");
