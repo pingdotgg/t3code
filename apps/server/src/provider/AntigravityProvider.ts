@@ -431,30 +431,30 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* FiberHandle.run(
       usageRead,
       withUsageAccess(usageAccess, options.probeUsage).pipe(
-        Effect.flatMap(
-          Effect.fnUntraced(function* (result: AntigravityUsageResult) {
+        Effect.flatMap((result: AntigravityUsageResult) =>
+          Effect.map(licenseAccountId(result.cliEmail), (accountId) => ({ result, accountId })),
+        ),
+        Effect.flatMap(({ result, accountId }) =>
+          SubscriptionRef.update(metadata, (state) => {
             const { cliEmail, ...probed } = result;
-            const accountId = yield* licenseAccountId(cliEmail);
-            yield* SubscriptionRef.update(metadata, (state) => {
-              const { draft } = state;
-              const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
-              return {
-                ...state,
-                // An older health check or session must not relabel these windows.
-                authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
-                license: cliRead ? licenseForAccount(state, accountId) : state.license,
-                draft: {
-                  ...draft,
-                  auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
-                  usageLimits: cliRead
-                    ? probed
-                    : resolveUsageLimitsAfterProbe({
-                        published: draft.usageLimits,
-                        probed,
-                      }),
-                },
-              };
-            });
+            const { draft } = state;
+            const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
+            return {
+              ...state,
+              // An older health check or session must not relabel these windows.
+              authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
+              license: cliRead ? licenseForAccount(state, accountId) : state.license,
+              draft: {
+                ...draft,
+                auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
+                usageLimits: cliRead
+                  ? probed
+                  : resolveUsageLimitsAfterProbe({
+                      published: draft.usageLimits,
+                      probed,
+                    }),
+              },
+            };
           }),
         ),
         // Enrichment cannot change published limits; a health check publishes them.
@@ -532,6 +532,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
+      const license = licenseForAccount(state, accountId);
       const message =
         errorMessage ??
         (authenticated
@@ -541,7 +542,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : authUncheckedMessage);
       return {
         ...state,
-        license: licenseForAccount(state, accountId),
+        license,
+        authRevision: license === state.license ? state.authRevision : state.authRevision + 1,
         draft: {
           ...draft,
           auth: {
@@ -660,12 +662,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const accountChanged = isOtherAccount(before.draft, sessionEmail);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
-      const authUnchanged = state.authRevision === before.authRevision;
-      if (!authUnchanged && state.draft.auth.status === "unauthenticated") {
+      if (
+        state.authRevision !== before.authRevision &&
+        state.draft.auth.status === "unauthenticated"
+      ) {
         return [supportedRuntimeModes, state] as const;
       }
       const { message: _previousMessage, ...draft } = state.draft;
-      const email = authUnchanged ? sessionEmail : draft.auth.email;
+      const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
@@ -674,7 +678,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         draft.slashCommands;
       const next = {
         authRevision: state.authRevision + 1,
-        license: authUnchanged ? licenseForAccount(state, accountId) : state.license,
+        license:
+          state.authRevision === before.authRevision
+            ? licenseForAccount(state, accountId)
+            : state.license,
         supportsAudioInput,
         draft: {
           ...draft,
@@ -911,7 +918,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }),
     onConfigOptionsUpdated,
     onAvailableCommands,
-    // A check started before sign-in may still return the previous account's identity.
+    // The new sign-in may be another account. Clear and republish its limits so a failed read
+    // cannot fall back to them; the session start then reads the new account's limits.
     onSignedIn: resetUsage.pipe(
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {

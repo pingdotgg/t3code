@@ -256,6 +256,15 @@ function verificationErrorInfo(text: string) {
   return undefined;
 }
 
+const LICENSE_DENIAL = "You do not have a valid license of this product";
+const INVALID_LICENSE = makeProviderFailure({
+  class: "permission_error",
+  code: "INVALID_LICENSE",
+  message:
+    "This Google account lacks a valid Antigravity license (#3501). Check your subscription or switch to a licensed account.",
+  retryable: false,
+});
+
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
@@ -277,20 +286,7 @@ function turnFailure(
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
-  if (
-    text.includes("(#3501)") &&
-    text.includes("You do not have a valid license of this product")
-  ) {
-    return reusable(
-      makeProviderFailure({
-        class: "permission_error",
-        code: "INVALID_LICENSE",
-        message:
-          "This Google account lacks a valid Antigravity license (#3501). Check your subscription or switch to a licensed account.",
-        retryable: false,
-      }),
-    );
-  }
+  if (text.includes("(#3501)") && text.includes(LICENSE_DENIAL)) return reusable(INVALID_LICENSE);
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
     return reusable(
       makeProviderFailure({
@@ -489,17 +485,13 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
-    const replied =
-      failure === undefined &&
-      (retired ? step?.plannerFinal === true : step?.type === PLANNER_RESPONSE_STEP_TYPE);
-    if (onLicenseError) {
-      if (failure?.failure.code === "INVALID_LICENSE") {
-        yield* onLicenseError(failure.failure.message);
-      } else if (replied) {
-        yield* onLicenseError(undefined);
-      }
+    // The reply finished but session/prompt never answered.
+    const finished = retired && failure === undefined && step?.plannerFinal === true;
+    const replied = !retired && failure === undefined && step?.type === PLANNER_RESPONSE_STEP_TYPE;
+    if (onLicenseError && (finished || replied || failure?.failure.code === "INVALID_LICENSE")) {
+      yield* onLicenseError(failure?.failure.message);
     }
-    return retired && replied ? ("completed" as const) : failure;
+    return finished ? ("completed" as const) : failure;
   });
   promptBaselines.set(check, {
     onLicenseError,

@@ -192,7 +192,7 @@ interface AntigravityFlavorServices {
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
-  const { profileDirectory } = options;
+  const { profileDirectory, watchLicense } = options;
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -506,12 +506,7 @@ export function makeAntigravityAcpAdapterFlavor(
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(
-              profileDirectory,
-              sessionId,
-              turnStart,
-              options.watchLicense,
-            ),
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, watchLicense),
           subagentsOutlivingPrompt: ({
             sessionId,
             nativeTaskIds,
