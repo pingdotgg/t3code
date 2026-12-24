@@ -63,12 +63,12 @@ export const LINK_ACCESS_CHOICES: ReadonlyArray<{
   },
   ...RUNTIME_MODE_CHOICES.map((choice) => ({ ...choice, access: choice.mode })),
 ];
-const accessLabel = (access: AuthMcpClientAccess, resolve: MessageResolver) => {
+export const accessLabel = (access: AuthMcpClientAccess, resolve: MessageResolver) => {
   const label = LINK_ACCESS_CHOICES.find((choice) => choice.access === access)?.label;
   return label === undefined ? access : resolve(label);
 };
 
-const LINK_SYMBOL: AppSymbolName = { ios: "link", android: "desktop_windows" };
+export const LINK_SYMBOL: AppSymbolName = { ios: "link", android: "desktop_windows" };
 
 /** Whether the agent left the machine for the user to pick. */
 const picksMachine = (item: LinkRequestItem) =>

@@ -104,6 +104,7 @@ export type SettingsLinkScreen =
         | "AccessEnvironment"
         | "AccessClient"
         | "PairingLink"
+        | "LinkEnvironment"
         | "AddEnvironment"
         | "ServerSettings"
         | "ProviderEnvironments"

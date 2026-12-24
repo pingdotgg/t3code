@@ -12675,5 +12675,9 @@
   "bd119eaca90fe559": ["Loggas ut: ", ["clients"], "."],
   "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera.",
   "bac62ec12d456c64": "Starta med varje session",
-  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port."
+  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port.",
+  "f5416717675d12c3": "Länkad",
+  "c0c0088eed04bdaa": "Behåll versionshanteringsbegäranden i den här miljön.",
+  "ee277fa06d5b661e": "Dela PR-data med andra aktiverade miljöer.",
+  "50b9cb99643f1b8c": "Åtgärder kan använda bredare behörigheter för versionshantering än den ursprungliga miljön."
 }

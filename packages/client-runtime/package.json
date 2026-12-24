@@ -78,6 +78,8 @@
     "./qr-code-path": "./src/qrCodePath.ts",
     "./environments-map": "./src/environmentsMap.ts",
     "./link-batch": "./src/linkBatch.ts",
+    "./link-form": "./src/linkForm.ts",
+    "./pull-request-routing-options": "./src/pullRequestRoutingOptions.ts",
     "./link-request": "./src/linkRequest.ts",
     "./scheduled-task-destination": "./src/scheduledTaskDestination.ts",
     "./linked-thread": "./src/linkedThread.ts",

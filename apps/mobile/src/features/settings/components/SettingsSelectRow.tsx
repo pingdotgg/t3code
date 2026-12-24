@@ -18,7 +18,7 @@ export function SettingsSelectRow(props: {
 }) {
   const gt = useGT();
   const value = (
-    <View className="min-w-0 flex-1 flex-row items-center justify-end gap-2">
+    <View className="min-w-20 flex-1 flex-row items-center justify-end gap-2">
       {props.valueIcon}
       <Text
         textRole="footnote"
@@ -38,7 +38,7 @@ export function SettingsSelectRow(props: {
             : "min-h-14 flex-row items-center gap-3 px-4 py-3"
         }
       >
-        <Text textRole="body" className="text-foreground">
+        <Text textRole="body" className="shrink text-foreground" numberOfLines={1}>
           {props.label}
         </Text>
         {value}
@@ -59,7 +59,7 @@ export function SettingsSelectRow(props: {
             : "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
         }
       >
-        <Text textRole="body" className="text-foreground">
+        <Text textRole="body" className="shrink text-foreground" numberOfLines={1}>
           {props.label}
         </Text>
         {value}

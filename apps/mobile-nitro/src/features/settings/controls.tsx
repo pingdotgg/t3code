@@ -597,7 +597,8 @@ export function TextBlock(props: {
 export function ValueRow(props: {
   readonly label: string;
   readonly value: string;
-  readonly chevron: "down" | "right";
+  /** Left out for a row that acts in place. */
+  readonly chevron?: "down" | "right";
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
   readonly disabled?: boolean;
@@ -629,11 +630,9 @@ export function ValueRow(props: {
       >
         {props.value}
       </Text>
-      <Icon
-        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
-        size={14}
-        color={theme.tertiary}
-      />
+      {props.chevron === undefined ? null : (
+        <Icon name={`chevron.${props.chevron}`} size={14} color={theme.tertiary} />
+      )}
       {disabled ? null : props.menu}
     </View>
   );
