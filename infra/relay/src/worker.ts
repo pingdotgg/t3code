@@ -482,7 +482,7 @@ export const layer = Api.make(
         maxRetries: 5,
         maxWaitTime: "5 seconds",
         retryDelay: "30 seconds",
-        deadLetterQueue: apnsDeliveryDeadLetterQueue.queueName as unknown as string,
+        deadLetterQueue: apnsDeliveryDeadLetterQueue,
       },
       (stream) =>
         Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
@@ -498,7 +498,7 @@ export const layer = Api.make(
         maxRetries: 5,
         maxWaitTime: "1 second",
         retryDelay: "30 seconds",
-        deadLetterQueue: fcmDeliveryDeadLetterQueue.queueName as unknown as string,
+        deadLetterQueue: fcmDeliveryDeadLetterQueue,
       },
       (stream) => FcmDeliveryQueueConsumer.processBatch(stream).pipe(Effect.provide(layerRuntime)),
     );
