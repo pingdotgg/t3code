@@ -104,7 +104,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     title: thread.title,
   });
   const screenFocused = useIsFocused();
-  // A machine the user switched off is not followed; this copy stays.
+  // A machine the user switched off or removed is not followed; this copy stays.
   const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
   const follow = useEffectEvent((reachable: boolean, focused: boolean, off: boolean) => {
     // Another screen the user opened on top is theirs to keep; coming back follows then.
@@ -120,7 +120,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     }
     if (followTried.has(moved.environmentId)) return;
     followTried.add(moved.environmentId);
-    void connection.connect();
+    void connection.connect({ unasked: true });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a move the server reports takes the screen to the thread it continues as, pairing over the network first
   useEffect(() => {

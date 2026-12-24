@@ -24,6 +24,8 @@ import {
 export interface EnvironmentCatalogState {
   readonly isReady: boolean;
   readonly entries: ReadonlyMap<EnvironmentIdType, ConnectionCatalogEntry>;
+  /** Removed on this device and not added again since. */
+  readonly removed?: ReadonlyArray<EnvironmentIdType>;
 }
 
 export function* enabledEnvironmentIds(
@@ -36,12 +38,13 @@ export function* enabledEnvironmentIds(
   }
 }
 
-/** The user switched this environment off; an environment the catalog lacks is not off. */
+/** The user switched this environment off or removed it; one this device never had is not off. */
 export function environmentTurnedOff(
   catalog: EnvironmentCatalogState,
   environmentId: EnvironmentIdType,
 ): boolean {
-  return catalog.entries.get(environmentId)?.enabled === false;
+  const entry = catalog.entries.get(environmentId);
+  return entry === undefined ? catalog.removed?.includes(environmentId) === true : !entry.enabled;
 }
 
 const EMPTY_ENVIRONMENT_CATALOG_STATE: EnvironmentCatalogState = Object.freeze({
@@ -79,10 +82,9 @@ export function createEnvironmentCatalogAtoms<R, E>(
       EnvironmentRegistry.EnvironmentRegistry.pipe(
         Effect.map((registry) =>
           SubscriptionRef.changes(registry.entries).pipe(
-            Stream.map((entries) => ({
-              isReady: true,
-              entries,
-            })),
+            Stream.mapEffect((entries) =>
+              Effect.map(registry.listRemoved, (removed) => ({ isReady: true, entries, removed })),
+            ),
           ),
         ),
       ),

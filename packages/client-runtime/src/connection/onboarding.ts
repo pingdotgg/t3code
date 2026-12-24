@@ -64,6 +64,8 @@ export interface PairingConnectionInput {
   readonly host?: string;
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
+  /** Nobody asked for this pairing, so it does not bring back an environment removed here. */
+  readonly unlessRemoved?: boolean;
 }
 
 export interface SshConnectionInput {
@@ -239,7 +241,14 @@ const registerPairingConnection = Effect.fn(
   const registration = yield* preparePairingRegistration(input);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const knownAddressOnly = input.expectedEnvironmentId === undefined;
-  if (!(yield* registry.register(registration, { knownAddressOnly }))) {
+  const unlessRemoved = input.unlessRemoved === true;
+  if (!(yield* registry.register(registration, { knownAddressOnly, unlessRemoved }))) {
+    if (unlessRemoved) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(msg("This route changed or was removed while pairing.")),
+      });
+    }
     return registration.target.environmentId;
   }
   yield* registry.setCompatibility(registration.target.environmentId, null);

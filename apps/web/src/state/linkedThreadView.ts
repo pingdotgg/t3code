@@ -289,6 +289,7 @@ export function useConnectLinkedEnvironment(
           host,
           pairingCode,
           expectedEnvironmentId: surface.environmentId,
+          unlessRemoved: options?.unasked === true,
         });
         return result._tag === "Success";
       },

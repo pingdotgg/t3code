@@ -124,7 +124,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
   }, [moved, navigation, connection, thread.title]);
 
   // A departed thread follows to the destination machine once focused, pairing first if needed,
-  // unless the user switched that machine off; then this copy stays.
+  // unless the user switched that machine off or removed it; then this copy stays.
   const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
   useEffect(() => {
     const current = latestRef.current.moved;
@@ -140,7 +140,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
     }
     if (followTried.has(current.environmentId)) return;
     followTried.add(current.environmentId);
-    void latestRef.current.connection.connect();
+    void latestRef.current.connection.connect({ unasked: true });
   }, [movedId, connectedThere, screenFocused, turnedOff]);
 
   if (handoff === null && threadAwaitsAdoption(thread)) {
@@ -171,7 +171,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
     );
   };
 
-  const openThere = () => {
+  const openThere = async () => {
     if (handoff.state !== "departed") return;
     if (presentations.get(handoff.environmentId)?.connection.phase === "connected") {
       navigation.push("Thread", {
@@ -181,6 +181,12 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
         subtitle: "",
       });
       return;
+    }
+    // The read-only view has no way to connect, so this press brings a removed machine back.
+    if (turnedOff && !catalog.entries.has(handoff.environmentId)) {
+      followTried.add(handoff.environmentId);
+      const outcome = await connection.connect();
+      if (outcome.type === "connected" || !navigation.isFocused()) return;
     }
     navigation.push("LinkedThread", {
       viaEnvironmentId: thread.environmentId,
@@ -239,7 +245,8 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
           label={m(msg`Open on ${{ machine }}`)}
           icon="arrow.up.right"
           compact
-          onPress={openThere}
+          disabled={connection.state.phase === "connecting"}
+          onPress={() => void openThere()}
         />
       ) : handoff.state === "failed" ? (
         <View layout={{ flexDirection: "row", gap: 8 }}>

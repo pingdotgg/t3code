@@ -101,6 +101,8 @@ interface RegistrationOptions {
   readonly knownAddressOnly?: boolean;
   readonly sshTunnelClaim?: string;
   readonly adopt?: number;
+  /** Skips an environment removed on this device. */
+  readonly unlessRemoved?: boolean;
   readonly directPairing?: { readonly generation: number; readonly routeId: string };
 }
 
@@ -122,6 +124,8 @@ export class EnvironmentRegistry extends Context.Service<
       registration: ConnectionRegistration,
       options?: RegistrationOptions,
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
+    /** Environments removed on this device and not registered again since. */
+    readonly listRemoved: Effect.Effect<ReadonlyArray<EnvironmentId>>;
     /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
     readonly relayGeneration: Effect.Effect<number>;
     /**
@@ -702,6 +706,12 @@ export const make = Effect.gen(function* () {
           (options.adopt !== (yield* Ref.get(relayGeneration)) ||
             previous !== undefined ||
             (yield* storage.listRemoved).includes(environmentId))
+        ) {
+          return false;
+        }
+        if (
+          options?.unlessRemoved === true &&
+          (yield* storage.listRemoved).includes(environmentId)
         ) {
           return false;
         }
@@ -1458,6 +1468,7 @@ export const make = Effect.gen(function* () {
     networkStatus,
     start,
     register,
+    listRemoved: storage.listRemoved.pipe(Effect.orElseSucceed(() => [])),
     relayGeneration: Ref.get(relayGeneration),
     assertKnownAddress,
     reconcilePlatform,
