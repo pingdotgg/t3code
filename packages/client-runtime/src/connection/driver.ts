@@ -204,17 +204,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
           }),
         ),
       );
-    if (
-      routes.length === 1 &&
-      ((blocked ?? relayRefused) === undefined || transient !== undefined)
-    ) {
-      const result = yield* attemptInTier(routes[0]!);
-      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-      if (result.failure.reason === "unsupported") return yield* result.failure;
-      return undefined;
-    }
     // T3 Connect can hang on a weak link, and so can a dead route. A direct route that answers
-    // meanwhile is used at once, and this one gets its turn again only if that route fails.
+    // meanwhile is used at once, and this one gets its turn again only if that route fails. Nothing
+    // interrupts the route that took over: on a weak link the host's other routes answer soon too.
     const attemptUntilAnswer = Effect.fnUntraced(function* (route: ConnectionRoute) {
       for (;;) {
         const first = yield* Effect.raceFirst(
@@ -226,6 +218,15 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         if (result._tag === "Success" || result.failure.reason === "unsupported") return result;
       }
     });
+    if (
+      routes.length === 1 &&
+      ((blocked ?? relayRefused) === undefined || transient !== undefined)
+    ) {
+      const result = yield* attemptUntilAnswer(routes[0]!);
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+      if (result.failure.reason === "unsupported") return yield* result.failure;
+      return undefined;
+    }
     const checks = yield* Effect.forEach(routes, (route) =>
       checkRoute(route, () => !isRetry && !heardBack).pipe(
         Effect.tap((check) =>
@@ -400,13 +401,19 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     const connected = yield* tryTier(tier);
     if (connected !== undefined) return connected;
   }
-  if (!heardBack) {
-    const late = yield* lateRoute.pipe(Effect.orElseSucceed(() => undefined));
-    if (late !== undefined) {
-      const result = yield* attempt(late.route);
-      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-      if (result.failure.reason === "unsupported") return yield* result.failure;
-    }
+  // Waits only while nothing has answered. After that it takes the answers that are already there.
+  for (;;) {
+    const late = heardBack
+      ? [...listening].find(({ check }) => {
+          const exit = check.pollUnsafe();
+          return exit !== undefined && Exit.isSuccess(exit) && exit.value === "answered";
+        })
+      : yield* lateRoute.pipe(Effect.orElseSucceed(() => undefined));
+    if (late === undefined) break;
+    listening.delete(late);
+    const result = yield* attempt(late.route);
+    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+    if (result.failure.reason === "unsupported") return yield* result.failure;
   }
 
   return yield* (
