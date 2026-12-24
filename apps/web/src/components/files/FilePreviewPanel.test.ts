@@ -4,9 +4,13 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
+import { buildFileReviewComment } from "~/reviewCommentContext";
+import {
+  remapFileCommentAnnotations,
+  restoreFileCommentAnnotations,
+} from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
 import {
   resolveFilePreviewPath,
@@ -15,6 +19,48 @@ import {
 } from "./filePreviewMode";
 
 describe("file comment annotations", () => {
+  it("restores this file's comments under their last line, without quotes", () => {
+    const comment = (id: string, filePath: string, startLine: number, text: string) =>
+      buildFileReviewComment({ id, filePath, startLine, endLine: 3, text, contents: "a\nb\nc\n" });
+
+    expect(
+      restoreFileCommentAnnotations(
+        [
+          comment("range", "a.ts", 1, "First"),
+          comment("quote", "a.ts", 3, ""),
+          comment("other-file", "b.ts", 3, "Elsewhere"),
+          { ...comment("diff", "a.ts", 3, "In a diff"), sectionId: "turn:1" },
+          comment("single", "a.ts", 3, "Second"),
+          { ...comment("changed", "a.ts", 3, "Code changed"), diff: "old" },
+        ],
+        "a.ts",
+        "a\nb\nc\n",
+      ),
+    ).toEqual([
+      {
+        lineNumber: 3,
+        metadata: {
+          entries: [
+            {
+              id: "range",
+              kind: "comment",
+              startLine: 1,
+              endLine: 3,
+              text: "First",
+            },
+            {
+              id: "single",
+              kind: "comment",
+              startLine: 3,
+              endLine: 3,
+              text: "Second",
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
   it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
     expect(
       remapFileCommentAnnotations([
@@ -2247,7 +2293,7 @@ describe("document preview contents", () => {
       )
       .file(
         "Book/book.opf",
-        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="b" href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id=" b " href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref=" b "/><itemref idref=" a "/></spine></package>',
       )
       .file(
         "Book/one.xhtml",
