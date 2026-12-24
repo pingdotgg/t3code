@@ -14983,6 +14983,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       adapterOptions.settings,
                       context.input.runtimePolicy.cwd ?? undefined,
                       adapterOptions.environment,
+                      genericRateLimit
+                        ? liveQuery.launchArgSettings?.env?.ANTHROPIC_BASE_URL
+                        : undefined,
                     ).pipe(
                       Effect.provideService(FileSystem.FileSystem, fileSystem),
                       Effect.provideService(Path.Path, path),

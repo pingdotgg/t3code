@@ -6878,12 +6878,14 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (reset after 30m0s)",
     },
     {
-      name: "429 short retry after",
+      name: "429 retry stays account-wide when --settings points back to Anthropic",
       status: 429,
       cooldown: "short retry after",
       seconds: 256,
       proxy: true,
       modelScoped: false,
+      baseUrl: "https://gateway.example.test/v1",
+      launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}'`,
       result:
         "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (retry after 4m16s)",
     },
@@ -6954,6 +6956,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   ])("recovers wrapped & direct gateway limits: $name", (row) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: row.launchArgs ?? "" },
         environment: {
           CLAUDE_CONFIG_DIR: "/synthetic/no-claude-config",
           ...("baseUrl" in row ? { ANTHROPIC_BASE_URL: row.baseUrl } : {}),
