@@ -183,7 +183,7 @@ function CredentialForm(props: {
       setProblem(m(msg("Enter a host.")));
       return;
     }
-    const settled = settleCredential(credential, form.value, sources, m);
+    const settled = settleCredential(credential, form.value, sources, adding, m);
     if ("problem" in settled) setProblem(settled.problem);
     else if (settled.patch === null) leave();
     else void send(settled.patch);
