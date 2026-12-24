@@ -34,6 +34,8 @@ vi.mock(import("~/state/server"), async (original) => {
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next" },
+    { key: "mod+alt+b", command: "rightPanel.toggle" },
+    { key: "mod+alt+e", command: "rightPanel.toggleMaximized" },
     { key: "mod+f", command: "preview.find", when: "previewFocus" },
     { key: "mod+f", command: "chat.find", when: "!previewFocus" },
   ]);
@@ -461,6 +463,30 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
 );
 
 describe("BrowserDocumentFrame", () => {
+  it("forwards the right panel shortcuts after a click inside an HTML file", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const html = `<!doctype html><body style="height:3000px"><p>Click this text</p>${FILE_PREVIEW_SCROLL_SCRIPT}</body>`;
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    await using screen = await render(
+      <div className="flex h-75 w-100 flex-col">
+        <BrowserDocumentFrame src={src} title="Report" pdf={false} />
+      </div>,
+    );
+    const frame = screen.getByTitle("Report");
+    const forwarded = vi.fn();
+    (frame.element() as HTMLIFrameElement).addEventListener("keydown", (event) =>
+      forwarded(event.key),
+    );
+
+    await page.frameLocator(frame).getByText("Click this text").click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(frame.element()));
+    await userEvent.keyboard("{Control>}{Alt>}e{/Alt}{/Control}");
+    await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("e"));
+    await userEvent.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
+    await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("b"));
+  });
+
   it("opens the next revision where the reader left the page", async () => {
     // The first page scrolls itself, as a reader would; the second is served without scrolling.
     const tall = '<div style="height:5000px">report</div>';
