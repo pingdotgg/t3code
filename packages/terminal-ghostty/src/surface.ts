@@ -469,6 +469,21 @@ function isTerminalCompositionCommitInput(event: Pick<InputEvent, "inputType">):
   );
 }
 
+export function compositionDelta(sent: string, current: string): string {
+  const sentPoints = [...sent];
+  const currentPoints = [...current];
+  let shared = 0;
+  while (
+    shared < sentPoints.length &&
+    shared < currentPoints.length &&
+    sentPoints[shared] === currentPoints[shared]
+  ) {
+    shared += 1;
+  }
+  const erase = "\x7f".repeat(sentPoints.length - shared);
+  return erase + currentPoints.slice(shared).join("");
+}
+
 export function isTerminalCompositionKey(
   event: Pick<KeyboardEvent, "isComposing" | "key" | "keyCode">,
   composing: boolean,
@@ -707,6 +722,9 @@ export class GhosttyTerminalSurface {
   private cursorTimer: number | null = null;
   private compositionInputToSuppress: string | null = null;
   private compositionSuppressionTimer: number | null = null;
+  // Android keyboards compose every Latin word, so its letters reach the program only after a space.
+  private readonly sendsCompositionAsTyped = /Android/i.test(navigator.userAgent);
+  private compositionSent = "";
   private cursorOn = true;
   private renderedCursorY: number | null = null;
   private forceFullRender = true;
@@ -1758,6 +1776,8 @@ export class GhosttyTerminalSurface {
     this.clearPrimedCopy();
     this.clearCompositionInputSuppression();
     this.composing = true;
+    this.compositionSent = "";
+    if (this.sendsCompositionAsTyped) return;
     // The PTY only receives committed text. Let the native textarea draw the
     // preedit and its selection at the cursor until the IME commits or cancels.
     this.sizeComposition();
@@ -1787,19 +1807,26 @@ export class GhosttyTerminalSurface {
     this.input.style.width = "1px";
     this.input.style.transform = "";
     const data = this.input.value || event.data;
-    if (data.length > 0) this.options.onData(data);
+    const unsent = this.sendsCompositionAsTyped
+      ? compositionDelta(this.compositionSent, data)
+      : data;
+    this.compositionSent = "";
+    if (unsent.length > 0) this.options.onData(unsent);
     this.input.value = "";
     this.compositionInputToSuppress = data;
     this.compositionSuppressionTimer = window.setTimeout(() => {
       this.compositionInputToSuppress = null;
       this.compositionSuppressionTimer = null;
     }, 100);
+    // The echo of text sent while composing was drawn without updating the screen reader's line.
+    if (this.sendsCompositionAsTyped) this.requestRender();
   };
 
   private readonly onInput = (event: Event) => {
     const inputEvent = event as InputEvent;
     if (this.composing) {
-      if (this.input.style.fieldSizing !== "content") this.sizeComposition();
+      if (this.sendsCompositionAsTyped) this.sendComposingText();
+      else if (this.input.style.fieldSizing !== "content") this.sizeComposition();
       return;
     }
     if (inputEvent.isComposing) return;
@@ -1813,6 +1840,18 @@ export class GhosttyTerminalSurface {
     if (data.length > 0) this.options.onData(data);
     this.input.value = "";
   };
+
+  private sendComposingText(): void {
+    const delta = compositionDelta(this.compositionSent, this.input.value);
+    this.compositionSent = this.input.value;
+    if (delta.length > 0) this.options.onData(delta);
+  }
+
+  // A tap can move the program's cursor, where a later autocorrect of the word would erase other text.
+  private endComposition(): void {
+    this.input.blur();
+    this.focus();
+  }
 
   private clearCompositionInputSuppression(): void {
     if (this.compositionSuppressionTimer !== null) {
@@ -2177,6 +2216,7 @@ export class GhosttyTerminalSurface {
       if (event.type === "pointercancel" || touch.moved) return;
       this.focus();
       if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
+        if (this.composing && this.sendsCompositionAsTyped) this.endComposition();
         this.sendMouse("press", ghosttyMouseButton(0), event);
         this.sendMouse("release", ghosttyMouseButton(0), event);
       } else {
@@ -2666,7 +2706,7 @@ export class GhosttyTerminalSurface {
     }
     const left = CONTENT_PADDING + snapshot.cursorX * this.metrics.width;
     const top = this.originY + snapshot.cursorY * this.metrics.height;
-    if (this.composing) {
+    if (this.composing && !this.sendsCompositionAsTyped) {
       const style = this.input.style;
       style.opacity = this.focused && this.visible ? "1" : "0";
       style.color = cssColor(snapshot.foreground);

@@ -16,6 +16,7 @@ import { extractTerminalLinks } from "@t3tools/terminal-ghostty/links";
 import {
   advanceTerminalSelectionClickSequence,
   applyTerminalCopyEvent,
+  compositionDelta,
   isTerminalCopyShortcut,
   resolveTerminalMouseData,
   terminalLinkAtPositionWithRange,
@@ -502,6 +503,24 @@ describe("GhosttyTerminalSurface visibility", () => {
     surface.input.dispatchEvent(Object.assign(new Event("compositionend"), { data: "日本" }));
     expect(input.style.opacity).toBe("0");
     expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["日本"]);
+  });
+
+  it("sends each letter on Android while the keyboard composes a word", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux armv81", userAgent: "Mozilla/5.0 (Android 14)" });
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.focus();
+    const input = surface.input as unknown as { value: string };
+
+    surface.input.dispatchEvent(new Event("compositionstart"));
+    for (const composed of ["l", "ls"]) {
+      input.value = composed;
+      surface.input.dispatchEvent(new Event("input"));
+    }
+    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["l", "s"]);
+
+    surface.input.dispatchEvent(Object.assign(new Event("compositionend"), { data: "ls" }));
+    expect(harness.onData).toHaveBeenCalledTimes(2);
   });
 
   it("copies on Ctrl+Shift+C when a non-Latin layout reports another letter on KeyC", async () => {
@@ -1369,6 +1388,17 @@ describe("terminalLinkAtPositionWithRange", () => {
       "/src/Program.cs(3,5)",
       "/src/Program.cs:3:5",
     ]);
+  });
+});
+
+describe("compositionDelta", () => {
+  it.each([
+    ["a letter added", "he", "hel", "l"],
+    ["a letter taken back", "hel", "he", "\x7f"],
+    ["an autocorrect from teh to the", "teh", "the", "\x7f\x7fhe"],
+    ["an emoji erased as one DEL", "ok👍", "ok", "\x7f"],
+  ])("sends %s as its difference from the text already sent", (_, sent, current, expected) => {
+    expect(compositionDelta(sent, current)).toBe(expected);
   });
 });
 
