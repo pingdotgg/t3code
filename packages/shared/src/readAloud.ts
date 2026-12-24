@@ -672,6 +672,29 @@ function speechOf(
   return { text, sources, blocks, formulas, named, escapes, addresses };
 }
 
+/**
+ * The markdown itself as speech, for a speech server that prepares its own text. Reading can start
+ * at any of its top-level blocks, so a table is never sent without its header.
+ */
+export function readAloudMarkdown(markdown: string): ReadAloudSpeech {
+  const blocks = parsedReply(markdown, parser).children.flatMap(({ position }) => {
+    const start = position?.start.offset;
+    const end = position?.end.offset;
+    return start === undefined || end === undefined
+      ? []
+      : [{ spokenStart: start, spokenEnd: end, sourceStart: start, sourceEnd: end }];
+  });
+  return {
+    text: markdown,
+    sources: Array.from({ length: markdown.length }, (_, index) => index),
+    blocks,
+    formulas: [],
+    named: [],
+    escapes: [],
+    addresses: [],
+  };
+}
+
 export function readAloudText(markdown: string, skipCodeBlocks: boolean, words?: ReadAloudWords) {
   return readAloudSpeech(markdown, skipCodeBlocks, words).text;
 }

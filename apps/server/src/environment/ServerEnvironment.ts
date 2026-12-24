@@ -254,6 +254,7 @@ export const make = Effect.gen(function* () {
       databaseStorage: true,
       otlpEndpointCheck: true,
       textGeneratorUpdates: true,
+      customSpeechServer: true,
       agentMcpServerUpdates: true,
       projectMcpServerEdits: true,
       secretSourceCheck: true,
