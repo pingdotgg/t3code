@@ -1103,16 +1103,14 @@ describe("DesktopBrowserHost", () => {
       const { webContents } = makeDebuggee().tab;
       const press = (type: string) => webContents.emit("before-mouse-event" as never, {}, { type });
       const debuggee = makeDebuggee({
-        answer: (method) => {
-          // Electron reports the agent's own press before the send returns.
-          if (method === "Input.dispatchMouseEvent") press("mouseDown");
-          return {};
-        },
+        answer: (method) => (method === "Input.dispatchMouseEvent" ? undefined : {}),
       });
       const tab = { ...debuggee.tab, webContents };
       host.attach(key, tab);
+      const replies = yield* watchReplies(host);
       const run = (method: string, params: Record<string, unknown>) =>
         Effect.gen(function* () {
+          const sent = method === "Input.dispatchMouseEvent" ? debuggee.nextSend() : null;
           yield* host.handleCommandLine(
             encodeJson({
               type: "cdp",
@@ -1120,7 +1118,13 @@ describe("DesktopBrowserHost", () => {
               message: encodeJson({ id: 1, method, params, sessionId: "t3-preview-page" }),
             }),
           );
-          yield* settle;
+          if (sent) {
+            yield* Effect.promise(() => sent);
+            // Over a rounded cross-site frame Electron reports the press only after the send returns.
+            press("mouseDown");
+            debuggee.release();
+          }
+          yield* Queue.take(replies);
           time += 60_000;
           return host.humanStartedDownload(webContents);
         });
@@ -1136,6 +1140,9 @@ describe("DesktopBrowserHost", () => {
       expect(host.humanStartedDownload(webContents), "a person's press").toBe(true);
 
       const agentPress = { type: "mousePressed", x: 1, y: 1 };
+      expect(yield* run("Input.dispatchMouseEvent", agentPress)).toBe(false);
+      press("mouseDown");
+      expect(host.humanStartedDownload(webContents), "a press after the agent's").toBe(true);
       expect(yield* run("Input.dispatchMouseEvent", agentPress)).toBe(false);
       host.personTookPage(webContents);
       expect(host.humanStartedDownload(webContents), "the window's own toolbar").toBe(true);

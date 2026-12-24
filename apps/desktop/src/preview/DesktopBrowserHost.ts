@@ -36,6 +36,8 @@ const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
 const LOCAL_PRESS = new Set<string>(["mouseDown", "keyDown", "touchStart"]);
+/** The relayed input Electron reports as one of those. */
+const RELAYED_PRESS = new Set<unknown>(["mousePressed", "keyDown", "rawKeyDown", "touchStart"]);
 /**
  * Commands that can leave work running in the page. The server's own reads run in a world of
  * their own or fetch a plain value, and Playwright's calls look the same whoever they are for.
@@ -168,8 +170,11 @@ interface AttachedTab {
   agentLedAt: number;
   /** The agent drove the page and no person has since, so what it still does is the agent's. */
   agentOwnsPage: boolean;
-  /** Relayed input is being sent; Electron reports it as a press before the send returns. */
-  dispatchingInput: boolean;
+  /**
+   * Relayed presses sent and not answered. Electron reports each as a press before its answer,
+   * but over some cross-site frames, such as a rounded one, only after the send has returned.
+   */
+  relayedPresses: number;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
@@ -666,16 +671,18 @@ export const make = Effect.gen(function* () {
           );
         }
       };
+      let pressSent = false;
       const beforeDispatch = () => {
         checkInput();
         if (fromAgent(owner) && claimsPage(method, params)) tab.agentOwnsPage = true;
-        if (!method.startsWith("Input.")) return;
-        tab.dispatchingInput = true;
-        queueMicrotask(() => {
-          tab.dispatchingInput = false;
-        });
+        if (pressSent || !method.startsWith("Input.") || !RELAYED_PRESS.has(params["type"])) return;
+        pressSent = true;
+        tab.relayedPresses += 1;
       };
-      beforeDispatch();
+      // Pointer input can wait its turn, and a person's press until then is still theirs.
+      if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchTouchEvent")
+        checkInput();
+      else beforeDispatch();
       if (sessionId === undefined) {
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
@@ -708,7 +715,9 @@ export const make = Effect.gen(function* () {
             routeMouse,
             beforeDispatch,
             routeKeys,
-          ));
+          ).finally(() => {
+            if (pressSent) tab.relayedPresses -= 1;
+          }));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
     };
@@ -932,9 +941,9 @@ export const make = Effect.gen(function* () {
       agentInputAt: Number.NEGATIVE_INFINITY,
       agentLedAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
-      dispatchingInput: false,
+      relayedPresses: 0,
       onLocalInput: (_event, input) => {
-        if (LOCAL_PRESS.has(input.type) && !tab.dispatchingInput) tab.agentOwnsPage = false;
+        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) tab.agentOwnsPage = false;
       },
       focusEmulated: false,
       focusChange: null,
