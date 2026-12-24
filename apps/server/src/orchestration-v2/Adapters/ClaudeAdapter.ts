@@ -6355,6 +6355,8 @@ interface ClaudeLiveQueryContext {
   openedPermissionMode: PermissionMode;
   readonly resumed: boolean;
   receivedInit: boolean;
+  // An init from before the first turn attached, until a frame shows that Claude started a turn.
+  unprovenInit: SDKMessage | undefined;
   readonly canRetryMcp: boolean;
   // Init listed a server still connecting or needing a sign-in; a result checks which it was.
   checkMcpStartup: boolean;
@@ -13317,6 +13319,44 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (isClaudeLocalCommandEcho(message) || isClaudeConversationNotFoundResult(message)) {
               return;
             }
+            // What a stopped agent was still sending would otherwise wait in the buffer for a wake.
+            const senderToolUseId = parentToolUseIdFromSdkMessage(message);
+            const sender =
+              senderToolUseId === null
+                ? undefined
+                : (yield* Ref.get(sessionSubagentTaskIdsByToolUseId)).get(senderToolUseId);
+            if (
+              sender !== undefined &&
+              (yield* Ref.get(sessionSubagentsByTaskId)).get(sender)?.task.status === "cancelled"
+            ) {
+              return;
+            }
+            // As it resumes, Claude reports background work that ended with the last process. Those
+            // notices go with the next prompt: their init and empty result are no turn to show.
+            if (
+              liveQuery.lastTurn === null &&
+              !(yield* Ref.get(requestedContinuations)).has(liveQuery.nativeThreadId) &&
+              !(yield* Ref.get(wakeBuffers)).get(liveQuery.nativeThreadId)?.messages.length
+            ) {
+              if (isClaudeTurnStartMessage(message)) {
+                liveQuery.unprovenInit = message;
+                return;
+              }
+              if (isClaudeEmptyTaskNotificationSuccess(message)) {
+                liveQuery.unprovenInit = undefined;
+                return;
+              }
+              if (
+                liveQuery.unprovenInit !== undefined &&
+                (isClaudeRootTurnFrame(message) || message.type === "result")
+              ) {
+                yield* bufferWakeMessage({
+                  nativeThreadId: liveQuery.nativeThreadId,
+                  source: liveQuery.query,
+                  message: liveQuery.unprovenInit,
+                });
+              }
+            }
             yield* applyWorkflowProgressWithoutTurn(message);
             // Buffer wake evidence before clearing the task from the roster.
             if (message.type === "system" && message.subtype === "task_notification") {
@@ -16709,6 +16749,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             openedPermissionMode: queryOptions.permissionMode,
             resumed: shouldResume,
             receivedInit: false,
+            unprovenInit: undefined,
             canRetryMcp,
             checkMcpStartup: false,
             capabilities: new Set(),
