@@ -1,5 +1,6 @@
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EffortDisplay, ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
+import type { HardwareShortcutOverrides } from "@t3tools/client-runtime/hardware-shortcuts";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -164,6 +165,21 @@ export const screenReaderAnnouncementsAtom = Atom.make((get): ScreenReaderAnnoun
     (AsyncResult.isSuccess(preferences) && preferences.value.screenReaderAnnouncements) || "status"
   );
 });
+
+const NO_SHORTCUT_OVERRIDES: HardwareShortcutOverrides = {};
+export const hardwareShortcutsAtom = Atom.make((get): HardwareShortcutOverrides => {
+  const preferences = get(mobilePreferencesAtom);
+  return (
+    (AsyncResult.isSuccess(preferences) && preferences.value.hardwareShortcuts) ||
+    NO_SHORTCUT_OVERRIDES
+  );
+}).pipe(
+  // Every preference save reads them again; the native shortcuts are only rebuilt when they changed.
+  Atom.withEquality(
+    (left: HardwareShortcutOverrides, right: HardwareShortcutOverrides) =>
+      left === right || JSON.stringify(left) === JSON.stringify(right),
+  ),
+);
 
 export function resizeImageAttachmentsFromPreferences(
   preferences: MobilePreferences.Preferences | undefined,

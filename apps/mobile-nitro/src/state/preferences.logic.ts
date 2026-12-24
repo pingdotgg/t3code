@@ -1,3 +1,4 @@
+import { readHardwareShortcutOverrides } from "@t3tools/client-runtime/hardware-shortcuts";
 import {
   DEFAULT_THREAD_SWIPES,
   ThreadSwipePreferences,
@@ -303,6 +304,8 @@ const Preferences = Schema.Struct({
   showSkillsInSlashMenu: Schema.Boolean,
   /** What VoiceOver and TalkBack hear from the open thread. */
   screenReaderAnnouncements: ScreenReaderAnnouncements,
+  /** Hardware keyboard shortcuts changed on this device, by command. */
+  hardwareShortcuts: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   projectGroupingMode: SidebarProjectGroupingMode,
   /** Rules of single checkouts, by `derivePhysicalProjectKey`. */
   projectGroupingOverrides: Schema.Record(Schema.String, SidebarProjectGroupingMode),
@@ -401,6 +404,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   composerEnterBehavior: "send",
   showSkillsInSlashMenu: true,
   screenReaderAnnouncements: "status",
+  hardwareShortcuts: {},
   projectGroupingMode: "repository",
   projectGroupingOverrides: {},
   threadListFilters: { environmentId: null, projectKey: null },
@@ -593,6 +597,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.screenReaderAnnouncements,
       DEFAULT_PREFERENCES.screenReaderAnnouncements,
     ),
+    hardwareShortcuts: readHardwareShortcutOverrides(record.hardwareShortcuts),
     composerEnterBehavior: fieldOr(
       ComposerEnterBehavior,
       record.composerEnterBehavior,

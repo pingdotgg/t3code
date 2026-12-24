@@ -1,3 +1,7 @@
+import {
+  readHardwareShortcutOverrides,
+  type HardwareShortcutOverrides,
+} from "@t3tools/client-runtime/hardware-shortcuts";
 import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
@@ -220,6 +224,7 @@ export interface Preferences {
   readonly reviewPrompt?: ReviewPromptHistory;
   /** Hardware-keyboard Return behavior in the composer. */
   readonly composerEnterBehavior?: ComposerEnterBehavior;
+  readonly hardwareShortcuts?: HardwareShortcutOverrides;
   readonly followUpBehavior?: FollowUpBehavior;
   /** Unset means on: the `/` menu also lists skills. */
   readonly showSkillsInSlashMenu?: boolean;
@@ -376,6 +381,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     dismissedStoreUpdate?: string;
     reviewPrompt?: ReviewPromptHistory;
     composerEnterBehavior?: ComposerEnterBehavior;
+    hardwareShortcuts?: HardwareShortcutOverrides;
     followUpBehavior?: FollowUpBehavior;
     showSkillsInSlashMenu?: boolean;
     screenReaderAnnouncements?: ScreenReaderAnnouncements;
@@ -585,6 +591,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isScreenReaderAnnouncements(parsed.screenReaderAnnouncements)) {
     preferences.screenReaderAnnouncements = parsed.screenReaderAnnouncements;
+  }
+  if (parsed.hardwareShortcuts !== undefined) {
+    preferences.hardwareShortcuts = readHardwareShortcutOverrides(parsed.hardwareShortcuts);
   }
   if (parsed.followUpBehavior === "queue" || parsed.followUpBehavior === "steer") {
     preferences.followUpBehavior = parsed.followUpBehavior;

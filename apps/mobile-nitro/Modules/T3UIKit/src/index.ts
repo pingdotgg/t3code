@@ -2,6 +2,8 @@ export {
   T3UIKit,
   type AttachmentPickerOptions,
   type AttachmentPickResult,
+  type HardwareKeyPress,
+  type HardwareShortcut,
   type ImageViewerItem,
   type PickedAttachment,
 } from "./T3UIKit.nitro";

@@ -56,7 +56,13 @@ import {
 } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { nativeHardwareShortcuts } from "@t3tools/client-runtime/hardware-shortcuts";
+import {
+  hardwareShortcutsAtom,
+  mobilePreferencesAtom,
+  saveMobilePreferences,
+} from "../../state/preferences";
+import { SHORTCUT_PLATFORM, shortcutRecorder } from "./shortcutRecorder";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
@@ -250,6 +256,7 @@ export function CommandPalette(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
@@ -744,6 +751,14 @@ export function CommandPalette(props: {
     dismissFallback.current = setTimeout(handleDismissed, 400);
   }
 
+  const shortcutOverrides = useAtomValue(hardwareShortcutsAtom);
+  const paletteShortcuts = nativeHardwareShortcuts(
+    PALETTE_COMMANDS,
+    shortcutOverrides,
+    SHORTCUT_PLATFORM,
+    m,
+  );
+
   function onCommand(command: HardwareKeyboardCommand) {
     if (command === "commandPalette" || command === "paletteDismiss") {
       close();
@@ -768,7 +783,12 @@ export function CommandPalette(props: {
       onDismiss={handleDismissed}
     >
       <GestureHandlerRootView className="flex-1">
-        <T3KeyboardCommands enabledCommands={PALETTE_COMMANDS} onCommand={onCommand}>
+        <T3KeyboardCommands
+          shortcuts={paletteShortcuts}
+          onCommand={onCommand}
+          recording={false}
+          onRecordKey={shortcutRecorder.deliver}
+        >
           <KeyboardAvoidingView
             behavior="padding"
             className="flex-1 items-center justify-center py-4"

@@ -352,6 +352,7 @@ export type SettingsRoutes = {
   NavigationTabs: undefined;
   Chat: undefined;
   Keyboard: undefined;
+  KeyboardShortcuts: undefined;
   Voice: undefined;
   VoiceAdvanced: undefined;
   /** Words dictation should know: this phone's, or those shared in the Settings filter's scope. */

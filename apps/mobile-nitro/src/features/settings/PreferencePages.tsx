@@ -63,6 +63,7 @@ const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
 /** apps/mobile's Keyboard page. The composer reads `composerEnterBehavior` from preferences. */
 export function KeyboardScreen() {
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const preferences = useAtomValue(preferencesAtom);
   return (
     <SettingsPage>
@@ -84,15 +85,12 @@ export function KeyboardScreen() {
           title={m(msg("Open command palette"))}
           onPress={() => openCommandPalette()}
         />
-        <GroupedRow title={m(msg("Command palette"))} detail="⌘K" />
-        <GroupedRow title={m(msg("New thread"))} detail="⌘N" />
-        <GroupedRow title={m(msg("Back"))} detail="⌘[" />
-        <GroupedRow title={m(msg("Jump to thread"))} detail="⌘1–9" />
-        <GroupedRow title={m(msg("Open files"))} detail="⇧⌘F" />
-        <GroupedRow title={m(msg("Open terminal"))} detail="⇧⌘T" />
-        <GroupedRow title={m(msg("Review changes"))} detail="⇧⌘R" />
-        <GroupedRow title={m(msg("Copy PR link or thread"))} detail="⇧⌘C" />
-        <GroupedRow title={m(msg("Next machine"))} detail="⇧⌘H" />
+        <GroupedRow
+          icon="keyboard"
+          title={m(msg("Keyboard shortcuts"))}
+          chevron
+          onPress={() => navigation.navigate("KeyboardShortcuts")}
+        />
       </GroupedSection>
     </SettingsPage>
   );

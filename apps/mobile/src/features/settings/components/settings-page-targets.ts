@@ -20,6 +20,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsEnvironmentMaintenance",
   "SettingsProviderAccounts",
   "SettingsKeyboard",
+  "SettingsKeyboardShortcuts",
   "SettingsVoice",
   "SettingsFollowUp",
   "SettingsScheduledTasks",

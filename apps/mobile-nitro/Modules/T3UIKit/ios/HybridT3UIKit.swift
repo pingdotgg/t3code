@@ -528,13 +528,19 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 
   func setHardwareKeyboardCommands(
-    enabledCommands: [String], onCommand: (any Callback<(String), Void>)?
+    shortcuts: [HardwareShortcut], onCommand: (any Callback<(String), Void>)?
   ) throws {
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
         T3HardwareKeyboardManager.shared.configure(
-          enabledCommands: enabledCommands, onCommand: onCommand)
+          shortcuts: shortcuts, onCommand: onCommand)
       }
+    }
+  }
+
+  func recordHardwareKeys(onKey: (any Callback<(HardwareKeyPress), Void>)?) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated { T3HardwareKeyboardManager.shared.record(onKey: onKey) }
     }
   }
 

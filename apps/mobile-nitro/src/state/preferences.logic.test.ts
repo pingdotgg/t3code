@@ -76,6 +76,7 @@ describe("decodePreferences", () => {
       composerEnterBehavior: "send-single-line",
       showSkillsInSlashMenu: false,
       screenReaderAnnouncements: "everything",
+      hardwareShortcuts: { files: ["mod+shift+e"], back: [] },
       projectGroupingMode: "repository_path",
       sidebarThreadGroupTint: true,
       threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },

@@ -10,72 +10,95 @@ public final class T3HardwareKeyboardManager {
   public static let shared = T3HardwareKeyboardManager()
   public static let commandSelector = Selector(("handleT3HardwareKeyboardCommand:"))
 
-  private var enabledCommands = Set<String>()
+  private var shortcuts: [HardwareShortcut] = []
   private var listener: (any Callback<(String), Void>)?
+  private var keyListener: (any Callback<(HardwareKeyPress), Void>)?
   private var cachedCommands: [UIKeyCommand]?
-  private var jumpModifierMonitor: T3JumpModifierMonitor?
+  private var keyMonitor: T3JumpModifierMonitor?
   private var jumpModifierReported = false
 
   private init() {}
 
-  func configure(enabledCommands: [String], onCommand: (any Callback<(String), Void>)?) {
-    let next = Set(enabledCommands)
+  func configure(shortcuts: [HardwareShortcut], onCommand: (any Callback<(String), Void>)?) {
     self.listener = onCommand
-    if jumpModifierMonitor == nil {
-      jumpModifierMonitor = T3JumpModifierMonitor { held in
-        MainActor.assumeIsolated { T3HardwareKeyboardManager.shared.jumpModifierChanged(held) }
-      }
-    }
-    if next != self.enabledCommands {
-      self.enabledCommands = next
-      self.cachedCommands = nil
+    self.shortcuts = shortcuts
+    self.cachedCommands = nil
+    installKeyMonitor()
+  }
+
+  /// Reports every key but a modifier while the settings page records a shortcut.
+  func record(onKey: (any Callback<(HardwareKeyPress), Void>)?) {
+    keyListener = onKey
+    installKeyMonitor()
+    keyMonitor?.onKey =
+      onKey == nil
+      ? nil
+      : { key in MainActor.assumeIsolated { T3HardwareKeyboardManager.shared.recordKey(key) } }
+  }
+
+  private func installKeyMonitor() {
+    guard keyMonitor == nil else { return }
+    keyMonitor = T3JumpModifierMonitor { held in
+      MainActor.assumeIsolated { T3HardwareKeyboardManager.shared.jumpModifierChanged(held) }
     }
   }
 
+  private func recordKey(_ key: UIKey) {
+    guard let name = T3JumpModifierMonitor.name(of: key) else { return }
+    let flags = key.modifierFlags
+    keyListener?.callAndForget(
+      HardwareKeyPress(
+        key: name, mod: flags.contains(.command), ctrl: flags.contains(.control),
+        shift: flags.contains(.shift), alt: flags.contains(.alternate)))
+  }
+
   public func keyCommands() -> [UIKeyCommand]? {
-    guard listener != nil, !enabledCommands.isEmpty else { return nil }
+    guard listener != nil, !shortcuts.isEmpty else { return nil }
     if let cachedCommands { return cachedCommands }
-    var commands: [UIKeyCommand] = []
-    let add = { (id: String, input: String, modifiers: UIKeyModifierFlags, title: String) in
-      guard self.enabledCommands.contains(id) else { return }
+    let commands = shortcuts.map { shortcut in
       let command = UIKeyCommand(
-        title: title,
+        title: shortcut.title,
         image: nil,
         action: Self.commandSelector,
-        input: input,
-        modifierFlags: modifiers,
-        propertyList: id)
-      command.discoverabilityTitle = title
+        input: Self.input(for: shortcut.key),
+        modifierFlags: Self.modifiers(of: shortcut),
+        propertyList: shortcut.command)
+      command.discoverabilityTitle = shortcut.title
       command.wantsPriorityOverSystemBehavior = true
-      commands.append(command)
+      return command
     }
-
-    add("commandPalette", "k", .command, "Command Palette")
-    add("newTask", "n", .command, "New Thread")
-    add("focusSearch", "f", .command, "Find")
-    add("paletteNext", UIKeyCommand.inputDownArrow, [], "Next Result")
-    add("palettePrevious", UIKeyCommand.inputUpArrow, [], "Previous Result")
-    add("paletteSubmit", "\r", [], "Select Result")
-    add("paletteDismiss", UIKeyCommand.inputEscape, [], "Close Command Palette")
-    add("back", "[", .command, "Back")
-    add("files", "f", [.command, .shift], "Open Files")
-    add("terminal", "t", [.command, .shift], "Open Terminal")
-    add("review", "r", [.command, .shift], "Open Review")
-    add("copyThreadReference", "c", [.command, .shift], "Copy PR Link or Thread")
-    add("toggleSidebar", "\\", .command, "Toggle Sidebar")
-    add("toggleInspector", "i", [.command, .alternate], "Toggle Inspector")
-    add("cycleHost", "h", [.command, .shift], "Next Machine")
-    for index in 1...9 {
-      add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")
-    }
-
     cachedCommands = commands
     return commands
   }
 
+  private static func input(for key: String) -> String {
+    switch key {
+    case "arrowup": return UIKeyCommand.inputUpArrow
+    case "arrowdown": return UIKeyCommand.inputDownArrow
+    case "arrowleft": return UIKeyCommand.inputLeftArrow
+    case "arrowright": return UIKeyCommand.inputRightArrow
+    case "escape": return UIKeyCommand.inputEscape
+    case "enter": return "\r"
+    default: return key
+    }
+  }
+
+  private static func modifiers(of shortcut: HardwareShortcut) -> UIKeyModifierFlags {
+    var flags: UIKeyModifierFlags = []
+    if shortcut.mod { flags.insert(.command) }
+    if shortcut.ctrl { flags.insert(.control) }
+    if shortcut.shift { flags.insert(.shift) }
+    if shortcut.alt { flags.insert(.alternate) }
+    return flags
+  }
+
+  private func isEnabled(_ id: String) -> Bool {
+    shortcuts.contains { $0.command == id }
+  }
+
   public func canPerform(sender: Any?) -> Bool {
     guard listener != nil, let command = sender as? UIKeyCommand,
-      let id = command.propertyList as? String, enabledCommands.contains(id)
+      let id = command.propertyList as? String, isEnabled(id)
     else { return false }
     if id == "commandPalette" || id == "paletteNext" || id == "palettePrevious"
       || id == "paletteSubmit" || id == "paletteDismiss",
@@ -88,12 +111,12 @@ public final class T3HardwareKeyboardManager {
   }
 
   public func handle(_ command: UIKeyCommand) {
-    guard let id = command.propertyList as? String, enabledCommands.contains(id) else { return }
+    guard let id = command.propertyList as? String, isEnabled(id) else { return }
     listener?.callAndForget(id)
   }
 
   private func jumpModifierChanged(_ held: Bool) {
-    if held, !enabledCommands.contains("thread.jump.1") { return }
+    if held, !isEnabled("thread.jump.1") { return }
     if held == jumpModifierReported { return }
     jumpModifierReported = held
     listener?.callAndForget(held ? "threadJumpHold" : "threadJumpRelease")
@@ -137,6 +160,8 @@ final class T3JumpModifierMonitor {
   }()
 
   private let onChange: (Bool) -> Void
+  /// Set while the settings page records a shortcut; gets every key but a modifier.
+  var onKey: ((UIKey) -> Void)?
   private var held = false
   private var observer: NSObjectProtocol?
 
@@ -160,10 +185,28 @@ final class T3JumpModifierMonitor {
     for monitor in monitors.allObjects { monitor.observe(event) }
   }
 
+  /// The key's name in a saved shortcut, or nil for a modifier and keys with no character.
+  static func name(of key: UIKey) -> String? {
+    switch key.keyCode {
+    case .keyboardUpArrow: return "arrowup"
+    case .keyboardDownArrow: return "arrowdown"
+    case .keyboardLeftArrow: return "arrowleft"
+    case .keyboardRightArrow: return "arrowright"
+    case .keyboardEscape: return "escape"
+    case .keyboardReturnOrEnter, .keypadEnter: return "enter"
+    case .keyboardTab: return "tab"
+    case .keyboardDeleteOrBackspace: return "backspace"
+    default:
+      let character = key.charactersIgnoringModifiers.lowercased()
+      return character.count == 1 ? character : nil
+    }
+  }
+
   private func observe(_ event: UIPressesEvent) {
     for press in event.allPresses {
       guard let key = press.key else { continue }
       let isCommand = key.keyCode == .keyboardLeftGUI || key.keyCode == .keyboardRightGUI
+      if press.phase == .began { onKey?(key) }
       switch press.phase {
       case .began:
         if isCommand {

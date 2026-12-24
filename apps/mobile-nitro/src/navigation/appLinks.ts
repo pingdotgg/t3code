@@ -153,6 +153,7 @@ export type SettingsLinkScreen =
         | "McpServer"
         | "McpServerVariable"
         | "ThemeEditor"
+        | "KeyboardShortcuts"
         | "Project"
         | "ProjectAction"
         | "ProjectFolder"

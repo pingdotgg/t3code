@@ -1,4 +1,9 @@
-import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
+import {
+  type HardwareKeyPress,
+  type HardwareShortcut,
+  type ImageViewerItem,
+  T3UIKit,
+} from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -405,11 +410,17 @@ export function saveToMediaLibrary(
 
 /** See T3UIKit.setHardwareKeyboardCommands. */
 export function setHardwareKeyboardCommands(
-  enabledCommands: ReadonlyArray<string>,
+  shortcuts: ReadonlyArray<HardwareShortcut>,
   onCommand: ((command: string) => void) | undefined,
 ): void {
   native ??= new T3UIKit();
-  native.setHardwareKeyboardCommands([...enabledCommands], onCommand);
+  native.setHardwareKeyboardCommands([...shortcuts], onCommand);
+}
+
+/** See T3UIKit.recordHardwareKeys. */
+export function recordHardwareKeys(onKey: ((key: HardwareKeyPress) => void) | undefined): void {
+  native ??= new T3UIKit();
+  native.recordHardwareKeys(onKey);
 }
 
 /** See T3UIKit.showVoicePill. */

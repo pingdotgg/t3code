@@ -13,6 +13,7 @@ import {
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 
@@ -78,6 +79,13 @@ export function SettingsKeyboardRouteScreen() {
         <Text className="px-2 text-sm text-foreground-muted">
           <T>Applies to the composer when a hardware keyboard is connected.</T>
         </Text>
+        <SettingsSection>
+          <SettingsRow
+            icon="keyboard"
+            label={gt`Keyboard shortcuts`}
+            target="SettingsKeyboardShortcuts"
+          />
+        </SettingsSection>
       </ScrollView>
     </SettingsScreen>
   );

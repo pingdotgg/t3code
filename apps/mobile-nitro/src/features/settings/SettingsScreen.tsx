@@ -444,6 +444,8 @@ function settingsSections(input: {
           icon: "keyboard",
           title: m(msg("Keyboard")),
           terms: [
+            msg("Keyboard shortcuts"),
+            msg({ context: "settings search keyword" })`keybindings`,
             msg({ context: "settings search keyword" })`return key`,
             msg({ context: "settings search keyword" })`send message`,
             msg({ context: "settings search keyword" })`new line`,
