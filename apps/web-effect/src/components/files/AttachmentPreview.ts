@@ -58,6 +58,7 @@ import { SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.t
 import { decodeErrorText, PreviewText, readPreviewText } from "./previewText.ts";
 import { NotebookPreview } from "./NotebookPreview.ts";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
+import { reconnected } from "./fileAccess.ts";
 import { FontPreview, PdfPage, usesBrowserPdfViewer } from "./richPreview.ts";
 import { LiveClientHostEnvironment } from "./remoteOpen.ts";
 import { focusedClipboard } from "../../lib/ownerWindow.ts";
@@ -120,6 +121,8 @@ export const AttachmentPreviewModel = Schema.Struct({
   /** A composer for `attachTo` takes previewed files. */
   attachable: Schema.Boolean,
   attaching: Schema.Boolean,
+  /** Sessions established since the page or PDF frame opened; each loads the frame again. */
+  reconnects: Schema.Number,
   tooltip: OpenTooltip,
   /** Bumped by each Cmd/Ctrl+F the rendered Markdown takes, which opens its find. */
   findRequest: Schema.Number,
@@ -142,6 +145,7 @@ export const AttachmentPreviewMessage = UiSchema.TaggedEnum({
   FinishedSave: { error: Schema.NullOr(MarkedText) },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
+  Reconnected: {},
   PressedRemove: {},
   PressedClose: {},
   ChangedAttachable: { attachable: Schema.Boolean },
@@ -402,6 +406,7 @@ export const AttachmentPreviewNoDeps = Html.component({
       saving: false,
       attachable: false,
       attaching: false,
+      reconnects: 0,
       tooltip: null,
       findRequest: 0,
     }).run(...loadCommands($.props, true)),
@@ -489,8 +494,18 @@ export const AttachmentPreviewNoDeps = Html.component({
     PressedClose: ($) => $.emit(AttachmentPreviewEvents.RequestedClose()),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
+    Reconnected: ($) => $.evolve({ reconnects: (count) => count + 1 }),
   },
-  subscriptions: ({ props }) => [
+  subscriptions: ({ props, model }) => [
+    // apps/web's AttachmentFilePreview: a frame tells no cut page from a whole one, so an open
+    // page or PDF frame loads again once the connection is back.
+    props.environmentId !== undefined &&
+      model.url !== null &&
+      ((kindOf(props.attachment) === "html" && model.rendered) ||
+        kindOf(props.attachment) === "pdf") &&
+      Subscription.make("reconnected", [props.environmentId], ([environmentId]) =>
+        reconnected(environmentId).pipe(Stream.map(() => AttachmentPreviewMessage.Reconnected())),
+      ),
     props.attachTo !== undefined &&
       Subscription.make("attach-target", props.attachTo, (threadId) =>
         Stream.unwrap(
@@ -668,7 +683,7 @@ export const AttachmentPreviewNoDeps = Html.component({
                       ? FontPreview(h, { key: `font:${url}`, props: { url } })
                       : kind === "pdf"
                         ? usesBrowserPdfViewer(isLocalFile)
-                          ? PdfPage(h, attachment.name, url)
+                          ? PdfPage(h, attachment.name, url, model.reconnects)
                           : PdfPreview(h, {
                               fallback,
                               key: `pdf:${url}`,
@@ -682,6 +697,7 @@ export const AttachmentPreviewNoDeps = Html.component({
                         : kind === "html" && model.rendered
                           ? // An opaque origin keeps the page away from the app's session and storage.
                             h.iframe
+                              .key(`page:${url}:${model.reconnects}`)
                               .attr("src", url)
                               .attr("title", attachment.name)
                               .attr(

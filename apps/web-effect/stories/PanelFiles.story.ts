@@ -5,6 +5,7 @@ import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestFiles from "effect/ui/html/testing/TestFiles";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
 import * as Locator from "effect/ui/testing/Locator";
+import type * as TestHost from "effect/ui/testing/TestHost";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -16,7 +17,7 @@ import type { DesktopCopyFileInput } from "@t3tools/contracts/ipc";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
-import { makePlayApp } from "../testkit/PlayApp.ts";
+import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
@@ -224,6 +225,60 @@ it.effect(
                 threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
               },
               workspace: { files: FILES },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+const pageFrame = (play: { readonly root: { readonly container: TestHost.TestElement } }) =>
+  Locator.query(
+    play.root.container,
+    Locator.and(Locator.tag("iframe"), Locator.attr("title", "page.html")),
+  );
+
+it.effect(
+  "an open HTML page loads again once a dropped connection is back, as apps/web (#63166)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      const { host } = (yield* PlayServers).primary;
+      yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+      yield* play.click(HtmlLocator.role("treeitem", { name: "page.html" }));
+      yield* play
+        .expect(Locator.and(Locator.tag("iframe"), Locator.attr("title", "page.html")))
+        .toExist();
+      const before = pageFrame(play);
+      assert.isDefined(before);
+
+      // While the connection is away the page stays as it is.
+      host.endpointBehavior().failSocketOpen = true;
+      host.dropSockets();
+      yield* TestClock.adjust("1 second");
+      yield* play
+        .expect(Locator.and(Locator.tag("iframe"), Locator.attr("title", "page.html")))
+        .toExist();
+      assert.strictEqual(pageFrame(play), before);
+
+      // Back again, the frame may have been cut off mid-load, so it loads afresh.
+      host.endpointBehavior().failSocketOpen = false;
+      yield* TestClock.adjust("10 seconds");
+      yield* play
+        .expect(Locator.and(Locator.tag("iframe"), Locator.attr("title", "page.html")))
+        .toExist();
+      assert.notStrictEqual(pageFrame(play), before);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              workspace: { files: { "page.html": "<p>Hello</p>" } },
             },
           }),
           TestGlobalEvents.layer,

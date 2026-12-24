@@ -35,6 +35,19 @@ export class GetFileWriteAccess extends Query.Service<GetFileWriteAccess>()(
 }
 
 /**
+ * apps/web's useOpenAssetUrlState reconnects: each session established after the current one. A
+ * frame cut off while the connection was away cannot tell, so it loads again.
+ */
+export const reconnected = (environmentId: EnvironmentId) =>
+  Stream.unwrap(
+    Effect.map(Effect.serviceOption(EnvironmentSessions.EnvironmentSessions), (sessions) =>
+      Option.isNone(sessions)
+        ? Stream.empty
+        : sessions.value.sessionGeneration(environmentId).pipe(Stream.changes, Stream.drop(1)),
+    ),
+  );
+
+/**
  * apps/web's fileSaveSessions onWritable: write access, each time a session is established after
  * the current one. A save that failed while disconnected retries once the host answers again.
  */

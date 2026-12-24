@@ -100,7 +100,7 @@ import {
   type RemoteOpenState,
   storedRemoteOpenHintSeen,
 } from "./remoteOpen.ts";
-import { GetFileWriteAccess, regainedWriteAccess } from "./fileAccess.ts";
+import { GetFileWriteAccess, reconnected, regainedWriteAccess } from "./fileAccess.ts";
 import { fileReadErrorView, isHostReadRejection } from "./fileReadError.ts";
 import { FileSaves, FileSaveStatus } from "./fileSaves.ts";
 import {
@@ -174,6 +174,8 @@ const CommentDraft = Schema.Struct({
 export const FilePreviewModel = Schema.Struct({
   /** Signed URL for an image, video, audio or PDF preview, or a large text file's download. */
   mediaUrl: Schema.NullOr(Schema.String),
+  /** Sessions established since the page or PDF frame opened; each loads the frame again. */
+  reconnects: Schema.Number,
   /** Why the signed URL could not be made; a text file's read error is its query's. */
   urlError: Schema.NullOr(Schema.String),
   /** The client's word-wrap setting, and this tab's unsaved toggle of it, as apps/web's. */
@@ -267,6 +269,7 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   PressedDropEdits: {},
   ChangedWriteAccess: { writable: Schema.Boolean },
   PressedFindShortcut: {},
+  Reconnected: {},
 });
 export type FilePreviewMessage = typeof FilePreviewMessage.Type;
 
@@ -966,6 +969,7 @@ export const FilePreviewNoDeps = Html.component({
     const sourceShown = sourceShownOf($.props, { showSource, revealHandled: 0 });
     const step = $.set({
       mediaUrl: null,
+      reconnects: 0,
       urlError: null,
       wordWrap: DEFAULT_CLIENT_SETTINGS.wordWrap,
       wrapOverride: null,
@@ -1272,6 +1276,7 @@ export const FilePreviewNoDeps = Html.component({
     ChangedWriteAccess: ($, { writable }) =>
       writable && $.model.save.pending ? $.run(ResumeFileSave.make(fileArgs($.props))) : $,
     PressedFindShortcut: ($) => $.evolve({ findRequest: (request) => request + 1 }),
+    Reconnected: ($) => $.evolve({ reconnects: (count) => count + 1 }),
   },
   subscriptions: ({ props, model, queries }) => [
     (previewKindOf(props.relativePath) === "text" ||
@@ -1282,6 +1287,14 @@ export const FilePreviewNoDeps = Html.component({
             revision: props.workspaceRevision ?? null,
           }),
         ),
+      ),
+    // apps/web's WorkspaceBrowserPreview: a frame tells no cut page from a whole one, so an open
+    // page or PDF frame loads again once the connection is back.
+    model.mediaUrl !== null &&
+      (showsPage(props.relativePath, sourceShownOf(props, model)) ||
+        previewKindOf(props.relativePath) === "pdf") &&
+      Subscription.make("reconnected", [props.environmentId], ([environmentId]) =>
+        reconnected(environmentId).pipe(Stream.map(() => FilePreviewMessage.Reconnected())),
       ),
     // A save that failed while disconnected retries once the host grants writes again.
     model.save.pending &&
@@ -1699,7 +1712,7 @@ export const FilePreviewNoDeps = Html.component({
           });
         case "pdf":
           return usesBrowserPdfViewer(isLocalFile)
-            ? PdfPage(h, props.relativePath, url)
+            ? PdfPage(h, props.relativePath, url, model.reconnects)
             : PdfPreview(h, {
                 fallback,
                 key: `pdf:${url}`,
@@ -1772,6 +1785,7 @@ export const FilePreviewNoDeps = Html.component({
               props.relativePath,
               model.mediaUrl,
               JSON.stringify([props.environmentId, props.threadId, props.cwd, props.relativePath]),
+              model.reconnects,
             )
         : rendered === "mermaid" && !sourceShown && textReady
           ? MermaidFilePreview(h, { key: "mermaid", props: { text: file.contents } })

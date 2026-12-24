@@ -8,6 +8,7 @@ import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as Locator from "effect/ui/testing/Locator";
+import * as TestClock from "effect/testing/TestClock";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -270,4 +271,49 @@ it.effect("a sent file opens in the right panel in its own tab, with its attachm
       ),
     ),
   ),
+);
+
+const page = {
+  ...notes,
+  id: ChatAttachmentId.make("clamp-page"),
+  name: "clamp.html",
+  mimeType: "text/html",
+};
+const clampTurnWithPage = {
+  ...clampTurn,
+  messages: clampTurn.messages.map((message) =>
+    message.id === "msg-user" ? { ...message, attachments: [page] } : message,
+  ),
+  visibleTurnItems: clampTurn.visibleTurnItems.map((row) =>
+    row.sourceItemId === "user-1" ? { ...row, item: { ...row.item, attachments: [page] } } : row,
+  ),
+};
+const pageFrame = Locator.and(Locator.tag("iframe"), Locator.attr("title", "clamp.html"));
+
+it.effect(
+  "a sent HTML page stays open while the connection is away and loads again once it is back, as apps/web (#63166)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openApp;
+      const { host } = (yield* PlayServers).primary;
+      yield* play.click(HtmlLocator.role("button", { name: "Preview clamp.html" }));
+      yield* play.expect(pageFrame).toExist();
+      const before = Locator.query(play.root.container, pageFrame);
+      host.endpointBehavior().failSocketOpen = true;
+      host.dropSockets();
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(pageFrame).toExist();
+      assert.strictEqual(Locator.query(play.root.container, pageFrame), before);
+      host.endpointBehavior().failSocketOpen = false;
+      yield* TestClock.adjust("10 seconds");
+      yield* play.expect(pageFrame).toExist();
+      assert.notStrictEqual(Locator.query(play.root.container, pageFrame), before);
+    }).pipe(
+      Effect.provide(
+        appOn(
+          { projection: clampTurnWithPage },
+          { held: { "clamp-page": new TextEncoder().encode("<p>hi</p>") } },
+        ),
+      ),
+    ),
 );

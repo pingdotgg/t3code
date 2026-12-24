@@ -383,9 +383,15 @@ export const MountHtmlPageScroll = Mount.make(
  * cannot reach the app's session or storage. `positionKey` names the file in its thread, so its
  * scroll position outlives the preview.
  */
-export const HtmlPage = <M>(h: Html.H<M>, title: string, url: string, positionKey: string) =>
+export const HtmlPage = <M>(
+  h: Html.H<M>,
+  title: string,
+  url: string,
+  positionKey: string,
+  reloads = 0,
+) =>
   h.iframe
-    .key(`page:${url}`)
+    .key(`page:${url}:${reloads}`)
     .attr("src", url)
     .attr("title", title)
     .attr("sandbox", "allow-scripts allow-forms allow-popups allow-downloads")
@@ -407,9 +413,9 @@ export const usesBrowserPdfViewer = (isLocalFile: boolean) =>
   !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 /** apps/web's PdfDocument in a browser: its own viewer, fitted to the width, without the sidebar. */
-export const PdfPage = <M>(h: Html.H<M>, title: string, url: string) =>
+export const PdfPage = <M>(h: Html.H<M>, title: string, url: string, reloads = 0) =>
   h.iframe
-    .key(`pdf:${url}`)
+    .key(`pdf:${url}:${reloads}`)
     .attr("src", `${url.split("#", 1)[0]}#navpanes=0&view=FitH`)
     .attr("title", title)
     .class("block h-full min-h-0 w-full flex-1 border-0 bg-white");
