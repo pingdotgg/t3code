@@ -79,6 +79,7 @@ const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
 // Allow a ~184 MB archive at 100 KB/s. Fail stalled downloads early with curl.
 const REMOTE_ARCHIVE_CHECKSUMS_SECONDS = 30;
 const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 35 * 60;
+// The extra 90s covers verification and extraction, which have no timeout.
 const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS =
   REMOTE_ARCHIVE_CHECKSUMS_SECONDS + REMOTE_ARCHIVE_DOWNLOAD_SECONDS + 90;
 // A lock holder can fail late, leaving the waiter to perform a full install of its own.
