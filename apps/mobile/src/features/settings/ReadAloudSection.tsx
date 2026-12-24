@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
 import { plural, part, T, useGT } from "gt-react-native";
-import { ScrollView, TextInput, View } from "react-native";
+import { ScrollView } from "react-native";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -22,7 +22,6 @@ import {
   getSpeechSynthesisModels,
   isSpeechModelBusyError,
   removeSpeechSynthesisModel,
-  setCloudSpeechKey,
   speechModelDownloadErrorDetail,
 } from "@t3tools/client-runtime/voice-input";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -30,16 +29,15 @@ import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
-import { AppText as Text } from "../../components/ui/AppText";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
-import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { CatalogPicker } from "./CatalogPicker";
+import { SpeechKeySheet } from "./SpeechKeyForm";
 import { runSpeech } from "../voice-input/voiceDestination";
 import { readAloudController } from "../read-aloud/playback";
 import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
@@ -88,8 +86,7 @@ export function ReadAloudSection() {
   const model = settings.model || catalog.defaultModel;
   const [voices, setVoices] = useState<Speech.Voice[]>([]);
   const [error, setError] = useState("");
-  const [key, setKey] = useState("");
-  const keyRequestVersion = useRef(0);
+  const [editingKey, setEditingKey] = useState(false);
   const installSourceVersion = useRef(0);
   const state = useSyncExternalStore(
     readAloudController.subscribe,
@@ -102,14 +99,11 @@ export function ReadAloudSection() {
       readAloud.provider !== settings.provider ||
       readAloud.environmentId !== settings.environmentId
     ) {
-      keyRequestVersion.current++;
       installSourceVersion.current++;
-      setKey("");
       setError("");
     }
     void savePreferences({ readAloud });
   };
-  const cloud = catalog.apiKeyProvider !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read installed system voices from the native speech engine.
   useEffect(() => {
     let mounted = true;
@@ -156,10 +150,7 @@ export function ReadAloudSection() {
           });
       },
     );
-    return () => {
-      abort.abort();
-      keyRequestVersion.current++;
-    };
+    return () => abort.abort();
   }, [prepared, settings.provider, catalogKey, catalogVersion]);
   const selectedModel = catalog.models.find((entry) => entry.id === model);
   const install = settings.provider === "local" ? selectedModel?.install : undefined;
@@ -249,27 +240,12 @@ export function ReadAloudSection() {
       onConfirm: () => change({ provider, environmentId, model: "", voice: "" }),
     });
   };
-  const removeKey = () => {
-    if (!prepared || !keyProvider) return;
-    const requestVersion = ++keyRequestVersion.current;
-    setError("");
-    void runSpeech(setCloudSpeechKey(prepared, keyProvider, null)).then(
-      () => {
-        if (requestVersion !== keyRequestVersion.current) return;
-        setError("");
-        setKey("");
-        setCatalogVersion((value) => value + 1);
-      },
-      () => {
-        if (requestVersion === keyRequestVersion.current)
-          setError(gt`Could not remove the API key.`);
-      },
-    );
-  };
+  const problem = error || keyWarning || catalogError || previewError;
   return (
     <>
       <ListSection
         title={gt`Read aloud`}
+        problem={problem || undefined}
         footer={gt`Cloud providers receive the text and bill your API key.`}
       >
         <ListActionRow
@@ -287,6 +263,13 @@ export function ReadAloudSection() {
             setSheet("source");
           }}
         />
+        {keyProvider && prepared && canManage ? (
+          <ListActionRow
+            label={gt`Speech API key`}
+            {...(keySaved === undefined ? {} : { detail: keySaved ? gt`Saved` : gt`Not added` })}
+            onPress={() => setEditingKey(true)}
+          />
+        ) : null}
         {settings.provider !== "off" && (
           <>
             {settings.provider !== "system" &&
@@ -420,77 +403,22 @@ export function ReadAloudSection() {
           )}
         </ListSection>
       )}
-      {cloud && prepared && canManage && (
-        <ListSection
-          title={gt`Speech API key`}
-          footer={keySaved ? gt`Leave this empty to keep the saved key.` : undefined}
-        >
-          <View className="gap-3 p-4">
-            {catalog.apiKeyProvider === "openrouter" && (
-              <OpenRouterSignIn
-                prepared={prepared}
-                onSignedIn={() => setCatalogVersion((value) => value + 1)}
-              />
-            )}
-            <TextInput
-              accessibilityLabel={gt`Read-aloud API key`}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="off"
-              textContentType="none"
-              importantForAutofill="no"
-              className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
-              value={key}
-              onChangeText={setKey}
-            />
-            <Button
-              label={gt`Save key`}
-              size="compact"
-              disabled={!key.trim()}
-              onPress={() => {
-                if (!catalog.apiKeyProvider) return;
-                const requestVersion = ++keyRequestVersion.current;
-                setError("");
-                void runSpeech(
-                  setCloudSpeechKey(prepared, catalog.apiKeyProvider, key.trim()),
-                ).then(
-                  () => {
-                    if (requestVersion !== keyRequestVersion.current) return;
-                    setError("");
-                    setKey("");
-                    setCatalogVersion((value) => value + 1);
-                  },
-                  () => {
-                    if (requestVersion === keyRequestVersion.current)
-                      setError(gt`Could not save the API key.`);
-                  },
-                );
-              }}
-            />
-            {keySaved && keyProvider && (
-              <Button
-                label={gt`Remove shared API key`}
-                size="compact"
-                onPress={() =>
-                  Dialog.confirm({
-                    title: gt`Remove the ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} key?`,
-                    message: gt`Everyone using ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} for dictation or read aloud on ${{ environment: providerEnvironment?.label ?? gt`this environment` }} will lose access.`,
-                    confirmText: gt`Remove key`,
-                    destructive: true,
-                    onConfirm: removeKey,
-                  })
-                }
-              />
-            )}
-          </View>
-        </ListSection>
-      )}
-      {(error || keyWarning || catalogError || previewError) && (
-        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
-          {error || keyWarning || catalogError || previewError}
-        </Text>
-      )}
+      {editingKey && prepared && keyProvider ? (
+        <SpeechKeySheet
+          key={catalogKey}
+          prepared={prepared}
+          target={{
+            provider: keyProvider,
+            environment: providerEnvironment?.label ?? gt`this environment`,
+            stored: keySaved === true,
+            saved: "",
+            sources: [],
+            consent: null,
+          }}
+          onChanged={() => setCatalogVersion((value) => value + 1)}
+          onClose={() => setEditingKey(false)}
+        />
+      ) : null}
       {sheet && (
         <Sheet
           title={
@@ -605,17 +533,13 @@ export function ReadAloudSection() {
               />
             ) : voiceChoices.length === 0 ? (
               <ListSection>
-                <View className="p-4">
-                  <TextInput
-                    accessibilityLabel={gt`Read-aloud voice`}
-                    placeholder={gt`Default voice`}
-                    value={settings.voice}
-                    onChangeText={(voice) => change({ voice })}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
-                  />
-                </View>
+                <ListInputRow
+                  accessibilityLabel={gt`Read-aloud voice`}
+                  placeholder={gt`Default voice`}
+                  keyboard="verbatim"
+                  value={settings.voice}
+                  onChangeText={(voice) => change({ voice })}
+                />
                 <ListChoiceRow
                   label={gt({ context: "default voice" })`Default`}
                   selected={!settings.voice}
