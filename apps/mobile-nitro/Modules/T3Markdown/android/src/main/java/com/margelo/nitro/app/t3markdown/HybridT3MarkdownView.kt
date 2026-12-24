@@ -44,6 +44,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.text.StaticLayout
 import android.view.accessibility.AccessibilityNodeInfo
 import com.margelo.nitro.app.t3highlights.T3HighlightsNative
@@ -117,8 +118,27 @@ private constructor(
   // The document already measures to its content when offered more width than it needs.
   override var hugsContent: Boolean = false
 
-  // This renderer never typesets math, so the source already shows.
   override var literalMath: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      dirty = true
+    }
+
+  override var mathScrollKey: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      container.callbacks.mathScrollKey = value
+      dirty = true
+    }
+
+  override var mathJson: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      dirty = true
+    }
 
   override var preserveSoftBreaks: Boolean = false
     set(value) {
@@ -162,12 +182,12 @@ private constructor(
 
   override fun setOnBlockSlotsLayout(listener: Callback<(layoutJson: String) -> Unit>?) = Unit
 
-  override fun prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) {
+  override fun prewarm(markdown: String, styleJson: String, linksJson: String, width: Double, mathJson: String) {
     if (markdown.isEmpty()) return
     val metrics = AndroidHost.context.resources.displayMetrics
     val density = metrics.density
     val widthPx = if (width > 0 && width.isFinite()) ceil(width.toFloat() * density).toInt().coerceAtLeast(1) else 0
-    val key = cacheKey(styleJson, linksJson, density, false, markdown)
+    val key = cacheKey(styleJson, linksJson, density, false, mathJson, markdown)
     val cached = renderedCache.get(key)
     if (
       cached != null &&
@@ -180,17 +200,18 @@ private constructor(
       try {
         val style = parseStyle(styleJson)
         val links = parseLinkVariants(linksJson)
-        val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, null)
+        val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, mathJson, null)
         val textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize, metrics)
         val quoteIndent = (QUOTE_INDENT_DP * density).roundToInt()
         for (segment in document.segments) {
           when (segment) {
             is TextSegment -> if (widthPx > 0 && segment.blockImages.isEmpty() && segment.text.isNotEmpty()) {
               val segWidth = (widthPx - segment.quoteDepth * quoteIndent).coerceAtLeast(1)
-              segment.layoutFor(segWidth, textSizePx, style.bodyColor, style.linkColor, density, exact = false)
+              segment.layoutFor(segWidth, textSizePx, style, density, exact = false)
             }
             is CodeSegment -> segment.layout
             is TableSegment -> segment.grid
+            is MathSegment -> Unit
           }
         }
       } catch (_: Throwable) {}
@@ -260,7 +281,8 @@ private constructor(
     val selfRef = WeakReference(this)
     val timed = Log.isLoggable(LOG_TAG, Log.DEBUG)
     val started = if (timed) System.nanoTime() else 0L
-    val rendered = renderCached(shownMarkdown(), styleJson, linksJson, style, links, density, preserveSoftBreaks) {
+    val formulas = if (literalMath) "" else mathJson
+    val rendered = renderCached(shownMarkdown(), styleJson, linksJson, style, links, density, preserveSoftBreaks, formulas) {
       mainHandler.post {
         val host = selfRef.get() ?: return@post
         host.onImageBitmapLoaded()
@@ -346,15 +368,15 @@ private constructor(
       return HybridT3MarkdownView(container, ViewState(container, measure))
     }
 
-    // The same text renders differently with its soft breaks kept, so that is part of the key.
     private fun cacheKey(
       styleJson: String,
       linksJson: String,
       density: Float,
       softBreaks: Boolean,
+      mathJson: String,
       markdown: String,
     ): String =
-      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${if (softBreaks) 1 else 0}:$markdown"
+      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${if (softBreaks) 1 else 0}:${mathJson.hashCode()}:$markdown"
 
     private val linkMenuCache = LruCache<String, Map<String, List<LinkMenuItem>>>(16)
 
@@ -490,6 +512,9 @@ private constructor(
           bodyFontSize = obj.optDouble("paragraphFontSize", 16.0).toFloat(),
           bodyLineHeight = obj.optDouble("paragraphLineHeight", 23.0).toFloat(),
           bodyColor = bodyColor,
+          mathFontSize = obj.optDouble("mathFontSize", 18.0).toFloat(),
+          mathBackground = parseCssColor(obj.optString("mathBackgroundColor")) ?: codeBg,
+          mathPadding = obj.optDouble("mathPadding", 12.0).toFloat(),
           strongColor = strongColor,
           linkColor = linkColor,
           linkUnderline = obj.optBoolean("linkUnderline", false),
@@ -529,6 +554,7 @@ private constructor(
           tableCellPaddingV = obj.optDouble("tableCellPaddingVertical", 7.0).toFloat(),
           imageMaxHeight = obj.optDouble("imageMaxHeight", 480.0).toFloat(),
           inlineImageSize = obj.optDouble("inlineImageSize", 20.0).toFloat(),
+          copyMarkdownLabel = labels?.optString("copyAsMarkdown").orEmpty().ifEmpty { "Copy as Markdown" },
           copyLabel = labels?.optString("copy").orEmpty().ifEmpty { "Copy" },
           copiedLabel = labels?.optString("copied").orEmpty().ifEmpty { "Copied" },
         )
@@ -570,14 +596,15 @@ private constructor(
       links: DocumentLinks,
       density: Float,
       softBreaks: Boolean,
+      mathJson: String,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
       if (markdown.isEmpty()) return EMPTY_DOCUMENT
-      val key = cacheKey(styleJson, linksJson, density, softBreaks, markdown)
+      val key = cacheKey(styleJson, linksJson, density, softBreaks, mathJson, markdown)
       // A render with placeholders is not reused by a view that can wait for the images: it renders
       // again, which asks for them (another view of the same text may be the one waiting so far).
       renderedCache.get(key)?.let { if (!it.missingImages || onImageLoaded == null) return it }
-      val built = renderMarkdown(markdown, style, links, density, softBreaks, onImageLoaded)
+      val built = renderMarkdown(markdown, style, links, density, softBreaks, mathJson, onImageLoaded)
       renderedCache.put(key, built)
       return built
     }
@@ -694,6 +721,7 @@ private constructor(
         "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
         // 16: bare URL
         "|(https?://[^\\s<>()]+)" +
+        "|<(?i:br)\\s*/?>" +
         // 17: a character reference
         "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
 
@@ -751,6 +779,7 @@ private constructor(
       val density: Float,
       /** `preserveSoftBreaks`: a paragraph's line breaks are drawn as typed. */
       val softBreaks: Boolean,
+      val math: MarkdownMath?,
       val onImageLoaded: (() -> Unit)?,
       /** Link reference definitions by their label, lower case with single spaces. */
       val references: Map<String, String>,
@@ -901,7 +930,8 @@ private constructor(
               image.leadingPx = margin
             }
           }
-          emit(TextSegment(SpannedString(sb), blockImages))
+          val hasMath = context.math?.expand(sb) == true
+          emit(TextSegment(SpannedString(sb), blockImages, hasMath))
         }
         pendingTop = carriedTop
         pendingBars = carriedBars
@@ -919,11 +949,13 @@ private constructor(
       links: DocumentLinks,
       density: Float,
       softBreaks: Boolean,
+      mathJson: String,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
-      val lines = raw.replace("\r\n", "\n").split("\n")
+      val math = if (mathJson.isEmpty()) null else MarkdownMath(raw, mathJson, style)
+      val lines = (math?.markdown ?: raw).replace("\r\n", "\n").split("\n")
       val references = if (raw.contains("]:")) collectReferences(lines) else emptyMap()
-      val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, onImageLoaded, references))
+      val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, math, onImageLoaded, references))
       renderBlocks(out, lines, 0)
       out.flushText()
       return RenderedDocument(out.segments, out.context.missingImages)
@@ -1068,6 +1100,15 @@ private constructor(
           continue
         }
 
+        val formula = context.math?.block(trimmed)
+        if (formula != null) {
+          beginView()
+          out.emit(MathSegment(formula, quoteDepth))
+          afterList = false
+          i++
+          continue
+        }
+
         // Fenced code block
         if (fenceOpening(trimmed)) {
           val fenceChar = trimmed[0]
@@ -1181,6 +1222,7 @@ private constructor(
               appendInline(text, cell, context, false)
               text.setSpan(StyleSpan(Typeface.BOLD), 0, text.length, EXCLUSIVE)
               setBaseColor(text, 0, text.length, style.strongColor)
+              context.math?.expand(text)
               SpannedString(text)
             },
           )
@@ -1190,13 +1232,16 @@ private constructor(
               splitTableRow(lines[i].trim()).map { cell ->
                 val text = SpannableStringBuilder()
                 appendInline(text, cell, context, false)
+                context.math?.expand(text)
                 SpannedString(text)
               },
             )
             i++
           }
           beginView()
-          out.emit(TableSegment(lines.subList(tableStart, i).joinToString("\n"), rows, columns, quoteDepth, style, density))
+          val tableSource = lines.subList(tableStart, i).joinToString("\n")
+          val source = context.math?.restore(tableSource) ?: tableSource
+          out.emit(TableSegment(source, rows, columns, quoteDepth, style, density))
           afterList = false
           continue
         }
@@ -1265,7 +1310,7 @@ private constructor(
               if (task != null) {
                 TaskCheckboxSpan(
                   context.taskCount++,
-                  body.trim(),
+                  (context.math?.restore(body) ?: body).trim(),
                   checked,
                   style.taskCheckedColor,
                   style.taskBorderColor,
@@ -1324,6 +1369,7 @@ private constructor(
             i++
             break
           }
+          if (context.math?.block(curTrim) != null) break
           if (curTrim.isEmpty() || startsBlock(curTrim) || UL_RE.matches(cur) || OL_RE.matches(cur)) {
             break
           }
@@ -1332,6 +1378,7 @@ private constructor(
           val continues = next != null &&
             next.isNotBlank() &&
             !startsBlock(next.trim()) &&
+            context.math?.block(next.trim()) == null &&
             !UL_RE.matches(next) &&
             !OL_RE.matches(next)
           val drawn = markdownLine(cur, continues)
@@ -1643,7 +1690,10 @@ private constructor(
         when {
           // A label with no definition is the text it was written as.
           unresolved -> appendText(sb, input, match.range.first, match.range.last + 1, context)
-          escaped != null -> sb.append(escaped)
+          escaped != null -> {
+            if (escaped == "(" || escaped == "[" || escaped == ")" || escaped == "]") sb.append('\\')
+            sb.append(escaped)
+          }
           codeText != null -> {
             val variant = context.links.byUrl[codeText]
             if (variant?.pill != null) {
@@ -1716,6 +1766,7 @@ private constructor(
             if (cleaned.length < bareUrl.length) sb.append(bareUrl, cleaned.length, bareUrl.length)
           }
           entity != null -> sb.append(decodeEntity(entity) ?: match.value)
+          match.value.startsWith("<br", ignoreCase = true) -> sb.append('\n')
         }
         cursor = match.range.last + 1
       }
@@ -1956,6 +2007,9 @@ internal data class MarkdownStyle(
   val bodyFontSize: Float = 16f,
   val bodyLineHeight: Float = 23f,
   val bodyColor: Int = 0xFF18181B.toInt(),
+  val mathFontSize: Float = 18f,
+  val mathBackground: Int = 0xFFF4F4F5.toInt(),
+  val mathPadding: Float = 12f,
   val strongColor: Int = 0xFF09090B.toInt(),
   val linkColor: Int = 0xFF2563EB.toInt(),
   val linkUnderline: Boolean = false,
@@ -1989,6 +2043,7 @@ internal data class MarkdownStyle(
   val imageMaxHeight: Float = 480f,
   val inlineImageSize: Float = 20f,
   val copyLabel: String = "Copy",
+  val copyMarkdownLabel: String = "Copy as Markdown",
   val copiedLabel: String = "Copied",
 ) {
   companion object {
@@ -2418,11 +2473,16 @@ private class SimpleLineHeightSpan(private val targetHeight: Int) : LineHeightSp
 }
 
 /** One run of a document's text. */
-internal class MarkdownTextView(context: Context) : View(context) {
+internal class MarkdownTextView(context: Context) : ViewGroup(context) {
+  init {
+    setWillNotDraw(false)
+  }
+
   private var callbacks: MarkdownCallbacks? = null
   private var segment: TextSegment? = null
   private var boundStyle: MarkdownStyle? = null
-  private var renderedLayout: StaticLayout? = null
+  var renderedLayout: StaticLayout? = null
+    private set
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private var downX = 0f
   private var downY = 0f
@@ -2449,9 +2509,9 @@ internal class MarkdownTextView(context: Context) : View(context) {
       callbacks?.onLinkLongClick?.invoke(url, this, downX, downY)
     } else if (pressingText) {
       pressingText = false
-      val pressed = segment ?: return@Runnable
+      if (segment == null) return@Runnable
       val style = boundStyle ?: return@Runnable
-      callbacks?.onTextLongClick?.invoke(this, pressed, style, downX, downY)
+      callbacks?.onTextLongClick?.invoke(this, style, downX, downY)
     }
   }
 
@@ -2471,6 +2531,7 @@ internal class MarkdownTextView(context: Context) : View(context) {
     segment = null
     boundStyle = null
     renderedLayout = null
+    removeAllViewsInLayout()
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -2486,9 +2547,35 @@ internal class MarkdownTextView(context: Context) : View(context) {
     val exact = mode == MeasureSpec.EXACTLY
     val metrics = resources.displayMetrics
     val textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize, metrics)
-    val built = seg.layoutFor(available, textSizePx, style.bodyColor, style.linkColor, metrics.density, exact)
+    val built = seg.layoutFor(available, textSizePx, style, metrics.density, exact)
     renderedLayout = built
     setMeasuredDimension(seg.measuredWidthFor(built, exact, available), built.height)
+  }
+
+  override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+    val layout = renderedLayout
+    val text = layout?.text as? Spanned
+    val style = boundStyle
+    var used = 0
+    if (segment?.hasMath == true && layout != null && text != null && style != null) {
+      for (span in text.getSpans(0, text.length, FormulaSpan::class.java)) {
+        if (span.viewport == 0) continue
+        val line = layout.getLineForOffset(text.getSpanStart(span))
+        val left = if (layout.getParagraphDirection(line) < 0) 0 else (width - span.viewport).coerceAtLeast(0)
+        val top = layout.getLineBaseline(line) - span.overlayHeight
+        val child = getChildAt(used) as? MathBlockView ?: MathBlockView(context).also {
+          addViewInLayout(it, used, generateDefaultLayoutParams(), true)
+        }
+        child.bind(span.formula, style, callbacks?.mathScrollKey.orEmpty(), span.overlaySize)
+        child.measure(
+          MeasureSpec.makeMeasureSpec(span.viewport, MeasureSpec.EXACTLY),
+          MeasureSpec.makeMeasureSpec(span.overlayHeight, MeasureSpec.EXACTLY),
+        )
+        child.layout(left, top, left + span.viewport, top + span.overlayHeight)
+        used++
+      }
+    }
+    if (childCount > used) removeViewsInLayout(used, childCount - used)
   }
 
   override fun onDraw(canvas: Canvas) {

@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  androidMathJson,
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
   markdownLinksJson,
@@ -358,6 +359,18 @@ describe("markdownLinksJson", () => {
 });
 
 describe("a streaming reply", () => {
+  it("keeps Android formula offsets in the full reply as a math fence closes", () => {
+    const prefix = "🧮 $x^2$ costs $5 and $10.\n\nCode: `$y$`.\n\n";
+    const open = prefix + "```math\n\\frac{1}{2}\n";
+    const inline = { start: 3, end: 8, tex: "x^2", display: false };
+    expect(JSON.parse(androidMathJson(open))).toEqual([inline]);
+    const closed = open + "```";
+    expect(JSON.parse(androidMathJson(closed + "\n\nDone"))).toEqual([
+      inline,
+      { start: prefix.length, end: closed.length, tex: "\\frac{1}{2}", display: true },
+    ]);
+  });
+
   const replies = {
     "file links, a fence and a path split across lines": [
       "See `src/index.ts` for details and [the implementation](/tmp/app.ts:12).",
