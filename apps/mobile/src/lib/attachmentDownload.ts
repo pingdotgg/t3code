@@ -209,19 +209,18 @@ export function isFileResponseMismatch(cause: unknown): boolean {
   );
 }
 
-async function isHtmlFile(file: ExpoFile) {
-  const { FileMode } = await import("expo-file-system");
-  const handle = file.open(FileMode.ReadOnly);
-  try {
-    const head = String.fromCharCode(...(await handle.readBytes(512)));
-    // Like WHATWG MIME sniffing: skip a BOM and whitespace, then look for a tag that can start an
-    // HTML document. Content tags such as <table> are left out: CSV and .xls exports start with them.
-    return /^(?:\xEF\xBB\xBF)?\s*<(?:!--|(?:!doctype html|html|head|body|title|meta|link|style|script)[\s>])/i.test(
-      head,
-    );
-  } finally {
-    handle.close();
+/** Saves the file a web link names, unless the server sends a web page in its place. */
+async function downloadWebLink(uri: string, file: ExpoFile, signal: AbortSignal): Promise<void> {
+  // expo/fetch, not File.downloadFileAsync: that one does not return the Content-Type.
+  const { fetch } = await import("expo/fetch");
+  const response = await fetch(uri, { signal });
+  if (!response.ok || !response.body) throw new Error(`The link returned ${response.status}.`);
+  const mimeType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (mimeType === "text/html" || mimeType === "application/xhtml+xml") {
+    await response.body.cancel();
+    throw new FileResponseMismatchError({ message: "The link served a web page." });
   }
+  await response.body.pipeTo(file.writableStream(), { signal });
 }
 
 export async function openAttachmentInViewer(input: {
@@ -237,10 +236,10 @@ export async function openAttachmentInViewer(input: {
   try {
     if (/^(file|content):/.test(input.uri)) {
       await new File(input.uri).copy(cached.file);
+    } else if (input.webLink) {
+      await downloadWebLink(input.uri, cached.file, input.signal);
     } else {
       await File.downloadFileAsync(input.uri, cached.file, { signal: input.signal });
-      if (input.webLink && (await isHtmlFile(cached.file)))
-        throw new FileResponseMismatchError({ message: "The link served a web page." });
     }
     if (input.signal.aborted) return;
     const endHandoff = beginForegroundHandoff();
