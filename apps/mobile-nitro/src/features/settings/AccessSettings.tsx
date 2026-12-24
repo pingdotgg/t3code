@@ -6,9 +6,8 @@ import {
   accessSettingTarget,
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
-  accessSwitchWrites,
   createAccessSettingWriter,
-  type PendingAccessSwitch,
+  isAccessSettingSaving,
   tunnelOffQuestion,
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
@@ -18,17 +17,14 @@ import {
   createCloudLinkStateAtom,
   requireRelayClient,
 } from "@t3tools/client-runtime/cloud-link";
-import {
-  environmentWriteFailure,
-  writeToEnvironments,
-} from "@t3tools/client-runtime/environment-matrix";
+import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect } from "react";
 
 import { RELAY_URL } from "../../cloud/config.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
@@ -60,7 +56,11 @@ const settingsAtom = createAccessSettingsAtom({
   cloudConfigured: () => true,
 });
 
-const { write, refreshLink, refreshLinks } = createAccessSettingWriter({
+const {
+  save: saveSwitch,
+  refreshLink,
+  refreshLinks,
+} = createAccessSettingWriter({
   registry: appAtomRegistry,
   settingsAtom,
   linkStateAtom,
@@ -103,8 +103,6 @@ export function AccessSettingsSection(props: {
   const settings = all.filter(({ environment }) =>
     props.environments.some(({ environmentId }) => environmentId === environment.environmentId),
   );
-  // A new scope drops what was picked for the old one.
-  const scope = props.environments.map(({ environmentId }) => environmentId).join(",");
   return (
     <GroupedSection separated title={m(msg("Settings"))}>
       {ACCESS_SETTINGS.map(({ id, label, description }) => {
@@ -125,7 +123,7 @@ export function AccessSettingsSection(props: {
         }
         return (
           <AccessSwitch
-            key={`${id}:${scope}`}
+            key={id}
             id={id}
             label={m(label)}
             description={presence === "checking" ? m(msg("Checking…")) : m(description)}
@@ -194,21 +192,15 @@ function AccessSwitch(props: {
 }) {
   const m = useMessages();
   const { id, label, settings } = props;
-  const [pending, setPending] = useState<PendingAccessSwitch | null>(null);
   const state = scopedSwitch(
     settings.flatMap((entry) => accessSettingTarget(id, entry) ?? []),
     m,
   );
-  // Keeps showing what was picked until every environment reports it back.
-  if (pending !== null && !pending.busy && state.writes(pending.on).length === 0) setPending(null);
+  const saving = isAccessSettingSaving(id, settings);
 
   const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
-    setPending({ on, busy: true, environments });
-    const outcome = await writeToEnvironments(environments, (environment) =>
-      write(id, environment, on, mNow),
-    );
+    const outcome = await saveSwitch(id, environments, on, mNow);
     const failure = environmentWriteFailure(outcome, mNow);
-    setPending(failure === null ? { on, busy: false, environments } : null);
     if (failure === null) return;
     const pressed = await showAlert(failure.title, failure.message, [
       { title: mNow(msg("Close")), style: "cancel" },
@@ -222,7 +214,7 @@ function AccessSwitch(props: {
     }
   };
   const change = async (on: boolean) => {
-    const environments = accessSwitchWrites(state, pending, on);
+    const environments = state.writes(on);
     const question =
       id === "tunnel" && !on
         ? tunnelOffQuestion(
@@ -249,7 +241,7 @@ function AccessSwitch(props: {
       title={label}
       description={props.description}
       state={state}
-      pending={pending}
+      saving={saving}
       onChange={(on) => void change(on)}
     />
   );

@@ -57,7 +57,7 @@ export function SettingSwitch(props: SettingSwitchProps) {
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       state={{ ...state, disabled: state.disabled || props.disabled === true }}
-      pending={null}
+      saving={false}
       onChange={(on) =>
         void page.write(
           "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),

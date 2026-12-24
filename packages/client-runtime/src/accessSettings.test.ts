@@ -9,7 +9,7 @@ import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environ
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource } from "gt-i18n";
@@ -18,11 +18,13 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   accessSettingTarget,
   type AccessSettingsEnvironment,
+  createAccessSettingsAtom,
   createAccessSettingWriter,
   tunnelOffQuestion,
   tunnelUse,
 } from "./accessSettings.ts";
 import { BearerConnectionProfile, type ConnectionRoute } from "./connection/catalog.ts";
+import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
 import { setManagedRelaySession } from "./relay/index.ts";
 import { scopedSwitch, type SwitchTarget } from "./scopedSwitch.ts";
@@ -95,6 +97,8 @@ describe("scopedSwitch", () => {
   });
 });
 
+class CommandError extends Schema.TaggedError<CommandError>()("CommandError", {}) {}
+
 describe("createAccessSettingWriter", () => {
   it.effect("keeps what another switch or device changed when it saves a T3 Connect setting", () =>
     Effect.gen(function* () {
@@ -109,25 +113,26 @@ describe("createAccessSettingWriter", () => {
         holdWebhooksWhileOffline: false,
       };
       let current = server;
+      let preferencesFail = false;
       const linkState = Atom.make(Effect.promise(async () => current)).pipe(
         Atom.swr({ staleTime: 5_000, revalidateOnMount: true }),
         Atom.keepAlive,
       );
-      const settingsAtom = Atom.make((get): ReadonlyArray<AccessSettingsEnvironment> => [
-        {
-          environment: mini,
-          config: null,
-          link: AsyncResult.getOrElse(get(linkState), () => null),
-          linkPending: false,
-          linkFailure: null,
-          relayProviderKind: "cloudflare_tunnel",
-          connection: { throughTunnel: false, needsTunnel: false },
-        },
-      ]);
+      const settingsAtom = createAccessSettingsAtom({
+        accessEnvironmentsAtom: Atom.make([mini]),
+        presentationsAtom: Atom.make(
+          new Map([[mini.environmentId, { serverConfig: null } as EnvironmentPresentation]]),
+        ),
+        preparedConnectionValueAtom: () => Atom.make(Option.none()),
+        linkStateAtom: () => linkState,
+        relayDiscoveryAtom: Atom.make({ environments: new Map() }),
+        cloudConfigured: () => true,
+      });
       const command = <W, A>(label: string, execute: (input: W) => A) =>
         createRuntimeCommand(Atom.runtime(Layer.empty), {
           label,
-          execute: (input: W) => Effect.sync(() => execute(input)),
+          execute: (input: W) =>
+            Effect.try({ try: () => execute(input), catch: () => new CommandError({}) }),
         });
       const registry = AtomRegistry.make();
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
@@ -135,7 +140,7 @@ describe("createAccessSettingWriter", () => {
         accountId: "account",
         readClerkToken: async () => "token",
       });
-      const { write } = createAccessSettingWriter({
+      const { save } = createAccessSettingWriter({
         registry,
         settingsAtom,
         linkStateAtom: () => linkState,
@@ -143,6 +148,7 @@ describe("createAccessSettingWriter", () => {
           link: command("link", () => undefined),
           unlink: command("unlink", () => current),
           updatePreferences: command("preferences", ({ target: _, ...changed }) => {
+            if (preferencesFail) throw new Error("Refused");
             current = { ...current, ...changed };
             return current;
           }),
@@ -156,19 +162,33 @@ describe("createAccessSettingWriter", () => {
       // Another device turns activity on, and this one still has the old answer.
       current = { ...current, publishAgentActivity: true };
       expect(registry.get(settingsAtom)[0]?.link?.publishAgentActivity).toBe(false);
-      yield* Effect.promise(() => write("webhooks", mini, true, mSource));
+      yield* Effect.promise(() => save("webhooks", [mini], true, mSource));
       expect(current).toMatchObject({ publishAgentActivity: true, holdWebhooksWhileOffline: true });
 
       yield* Effect.promise(() =>
         Promise.all([
-          write("activity", mini, false, mSource),
-          write("webhooks", mini, false, mSource),
+          save("activity", [mini], false, mSource),
+          save("webhooks", [mini], false, mSource),
         ]),
       );
       expect(current).toMatchObject({
         publishAgentActivity: false,
         holdWebhooksWhileOffline: false,
       });
+
+      // The new value shows from the tap on, and nothing changes again until it is reported.
+      const seen: Array<boolean | undefined> = [];
+      const release = registry.subscribe(settingsAtom, ([entry]) =>
+        seen.push(entry && accessSettingTarget("webhooks", entry)?.on),
+      );
+      yield* Effect.promise(() => save("webhooks", [mini], true, mSource));
+      yield* AtomRegistry.getResult(registry, linkState, { suspendOnWaiting: true });
+      expect(new Set(seen)).toEqual(new Set([true]));
+      preferencesFail = true;
+      yield* Effect.promise(() => save("webhooks", [mini], false, mSource));
+      expect(seen.at(-1)).toBe(true);
+      expect(seen).toContain(false);
+      release();
     }),
   );
 });
