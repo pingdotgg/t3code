@@ -41,11 +41,12 @@ const FILE_URL_PATTERN = /file:\/\/[^\s"'`<>()]+(?<![.,:;!?*])/giu;
 const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
 const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
 // Route folders such as `[id]` and `(home)` are part of a path; `a.ts[4]` and `a.ts(3,7)` are not.
-const PATH_CHAR = String.raw`(?:[${WORD}.~@$+\-#=%]|\[{1,2}[${WORD}.\-]+\]{1,2}(?=[${WORD}./\\\-])|\([${WORD}.\-]+\)(?=[/\\]))`;
+const ROUTE_PART = String.raw`(?:\[{1,2}[${WORD}.\-]+\]{1,2}(?=[${WORD}./\\\-])|\([${WORD}.\-]+\)(?=[/\\]))`;
+const PATH_CHAR = String.raw`(?:[${WORD}.~@$+\-#=%]|${ROUTE_PART})`;
 const LINE_AND_COLUMN = String.raw`(?::\d+){0,2}`;
 // `dir/file`, `/dir`, `~/dir`, `../..` or `C:\dir`, or a lone `file.ext` that a position follows.
 const PATH_PATTERN = new RegExp(
-  String.raw`${TOKEN_START}(?:(?:[A-Za-z]:|${FIRST_CHAR}+)?(?:[/\\]${PATH_CHAR}+)+(?:(?<!\.)|(?<=[/\\]\.{1,2}))|${FIRST_CHAR}+\.\p{L}[${WORD}]*(?=:\d|\(\d+[,:)]|[,:]?(?: on)? line \d))${LINE_AND_COLUMN}`,
+  String.raw`${TOKEN_START}(${ROUTE_PART})?(?:(?:[A-Za-z]:|${FIRST_CHAR}+)?(?:[/\\]${PATH_CHAR}+)+(?:(?<!\.)|(?<=[/\\]\.{1,2}))|${FIRST_CHAR}*\.\p{L}[${WORD}]*(?=:\d|\(\d+[,:)]|[,:]?(?: on)? line \d))${LINE_AND_COLUMN}`,
   "gu",
 );
 const QUOTED_PATTERN = new RegExp(
@@ -87,7 +88,11 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     if (/[ ,']/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
   for (const { 0: path, index } of line.matchAll(SPACED_PATTERN))
     if (path.includes(" ")) addPath(path, index);
-  for (const { 0: path, index } of line.matchAll(PATH_PATTERN)) addPath(path, index);
+  for (const { 0: path, 1: folder, index } of line.matchAll(PATH_PATTERN)) {
+    addPath(path, index);
+    // It may be a tag instead, as in `[ERROR]src/a.ts`.
+    if (folder) addPath(path.slice(folder.length), index + folder.length);
+  }
   return links;
 }
 
