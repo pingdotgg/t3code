@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -61,6 +62,7 @@ export function useDeviceSources() {
   const members = targets.map(({ environment }, index): DeviceSourceMember => ({
     environmentId: environment.environmentId,
     label: environment.label,
+    machine: resolveEnvironmentMachineKind(environment.serverConfig),
     settings: environment.serverConfig.settings,
     simlockLocked: isManagedSettingPath(
       environment.serverConfig.managedPolicy,

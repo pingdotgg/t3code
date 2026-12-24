@@ -26,6 +26,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { AppBarConfirm } from "../../components/ui/AppBar.types";
 import { AppText as Text } from "../../components/ui/AppText";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
@@ -139,7 +140,7 @@ function StatesSection(props: {
       }
       separated
     >
-      {devices.members.map(({ environmentId, label }) => {
+      {devices.members.map(({ environmentId, label, machine }) => {
         const environment = row?.environments.find(
           (candidate) => candidate.environmentId === environmentId,
         );
@@ -160,7 +161,8 @@ function StatesSection(props: {
                     ? gt`Off`
                     : gt`Not added`;
         const name = several ? label : text;
-        const value = several ? { detail: text } : {};
+        const value =
+          several && machine ? { detail: text, icon: ENVIRONMENT_MACHINE_SYMBOLS[machine] } : {};
         const { retry } = status ?? {};
         if (!reason) return <ListRowLayout key={environmentId} label={name} {...value} />;
         return (

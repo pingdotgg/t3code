@@ -46,17 +46,24 @@ export function SettingsDevicesRouteScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
   const devices = useDeviceSources();
   const { targets, members, rows, projectSelected } = devices;
-  const [pending, setPending] = useState<
-    { readonly hub: boolean } | { readonly agent: boolean } | "check" | "hub" | "agent" | null
-  >(null);
-  const hub =
-    typeof pending === "object" && pending && "hub" in pending
-      ? pending.hub
-      : deviceSwitchValue(members.map(({ settings }) => settings?.enableDeviceSupport === true));
-  const agent =
-    typeof pending === "object" && pending && "agent" in pending
-      ? pending.agent
-      : deviceSwitchValue(targets.map(({ settings }) => settings.enableAgentDeviceAccess));
+  const [pending, setPending] = useState<"check" | DeviceToolSummary["tool"] | null>(null);
+  const saved = {
+    hub: deviceSwitchValue(members.map(({ settings }) => settings?.enableDeviceSupport === true)),
+    agent: deviceSwitchValue(targets.map(({ settings }) => settings.enableAgentDeviceAccess)),
+  };
+  // What was just picked shows until every environment reports it, or one refuses.
+  const [picked, setPicked] = useState<{ readonly hub?: boolean; readonly agent?: boolean }>({});
+  const [saves, setSaves] = useState(0);
+  const hub = picked.hub ?? saved.hub;
+  const agent = picked.agent ?? saved.agent;
+  if (
+    saves === 0 &&
+    (picked.hub !== undefined || picked.agent !== undefined) &&
+    hub === saved.hub &&
+    agent === saved.agent
+  ) {
+    setPicked({});
+  }
   const starting = members.some(({ state }) => state && deviceHubReadiness(state).busy);
   const hubLock = devices.lockedReason("enableDeviceSupport");
   const agentLock = devices.lockedReason("enableAgentDeviceAccess");
@@ -66,7 +73,7 @@ export function SettingsDevicesRouteScreen() {
     title: string,
     results: ReadonlyArray<{ readonly label: string; readonly error: unknown }>,
   ) => {
-    if (results.length === 0) return;
+    if (results.length === 0) return true;
     Dialog.alert(
       title,
       results
@@ -79,18 +86,17 @@ export function SettingsDevicesRouteScreen() {
         })
         .join("\n\n"),
     );
+    return false;
   };
 
-  /** Asks every selected environment at once, and names the ones that failed. */
+  /** Asks several environments at once, and names the ones that failed. */
   const onEach = async (
-    during: typeof pending,
     title: string,
     ids: ReadonlyArray<string>,
     ask: (
       environmentId: (typeof members)[number]["environmentId"],
     ) => ReturnType<typeof devices.list> | ReturnType<typeof devices.configure>,
   ) => {
-    setPending(during);
     const asked = members.filter(({ environmentId }) => ids.includes(environmentId));
     const results = await Promise.all(
       asked.map(async ({ environmentId, label }) => {
@@ -100,22 +106,35 @@ export function SettingsDevicesRouteScreen() {
           : [];
       }),
     );
-    setPending(null);
-    showFailures(title, results.flat());
+    return showFailures(title, results.flat());
   };
-  const everywhere = members.map(({ environmentId }) => environmentId);
-  const configure = (during: typeof pending, input: DeviceConfigureInput) =>
-    void onEach(during, gt`Could not save device settings`, everywhere, (environmentId) =>
-      devices.configure({ environmentId, input }),
+  const configure = async (values: typeof picked, input: DeviceConfigureInput) => {
+    setPicked((current) => ({ ...current, ...values }));
+    setSaves((count) => count + 1);
+    const done = await onEach(
+      gt`Could not save device settings`,
+      members.map(({ environmentId }) => environmentId),
+      (environmentId) => devices.configure({ environmentId, input }),
     );
+    setSaves((count) => count - 1);
+    if (!done) setPicked({});
+  };
+  const askTools = async (during: NonNullable<typeof pending>, asked: Promise<unknown>) => {
+    setPending(during);
+    await asked;
+    setPending(null);
+  };
 
   const tools = deviceTools(members, m);
   const canInspect = members.filter(
     ({ settings, state }) => settings?.enableDeviceSupport && state?.supportsToolInspection,
   );
   const updateTool = ({ tool, outdated }: DeviceToolSummary) =>
-    void onEach(tool, gt`Could not update the tool`, outdated, (environmentId) =>
-      devices.list({ environmentId, input: { updateTool: tool } }),
+    void askTools(
+      tool,
+      onEach(gt`Could not update the tool`, outdated, (environmentId) =>
+        devices.list({ environmentId, input: { updateTool: tool } }),
+      ),
     );
 
   const open = (kind: "local" | DeviceSourceKind, hostId: string, environmentId?: string) =>
@@ -155,12 +174,11 @@ export function SettingsDevicesRouteScreen() {
             >
               <SettingsSwitchRow
                 label={gt`Use devices`}
-                {...(starting ? { subtitle: gt`Starting…` } : {})}
                 value={hub}
-                disabled={hubLock !== undefined || busy}
+                disabled={hubLock !== undefined}
                 onValueChange={(enabled) =>
-                  configure(
-                    { hub: enabled },
+                  void configure(
+                    enabled ? { hub: true } : { hub: false, agent: false },
                     enabled
                       ? { enabled, onboardingCompleted: true }
                       : { enabled, agentAccessEnabled: false },
@@ -170,11 +188,11 @@ export function SettingsDevicesRouteScreen() {
               <SettingsSwitchRow
                 label={gt`Agent access`}
                 value={agent}
-                disabled={agentLock !== undefined || busy || (!projectSelected && hub === false)}
+                disabled={agentLock !== undefined || (!projectSelected && hub === false)}
                 onValueChange={(enabled) => {
                   if (projectSelected)
                     void devices.write(() => ({ enableAgentDeviceAccess: enabled }));
-                  else configure({ agent: enabled }, { agentAccessEnabled: enabled });
+                  else void configure({ agent: enabled }, { agentAccessEnabled: enabled });
                 }}
               />
             </SettingsSection>
@@ -210,12 +228,14 @@ export function SettingsDevicesRouteScreen() {
                     loading={pending === "check"}
                     disabled={busy || starting}
                     onPress={() =>
-                      void onEach(
+                      void askTools(
                         "check",
-                        gt`Could not check versions`,
-                        canInspect.map(({ environmentId }) => environmentId),
-                        (environmentId) =>
-                          devices.list({ environmentId, input: { inspectOnly: true } }),
+                        onEach(
+                          gt`Could not check versions`,
+                          canInspect.map(({ environmentId }) => environmentId),
+                          (environmentId) =>
+                            devices.list({ environmentId, input: { inspectOnly: true } }),
+                        ),
                       )
                     }
                   />

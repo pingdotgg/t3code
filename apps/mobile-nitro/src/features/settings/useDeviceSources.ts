@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -75,6 +76,7 @@ export function useDeviceSources() {
     ({ environmentId, label, serverConfig }, index): DeviceSourceMember => ({
       environmentId,
       label,
+      machine: resolveEnvironmentMachineKind(serverConfig),
       settings: serverConfig.settings,
       simlockLocked: isManagedSettingPath(serverConfig.managedPolicy, "simlockDeviceHosts"),
       state: states[index],

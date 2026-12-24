@@ -38,6 +38,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, StatusRow, ValueRow } from "./controls.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { answerOf, useDeviceSources } from "./useDeviceSources.ts";
@@ -122,7 +123,7 @@ const statesHeading = (devices: Devices, m: Resolve) => ({
 /** How the source stands on each environment, or what trying the form just found there. */
 function stateRows(devices: Devices, row: Row | undefined, tests: Tests, m: Resolve) {
   const several = devices.members.length > 1;
-  return devices.members.map(({ environmentId, label }) => {
+  return devices.members.map(({ environmentId, label, machine }) => {
     const environment = row?.environments.find(
       (candidate) => candidate.environmentId === environmentId,
     );
@@ -162,6 +163,7 @@ function stateRows(devices: Devices, row: Row | undefined, tests: Tests, m: Reso
         key={environmentId}
         title={several ? label : text}
         {...(several ? { value: text } : {})}
+        {...(several && machine ? { icon: ENVIRONMENT_MACHINE_SYMBOLS[machine] } : {})}
         {...(reason ? { line: reason } : {})}
         {...(failed ? { lineTone: "danger" as const } : {})}
         {...(reason ? { onPress: () => void showReason(label, reason, again) } : {})}
