@@ -861,6 +861,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
 const ANTIGRAVITY_CACHE_VERSION = 4 as const;
+const ANTIGRAVITY_LEGACY_CACHE_VERSION = 3 as const;
 
 type SerializedCandidate = readonly [
   timestampMs: number,
@@ -942,8 +943,9 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
     readonly databases?: unknown;
   };
   const strings = root.strings;
+  const isLegacyV3 = root.version === ANTIGRAVITY_LEGACY_CACHE_VERSION;
   if (
-    root.version !== ANTIGRAVITY_CACHE_VERSION ||
+    (root.version !== ANTIGRAVITY_CACHE_VERSION && !isLegacyV3) ||
     !Array.isArray(strings) ||
     !strings.every((value): value is string => typeof value === "string") ||
     typeof root.databases !== "object" ||
@@ -959,7 +961,7 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
     const entry = raw as Partial<SerializedDatabaseEntry>;
     if (typeof entry.f !== "string") continue;
     if (entry.n === true) {
-      databases.set(canonical, { fingerprint: entry.f, data: null });
+      if (!isLegacyV3) databases.set(canonical, { fingerprint: entry.f, data: null });
       continue;
     }
     if (!Array.isArray(entry.m) || !Array.isArray(entry.c)) continue;
@@ -1022,6 +1024,9 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
         valid = false;
         break;
       }
+      // Migrate v3 caches by keeping only keyed candidates and clearing fingerprints so live DBs rebuild
+      // with v4 keyless pairing while deleted DBs keep their retained keyed history.
+      if (isLegacyV3 && keys.length === 0) continue;
       candidates.push({
         record: {
           provider: "antigravity",
@@ -1046,7 +1051,11 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
       });
     }
     if (!valid) continue;
-    databases.set(canonical, { fingerprint: entry.f, data: { candidates, models } });
+    if (isLegacyV3 && candidates.length === 0) continue;
+    databases.set(canonical, {
+      fingerprint: isLegacyV3 ? "" : entry.f,
+      data: { candidates, models },
+    });
   }
   return databases;
 }

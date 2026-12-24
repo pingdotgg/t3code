@@ -992,6 +992,95 @@ describe("readAntigravityUsage", () => {
           crossSnap.map((record) => record.timestampMs),
           [1780303600000],
         );
+
+        // Upgrading a v3 cache preserves retained keyed records for deleted DBs, drops old v3 keyless
+        // fallback rows, and forces live DBs on disk to rebuild with v4 keyless pairing.
+        const upgradeDir = yield* tempDir;
+        const deletedDbPath = path.join(upgradeDir, "deleted-v3.db");
+        const liveDbPath = path.join(upgradeDir, "live-v3.db");
+        yield* seedDatabase(liveDbPath, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* seedCall(db, 0, 1780400000, 0, 2_000_000);
+          }),
+        );
+        const v3Doc = {
+          version: 3,
+          strings: ["claude-opus-4-6", "deleted-v3", "live-v3"],
+          databases: {
+            [deletedDbPath]: {
+              f: "100:100:100/-",
+              m: [],
+              c: [
+                [
+                  1780400000000,
+                  0,
+                  1,
+                  50,
+                  0,
+                  0,
+                  10,
+                  0,
+                  "antigravity:11:kept-keyed",
+                  1026,
+                  4,
+                  2,
+                  ["antigravity:11:kept-keyed"],
+                ],
+                [
+                  1780400000000,
+                  0,
+                  1,
+                  99,
+                  0,
+                  0,
+                  9,
+                  0,
+                  "antigravity:deleted-v3:step:0:0",
+                  1026,
+                  4,
+                  2,
+                  [],
+                ],
+              ],
+            },
+            [liveDbPath]: {
+              f: "stale-v3-fingerprint",
+              m: [],
+              c: [
+                [
+                  1780400000000,
+                  0,
+                  2,
+                  777,
+                  0,
+                  0,
+                  33,
+                  0,
+                  "antigravity:live-v3:step:0:0",
+                  0,
+                  0,
+                  2,
+                  [],
+                ],
+              ],
+            },
+          },
+        };
+        const migratedCache = makeAntigravityUsageCache();
+        for (const [canonical, entry] of decodeAntigravityUsageCache(v3Doc)) {
+          migratedCache.databases.set(canonical, entry);
+        }
+        // Keyed candidate survived with cleared fingerprint; keyless-only live DB was dropped to rebuild from disk.
+        assert.strictEqual(migratedCache.databases.get(deletedDbPath)?.fingerprint, "");
+        assert.strictEqual(migratedCache.databases.get(deletedDbPath)?.data?.candidates.length, 1);
+        assert.isFalse(migratedCache.databases.has(liveDbPath));
+        const upgraded = records(yield* readAntigravityUsage(upgradeDir, 0, migratedCache));
+        assert.deepStrictEqual(
+          upgraded.map((record) => record.totals.uncachedInputTokens).sort((a, b) => a - b),
+          [50, 777],
+        );
+        assert.isTrue(migratedCache.dirty);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
