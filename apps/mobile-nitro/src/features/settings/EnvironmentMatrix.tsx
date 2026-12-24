@@ -97,6 +97,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
               leading={props.renderIcon(row)}
               title={row.name}
               note={props.note(row)}
+              oneLine
               {...(count === undefined ? {} : { value: m(count) })}
               chevron
               onPress={() => props.onOpen(row)}
@@ -265,6 +266,8 @@ export function MatrixListRow(props: {
   readonly title: string;
   readonly tone?: "action" | "danger";
   readonly note?: MatrixNote | null | undefined;
+  /** Cuts the title and the note off after one line, where the row's page has them in full. */
+  readonly oneLine?: boolean;
   readonly value?: string;
   /** Drawn as text. The whole row performs it, unless a menu takes the rest. */
   readonly action?: string;
@@ -284,6 +287,7 @@ export function MatrixListRow(props: {
   const size = useTextRoles();
   const { note, action, menu, onPress } = props;
   const disabled = props.disabled === true;
+  const lines = props.oneLine === true ? 1 : 0;
   const split = action !== undefined && menu !== undefined;
   const layout = {
     flexDirection: "row",
@@ -315,7 +319,7 @@ export function MatrixListRow(props: {
                 ? theme.danger
                 : theme.foreground
           }
-          numberOfLines={0}
+          numberOfLines={lines}
         >
           {props.title}
         </Text>
@@ -329,7 +333,7 @@ export function MatrixListRow(props: {
                   ? theme.warningForeground
                   : theme.muted
             }
-            numberOfLines={0}
+            numberOfLines={lines}
           >
             {m(note.text)}
           </Text>
