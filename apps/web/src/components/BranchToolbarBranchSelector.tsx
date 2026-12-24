@@ -11,12 +11,14 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+} from "@t3tools/contracts/auth";
+import {
   trimAsciiWhitespace,
-  type ContextMenuItem,
   type EnvironmentId,
-  type VcsRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { VcsRef } from "@t3tools/contracts/git";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { GitBranchIcon } from "lucide-react";
 import {

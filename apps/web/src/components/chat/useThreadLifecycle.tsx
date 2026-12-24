@@ -26,13 +26,11 @@ import type { usePendingThreadRequests } from "./usePendingThreadRequests";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type ProviderDriverKind,
-  type ScopedThreadRef,
-  type ThreadId,
-  ProviderInteractionMode,
-  RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
@@ -95,7 +93,7 @@ import {
 import { useForceStopThread } from "./useForceStopThread";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { environmentThreadDetails } from "../../state/threads";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
@@ -522,7 +520,17 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     if (intent === undefined) {
       const open = await readLinkedThreadOpen(environmentId, threadEnvironmentId);
       if (superseded()) return;
-      if (open === "linked") {
+      // Work from there took a link from there to here, which never promised one back.
+      const detail =
+        threadDetailRef === null
+          ? null
+          : appAtomRegistry.get(environmentThreadDetails.threadAtom(threadDetailRef))?.projection;
+      const cameFromThere = [
+        activeThread?.delegatedFrom,
+        detail?.thread.launchedFrom,
+        ...(detail?.messages.map((message) => message.linkedSender) ?? []),
+      ].some((from) => from?.environmentId === threadEnvironmentId && from.threadId === threadId);
+      if (open === "linked" || (open === "unavailable" && !cameFromThere)) {
         void navigate({
           to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
           params: linkedThreadRouteParams({ viaEnvironmentId: environmentId, ...threadRef }),

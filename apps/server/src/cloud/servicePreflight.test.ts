@@ -2,13 +2,14 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { updatingTroubleshootingUrl } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { hostShellWord } from "../cli/invocation.ts";
@@ -107,6 +108,46 @@ it.each([
   if (result.status === "blocked") expect(result.reason).toContain("`t3 update --yes`");
 });
 
+it.each([
+  [
+    "an old launcher whose installed service already starts a safe one",
+    {
+      runningLauncherVersion: "0.1.17-nightly.20261217.6347",
+      nextLauncherVersion: "0.1.18-nightly.20261223.6656",
+      restartCommand: "t3 service restart --base-dir /home/me/.t3",
+    },
+    "Run `t3 service restart --base-dir /home/me/.t3`",
+  ],
+  [
+    "an old launcher whose service would start an old launcher again",
+    {
+      runningLauncherVersion: "0.1.17-nightly.20261217.6347",
+      nextLauncherVersion: "0.1.17-nightly.20261217.6347",
+      restartCommand: "t3 service restart --base-dir /home/me/.t3",
+    },
+    "The running t3@0.1.17-nightly.20261217.6347 service launcher cannot update safely.",
+  ],
+  [
+    "an unverified running launcher",
+    { runningLauncherVersion: null },
+    "Could not verify that the running service launcher can update safely.",
+  ],
+] as const)("blocks %s with short copy and a More info link", (_, trial, prefix) => {
+  const result = runServicePreflight({
+    databasePath: "/missing/statev2.sqlite",
+    launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+    trial: { ...noMemory, ...trial },
+    version: "9.8.7",
+  });
+
+  expect(result.status).toBe("blocked");
+  if (result.status !== "blocked") return;
+  const moreInfo = `More info: ${updatingTroubleshootingUrl("update-refused-old-service-launcher")}`;
+  expect(result.reason.startsWith(prefix)).toBe(true);
+  expect(result.reason).toContain("nothing was changed");
+  expect(result.reason.endsWith(moreInfo)).toBe(true);
+});
+
 const makeDatabase = Effect.fn("makeDatabase")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -198,14 +239,14 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const home = path.resolve("/home/me");
       const baseDir = path.join(home, directory);
       const databasePath = path.join(baseDir, "userdata", file);
-      const { reason } = yield* askPreflight(
+      const { reason, version } = yield* askPreflight(
         databasePath,
         JSON.stringify({ ...launcher, update: timedOut }),
         {},
       ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
       const word = hostShellWord(yield* HostProcess.Platform, baseDir);
       expect(reason).toContain(`copy ${databasePath} and any -wal and -shm files`);
-      expect(reason).toContain(`\`t3 update --yes --base-dir ${word}\``);
+      expect(reason).toContain(`\`t3 update ${version} --yes --base-dir ${word}\``);
     }),
   );
 
