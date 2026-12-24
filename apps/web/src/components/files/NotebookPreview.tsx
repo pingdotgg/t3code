@@ -51,6 +51,31 @@ function NotebookSource(props: { readonly name: string; readonly text: string })
   );
 }
 
+function NotebookText(props: { readonly text: string }) {
+  return (
+    <pre className="overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words">{props.text}</pre>
+  );
+}
+
+function NotebookImage(props: {
+  readonly src: string;
+  readonly alt: string;
+  readonly fallback: string | undefined;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string>();
+  if (failedSrc === props.src && props.fallback?.trim())
+    return <NotebookText text={props.fallback} />;
+  return (
+    <img
+      src={props.src}
+      alt={props.alt}
+      loading="lazy"
+      className="max-h-96 max-w-full p-4 object-contain"
+      onError={() => setFailedSrc(props.src)}
+    />
+  );
+}
+
 export default function NotebookPreview(props: {
   readonly notebook: Extract<OfficeWorkerResult, { type: "notebook" }>;
   readonly sizeBytes?: number | undefined;
@@ -175,7 +200,7 @@ export default function NotebookPreview(props: {
               <section
                 key={index}
                 aria-label={gt`Cell ${{ number: String(index + 1) }}`}
-                className="min-w-0 overflow-hidden rounded-md border border-border/60"
+                className="min-w-0 overflow-clip rounded-md border border-border/60"
               >
                 <div className="border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
                   {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
@@ -217,16 +242,13 @@ export default function NotebookPreview(props: {
                           />
                         ) : null
                       ) : output.kind === "image" ? (
-                        <img
+                        <NotebookImage
                           src={output.text}
                           alt={gt`Cell ${{ number: String(index + 1) }} output`}
-                          loading="lazy"
-                          className="max-h-96 max-w-full p-4 object-contain"
+                          fallback={output.fallback}
                         />
                       ) : (
-                        <pre className="overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words">
-                          {output.text}
-                        </pre>
+                        <NotebookText text={output.text} />
                       )}
                     </div>
                   );
