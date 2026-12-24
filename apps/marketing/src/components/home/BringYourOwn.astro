@@ -1,0 +1,101 @@
+---
+import { messagesFor } from "../../i18n";
+import type { Locale } from "../../i18n/locales";
+import { fitLines } from "../../lib/fitLines";
+import { HARNESSES } from "./harnesses";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+---
+
+<section class="byo">
+  <h2 style={`--fit: ${fitLines(t.harnessTitle, messagesFor("en").home.harnessTitle, 1)}`}>
+    {t.harnessTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
+  </h2>
+  <ul>
+    {HARNESSES.map((harness) => (
+      <li>
+        <span class="tile tilt"><img src={harness.icon} alt="" width="48" height="48" /></span>
+        <strong>{harness.name}</strong>
+        <code>{"login" in harness ? harness.login : t[harness.signIn]}</code>
+      </li>
+    ))}
+  </ul>
+</section>
+
+<style>
+  /* The bottom has room for the biggest logo between the names and the next heading. */
+  .byo { padding-block: 24px 72px; }
+
+  .byo h2 {
+    font-size: calc(clamp(64px, 12.4vw, 184px) * var(--fit));
+    letter-spacing: -0.06em;
+    line-height: 0.86;
+  }
+
+  .byo h2:is(:lang(ja), :lang(ko), :lang(zh)) { letter-spacing: -0.02em; line-height: 1.05; }
+
+  .byo h2 span { display: block; width: max-content; }
+  .byo h2 span + span { margin-left: 1.32em; }
+
+  .byo ul {
+    list-style: none;
+    display: flex;
+    justify-content: space-between;
+    margin: 56px -8px 0 20px;
+  }
+
+  .byo li {
+    display: grid;
+    align-content: start;
+    font-size: 15px;
+  }
+
+  .byo code {
+    color: var(--fg-muted);
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  .tile {
+    display: grid;
+    place-items: center;
+    width: var(--s);
+    height: var(--s);
+    margin-bottom: 16px;
+    border: 1px solid var(--border-strong);
+    border-radius: 25%;
+    background: #111;
+  }
+
+  .tile img { width: 54%; height: 54%; object-fit: contain; }
+
+  .byo li:nth-child(1) { --s: 128px; --r: -7deg; margin-top: 18px; }
+  .byo li:nth-child(2) { --s: 96px; --r: 5deg; margin-top: 74px; }
+  .byo li:nth-child(3) { --s: 84px; --r: -11deg; margin-top: 8px; }
+  .byo li:nth-child(4) { --s: 112px; --r: 8deg; margin-top: 52px; }
+  .byo li:nth-child(5) { --s: 92px; --r: -4deg; margin-top: 0; }
+  .byo li:nth-child(6) { --s: 120px; --r: 10deg; margin-top: 44px; }
+
+  @media (max-width: 900px) {
+    .byo { padding-block: 56px max(72px, 23.6vw - 90px); }
+    .byo h2 { font-size: calc(18.4vw * var(--fit)); }
+    .byo h2 span + span { margin-left: 0.62em; }
+    .byo ul { display: grid; grid-template-columns: repeat(3, auto); gap: 20px 12px; margin: 36px 0 0; }
+  }
+
+  @media (max-width: 560px) {
+    .byo li:nth-child(1) { --s: 100px; }
+    .byo li:nth-child(2) { --s: 78px; margin-top: 40px; }
+    .byo li:nth-child(3) { --s: 70px; }
+    .byo li:nth-child(4) { --s: 86px; margin-top: 24px; }
+    .byo li:nth-child(5) { --s: 74px; }
+    .byo li:nth-child(6) { --s: 94px; margin-top: 16px; }
+    .byo li { font-size: 14px; }
+    .byo code { font-size: 10.5px; }
+  }
+</style>

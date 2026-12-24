@@ -10,6 +10,7 @@ import {
   recordThreadOpen,
   messageMatcher,
   scoreSearchTerms,
+  splitSearchText,
   scoreThreadSearch,
   SEARCH_RECENCY_HALF_LIFE_MS,
   type ThreadSearchSubject,
@@ -471,6 +472,16 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     });
     expect(typo("edietur", "e\u0301diteur")?.ranges).toEqual([{ start: 0, end: 8 }]);
   });
+
+  it("matches a one-character typo in a decomposed kana title", () => {
+    const title = "パッケージ".normalize("NFD");
+    expect(
+      scoreThreadSearch(foldSearchQuery("パッケジ"), thread(title), NOW, { typos: true }),
+    ).toMatchObject({
+      quality: 0.45,
+      ranges: [{ start: 0, end: title.length }],
+    });
+  });
 });
 
 describe("scoreThreadSearch with heavy use and loose input", () => {
@@ -723,6 +734,30 @@ describe("rankSearchGroups", () => {
       ["threads", ["Settings sync rewrite", "Thread settings"]],
       ["projects", ["Settings app"]],
     ]);
+
+    const bounded = rankSearchGroups(
+      [
+        { group: "actions", items: ["Open settings", "New thread"], limit: 1 },
+        {
+          group: "threads",
+          items: ["Settings sync rewrite", "Thread settings", "Settings"],
+          limit: 1.5,
+        },
+        { group: "projects", items: ["Settings app"], limit: 1 },
+      ],
+      (item, options) => scoreSearchTerms("settings", [item], options),
+    );
+    expect(bounded.map(({ group, ranked }) => [group, ranked.map(({ item }) => item)])).toEqual([
+      ["threads", ["Settings"]],
+      ["actions", ["Open settings"]],
+      ["projects", ["Settings app"]],
+    ]);
+
+    const topThree = rankSearchGroups(
+      [{ group: "scores", items: [1, 4, 2, 3, 2.5], limit: 3 }],
+      (score) => ({ score, quality: 1, strong: true }),
+    );
+    expect(topThree[0]?.ranked.map(({ item }) => item)).toEqual([4, 3, 2.5]);
   });
 });
 
@@ -770,8 +805,25 @@ describe("findSearchTokenRanges", () => {
     ]);
   });
 
+  it("highlights touching hits as one run, and keeps them apart only when asked", () => {
+    const text = "שלוםעולם";
+    expect(findSearchTokenRanges(text, "שלום עולם")).toEqual([{ start: 0, end: 8 }]);
+    expect(findSearchTokenRanges(text, "שלום עולם", true)).toEqual([
+      { start: 0, end: 4 },
+      { start: 4, end: 8 },
+    ]);
+  });
+
   it("keeps a word's trailing decomposed accent inside its highlight", () => {
     expect(findSearchTokenRanges("Le Cafe\u0301 ouvert", "cafe")).toEqual([{ start: 3, end: 8 }]);
+  });
+
+  it("widens a highlight that ends inside a grapheme to the whole grapheme", () => {
+    const text = "किताबें पढ़ो 👍🏽";
+    const highlighted = (ranges: ReadonlyArray<{ start: number; end: number }>) =>
+      splitSearchText(text, ranges).flatMap((part) => (part.highlighted ? [part.text] : []));
+    expect(highlighted(findSearchTokenRanges(text, "किताबे"))).toEqual(["किताबें"]);
+    expect(highlighted([{ start: 13, end: 15 }])).toEqual(["👍🏽"]);
   });
 });
 
@@ -825,6 +877,7 @@ describe("scoreMessageMatch", () => {
       ["changed files", '"file"', null],
       ["Open किताबें", '"open किताब"', null],
       ["Open शक्\u200Dति", '"open शक्"', null],
+      ["フ\u309aロ テスト", '"プロ テスト"', { quality: 1.25, offset: 0 }],
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }

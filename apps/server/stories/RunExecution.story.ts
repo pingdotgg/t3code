@@ -1,9 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ChatAttachmentId,
-  ChatFileAttachment,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Effect from "effect/Effect";
@@ -161,6 +159,85 @@ describe("Spec: Run Execution", () => {
     },
   );
 
+  it.effect("[#38930] keeps a roster clear that arrives before a follow-up's turn starts", () => {
+    const t1 = Thread.ref("roster-clear-before-follow-up");
+    return story(
+      Story.runningTurn(t1, "start a build in the background"),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "running-build", kind: "command" }])),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      // The follow-up's run has claimed the provider thread; its turn has not started.
+      Story.whenBeforeEffects(
+        Thread.send(t1, "also check the migration"),
+        Provider.noWait(Provider.backgroundTasks(t1, [])),
+      ),
+      Story.turnStarts(t1, "also check the migration"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(p.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
+      }),
+    );
+  });
+
+  it.effect("[#38930] starts a turn without work that ended while its thread loaded", () => {
+    const t1 = Thread.ref("roster-clear-during-load");
+    const instanceId = ProviderInstanceId.make("codex");
+    return Story.make({
+      name: "roster-clear-during-load",
+      providers: { codex: { driver: "codex", scriptResumeThread: true } },
+    })(
+      Story.runningTurn(t1, "start a build in the background"),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "running-build", kind: "command" }])),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      // Another model makes the follow-up load the thread again, after it read the roster.
+      Story.when(
+        Thread.send(t1, "also check the migration", {
+          modelSelection: { instanceId, model: "another-model" },
+        }),
+      ),
+      Story.call(Provider.resumeThread, { threadId: t1 }),
+      Story.emit(Provider.backgroundTasks(t1, [])),
+      Story.succeed(Provider.resumeThread),
+      Story.call(Provider.startTurn, { threadId: t1, pendingBackgroundTaskIds: [] }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
+    );
+  });
+
+  it.effect("[#38930] completes a delegated task whose work ends before a follow-up starts", () => {
+    const parent = Thread.ref("roster-clear-parent");
+    const child = Thread.ref("roster-clear-child");
+    return story(
+      Story.runningTurn(parent, "delegate the build"),
+      Story.when(Thread.delegate(parent, "build it", { as: child })),
+      Story.turnStarts(child, /build it/),
+      Story.emit(
+        Provider.backgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
+      ),
+      Story.emit(Provider.turnCompleted(child)),
+
+      Story.whenBeforeEffects(
+        Thread.send(child, "also check the migration"),
+        Provider.noWait(Provider.backgroundTasks(child, [])),
+      ),
+      Story.turnStarts(child, "also check the migration"),
+      Story.emit(Provider.assistantMessage(child, "DONE")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.steerTurn, { threadId: parent, text: /DONE/, delegatedCompletion: true }),
+      Story.succeed(Provider.steerTurn),
+      Story.projection(parent, (p) => {
+        assert.deepEqual(
+          p.subagents.map((task) => task.status),
+          ["completed"],
+        );
+      }),
+    );
+  });
+
   it.effect.each([true, false] as const)(
     "records lost background work on idle session exit and wakes only when awaited (%s)",
     (awaited) => {
@@ -228,6 +305,26 @@ describe("Spec: Run Execution", () => {
         assert.equal(p.subagents[0]?.status, "interrupted");
         assert.isFalse(p.turnItems.some((item) => item.type === "run_interrupt_result"));
       }),
+    );
+  });
+
+  it.effect("refuses a runtime mode change that would detach a session mid-turn", () => {
+    const fixedMode = Story.make({
+      name: "run-execution-fixed-runtime-mode",
+      providers: {
+        codex: { capabilities: { sessions: { supportsRuntimeModeSwitchInSession: false } } },
+      },
+    });
+    const t1 = Thread.ref("runtime-mode-mid-turn");
+    return fixedMode(
+      Story.runningTurn(t1, "long answer"),
+      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.rejected(
+        "OrchestratorDispatchError",
+        /Stop the current turn to change the runtime mode/,
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
     );
   });
 
@@ -300,11 +397,12 @@ describe("Spec: Run Execution", () => {
     });
 
     it.effect.each([
-      { name: "completed", fails: false },
-      { name: "failed with its children continuing", fails: true },
-    ])("flushes a continuing child's text without reopening a root that $name", ({ fails }) => {
-      const parent = Thread.ref(`idle-child-parent-${fails ? "failed" : "completed"}`);
-      const child = Thread.ref(`idle-child-${fails ? "failed" : "completed"}`);
+      { name: "completed", status: "completed" },
+      { name: "failed with its children continuing", status: "failed" },
+      { name: "was interrupted with its children continuing", status: "interrupted" },
+    ])("flushes a continuing child's text without reopening a root that $name", ({ status }) => {
+      const parent = Thread.ref(`idle-child-parent-${status}`);
+      const child = Thread.ref(`idle-child-${status}`);
       return paragraphs(
         Story.runningTurn(parent, "delegate natively"),
         Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
@@ -325,11 +423,12 @@ describe("Spec: Run Execution", () => {
           }),
         ),
         Story.emit(
-          fails
+          status === "failed"
             ? Provider.turnFailed(parent, { message: "root failed", childTurnsContinue: true })
-            : Provider.turnCompleted(parent),
+            : status === "interrupted"
+              ? Provider.turnInterrupted(parent, { childTurnsContinue: true })
+              : Provider.turnCompleted(parent),
         ),
-        // The child outlives its root either way.
         Story.projection(parent, (p) => assert.equal(p.subagents[0]?.status, "running")),
         Story.advance("2 seconds"),
         Story.projection(child, (p) =>
@@ -472,6 +571,43 @@ describe("Regressions: Run Execution", () => {
         Story.runs(t1, ["failed"]),
         Story.projection(t1, (p) => {
           assert.isTrue(errorText(p).some((message) => message.includes(rejection)));
+        }),
+      );
+    },
+  );
+
+  it.effect.each([
+    { name: "below the trigger", from: 3_000, count: 60, keeps: [3_000] },
+    { name: "across the trigger", from: 64_960, count: 128, keeps: [64_960, 65_000] },
+  ])(
+    "[#58594] background compaction holds unwatched usage ticks $name",
+    ({ from, count, keeps }) => {
+      const t1 = Thread.ref(`bg-compaction-usage-${from}`);
+      const compactingStory = Story.make({
+        name: "bg-compaction-usage",
+        providers: { claude: { driver: "claudeAgent", prepareCompaction: true } },
+        defaultModel: { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus-5-5" },
+        settings: { backgroundCompactionEnabled: true },
+      });
+      const last = from + count - 1;
+      return compactingStory(
+        Story.runningTurn(t1, "work"),
+        Story.emit(Provider.noWait(Provider.usageTicks(t1, from, count, 100_000))),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed"]),
+        Story.events(t1, (events) => {
+          const stored = events.flatMap((event) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running" &&
+            event.payload.tokenUsage
+              ? [event.payload.tokenUsage.usedTokens]
+              : [],
+          );
+          // The first snapshot and the exact crossing stay immediate; the rest coalesce.
+          assert.deepStrictEqual(stored, [...keeps, last]);
+        }),
+        Story.projection(t1, (p) => {
+          assert.equal(p.providerTurns.at(-1)?.tokenUsage?.usedTokens, last);
         }),
       );
     },

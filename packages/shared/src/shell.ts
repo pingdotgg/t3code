@@ -1,8 +1,9 @@
-// oxlint-disable effecttsgo/node-builtin-import -- shell and PATH probing is synchronous: execFileSync, accessSync and win32/posix path rules
+// oxlint-disable effecttsgo/node-builtin-import -- PATH probing uses accessSync, detached spawns and win32/posix path rules
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import type * as NodeStream from "node:stream";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -11,8 +12,9 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
-import type { ShellEnvironmentPatch } from "@t3tools/contracts";
+import type { ShellEnvironmentPatch } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "./HostProcess.ts";
 import * as Context from "effect/Context";
 import { routineSpan } from "./observability.ts";
@@ -24,17 +26,115 @@ const WINDOWS_SHELL_PROBE_TIMEOUT_MS = 5000;
 // A shell stuck in the kernel survives the kill and holds stdout, so execFile's callback never fires.
 const WINDOWS_SHELL_PROBE_DEADLINE = Duration.millis(WINDOWS_SHELL_PROBE_TIMEOUT_MS + 1000);
 
-type ExecFileSyncLike = (
+const LOGIN_SHELL_PROBE_TIMEOUT = Duration.seconds(5);
+// execFileSync's default maxBuffer.
+const POSIX_PROBE_MAX_OUTPUT_BYTES = 1024 * 1024;
+
+export class PosixProbeTimeoutError extends Schema.TaggedError<PosixProbeTimeoutError>()(
+  "PosixProbeTimeoutError",
+  { file: Schema.String },
+) {
+  override get message(): string {
+    return `${this.file} timed out.`;
+  }
+}
+
+class PosixProbeError extends Schema.TaggedError<PosixProbeError>()("PosixProbeError", {
+  file: Schema.String,
+  exitCode: Schema.optional(Schema.NullOr(Schema.Number)),
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    return this.exitCode === undefined
+      ? `${this.file} could not be read.`
+      : `${this.file} exited with code ${this.exitCode}.`;
+  }
+}
+
+export type PosixProbe = (
   file: string,
   args: ReadonlyArray<string>,
-  options: {
-    encoding: "utf8";
-    timeout: number;
-    killSignal?: NodeJS.Signals | number;
-    detached?: true;
-    stdio?: ["ignore", "pipe", "ignore"];
-  },
-) => string;
+  timeout: Duration.Duration,
+) => Effect.Effect<string, PosixProbeTimeoutError | PosixProbeError>;
+
+/**
+ * A probe's timeout starts once this completes. Work that blocks the event loop beside the probe
+ * would otherwise use up the timeout of a command that has already finished.
+ */
+export const PosixProbeTimeoutStart = Context.Reference<Effect.Effect<void>>(
+  "@t3tools/shared/shell/PosixProbeTimeoutStart",
+  { defaultValue: () => Effect.void },
+);
+
+/**
+ * Reads a command's stdout without blocking the event loop. Like execFileSync, it waits for stdout
+ * to close, which a background job started by a shell profile can delay until the timeout.
+ */
+export const runPosixProbe: PosixProbe = (file, args, timeout) => {
+  const read = Effect.callback<string, PosixProbeError>((resume) => {
+    const fail = (fields: { readonly exitCode?: number | null; readonly cause?: unknown }) =>
+      resume(Effect.fail(new PosixProbeError({ file, ...fields })));
+    let child: NodeChildProcess.ChildProcessByStdio<null, NodeStream.Readable, null>;
+    try {
+      // Interactive startup loads PATH entries; detaching prevents job control on an
+      // inherited controlling TTY from stopping the probe.
+      child = NodeChildProcess.spawn(file, args, {
+        detached: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch (cause) {
+      fail({ cause });
+      return;
+    }
+    const stop = () => {
+      // Only the shell: its process group also holds jobs the profile started to outlive it.
+      child.kill("SIGKILL");
+      // Releases stdout even when one of those jobs still holds the other end.
+      child.stdout.destroy();
+      child.unref();
+    };
+    const chunks: Array<Buffer> = [];
+    let bytes = 0;
+    let ended = false;
+    let exitCode: number | null | undefined;
+    const settle = () => {
+      if (!ended || exitCode === undefined) return;
+      if (exitCode === 0) resume(Effect.succeed(Buffer.concat(chunks).toString("utf8")));
+      else fail({ exitCode });
+    };
+    child.once("error", (cause) => fail({ cause }));
+    // A failed spawn may have no pipes; its error event follows.
+    if (child.pid === undefined) return;
+    child.once("exit", (code) => {
+      exitCode = code;
+      settle();
+    });
+    child.stdout.once("error", (cause) => {
+      stop();
+      fail({ cause });
+    });
+    child.stdout.once("end", () => {
+      ended = true;
+      settle();
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > POSIX_PROBE_MAX_OUTPUT_BYTES) {
+        stop();
+        fail({ cause: new Error("The output is too long.") });
+        return;
+      }
+      chunks.push(chunk);
+    });
+    return Effect.sync(stop);
+  });
+  const expire = PosixProbeTimeoutStart.pipe(
+    Effect.flatten,
+    Effect.andThen(Effect.sleep(timeout)),
+    Effect.andThen(Effect.fail(new PosixProbeTimeoutError({ file }))),
+  );
+  return Effect.raceFirst(read, expire);
+};
 
 function canExecuteFile(filePath: string): boolean {
   try {
@@ -122,8 +222,8 @@ async function resolveSpawnExecutableWithNode(
       if (await isExecutable(candidate)) return candidate;
       if (prefix === undefined || !endsSpellingGroup(candidates, index)) continue;
       listing ??= listResolverPathDirectory(path.dirname(command), path.isAbsolute);
-      const casedNames = (await listing)?.casedNames;
-      for (const listed of listedExplicitSpellings(prefix, candidates, index, casedNames)) {
+      const listedByLower = (await listing)?.listedByLower;
+      for (const listed of listedExplicitSpellings(prefix, candidates, index, listedByLower)) {
         if (await isExecutable(listed)) return listed;
       }
     }
@@ -140,7 +240,7 @@ async function resolveSpawnExecutableWithNode(
       platform === "win32"
         ? await listResolverPathDirectory(normalizedPathEntry, path.isAbsolute)
         : undefined;
-    for (const candidate of candidateProbeOrder(candidates, listing?.casedNames)) {
+    for (const candidate of candidateProbeOrder(candidates, listing?.listedByLower)) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
       const candidatePath = path.join(normalizedPathEntry, candidate);
       // Anchored before the probe: callers may launch it from another cwd or through a wrapper,
@@ -154,7 +254,7 @@ async function resolveSpawnExecutableWithNode(
         }
       }
       if (await isExecutable(probePath)) {
-        const cased = listedCandidateName(listing?.casedNames, candidate);
+        const cased = listedCandidateName(listing, candidate);
         return cased === candidate ? probePath : path.join(normalizedPathEntry, cased);
       }
     }
@@ -207,20 +307,11 @@ export function listLoginShellCandidates(
   return candidates;
 }
 
-export function readPathFromLaunchctl(
-  execFile: ExecFileSyncLike = NodeChildProcess.execFileSync,
-): string | undefined {
-  try {
-    return trimNonEmpty(
-      execFile("/bin/launchctl", ["getenv", "PATH"], {
-        encoding: "utf8",
-        timeout: 2000,
-      }),
-    );
-  } catch {
-    return undefined;
-  }
-}
+export const readPathFromLaunchctl = (probe: PosixProbe) =>
+  probe("/bin/launchctl", ["getenv", "PATH"], Duration.seconds(2)).pipe(
+    Effect.map(trimNonEmpty),
+    Effect.orElseSucceed(() => undefined),
+  );
 
 export function mergePathEntries(
   preferredPath: string | undefined,
@@ -438,33 +529,21 @@ export function extractEnvironmentValues(
   return environment;
 }
 
-export type ShellEnvironmentReader = (
-  shell: string,
-  names: ReadonlyArray<string>,
-  execFile?: ExecFileSyncLike,
-) => Partial<Record<string, string>>;
-
-export const readEnvironmentFromLoginShell: ShellEnvironmentReader = (
-  shell,
-  names,
-  execFile = NodeChildProcess.execFileSync,
-) => {
-  if (names.length === 0) {
-    return {};
-  }
-
-  // Interactive startup loads PATH entries; detaching prevents job control on an
-  // inherited controlling TTY from stopping the probe while the parent waits.
-  const output = execFile(shell, ["-ilc", buildEnvironmentCaptureCommand(shell, names)], {
-    encoding: "utf8",
-    timeout: 5000,
-    killSignal: "SIGKILL",
-    detached: true,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-
-  return extractEnvironmentValues(output, names);
-};
+export const readEnvironmentFromLoginShell = Effect.fn("shell.readEnvironmentFromLoginShell")(
+  function* (
+    shell: string,
+    names: ReadonlyArray<string>,
+    probe: PosixProbe,
+    timeout = LOGIN_SHELL_PROBE_TIMEOUT,
+  ) {
+    const output = yield* probe(
+      shell,
+      ["-ilc", buildEnvironmentCaptureCommand(shell, names)],
+      timeout,
+    );
+    return extractEnvironmentValues(output, names);
+  },
+);
 
 export type WindowsShellEnvironmentReader = (
   names: ReadonlyArray<string>,
@@ -781,12 +860,17 @@ export const CommandResolutionCache = Context.Reference<Map<string, CommandResol
   },
 );
 
-interface PathDirectoryListing {
-  readonly modified: number | null | undefined;
+interface DirectoryNameIndex {
   /** Lowercased entry names; undefined when the directory cannot be listed. */
   readonly names: ReadonlySet<string> | undefined;
   /** Entry names as the directory spells them; undefined with `names`. */
   readonly casedNames: ReadonlySet<string> | undefined;
+  /** Lowercased entry names to exact spellings matching `LISTED_NAME_PATTERN`. */
+  readonly listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined;
+}
+
+interface PathDirectoryListing extends DirectoryNameIndex {
+  readonly modified: number | null | undefined;
   readonly reusable: boolean;
 }
 
@@ -795,10 +879,35 @@ const PATH_DIRECTORY_LISTINGS_MAX_ENTRIES = 1024;
 // without moving its mtime, so its listing serves the lookups waiting on it but is not kept.
 const PATH_DIRECTORY_SETTLE_MS = 2_000;
 const NO_DIRECTORY_NAMES: ReadonlySet<string> = new Set();
+const NO_LISTED_BY_LOWER: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
 
 // A listing only speaks for names Windows matches by ASCII case folding. It omits 8.3 aliases
 // (`~`), Windows trims a trailing dot or space, and other characters fold differently than in JS.
 const LISTED_NAME_PATTERN = /^[\w.+ ()-]*[\w+()-]$/;
+
+function buildDirectoryNameIndex(entries: ReadonlyArray<string>): {
+  readonly names: ReadonlySet<string>;
+  readonly casedNames: ReadonlySet<string>;
+  readonly listedByLower: ReadonlyMap<string, ReadonlyArray<string>>;
+} {
+  const names = new Set<string>();
+  const casedNames = new Set<string>();
+  const listedByLower = new Map<string, string[]>();
+  for (const entry of entries) {
+    const lower = entry.toLowerCase();
+    names.add(lower);
+    casedNames.add(entry);
+    if (LISTED_NAME_PATTERN.test(entry)) {
+      const group = listedByLower.get(lower);
+      if (group === undefined) {
+        listedByLower.set(lower, [entry]);
+      } else {
+        group.push(entry);
+      }
+    }
+  }
+  return { names, casedNames, listedByLower };
+}
 
 function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: string): boolean {
   return (
@@ -809,50 +918,52 @@ function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: 
 }
 
 // A case-folded probe can succeed under a spelling the directory does not hold.
-function listedCandidateName(
-  casedNames: ReadonlySet<string> | undefined,
-  candidate: string,
-): string {
-  if (!casedNames || casedNames.has(candidate) || !LISTED_NAME_PATTERN.test(candidate)) {
+function listedCandidateName(listing: DirectoryNameIndex | undefined, candidate: string): string {
+  if (
+    !listing?.casedNames ||
+    !listing.listedByLower ||
+    listing.casedNames.has(candidate) ||
+    !LISTED_NAME_PATTERN.test(candidate)
+  ) {
     return candidate;
   }
-  for (const entry of casedNames) {
-    if (LISTED_NAME_PATTERN.test(entry) && entry.toLowerCase() === candidate.toLowerCase()) {
-      return entry;
-    }
-  }
-  return candidate;
+  return listing.listedByLower.get(candidate.toLowerCase())?.[0] ?? candidate;
 }
 
 // A case-sensitive directory holds only its own spelling, such as `code.Cmd`. After the generated
 // spellings of a name, also probe the listed ones.
 function candidateProbeOrder(
   candidates: ReadonlyArray<string>,
-  casedNames: ReadonlySet<string> | undefined,
+  listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined,
 ): ReadonlyArray<string> {
-  if (!casedNames) return candidates;
-  return candidates.flatMap((candidate, index) => [
-    candidate,
-    ...listedSpellings(candidates, index, casedNames),
-  ]);
+  if (!listedByLower || listedByLower.size === 0) return candidates;
+  let result: string[] | undefined;
+  for (let index = 0; index < candidates.length; index++) {
+    const candidate = candidates[index]!;
+    const extra = listedSpellings(candidates, index, listedByLower);
+    if (extra.length > 0) {
+      result ??= candidates.slice(0, index);
+      result.push(candidate, ...extra);
+    } else if (result !== undefined) {
+      result.push(candidate);
+    }
+  }
+  return result ?? candidates;
 }
 
 // The listed spellings of a candidate the generated ones miss, once its last generated one is probed.
 function listedSpellings(
   candidates: ReadonlyArray<string>,
   index: number,
-  casedNames: ReadonlySet<string>,
+  listedByLower: ReadonlyMap<string, ReadonlyArray<string>>,
 ): ReadonlyArray<string> {
   const candidate = candidates[index]!;
   const folded = candidate.toLowerCase();
   if (candidates[index + 1]?.toLowerCase() === folded) return [];
   if (!LISTED_NAME_PATTERN.test(candidate)) return [];
-  return [...casedNames].filter(
-    (entry) =>
-      LISTED_NAME_PATTERN.test(entry) &&
-      entry.toLowerCase() === folded &&
-      !candidates.includes(entry),
-  );
+  const entries = listedByLower.get(folded);
+  if (entries === undefined) return [];
+  return entries.filter((entry) => !candidates.includes(entry));
 }
 
 // An explicit Windows path's candidates share its directory, which may be case-sensitive. The
@@ -866,11 +977,11 @@ function listedExplicitSpellings(
   prefix: string,
   candidates: ReadonlyArray<string>,
   index: number,
-  casedNames: ReadonlySet<string> | undefined,
+  listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined,
 ): ReadonlyArray<string> {
-  if (!casedNames) return [];
+  if (!listedByLower || listedByLower.size === 0) return [];
   const names = candidates.map((candidate) => candidate.slice(prefix.length));
-  return listedSpellings(names, index, casedNames).map((name) => `${prefix}${name}`);
+  return listedSpellings(names, index, listedByLower).map((name) => `${prefix}${name}`);
 }
 
 function endsSpellingGroup(candidates: ReadonlyArray<string>, index: number): boolean {
@@ -907,20 +1018,29 @@ const listPathDirectory = Effect.fnUntraced(function* (
       modified,
       names: NO_DIRECTORY_NAMES,
       casedNames: NO_DIRECTORY_NAMES,
+      listedByLower: NO_LISTED_BY_LOWER,
       reusable: path.isAbsolute(directory),
     };
   }
   if (modified === undefined) {
-    return { modified, names: undefined, casedNames: undefined, reusable: false };
+    return {
+      modified,
+      names: undefined,
+      casedNames: undefined,
+      listedByLower: undefined,
+      reusable: false,
+    };
   }
   const listedAtMs = yield* Clock.currentTimeMillis;
   const entries = yield* FileSystem.FileSystem.use((fileSystem) =>
     fileSystem.readDirectory(directory),
   ).pipe(Effect.orElseSucceed(() => undefined));
+  const index = entries === undefined ? undefined : buildDirectoryNameIndex(entries);
   return {
     modified,
-    names: entries && new Set(entries.map((entry) => entry.toLowerCase())),
-    casedNames: entries && new Set(entries),
+    names: index?.names,
+    casedNames: index?.casedNames,
+    listedByLower: index?.listedByLower,
     reusable:
       entries !== undefined && isReusableListing(directory, modified, listedAtMs, path.isAbsolute),
   };
@@ -942,6 +1062,7 @@ export const PathDirectoryListings = Context.Reference(
 interface ResolverPathDirectoryListing {
   readonly names: ReadonlySet<string>;
   readonly casedNames: ReadonlySet<string>;
+  readonly listedByLower: ReadonlyMap<string, ReadonlyArray<string>>;
 }
 
 const resolverPathDirectoryListings = new Map<
@@ -961,7 +1082,11 @@ async function listResolverPathDirectory(
     modified = stats.mtimeMs;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT"
-      ? { names: NO_DIRECTORY_NAMES, casedNames: NO_DIRECTORY_NAMES }
+      ? {
+          names: NO_DIRECTORY_NAMES,
+          casedNames: NO_DIRECTORY_NAMES,
+          listedByLower: NO_LISTED_BY_LOWER,
+        }
       : undefined;
   }
   const cached = resolverPathDirectoryListings.get(directory);
@@ -973,10 +1098,7 @@ async function listResolverPathDirectory(
   let listing: ResolverPathDirectoryListing;
   try {
     const entries = await NodeFS.promises.readdir(directory);
-    listing = {
-      names: new Set(entries.map((entry) => entry.toLowerCase())),
-      casedNames: new Set(entries),
-    };
+    listing = buildDirectoryNameIndex(entries);
   } catch {
     return undefined;
   }
@@ -1110,7 +1232,7 @@ const findOnPath = Effect.fnUntraced(function* (
   const matches: string[] = [];
   for (const pathEntry of pathEntries) {
     const listing = listings && (yield* currentPathListing(listings, pathEntry));
-    for (const candidate of candidateProbeOrder(commandCandidates, listing?.casedNames)) {
+    for (const candidate of candidateProbeOrder(commandCandidates, listing?.listedByLower)) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
       // Probe what is returned: other relative entries stay relative, since the cached cwd
       // spelling goes stale when the directory is renamed.
@@ -1119,7 +1241,7 @@ const findOnPath = Effect.fnUntraced(function* (
           ? path.join(cwd, candidate)
           : path.join(pathEntry, candidate);
       if (yield* isExecutableFile(match, platform, windowsPathExtensions)) {
-        const cased = listedCandidateName(listing?.casedNames, candidate);
+        const cased = listedCandidateName(listing, candidate);
         const returned =
           cased === candidate
             ? match
@@ -1154,7 +1276,7 @@ const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlat
 
   if (isExplicitCommandPath(command, platform)) {
     const prefix = platform === "win32" ? explicitPathPrefix(command) : undefined;
-    let casedNames: ReadonlySet<string> | undefined;
+    let listedByLower: ReadonlyMap<string, ReadonlyArray<string>> | undefined;
     let listed = false;
     for (const [index, candidate] of commandCandidates.entries()) {
       if (yield* isExecutableFile(candidate, platform, windowsPathExtensions)) {
@@ -1164,14 +1286,14 @@ const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlat
       if (!listed) {
         listed = true;
         const listings = yield* PathDirectoryListings;
-        casedNames = (yield* currentPathListing(listings, NodePath.win32.dirname(command)))
-          .casedNames;
+        listedByLower = (yield* currentPathListing(listings, NodePath.win32.dirname(command)))
+          .listedByLower;
       }
       for (const spelling of listedExplicitSpellings(
         prefix,
         commandCandidates,
         index,
-        casedNames,
+        listedByLower,
       )) {
         if (yield* isExecutableFile(spelling, platform, windowsPathExtensions)) return spelling;
       }

@@ -3,13 +3,12 @@ import { getMessages, msg } from "gt-react-native";
 import { useEffect } from "react";
 import { AppState } from "react-native";
 import * as Atom from "effect/reactivity/Atom";
-import * as Schema from "effect/Schema";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { writeFileAtomically } from "../../lib/atomic-file";
 import { SerializedAsyncQueue } from "../../lib/serialized-async-queue";
 import {
+  decodeReviewDrafts,
   EMPTY_REVIEW_DRAFT,
-  ReviewDraftDocument,
   pullRequestReviewKey,
   type ReviewDraft,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
@@ -20,7 +19,6 @@ const state = Atom.make<{
   ready: boolean;
   error: string | null;
 }>({ drafts: {}, ready: false, error: null }).pipe(Atom.keepAlive);
-const decodeDocument = Schema.decodeUnknownSync(ReviewDraftDocument);
 const queue = new SerializedAsyncQueue();
 let loading: Promise<void> | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -36,9 +34,12 @@ function load() {
   loading = (async () => {
     try {
       const file = await draftFile();
-      const drafts = file.exists ? decodeDocument(JSON.parse(await file.text())).drafts : {};
-      savedDrafts = drafts;
+      savedDrafts = decodeReviewDrafts(file.exists ? await file.text() : undefined);
+      const typed = appAtomRegistry.get(state).drafts;
+      const drafts = Object.keys(typed).length ? { ...typed, ...savedDrafts } : savedDrafts;
       appAtomRegistry.set(state, { drafts, ready: true, error: null });
+      // Saves text typed during a slow load; without any there is nothing to write.
+      void persist();
     } catch {
       appAtomRegistry.set(state, {
         ...appAtomRegistry.get(state),
@@ -80,9 +81,13 @@ async function persist() {
     }
   });
 }
-export function usePullRequestReviewDraft(params: PullRequestParams) {
-  const snapshot = useAtomValue(state);
-  const key = pullRequestReviewKey(params);
+/** With a discussion, `draft.comment` is the unsent reply to it. */
+export function usePullRequestReviewDraft(params: PullRequestParams, discussionId?: string) {
+  const key = pullRequestReviewKey(params, discussionId);
+  // Typing in one draft must not redraw the screens that show another.
+  const draft = useAtomValue(state, (current) => current.drafts[key] ?? EMPTY_REVIEW_DRAFT);
+  const ready = useAtomValue(state, (current) => current.ready);
+  const error = useAtomValue(state, (current) => current.error);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads review drafts from disk and persists them when AppState leaves active and on unmount
   useEffect(() => {
     void load();
@@ -96,7 +101,6 @@ export function usePullRequestReviewDraft(params: PullRequestParams) {
   }, []);
   const update = (transform: (current: ReviewDraft) => ReviewDraft) => {
     const current = appAtomRegistry.get(state);
-    if (!current.ready) return;
     appAtomRegistry.set(state, {
       ...current,
       drafts: { ...current.drafts, [key]: transform(current.drafts[key] ?? EMPTY_REVIEW_DRAFT) },
@@ -104,11 +108,5 @@ export function usePullRequestReviewDraft(params: PullRequestParams) {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => void persist(), 200);
   };
-  return {
-    draft: snapshot.drafts[key] ?? EMPTY_REVIEW_DRAFT,
-    ready: snapshot.ready,
-    error: snapshot.error,
-    update,
-    flush: persist,
-  };
+  return { draft, ready, error, update, flush: persist };
 }
