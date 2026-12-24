@@ -27,6 +27,7 @@ import type {
   RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ThreadArtifact } from "@t3tools/contracts/threadArtifact";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -697,6 +698,23 @@ export const Thread = {
         number,
         watching: true,
         link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
+      }),
+  }),
+
+  recordArtifacts: (
+    threadId: ThreadId,
+    artifacts: ReadonlyArray<ThreadArtifact>,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.artifacts.record",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.artifacts.record",
+        commandId: ctx.nextCommandId("record-artifacts"),
+        threadId: tid,
+        artifacts,
+        scanned: true,
       }),
   }),
 

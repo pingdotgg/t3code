@@ -58,6 +58,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ThreadArtifact } from "@t3tools/contracts/threadArtifact";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -6196,6 +6197,96 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("PR link events", (it
       assert.isUndefined(unlinked2?.watch);
       assert.isDefined(unlinked2?.endedWatch);
       assert.isTrue((yield* maintenance.rebuild).valid);
+    }),
+  );
+
+  it.effect("records and removes artifacts without counting as thread activity", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const maintenance = yield* ProjectionReplay.ProjectionReplay;
+      const threadId = ThreadId.make("artifact-records");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("artifact-create"),
+        threadId,
+        projectId: ProjectId.make("artifact-project"),
+        title: "Artifacts",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const threadOf = Effect.map(
+        orchestrator.getThreadProjection(threadId),
+        ({ thread }) => thread,
+      );
+      const createdAt = (yield* threadOf).updatedAt;
+      const record = (
+        commandId: string,
+        artifacts: ReadonlyArray<ThreadArtifact>,
+        scanned?: true,
+      ) =>
+        TestClock.adjust("1 hour").pipe(
+          Effect.andThen(
+            orchestrator.dispatch({
+              type: "thread.artifacts.record",
+              commandId: CommandId.make(commandId),
+              threadId,
+              artifacts,
+              ...(scanned && { scanned }),
+            }),
+          ),
+        );
+      const remove = (commandId: string, artifactId: string) =>
+        orchestrator.dispatch({
+          type: "thread.artifact.remove",
+          commandId: CommandId.make(commandId),
+          threadId,
+          artifactId,
+        });
+      const artifact = (id: string, title: string, day: number): ThreadArtifact => ({
+        url: `https://claude.ai/artifact/${id}`,
+        artifactId: id,
+        title,
+        publishedAt: `2026-12-0${day}T10:00:00.000Z`,
+        updatedAt: `2026-12-0${day}T10:00:00.000Z`,
+      });
+
+      yield* record("artifact-scan", [], true);
+      const scanned = yield* threadOf;
+      assert.deepEqual(scanned.artifacts, []);
+      assert.isDefined(scanned.artifactsScannedAt);
+
+      const report = artifact("report", "Report", 3);
+      const chart = artifact("chart", "Chart", 3);
+      yield* record("artifact-publish", [report, chart]);
+      assert.deepEqual((yield* threadOf).artifacts, [report, chart]);
+
+      const renamed = artifact("report", "Renamed report", 5);
+      const merged = { ...renamed, publishedAt: report.publishedAt };
+      yield* record("artifact-republish", [renamed]);
+      assert.deepEqual((yield* threadOf).artifacts, [merged, chart]);
+      const first = artifact("report", "First draft", 1);
+      yield* record("artifact-late", [first]);
+      const listed = [{ ...merged, publishedAt: first.publishedAt }, chart];
+      assert.deepEqual((yield* threadOf).artifacts, listed);
+
+      yield* remove("artifact-remove-unknown", "unknown");
+      assert.deepEqual((yield* threadOf).artifacts, listed);
+      yield* remove("artifact-remove", "report");
+      assert.deepEqual((yield* threadOf).artifacts, [chart]);
+      yield* record("artifact-republish", [renamed]);
+
+      const final = yield* threadOf;
+      assert.deepEqual(final.artifacts, [chart]);
+      assert.equal(final.artifactsScannedAt, scanned.artifactsScannedAt);
+      assert.deepEqual(final.updatedAt, createdAt);
+      assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.updatedAt, createdAt);
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.deepEqual((yield* threadOf).artifacts, [chart]);
     }),
   );
 
