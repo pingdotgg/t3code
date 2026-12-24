@@ -23,7 +23,10 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
+import {
+  EnvironmentMachineSymbol,
+  useEnvironmentSymbol,
+} from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -50,6 +53,7 @@ function ArchivedThreadsHeader(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const symbolOf = useEnvironmentSymbol();
   const { width } = useWindowDimensions();
   const hasCustomFilter = props.selectedEnvironmentId !== null || props.sortOrder !== "newest";
   return (
@@ -84,6 +88,7 @@ function ArchivedThreadsHeader(props: {
                 ...props.environments.map((environment) => ({
                   id: `environment:${environment.environmentId}`,
                   title: environment.label,
+                  icon: symbolOf(environment.environmentId),
                   selected: props.selectedEnvironmentId === environment.environmentId,
                   onPress: () => props.onEnvironmentChange(environment.environmentId),
                 })),
