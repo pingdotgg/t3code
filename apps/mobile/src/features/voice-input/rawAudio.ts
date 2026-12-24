@@ -2,7 +2,11 @@ import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import { voiceReferenceInsertion } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  VoiceTranscriptionError,
+  type VoiceDraftSnapshot,
+} from "@t3tools/client-runtime/voice-input";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import {
   encodeSpeechWav,
@@ -19,7 +23,10 @@ import {
   removePersistedComposerAttachmentFile,
 } from "../../lib/composerImages";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
-import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
+import {
+  appendComposerDraftAttachments,
+  getComposerDraftSnapshot,
+} from "../../state/use-composer-drafts";
 import { decodeRecording } from "./voiceDestination";
 
 export async function attachVoiceRecording(input: {
@@ -31,6 +38,7 @@ export async function attachVoiceRecording(input: {
   readonly durationMillis: number | undefined;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
+  readonly draft: VoiceDraftSnapshot | undefined;
   readonly readExistingCount: () => number | null;
 }) {
   const operation = startComposerDraftOperation(input.draftKey);
@@ -61,6 +69,11 @@ export async function attachVoiceRecording(input: {
       return "cancelled" as const;
     }
     const rejected = appendComposerDraftAttachments(input.draftKey, [attachment], {
+      appendReference: true,
+      insertion: voiceReferenceInsertion(
+        input.draft,
+        getComposerDraftSnapshot(input.draftKey).text,
+      ),
       maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - existingCount,
     });
     if (rejected) {

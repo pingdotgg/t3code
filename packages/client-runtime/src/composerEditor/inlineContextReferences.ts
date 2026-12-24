@@ -1,4 +1,8 @@
-import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
+import type {
+  ComposerContextId,
+  ComposerContextKind,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -148,4 +152,80 @@ export function ensureInlineContextReferences(
     result = appendInlineContextReference(result, reference);
   }
   return result;
+}
+
+/** Uploads change attachment ids; keep context bindings attached to the same ordered file. */
+export function uploadedComposerContext(
+  context: OrchestrationMessageContext | undefined,
+  drafts: readonly { readonly id: string }[],
+  uploaded: readonly { readonly id?: string }[],
+): OrchestrationMessageContext | undefined {
+  if (!context) return undefined;
+  const ids = new Map(drafts.map((draft, index) => [draft.id, uploaded[index]?.id]));
+  return {
+    version: 1,
+    records: context.records.map((record) =>
+      "attachmentId" in record
+        ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
+        : record,
+    ),
+  };
+}
+
+/** Follows edits made after a caret was captured; returns null if a selection or edit touched it. */
+export function mapCapturedTextRange(
+  captured: { readonly text: string; readonly start: number; readonly end: number },
+  text: string,
+): { start: number; end: number } | null {
+  if (captured.text === text) return { start: captured.start, end: captured.end };
+  if (captured.start !== captured.end) return null;
+  const previous = captured.text;
+  const shared = Math.min(previous.length, text.length);
+  let prefix = 0;
+  while (prefix < shared && previous[prefix] === text[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < shared - prefix &&
+    previous[previous.length - 1 - suffix] === text[text.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  // Text typed at the caret lands after it, so the insertion stays before that text.
+  if (captured.start <= prefix) return { start: captured.start, end: captured.end };
+  if (captured.start < previous.length - suffix) return null;
+  const caret = captured.start + text.length - previous.length;
+  return { start: caret, end: caret };
+}
+
+/**
+ * Where a finished recording's reference goes in `text`: the caret `captured` when it started, or
+ * the end once an edit touched that caret. A selection stays; the reference follows it.
+ */
+export function voiceReferenceInsertion(
+  captured:
+    | {
+        readonly text: string;
+        readonly selection: { readonly start: number; readonly end: number };
+      }
+    | undefined,
+  text: string,
+): { text: string; start: number; end: number } {
+  const caret = captured ? Math.max(captured.selection.start, captured.selection.end) : text.length;
+  const start =
+    mapCapturedTextRange({ text: captured?.text ?? text, start: caret, end: caret }, text)?.start ??
+    text.length;
+  // A reference inside a closed code fence is plain text, which would lose the recording's place.
+  const probe = { kind: "file", contextId: "voice-probe", label: "-" } as const;
+  const { prompt } = insertInlineContextReference(text, start, probe);
+  const at = collectInlineContextIds(prompt).includes(probe.contextId) ? start : text.length;
+  return { text, start: at, end: at };
+}
+
+/** Where a caret at `caret` goes once `edit` is applied: it stays with the text around it. */
+export function caretAfterReferenceInsertion(
+  caret: number,
+  edit: ReturnType<typeof inlineContextReferenceReplacement>,
+): number {
+  if (caret < edit.start) return caret;
+  return edit.start + edit.text.length + Math.max(0, caret - edit.end);
 }

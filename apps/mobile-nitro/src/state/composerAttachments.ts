@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  inlineContextReferenceReplacement,
+  removeInlineContextReference,
+  voiceReferenceInsertion,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
@@ -19,7 +24,10 @@ import {
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
-import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import {
+  VoiceTranscriptionError,
+  type VoiceDraftSnapshot,
+} from "@t3tools/client-runtime/voice-input";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import {
   encodeSpeechWav,
@@ -38,13 +46,19 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
+  type ComposerContextRecord,
+  type FileContextRecord,
+} from "@t3tools/contracts/composerContext";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
-import { msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -54,7 +68,13 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import {
+  addComposerDraftRecord,
+  readComposerDraft,
+  removeComposerDraftRecords,
+  setComposerDraftText,
+  setNewChatTarget,
+} from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -385,14 +405,71 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
+// Recordings whose chip was deleted, until undo or paste brings it back or the draft clears.
+const detachedRecordings = new Map<
+  string,
+  { readonly environmentId: EnvironmentId; readonly attachments: ReadonlyArray<DraftAttachment> }
+>();
+
+export function discardDetachedRecordings(key: string): void {
+  discardAttachmentFiles(detachedRecordings.get(key)?.attachments ?? EMPTY);
+  detachedRecordings.delete(key);
+}
+
 export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
   const attachments = readDraftAttachments(key);
-  setDraft(
-    key,
-    environmentId,
-    attachments.filter((attachment) => attachment.id !== id),
+  const { records, text } = readComposerDraft(key);
+  const contextIds = new Set(
+    records.flatMap((record) =>
+      "attachmentId" in record && record.attachmentId === id ? [record.contextId] : [],
+    ),
   );
+  let nextText = text;
+  for (const contextId of contextIds) {
+    nextText = removeInlineContextReference(nextText, contextId).prompt;
+  }
+  Atom.batch(() => {
+    setComposerDraftText(key, nextText);
+    removeComposerDraftRecords(key, contextIds);
+    setDraft(
+      key,
+      environmentId,
+      attachments.filter((attachment) => attachment.id !== id),
+    );
+  });
   discardAttachmentFiles(attachments.filter((attachment) => attachment.id === id));
+}
+
+/**
+ * Keeps the draft's recordings to those its text names, so a deleted chip's audio is not sent.
+ * Runs on every keystroke: `references` are the ones the chips were just drawn from, and a
+ * recording's chip has its attachment's id, so the draft's records are not searched for it.
+ */
+export function syncDraftRecordings(
+  key: string,
+  environmentId: EnvironmentId,
+  references: ReadonlyArray<{ readonly contextId: string }>,
+): void {
+  const attachments = readDraftAttachments(key);
+  const detached = detachedRecordings.get(key)?.attachments ?? EMPTY;
+  const named = ({ id }: DraftAttachment) => references.some(({ contextId }) => contextId === id);
+  const dropped = attachments.filter(
+    (file) =>
+      voiceMessageDuration(file) !== null &&
+      !named(file) &&
+      // A recording added to a full draft never had a chip.
+      readComposerDraft(key).records.some(({ contextId }) => contextId === file.id),
+  );
+  const restored = detached.filter(named);
+  if (dropped.length === 0 && restored.length === 0) return;
+  detachedRecordings.set(key, {
+    environmentId,
+    attachments: [...detached.filter((file) => !restored.includes(file)), ...dropped],
+  });
+  setDraft(key, environmentId, [
+    ...attachments.filter((file) => !dropped.includes(file)),
+    ...restored,
+  ]);
 }
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
@@ -400,6 +477,7 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
+  discardDetachedRecordings(key);
 }
 
 // A removed environment's draft attachments and their files go with it.
@@ -407,11 +485,22 @@ clearWhenEnvironmentRemoved((environmentId) => {
   for (const [key, draft] of Object.entries(appAtomRegistry.get(draftsAtom))) {
     if (draft.environmentId === environmentId) clearDraftAttachments(key, environmentId);
   }
+  for (const [key, detached] of detachedRecordings) {
+    if (detached.environmentId === environmentId) discardDetachedRecordings(key);
+  }
 });
 
 /** Moves `from`'s attachments behind `to`'s, keeping their files and uploads. */
 export function moveDraftAttachments(from: string, to: string, environmentId: EnvironmentId): void {
   appAtomRegistry.set(pendingImportsAtom(from), []);
+  const detached = detachedRecordings.get(from);
+  if (detached) {
+    detachedRecordings.delete(from);
+    detachedRecordings.set(to, {
+      environmentId,
+      attachments: [...(detachedRecordings.get(to)?.attachments ?? EMPTY), ...detached.attachments],
+    });
+  }
   const attachments = readDraftAttachments(from);
   if (attachments.length === 0) return;
   setDraft(to, environmentId, [...readDraftAttachments(to), ...attachments]);
@@ -589,6 +678,13 @@ export async function addVoiceRecording(input: {
   readonly signal: AbortSignal;
   readonly maxBytes: number;
   readonly existingCount: number;
+  readonly draft: VoiceDraftSnapshot | undefined;
+  /** Records of the queued message being edited; saving merges them with the draft's. */
+  readonly queuedRecords: ReadonlyArray<ComposerContextRecord> | undefined;
+  readonly onInserted: (
+    text: string,
+    edit: ReturnType<typeof inlineContextReferenceReplacement>,
+  ) => void;
 }): Promise<void> {
   if (input.signal.aborted) return;
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
@@ -615,7 +711,36 @@ export async function addVoiceRecording(input: {
       message: mNow(ATTACHMENT_LIMIT_MESSAGE),
     });
   }
-  setDraft(input.key, input.environmentId, [...existing, attachment]);
+  const record: FileContextRecord = {
+    version: 1,
+    kind: "file",
+    contextId: ComposerContextId.make(attachment.id),
+    label: mSource(msg("Voice")),
+    attachmentId: attachment.id,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+  };
+  const usedIds = new Set(
+    [...(input.queuedRecords ?? []), ...readComposerDraft(input.key).records].map(
+      ({ contextId }) => contextId,
+    ),
+  );
+  if (usedIds.size >= COMPOSER_CONTEXT_MAX_RECORDS || !addComposerDraftRecord(input.key, record)) {
+    // A draft full of context still takes the recording, as an attachment without a chip.
+    setDraft(input.key, input.environmentId, [...existing, attachment]);
+    return;
+  }
+  const { text } = readComposerDraft(input.key);
+  const edit = inlineContextReferenceReplacement(text, voiceReferenceInsertion(input.draft, text), [
+    record,
+  ]);
+  const nextText = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
+  Atom.batch(() => {
+    setComposerDraftText(input.key, nextText);
+    setDraft(input.key, input.environmentId, [...existing, attachment]);
+  });
+  input.onInserted(nextText, edit);
 }
 
 async function copyM4aRecording(

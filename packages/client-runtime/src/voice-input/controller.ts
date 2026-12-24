@@ -110,7 +110,11 @@ export interface VoiceRecorder {
 
 export type VoiceRecordingHandler = (
   uri: string,
-  options: { readonly signal: AbortSignal; readonly durationMillis?: number },
+  options: {
+    readonly signal: AbortSignal;
+    readonly durationMillis?: number;
+    readonly draft?: VoiceDraftSnapshot;
+  },
 ) => Promise<void | "cancelled">;
 
 export type VoiceInputControllerDependencies = {
@@ -681,6 +685,7 @@ export class VoiceInputController {
         }
         const result = await this.recordingHandler(recordingUri, {
           ...(durationMillis === undefined ? {} : { durationMillis }),
+          ...(this.capturedDraft ? { draft: this.capturedDraft } : {}),
           signal: this.transcriptionAbortController.signal,
         });
         if (!this.isCurrent(operationToken)) return;

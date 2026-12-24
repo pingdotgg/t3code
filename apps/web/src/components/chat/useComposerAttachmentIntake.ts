@@ -71,6 +71,13 @@ import {
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 
+export interface ComposerInsertionRange {
+  readonly start: number;
+  readonly end: number;
+  /** The caret stays with the text being typed instead of following the inserted chip. */
+  readonly keepsCaret?: boolean;
+}
+
 export interface LocalFilePathFallbackEntry {
   readonly path: string;
   readonly fallbackError: string;
@@ -117,7 +124,7 @@ export function useComposerAttachmentIntake(input: {
   readonly removeComposerImageFromDraft: (imageId: string) => void;
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
-    selection?: { start: number; end: number },
+    selection?: ComposerInsertionRange,
     pendingInsertion?: ComposerAttachmentInsertion,
     focus?: boolean,
   ) => boolean;
@@ -176,7 +183,7 @@ export function useComposerAttachmentIntake(input: {
     files: File[],
     options?: {
       readonly source?: ChatFileAttachment["source"];
-      readonly selection?: { start: number; end: number };
+      readonly selection?: ComposerInsertionRange;
       readonly skipImageInlineChip?: boolean;
       readonly focus?: boolean;
     },
@@ -343,7 +350,7 @@ export function useComposerAttachmentIntake(input: {
     let stagedCount = 0;
     const addFilesToDraft = (
       files: ComposerFileAttachment[],
-      selection: { start: number; end: number } | undefined,
+      selection: ComposerInsertionRange | undefined,
       addOptions?: { readonly allowDuplicates?: boolean },
     ) => {
       const { addedIds, committedIds } = addComposerFilesToDraft(files, addOptions);

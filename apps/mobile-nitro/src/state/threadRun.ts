@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { uploadedComposerContext } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
@@ -26,9 +27,10 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextRecord,
-  OrchestrationMessageContext,
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  type ComposerContextRecord,
+  type OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -518,6 +520,18 @@ export async function saveQueuedRunEdit(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
+  // The composer draft holds the mentions; the message's attachment records stay on edit.context.
+  const keptRecords = (edit.context?.records ?? []).filter(
+    (record) =>
+      !("attachmentId" in record) ||
+      keptAttachments.some((attachment) => attachment.id === record.attachmentId),
+  );
+  const recordIds = new Set([...keptRecords, ...addedRecords].map(({ contextId }) => contextId));
+  if (recordIds.size > COMPOSER_CONTEXT_MAX_RECORDS) {
+    return mNow(
+      msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
+    );
+  }
   // Switching edits would discard the draft and its files while the upload is in flight.
   const finish = queuedRunEdits.startSave(key);
   if (finish === null) return null;
@@ -529,14 +543,14 @@ export async function saveQueuedRunEdit(
   );
   if (uploaded._tag === "Failed") return finish(false) ? uploaded.message : null;
   const attachments = [...keptAttachments, ...uploaded.references];
-  // The composer draft holds the mentions; the message's attachment records stay on edit.context.
-  const keptRecords = (edit.context?.records ?? []).filter(
-    (record) =>
-      !("attachmentId" in record) ||
-      attachments.some((attachment) => attachment.id === record.attachmentId),
-  );
+  const reboundAddedRecords =
+    uploadedComposerContext(
+      addedRecords.length > 0 ? { version: 1, records: addedRecords } : undefined,
+      added,
+      uploaded.references,
+    )?.records ?? addedRecords;
   const recordsChanged =
-    addedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
+    reboundAddedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
     input: {
@@ -553,7 +567,7 @@ export async function saveQueuedRunEdit(
                 version: 1,
                 records: [
                   ...new Map(
-                    [...keptRecords, ...addedRecords].map(
+                    [...keptRecords, ...reboundAddedRecords].map(
                       (record) => [record.contextId, record] as const,
                     ),
                   ).values(),

@@ -43,6 +43,10 @@ vi.mock("../platform/native.ts", () => ({
             context: { version: 1, records: [threadContextRecord(ref, "Build")] },
           },
           "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
+          "env:recorded": {
+            text: "before [Voice](t3-context://v1/file/voice) after",
+            context: { version: 1, records: [recordingRecord] },
+          },
           "env:typing": { text: "Unsent draft" },
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
@@ -54,6 +58,16 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
+const recordingRecord = {
+  version: 1,
+  kind: "file",
+  contextId: "voice",
+  label: "Voice",
+  attachmentId: "voice",
+  name: "recording-1700000000000.wav",
+  mimeType: "audio/wav",
+  sizeBytes: 32_044,
+};
 const savedNewChat = (text: string, id: string) => ({
   text,
   newChatPicks: {
@@ -126,6 +140,11 @@ it("returns an edit left open at quit to its thread's composer only when that is
   expect(readComposerDraft("env:stale").text).toBe("Recovered over a deleted mention");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
+});
+
+it("drops a saved recording chip whose audio ended with the app", async () => {
+  await waitForComposerDraftsLoaded();
+  expect(readComposerDraft("env:recorded")).toEqual({ text: "before  after", records: [] });
 });
 
 it("writes an edit at once when the app leaves the foreground", async () => {

@@ -159,6 +159,11 @@ function load() {
           };
         }
       }
+      // Few drafts name an attachment, so most launches skip the walk.
+      if (raw?.includes('"attachmentId"')) {
+        for (const [key, draft] of Object.entries(saved))
+          saved[key] = withoutLostAttachments(draft);
+      }
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
       const drafts = { ...saved, ...current };
@@ -182,6 +187,24 @@ function load() {
       appAtomRegistry.set(state, { drafts, ready: true });
     });
   return loading;
+}
+
+/** A thread's attachments end with the app, so a saved chip whose file is gone goes too. */
+function withoutLostAttachments(draft: ComposerDraft): ComposerDraft {
+  const kept = new Set(draft.newChatPicks?.attachments.map((attachment) => attachment.id));
+  const lost = new Set(
+    draft.records.flatMap((record) =>
+      "attachmentId" in record && !kept.has(record.attachmentId) ? [record.contextId] : [],
+    ),
+  );
+  if (lost.size === 0) return draft;
+  return {
+    ...draft,
+    text: replaceComposerContextReferences(draft.text, (reference) =>
+      lost.has(reference.contextId) ? "" : reference.source,
+    ),
+    records: draft.records.filter((record) => !lost.has(record.contextId)),
+  };
 }
 
 function save() {
@@ -311,6 +334,15 @@ export function addComposerDraftRecord(key: string, record: ComposerContextRecor
       : [...draft.records, record],
   }));
   return true;
+}
+
+/** Removes the given context records from a draft, if present. */
+export function removeComposerDraftRecords(key: string, contextIds: ReadonlySet<string>): void {
+  if (contextIds.size === 0) return;
+  const { records } = readComposerDraft(key);
+  const next = records.filter((record) => !contextIds.has(record.contextId));
+  if (next.length === records.length) return;
+  update(key, (draft) => ({ ...draft, records: next }));
 }
 
 /** The records whose chips `text` still names, as the context its send carries. */

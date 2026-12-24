@@ -100,6 +100,11 @@ describe("environment voice input", () => {
     await harness.controller.stop();
     expect(attach).toHaveBeenCalledWith("file:///voice.m4a", {
       durationMillis: 1234,
+      draft: {
+        ownerKey: "environment:thread",
+        text: "hello world",
+        selection: { start: 6, end: 11 },
+      },
       signal: expect.any(AbortSignal),
     });
     expect(getTranscriber).not.toHaveBeenCalled();

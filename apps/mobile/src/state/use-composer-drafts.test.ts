@@ -23,7 +23,10 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
+} from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ThreadShell,
@@ -181,7 +184,10 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 }));
 
 import type { DraftComposerAttachment } from "../lib/composerImages";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
@@ -915,6 +921,55 @@ describe("mobile composer drafts", () => {
     ).toBe("photo");
     // A photo still referenced by a chip is never reused.
     expect(cutComposerDraftImageIds(getComposerDraftSnapshot(key), environmentId).size).toBe(0);
+  });
+
+  it("keeps inline voice recording references at the captured caret and across persistence", () => {
+    const key = "environment-1:voice-inline";
+    const recording = {
+      type: "file" as const,
+      id: "voice-1",
+      name: "recording-1700000000000.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 32_044,
+      fileUri: "file:///documents/t3-composer-attachments/voice-1.wav",
+    };
+    setComposerDraftText(key, "before after");
+    appendComposerDraftAttachments(key, [recording], {
+      appendReference: true,
+      insertion: { text: "before after", start: 7, end: 7 },
+    });
+    const draft = getComposerDraftSnapshot(key);
+    expect(draft.context?.records).toEqual([
+      expect.objectContaining({
+        kind: "file",
+        label: "Voice",
+        attachmentId: "voice-1",
+        name: recording.name,
+      }),
+    ]);
+    const ref = formatComposerContextReference(draft.context!.records[0]!);
+    expect(draft.text).toBe(`before ${ref} after`);
+    const [, migrated] = migrateLegacyNewTaskDraft(key, draft, "2026-12-24T00:00:00.000Z");
+    expect(migrated.text).toBe(draft.text);
+    expect(migrated.context?.records).toEqual(draft.context?.records);
+    setComposerDraftText(key, "before after");
+    expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
+
+    // A full context costs a recording its chip, never its audio.
+    const mentions = Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS }, (_, index) =>
+      threadContextRecord(
+        {
+          environmentId: EnvironmentId.make("environment-1"),
+          threadId: ThreadId.make(`mentioned-${index}`),
+        },
+        "Mentioned",
+      ),
+    );
+    const full = mentions.map(formatComposerContextReference).join(" ");
+    setComposerDraftText(key, full);
+    setComposerDraftContext(key, { version: 1, records: mentions });
+    expect(appendComposerDraftAttachments(key, [recording], { appendReference: true })).toBe(0);
+    expect(getComposerDraftSnapshot(key)).toMatchObject({ text: full, attachments: [recording] });
   });
 
   it("drops duplicate attachments, releases their files, and keeps them on restore", async () => {

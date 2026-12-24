@@ -110,7 +110,10 @@ export type VoiceInputPersistentDraft = {
 type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
-  readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
+  /** `draft` is the text and selection the recording started from. */
+  readonly attachAudio?:
+    | ((wav: Uint8Array<ArrayBuffer>, draft: DraftInput | undefined) => Promise<void>)
+    | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
   /** The draft's project: its vocabulary on that environment and its name become recognition hints. */
@@ -427,7 +430,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return {
       ownerKey: owner,
       attachRecording: rawAudio
-        ? async (uri, { signal }) => {
+        ? async (uri, { signal, draft }) => {
             const response = await fetch(uri, { signal });
             const samples = new Float32Array(await response.arrayBuffer());
             signal.throwIfAborted();
@@ -438,7 +441,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
                 ...translatableMessage(msg("This draft is no longer available.")),
               });
             }
-            await current.attachAudio(encodeSpeechWav(samples));
+            await current.attachAudio(encodeSpeechWav(samples), draft);
           }
         : null,
       label: latestRef.current.input.label ?? null,
