@@ -1639,6 +1639,29 @@ code {
   );
 }
 
+/* Formulas take the find tint whole; a text highlight through their SVG hides glyphs (apps/web). */
+[data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="match"],
+[data-thread-find-highlights] [data-markdown-math="display"][data-thread-find-match="match"] > svg {
+  color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
+  background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
+
+  @variant dark {
+    color: var(--app-theme-search-match-foreground, oklch(0.970151 0 0));
+    background-color: var(--app-theme-search-match-background, oklch(0.55 0.1 85));
+  }
+}
+
+[data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="active"],
+[data-thread-find-highlights]
+  [data-markdown-math="display"][data-thread-find-match="active"]
+  > svg {
+  color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
+  background-color: var(
+    --app-theme-search-match-active-background,
+    oklch(0.774202 0.151946 74.331)
+  );
+}
+
 /* A quote a citation revealed in its response, at apps/web's peak highlight. */
 :root[data-citation-highlights] ::highlight(t3-assistant-citation) {
   background-color: color-mix(

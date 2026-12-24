@@ -16,6 +16,32 @@ export interface FindRun {
 }
 
 const COLLAPSIBLE_SPACE = /[ \t\n\r\f]/;
+// apps/web's THREAD_FIND_MATH_SEGMENT_SEPARATOR: a formula's text split where Markdown breaks it.
+const MATH_SEGMENT_SEPARATOR = "\u001e";
+
+const mathByRange = new WeakMap<Range, ReadonlyArray<HTMLElement>>();
+
+/**
+ * apps/web's splitMathRange: a match's text parts, which `::highlight` paints, and the formulas it
+ * covers, which take a wrapper tint instead, as a highlight through their SVG hides glyphs.
+ */
+export function splitMathRange(range: Range): {
+  readonly text: ReadonlyArray<Range>;
+  readonly math: ReadonlyArray<HTMLElement>;
+} {
+  const math = mathByRange.get(range);
+  if (!math) return { text: [range], math: [] };
+  const text: Array<Range> = [];
+  let rest = range.cloneRange();
+  for (const element of math) {
+    rest.setEndBefore(element);
+    if (!rest.collapsed) text.push(rest);
+    rest = range.cloneRange();
+    rest.setStartAfter(element);
+  }
+  if (!rest.collapsed) text.push(rest);
+  return { text, math };
+}
 
 // Spaces collapse unless white-space preserves them; a detached element has no style and collapses.
 const collapsesSpaces = (element: Element | null) =>
@@ -52,7 +78,11 @@ function shownText(value: string, collapse: boolean, afterSpace: boolean) {
  * One element's shown text as runs, as apps/web's: a phrase can cross inline elements, not blocks.
  * `collapseSpaces` reads whitespace runs as the one space the browser shows.
  */
-export function collectFindRuns(scope: Element, collapseSpaces = false): Array<FindRun> {
+export function collectFindRuns(
+  scope: Element,
+  collapseSpaces = false,
+  includeMath = false,
+): Array<FindRun> {
   const runs: Array<FindRun> = [];
   let text = "";
   let nodes: Array<FindRunNode> = [];
@@ -62,6 +92,27 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): Array<F
     nodes = [];
   };
   const visit = (node: Node, inPre: boolean) => {
+    // apps/web: a typeset formula reads as its text, and a match in it covers the whole formula.
+    if (includeMath && node instanceof Element && node.hasAttribute("data-markdown-math")) {
+      const standaloneDisplay =
+        node.getAttribute("data-markdown-math") === "display" &&
+        node.parentElement?.tagName.toLowerCase() !== "p";
+      if (standaloneDisplay) flush();
+      const value =
+        node.getAttribute("data-thread-find-math") ??
+        node.querySelector("svg")?.getAttribute("aria-label") ??
+        "";
+      const parts = value.split(MATH_SEGMENT_SEPARATOR);
+      for (const [index, part] of parts.entries()) {
+        if (index > 0) flush();
+        if (part.length === 0) continue;
+        const start = text.length;
+        text += part.replace(/\s+/g, " ");
+        nodes.push({ node, start, end: text.length, domOffsets: null });
+      }
+      if (standaloneDisplay) flush();
+      return;
+    }
     if (node.nodeType === Node.TEXT_NODE) {
       const value = node.nodeValue ?? "";
       const start = text.length;
@@ -119,14 +170,23 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
     return low;
   };
   const startIndex = nodeAt(offset, 0, false);
+  const endIndex = nodeAt(offset + length, startIndex, true);
   const start = nodes[startIndex];
-  const end = nodes[nodeAt(offset + length, startIndex, true)];
+  const end = nodes[endIndex];
   if (!start || !end) return null;
   const domOffset = (entry: FindRunNode, position: number) =>
     entry.domOffsets?.[position - entry.start] ?? position - entry.start;
   const range = new Range();
-  range.setStart(start.node, domOffset(start, offset));
-  range.setEnd(end.node, domOffset(end, offset + length));
+  if (start.node.nodeType === Node.ELEMENT_NODE) range.setStartBefore(start.node);
+  else range.setStart(start.node, domOffset(start, offset));
+  if (end.node.nodeType === Node.ELEMENT_NODE) range.setEndAfter(end.node);
+  else range.setEnd(end.node, domOffset(end, offset + length));
+  let math: Array<HTMLElement> | null = null;
+  for (let index = startIndex; index <= endIndex; index++) {
+    const node = nodes[index]?.node;
+    if (node instanceof HTMLElement && !math?.includes(node)) (math ??= []).push(node);
+  }
+  if (math) mathByRange.set(range, math);
   return range;
 }
 
@@ -134,9 +194,9 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
  * The query's ranges in one scope's text runs, as apps/web collectThreadFindRanges. Whitespace in
  * the query matches any run of it, as a message search snippet collapses it.
  */
-export function findRangesIn(scope: Element, query: string): Array<Range> {
+export function findRangesIn(scope: Element, query: string, includeMath = false): Array<Range> {
   const ranges: Array<Range> = [];
-  for (const run of collectFindRuns(scope)) {
+  for (const run of collectFindRuns(scope, false, includeMath)) {
     const lengths: Array<number> = [];
     const offsets = findThreadSearchOccurrences(run.text, query, lengths);
     for (const [index, offset] of offsets.entries()) {
@@ -154,8 +214,12 @@ const FOLD_SELECTOR = "[hidden], [data-thread-find-fold]";
 /** Asks the folds hiding a match to open; true when the match was hidden. */
 export function revealFolded(range: Range, container: HTMLElement): boolean {
   let hidden = false;
+  const first =
+    range.startContainer instanceof Element
+      ? range.startContainer
+      : range.startContainer.parentElement;
   for (
-    let fold = range.startContainer.parentElement?.closest(FOLD_SELECTOR);
+    let fold = first?.closest(FOLD_SELECTOR);
     fold && container.contains(fold);
     fold = fold.parentElement?.closest(FOLD_SELECTOR)
   ) {
