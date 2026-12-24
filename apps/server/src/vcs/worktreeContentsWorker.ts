@@ -2,6 +2,11 @@
 import type * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+// Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
+const unpatchedFs = () =>
+  (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
+  process.getBuiltinModule("node:fs");
+
 /**
  * Removes a worktree's folder, or leaves it as it was. Deleting in place cannot be undone when
  * it stops partway, so every file is first moved into a folder beside the worktree and each
@@ -9,10 +14,7 @@ import * as NodePath from "node:path";
  * writing into, stops that, and everything moves back. Only a folder that is gone is deleted.
  */
 export function removeWorktreeContents(worktreePath: string) {
-  // Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
-  const fs =
-    (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
-    process.getBuiltinModule("node:fs");
+  const fs = unpatchedFs();
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
   const moveTree = (from: string, to: string) => {
@@ -54,4 +56,79 @@ export function removeWorktreeContents(worktreePath: string) {
   for (const link of movedLinks) fs.unlinkSync(link);
   fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
   if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
+}
+
+/**
+ * Deletes ignored folders that an install or build fills again, or leaves them all as they were.
+ * Each folder's entries first move into a folder inside it. A file in use on Windows stops that
+ * with nothing lost, and no installer mistakes a half-deleted folder for a finished install. A
+ * delete that is cut short stays inside the ignored folder, where the next cleanup finds it.
+ */
+export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
+  const fs = unpatchedFs();
+  const asides: string[] = [];
+  const moved: Array<{ readonly from: string; readonly to: string }> = [];
+  const links: string[] = [];
+  // What marks a folder as deletable stays in place until everything else is gone.
+  const tags = new Map<string, number>();
+  const inspect = (directory: string) => {
+    const entries = fs.readdirSync(directory, { withFileTypes: true });
+    const names = new Set(entries.map((entry) => entry.name.toLowerCase()));
+    if (names.has(".git") || ["head", "objects", "refs"].every((name) => names.has(name)))
+      throw new Error(`'${directory}' is a Git repository`);
+    for (const entry of entries) {
+      const target = NodePath.join(directory, entry.name);
+      if (entry.isSymbolicLink()) links.push(target);
+      else if (entry.isDirectory()) inspect(target);
+    }
+  };
+  try {
+    for (const folder of folders) {
+      // A folder swapped for a link since it was measured leads somewhere else.
+      if (!fs.lstatSync(folder).isDirectory() || fs.realpathSync(folder) !== folder)
+        throw new Error(`'${folder}' is not a folder in this worktree`);
+      const names = fs.readdirSync(folder);
+      const aside = fs.mkdtempSync(NodePath.join(folder, ".removing-"));
+      asides.push(aside);
+      for (const name of names) {
+        const entry = { from: NodePath.join(folder, name), to: NodePath.join(aside, name) };
+        const stat = fs.lstatSync(entry.from);
+        if (name === "CACHEDIR.TAG" && stat.isFile()) {
+          tags.set(entry.from, stat.mtimeMs);
+          continue;
+        }
+        fs.renameSync(entry.from, entry.to);
+        moved.push(entry);
+      }
+    }
+    // The last look before anything is deleted: a clone made since the folders were measured.
+    for (const aside of asides) inspect(aside);
+  } catch (cause) {
+    // Something may have written the same name again. That one is newer, so the old one stays aside.
+    for (const { from, to } of moved.toReversed())
+      if (fs.lstatSync(from, { throwIfNoEntry: false }) === undefined) fs.renameSync(to, from);
+    for (const aside of asides) if (fs.readdirSync(aside).length === 0) fs.rmdirSync(aside);
+    throw cause;
+  }
+  // See removeWorktreeContents: moved junctions point nowhere, and rmSync can stop at them.
+  for (const link of links) fs.unlinkSync(link);
+  for (const [index, folder] of folders.entries()) {
+    const aside = asides[index]!;
+    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
+    if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
+    // Anything written since the move is not what was measured, so it stays with its folder.
+    const rest = fs.readdirSync(folder).map((name) => NodePath.join(folder, name));
+    if (
+      !rest.every(
+        (entry) => tags.get(entry) === fs.lstatSync(entry, { throwIfNoEntry: false })?.mtimeMs,
+      )
+    )
+      continue;
+    for (const entry of rest) fs.rmSync(entry, { force: true });
+    try {
+      fs.rmdirSync(folder);
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw cause;
+    }
+  }
 }
