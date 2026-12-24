@@ -18,6 +18,7 @@ import {
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
+  poolUsageLimitSources,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -1183,6 +1184,30 @@ describe("/usage-limits", () => {
       accountId: "oss",
       creditId: "oss-credit",
     });
+
+    // A credit is spent for good, so hub names that repeat or look alike across machines must not
+    // change which machine redeems it.
+    const here = EnvironmentId.make("here");
+    const there = EnvironmentId.make("there");
+    const own = [...hubs, { ...hubs[0]!, id: UsageLimitSourceId.make("there:hub") }];
+    const pooled = poolUsageLimitSources(here, own, new Map([[there, hubs]]), () => true);
+    const accounts = collectProviderUsageLimits(
+      selected.instanceId,
+      [selected],
+      pooled,
+      now,
+    )!.accounts.filter((account) => account.id.endsWith(":oss"));
+    expect(new Set(accounts.map((account) => account.id)).size).toBe(3);
+    expect(
+      accounts.map(({ resetCreditEnvironmentId, resetCreditInput }) => [
+        resetCreditEnvironmentId,
+        resetCreditInput,
+      ]),
+    ).toEqual([
+      [undefined, { sourceId: "hub", accountId: "oss", creditId: "oss-credit" }],
+      [undefined, { sourceId: "there:hub", accountId: "oss", creditId: "oss-credit" }],
+      [there, { sourceId: "hub", accountId: "oss", creditId: "oss-credit" }],
+    ]);
   });
 
   it("keeps unidentified custom instances separate, filtering by driver", () => {

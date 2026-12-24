@@ -42,6 +42,7 @@ import { useForkFromRun } from "./ForkButton.tsx";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
@@ -115,6 +116,13 @@ export function useComposerLocalCommands(
   const provider =
     config?.providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ??
     null;
+  // Selected here so a hub reading does not render the composer.
+  const providerOffersUsageLimits = useAtomValue(
+    environmentPresentations.pooledUsageLimitSourcesAtom(threadRef.environmentId),
+    (sources) =>
+      provider !== null &&
+      hasProviderUsageLimits(provider.driver, config?.providers ?? [], sources),
+  );
   // Side chats do not nest or start from subagents, and need a server that forks them.
   const sideChatUnavailableReason = !hasThread
     ? m(msg("Side chats start after the first message."))
@@ -141,14 +149,7 @@ export function useComposerLocalCommands(
       !editingQueuedMessage &&
       shell?.latestRun != null &&
       config?.environment.capabilities.freshContext === true,
-    offersUsageLimits:
-      !editingQueuedMessage &&
-      provider !== null &&
-      hasProviderUsageLimits(
-        provider.driver,
-        config?.providers ?? [],
-        config?.usageLimitSources ?? [],
-      ),
+    offersUsageLimits: !editingQueuedMessage && providerOffersUsageLimits,
     hasCompactableConversation: hasThread && shell?.latestUserMessageAt != null,
     codexFeedback: hasThread && provider?.driver === "codex",
     activeProviderThreadId: shell?.activeProviderThreadId ?? null,

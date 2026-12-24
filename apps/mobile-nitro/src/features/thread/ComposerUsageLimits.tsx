@@ -2,14 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  ServerProviderUsageWindow,
-  UsageLimitsReport,
-} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import {
   collectProviderUsageLimits,
   paceOf,
   paceRemainingPercent,
+  type ProviderUsageLimitsReport,
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
@@ -21,6 +19,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useMessages } from "../../i18n/messages.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -37,7 +36,7 @@ const PACE_LABEL = {
   under: msg("under pace"),
 } as const;
 
-type Account = UsageLimitsReport["accounts"][number];
+type Account = ProviderUsageLimitsReport["accounts"][number];
 
 /**
  * apps/mobile's ComposerUsageLimits: the composer's `/usage` card with the limits of the accounts
@@ -52,12 +51,15 @@ export function ComposerUsageLimits(props: {
   const theme = useTheme();
   const m = useMessages();
   const picks = useThreadPicks(props.threadRef);
+  const sources = useAtomValue(
+    environmentPresentations.pooledUsageLimitSourcesAtom(props.threadRef.environmentId),
+  );
   const report =
     picks.selection && picks.config
       ? collectProviderUsageLimits(
           picks.selection.instanceId,
           picks.config.providers,
-          picks.config.usageLimitSources ?? [],
+          sources,
           props.openedAt,
           picks.selection.model,
         )
@@ -191,7 +193,7 @@ function AccountLimits(props: {
       ) : null}
       {resetCreditInput && account.limits.resetCredits ? (
         <ResetCredits
-          environmentId={props.environmentId}
+          environmentId={props.account.resetCreditEnvironmentId ?? props.environmentId}
           input={resetCreditInput}
           credits={account.limits.resetCredits}
           now={now}

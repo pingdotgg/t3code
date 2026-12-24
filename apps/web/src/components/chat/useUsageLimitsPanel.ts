@@ -4,16 +4,21 @@ import { msg, useMessages } from "gt-react";
 
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import {
+  collectProviderUsageLimits,
+  hasProviderUsageLimits,
+  type PooledUsageLimitSource,
+} from "@t3tools/shared/usageLimits";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { toastManager } from "../ui/toast";
 import { usageLimitsBannerItem } from "./ComposerUsageLimits";
 
+const noSourcesAtom = Atom.make<ReadonlyArray<PooledUsageLimitSource>>([]);
 const noLiveProvidersAtom = Atom.make<ReadonlyArray<ServerProvider> | null>(null);
 
 /** Keep opened data live. Retain hidden panels during reconnect; clear when quota-spending work resumes. */
@@ -26,10 +31,8 @@ export function useUsageLimitsPanel(input: {
   readonly model: string | null;
   readonly providerDriver: ServerProvider["driver"] | null;
   readonly providers: readonly ServerProvider[];
-  readonly sources: UsageLimitSourceSnapshots;
 }) {
   const {
-    environmentId,
     providerEnvironmentId,
     threadKey,
     panelKey,
@@ -37,8 +40,10 @@ export function useUsageLimitsPanel(input: {
     model,
     providerDriver,
     providers,
-    sources,
   } = input;
+  // The environment whose providers and hubs the panel reads also redeems their credits.
+  const environmentId = providerEnvironmentId ?? input.environmentId;
+  const sourcesAtom = environmentPresentations.pooledUsageLimitSourcesAtom(environmentId);
   const messages = useMessages();
   const [panel, setPanel] = useState<{
     readonly key: string;
@@ -61,6 +66,7 @@ export function useUsageLimitsPanel(input: {
     useAtomValue(
       activePanel !== null && liveProvidersAtom !== null ? liveProvidersAtom : noLiveProvidersAtom,
     ) ?? providers;
+  const sources = useAtomValue(activePanel !== null ? sourcesAtom : noSourcesAtom);
   const report =
     activePanel !== null && providerInstanceId !== null
       ? collectProviderUsageLimits(
@@ -83,8 +89,12 @@ export function useUsageLimitsPanel(input: {
         )
       : null;
   // Intercept /usage-limits only when Limits has selected-provider data.
-  const offered =
-    providerDriver !== null && hasProviderUsageLimits(providerDriver, providers, sources);
+  // Selected here so a hub reading does not render the chat while the panel is closed.
+  const offered = useAtomValue(
+    sourcesAtom,
+    (pooled) =>
+      providerDriver !== null && hasProviderUsageLimits(providerDriver, providers, pooled),
+  );
 
   const open = useStableCallback(() => {
     const now = Date.now();
@@ -92,7 +102,13 @@ export function useUsageLimitsPanel(input: {
       (liveProvidersAtom === null ? null : appAtomRegistry.get(liveProvidersAtom)) ?? providers;
     const nextReport =
       providerInstanceId !== null && panelKey !== null
-        ? collectProviderUsageLimits(providerInstanceId, live, sources, now, model)
+        ? collectProviderUsageLimits(
+            providerInstanceId,
+            live,
+            appAtomRegistry.get(sourcesAtom),
+            now,
+            model,
+          )
         : null;
     if (nextReport && panelKey !== null) {
       setPanel({ key: panelKey, threadKey, now });

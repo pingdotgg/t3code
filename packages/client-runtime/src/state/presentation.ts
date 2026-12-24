@@ -1,11 +1,13 @@
 import type { MarkedText } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import {
   resolveEnvironmentMachineKind,
   type ServerConfig,
   type ServerProvider,
 } from "@t3tools/contracts/server";
+import { poolUsageLimitSources } from "@t3tools/shared/usageLimits";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -107,6 +109,8 @@ function withoutProviders(
     ? previous
     : next;
 }
+
+const NO_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
 
 export interface EnvironmentPresentationWithProviders extends Omit<
   EnvironmentPresentation,
@@ -246,6 +250,37 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     return previous !== null && mapsEqual(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("environment-presentations-with-providers"));
 
+  const ownUsageLimitSourcesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        get(presentationAtom(environmentId))?.serverConfig?.usageLimitSources ??
+        NO_USAGE_LIMIT_SOURCES,
+    ),
+  );
+
+  const enabledUsageLimitSourcesAtom = Atom.make((get) => {
+    const next = new Map<EnvironmentId, UsageLimitSourceSnapshots>();
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      next.set(environmentId, get(ownUsageLimitSourcesAtom(environmentId)));
+    }
+    const previous = Option.getOrNull(
+      get.self<ReadonlyMap<EnvironmentId, UsageLimitSourceSnapshots>>(),
+    );
+    return previous !== null && mapsEqual(previous, next) ? previous : next;
+  }).pipe(Atom.withLabel("environment-usage-limit-sources"));
+
+  /** What `/usage-limits` reads: like Usage → Limits, hubs from every enabled environment. */
+  const pooledUsageLimitSourcesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      poolUsageLimitSources(
+        environmentId,
+        get(ownUsageLimitSourcesAtom(environmentId)),
+        get(enabledUsageLimitSourcesAtom),
+        (id) => get(connectionPhaseAtom(id)) === "connected",
+      ),
+    ).pipe(Atom.withLabel(`environment-pooled-usage-limit-sources:${environmentId}`)),
+  );
+
   return {
     presentationAtom,
     connectionAtom,
@@ -254,6 +289,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     serverConfigsAtom,
     providersByEnvironmentAtom,
     presentationsWithProvidersAtom,
+    pooledUsageLimitSourcesAtom,
   };
 }
 
