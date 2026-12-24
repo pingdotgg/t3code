@@ -3671,7 +3671,7 @@ it.layer(
       ),
     );
 
-    it.effect("uses the settings endpoint before the process endpoint", () =>
+    it.effect.each(["firstParty", "gateway"])("uses the settings endpoint: %s", (apiProvider) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -3693,7 +3693,7 @@ it.layer(
           claudeCapabilities({
             tokenSource: "ANTHROPIC_AUTH_TOKEN",
             apiKeySource: "none",
-            apiProvider: "firstParty",
+            apiProvider,
           }),
           { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
           stateDir,
