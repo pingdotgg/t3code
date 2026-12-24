@@ -1194,6 +1194,27 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it("retries a padded EPUB contents link only when the literal file is outside the spine", async () => {
+    const archive = new JSZip()
+      .file("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+      .file(
+        "book.opf",
+        '<package><manifest><item id="nav" properties="nav" href="nav.xhtml"/><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="b" href="\u00a0two.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>',
+      )
+      .file(
+        "nav.xhtml",
+        '<html><body><nav epub:type="toc"><a href="\u00a0one.xhtml#intro">First</a><a href="\u00a0two.xhtml">Second</a></nav></body></html>',
+      )
+      .file("one.xhtml", "<html/>")
+      .file("\u00a0one.xhtml", "<html/>")
+      .file("\u00a0two.xhtml", "<html/>");
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([
+      { index: 0, anchor: "intro", title: "First" },
+      { index: 1, title: "Second" },
+    ]);
+  });
+
   it("reads EPUB chapters whose manifest media type is not lowercase", async () => {
     const archive = new JSZip()
       .file(

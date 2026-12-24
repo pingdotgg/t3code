@@ -717,9 +717,20 @@ export async function openEpub(archive: JSZip) {
   function resolve(base: string, href: string, current?: number): EpubLocation | undefined {
     const [path, fragment] = href.trim().split(/#(.*)/s);
     const samePage = !path || path.startsWith("?");
-    const target = samePage ? base : localPath(archive, base, href.split("#", 1)[0]!);
-    const index =
+    const rawPath = href.split("#", 1)[0]!;
+    const target = samePage ? base : localPath(archive, base, rawPath);
+    let index =
       samePage && current !== undefined ? current : target ? chapterIndex.get(target) : undefined;
+    // A literal ZIP entry can exist without being a navigable chapter.
+    if (
+      index === undefined &&
+      !samePage &&
+      target &&
+      trimAsciiWhitespace(rawPath) !== rawPath.trim()
+    ) {
+      const fallback = archiveEntryPath(archive, base, rawPath.trim());
+      if (fallback) index = chapterIndex.get(fallback);
+    }
     if (index === undefined) return;
     let anchor = fragment;
     if (anchor) {
