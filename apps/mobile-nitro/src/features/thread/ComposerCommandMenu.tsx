@@ -7,6 +7,7 @@ import {
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -895,7 +896,7 @@ function MenuPopover(props: {
                 return {
                   id: `path:${entry.path}`,
                   type: "path",
-                  path: entry.path,
+                  path: projectPanelPath(entry.path),
                   kind: entry.kind,
                   label: parts[parts.length - 1] ?? entry.path,
                   description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
