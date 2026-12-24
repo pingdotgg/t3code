@@ -1,15 +1,13 @@
-import {
-  SecretProviderId,
-  SecretProviderKind,
-  SecretRequestError,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   detectPastedSecret,
   detectPastedSecrets,
+  pastedSecretsInEdit,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -307,5 +305,35 @@ describe("detectPastedSecret", () => {
     ]) {
       expect(detectPastedSecret(text), text).toBeNull();
     }
+  });
+});
+
+describe("pastedSecretsInEdit", () => {
+  const key = `ghp_${"aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(2).slice(0, 36)}`;
+
+  it("finds a key one edit inserted mid-message, with its range in the new text", () => {
+    const next = `Use ${key} now`;
+    expect(pastedSecretsInEdit("Use  now", next)).toMatchObject({
+      start: 4,
+      end: 4 + key.length,
+      text: "",
+      secrets: [{ name: "GITHUB_TOKEN", value: key }],
+    });
+  });
+
+  it("finds a key pasted over a selection or next to a word sharing its first letter", () => {
+    expect(pastedSecretsInEdit(`x ${"s".repeat(32)} y`, `x ${key} y`)?.start).toBe(2);
+    // The shared "g" makes the insert ambiguous; the whole key is still found and "git" kept.
+    expect(pastedSecretsInEdit("Use git", `Use ${key}\ngit`)).toMatchObject({
+      start: 4,
+      text: "git",
+      secrets: [{ value: key }],
+    });
+  });
+
+  it("ignores typing, deletions and pastes without a recognized key", () => {
+    expect(pastedSecretsInEdit(key.slice(0, -1), key)).toBeNull();
+    expect(pastedSecretsInEdit(`${key} more`, key)).toBeNull();
+    expect(pastedSecretsInEdit("", "a pasted sentence that is long but plain")).toBeNull();
   });
 });

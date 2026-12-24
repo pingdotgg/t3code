@@ -63,6 +63,8 @@ describe("inlineCodeFilePathCandidate", () => {
     ["$HOME/.zshrc", null],
     ["$XDG_CONFIG_HOME/app/config.toml", null],
     ["routes/$threadId.tsx", "routes/$threadId.tsx"],
+    ["config/.caf\u00e9", "config/.caf\u00e9"],
+    ["config/.cafe\u0301", "config/.cafe\u0301"],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -359,11 +361,33 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
 
   it("matches nested dotfiles and positioned dotfiles or build files in inline code", () => {
     expect(
-      ["apps/web/.env", "config/.gitignore", ".gitignore:3", "Makefile:3", "Pipfile:3"].filter(
-        (span) => !INLINE_CODE_FILE_LINK_REGEX.test(span),
-      ),
+      [
+        "apps/web/.env",
+        "config/.gitignore",
+        "config/.cafe\u0301",
+        ".gitignore:3",
+        ".cafe\u0301:3",
+        "Makefile:3",
+        "Pipfile:3",
+      ].filter((span) => !INLINE_CODE_FILE_LINK_REGEX.test(span)),
     ).toEqual([]);
   });
+
+  it.each(["anthropic/claude-3.5-sonnet", "v1.2.3:10"])(
+    "leaves version-like inline code %s unlinked",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+      expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(false);
+    },
+  );
+
+  it.each(["src/v1.2.ts", "./release/1.2.0", "/usr/bin/python3.12", "docker/3.12/Dockerfile#L4"])(
+    "keeps explicit real path %s linkable",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(true);
+      expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(true);
+    },
+  );
 });
 
 describe("absoluteFilePathMatches", () => {
@@ -383,6 +407,11 @@ describe("absoluteFilePathMatches", () => {
     ["see C:/Users/me/clip.mp4 now", "C:/Users/me/clip.mp4"],
   ])("finds the Windows drive path in %s", (text, path) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
+  it.each([":42", "#L42"])("links an extensionless script at %s in prose", (position) => {
+    const path = `/repo/me/project/scripts/deploy${position}`;
+    expect(absoluteFilePathMatches(`See ${path} now`).map((match) => match.path)).toEqual([path]);
   });
 
   it.each([
