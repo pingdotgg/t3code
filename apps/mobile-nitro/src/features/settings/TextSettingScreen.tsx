@@ -48,7 +48,9 @@ export function TextSettingScreen() {
   const [edited, setEdited] = useState(draft !== undefined);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const changed = edited && text.trim() !== opened.saved;
+  // A save that failed may have reached some environments, so even the first text needs saving then.
+  const [tried, setTried] = useState(false);
+  const changed = edited && (tried || text.trim() !== opened.saved);
   const leavingRef = useRef(false);
 
   useLayoutEffect(() => {
@@ -90,11 +92,14 @@ export function TextSettingScreen() {
         setProblem(m(msg("This connection can no longer change settings.")));
         return;
       }
+      // One that connected since is left alone: its text was never shown here.
+      const shown = targets.filter((target) => opened.keys.includes(targetKeys([target])[0]!));
       setSaving(true);
+      setTried(true);
       setProblem(null);
       const failure = await saveSettingsWrites(
-        targets,
-        planServerSettingsWrites(targets, projectSelected, { [setting]: text.trim() }),
+        shown,
+        planServerSettingsWrites(shown, projectSelected, { [setting]: text.trim() }),
       );
       setSaving(false);
       if (failure !== null) {

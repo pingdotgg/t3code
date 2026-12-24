@@ -75,12 +75,16 @@ export function SettingsModelRouteScreen({
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   const writeSettings = useSettingsWriter();
   const save = (next: ModelSelection | null) => {
-    setPicked({ selection: next });
+    const pick = { selection: next };
+    setPicked(pick);
     const writes = planServerSettingsWrites(targets, projectSelected, {
       [setting]: next ?? unsetModelSetting(setting),
     });
     saving.current = saving.current.then(async () => {
-      if (!(await writeSettings(targets, writes))) setPicked(null);
+      if (!(await writeSettings(targets, writes))) {
+        // A later pick is still to be saved, and stays shown.
+        setPicked((current) => (current === pick ? null : current));
+      }
     });
   };
 

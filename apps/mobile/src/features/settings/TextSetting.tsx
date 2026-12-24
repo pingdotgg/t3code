@@ -62,7 +62,9 @@ export function TextSettingSheet(props: {
   const [problem, setProblem] = useState<string | null>(null);
   const [open, setOpen] = useState(true);
   const save = useSettingsSave();
-  const changed = edited && text.trim() !== opened.saved;
+  // A save that failed may have reached some environments, so even the first text needs saving then.
+  const [tried, setTried] = useState(false);
+  const changed = edited && (tried || text.trim() !== opened.saved);
 
   const submit = async () => {
     if (saving) return;
@@ -76,11 +78,14 @@ export function TextSettingSheet(props: {
       setProblem(gt`The environment is not connected. Reconnect it and try again.`);
       return;
     }
+    // One that connected since is left alone: its text was never shown here.
+    const shown = targets.filter((target) => opened.keys.includes(targetKeys([target])[0]!));
     setSaving(true);
+    setTried(true);
     setProblem(null);
     const failure = await save(
-      targets,
-      planServerSettingsWrites(targets, props.projectSelected, { [setting]: text.trim() }),
+      shown,
+      planServerSettingsWrites(shown, props.projectSelected, { [setting]: text.trim() }),
     );
     setSaving(false);
     if (failure === null) setOpen(false);

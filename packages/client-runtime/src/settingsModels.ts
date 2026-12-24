@@ -158,10 +158,12 @@ function offersModel(
   ) {
     return false;
   }
-  const listed = provider.models.find((candidate) => candidate.slug === model);
+  const listed = findModel(provider, model);
   if (options.textGeneration === true && listed?.supportsTextGeneration === false) return false;
   if (listed !== undefined && !listed.isCustom) {
-    return settings.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(model) !== true;
+    return (
+      settings.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(listed.slug) !== true
+    );
   }
   // The provider's list can lag behind a removed custom model, so the settings decide.
   const config = settings.providerInstances[instanceId]?.config;
