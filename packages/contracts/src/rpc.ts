@@ -1079,7 +1079,8 @@ const ThreadHandoffOption = Schema.Struct({
 export type ThreadHandoffOption = typeof ThreadHandoffOption.Type;
 
 const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
-  payload: Schema.Struct({ threadId: ThreadId }),
+  /** With `environmentId` only that machine is asked. Older servers ignore it and answer for all. */
+  payload: Schema.Struct({ threadId: ThreadId, environmentId: Schema.optionalKey(EnvironmentId) }),
   success: Schema.Struct({
     options: Schema.Array(ThreadHandoffOption),
     scratch: Schema.optionalKey(Schema.Boolean),

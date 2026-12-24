@@ -72,6 +72,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { threadMovingLabel } from "@t3tools/client-runtime/handoff-request";
 import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -1364,9 +1365,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
 
+  const movingLabel = threadMovingLabel(thread.handoff, messages);
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
+    movingLabel,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1554,13 +1557,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
   );
 
-  const environmentIcon = (
-    <EnvironmentMachineIcon
-      aria-hidden
-      kind={props.environmentMachine}
-      className="size-3.5 shrink-0 text-icon-muted"
-    />
-  );
+  const environmentLabel = movingLabel ?? props.environmentLabel;
+  const environmentIcon =
+    movingLabel === null ? (
+      <EnvironmentMachineIcon
+        aria-hidden
+        kind={props.environmentMachine}
+        className="size-3.5 shrink-0 text-icon-muted"
+      />
+    ) : (
+      <ArrowRightLeftIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+    );
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
   // a fresh element would re-render each one whenever the row does.
   const projectFavicon = props.project ? (
@@ -1576,17 +1583,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     />
   ) : null;
   const compactEnvironment =
-    props.environmentLabel === null ? null : (
+    environmentLabel === null ? null : (
       <SharedTooltipTrigger
         render={
           <span
             role="img"
-            aria-label={props.environmentLabel}
+            aria-label={environmentLabel}
             className="inline-flex shrink-0 items-center"
           />
         }
         side="top"
-        label={props.environmentLabel}
+        label={environmentLabel}
       >
         {environmentIcon}
       </SharedTooltipTrigger>
@@ -1668,7 +1675,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         ) : null;
       case "environment":
-        if (props.environmentLabel === null) return null;
+        if (environmentLabel === null) return null;
         return token.form === "compact" ? (
           compactEnvironment
         ) : (
@@ -1679,8 +1686,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
           >
             {environmentIcon}
-            <span className="min-w-0 truncate" dir={textDirection(props.environmentLabel)}>
-              {props.environmentLabel}
+            <span className="min-w-0 truncate" dir={textDirection(environmentLabel)}>
+              {environmentLabel}
             </span>
           </span>
         );
@@ -2015,6 +2022,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               titleLineItems
             ) : null}
             {pinIndicator}
+            {multiline || movingLabel === null ? null : compactEnvironment}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}

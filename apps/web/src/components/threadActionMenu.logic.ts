@@ -1,6 +1,11 @@
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import {
+  handoffMenuEntries,
+  type HandoffMenuId,
+  type HandoffTarget,
+} from "@t3tools/client-runtime/handoff-request";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
@@ -30,7 +35,7 @@ export type ThreadActionMenuId =
   | "hand-off"
   | "share-guest"
   | "move-workspace"
-  | "continue-elsewhere"
+  | HandoffMenuId
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -157,6 +162,8 @@ export type SidebarThreadMenuState = Omit<
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
   readonly confirmsDelete: boolean;
+  /** The linked machines to name under Hand off, if any. */
+  readonly handoffTargets?: ReadonlyArray<HandoffTarget> | undefined;
 };
 
 /**
@@ -451,17 +458,17 @@ export function buildSidebarThreadMenuItems(
   ];
   const handOff: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canContinueElsewhere
-      ? [
-          {
-            id: "continue-elsewhere" as const,
-            label: resolve(msg("Continue on another machine…")),
-            // A move waits for nothing: the server refuses one while a turn runs.
-            disabled: state.isRunning,
-          },
-        ]
+      ? handoffMenuEntries(state.handoffTargets, state.canShareWithGuest === true, resolve)
       : []),
     ...(state.canShareWithGuest
-      ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest…")) }]
+      ? [
+          {
+            id: "share-guest" as const,
+            label: resolve(msg("Share with guest…")),
+            separatorBefore:
+              state.canContinueElsewhere === true && state.handoffTargets !== undefined,
+          },
+        ]
       : []),
   ];
   const groupedItems = joinMenuGroups([
@@ -646,8 +653,6 @@ export function buildThreadActionMenuItems(
             id: "continue-elsewhere" as const,
             label: resolve(msg("Continue on another machine…")),
             icon: "monitor-up",
-            // A move waits for nothing: the server refuses one while a turn runs.
-            disabled: state.isRunning,
           },
         ]
       : []),

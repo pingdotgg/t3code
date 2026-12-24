@@ -642,6 +642,24 @@ it.effect(
         expect(
           yield* a.links.link({ url: b.url, pairingCode: renewal.credential, access: "auto" }),
         ).toMatchObject({ urls: [b.url] });
+
+        // Two clients that each only need a link end up sharing one, whoever signs in first.
+        yield* a.links.unlink(box.environmentId);
+        const [one, two] = yield* Effect.forEach(
+          ["auto", "full-access"] as const,
+          (access) =>
+            b.auth
+              .issuePairingCredential()
+              .pipe(
+                Effect.flatMap(({ credential }) =>
+                  a.links.link({ url: b.url, pairingCode: credential, access, unlessLinked: true }),
+                ),
+              ),
+          { concurrency: "unbounded" },
+        );
+        expect(one?.access).toBe(two?.access);
+        expect(yield* linkedSessions(b)).toHaveLength(1);
+        expect((yield* a.links.resolve(box.environmentId)).link.access).toBe(one?.access);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

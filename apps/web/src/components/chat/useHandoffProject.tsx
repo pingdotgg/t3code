@@ -63,7 +63,7 @@ export function useHandoffProject(
     projectId: project?.id,
     clone,
     picker:
-      needsProject && candidates.length > 0 ? (
+      needsProject && matches.length !== 1 && candidates.length > 0 ? (
         <Select
           value={project?.id ?? null}
           disabled={disabled}

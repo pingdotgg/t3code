@@ -513,12 +513,7 @@ export function CommandPalette(props: {
             navigation.navigate("ThreadWorkspace", { ...activeThreadRef, mode: "project" }),
         });
       }
-      if (
-        canMoveThreads &&
-        activeThread != null &&
-        threadCanStartHandoff(activeThread.handoff) &&
-        threadRuntimeCanArchive(activeThread.runtime)
-      ) {
+      if (canMoveThreads && activeThread != null && threadCanStartHandoff(activeThread.handoff)) {
         actions.push({
           key: "continueElsewhere",
           kind: "action",

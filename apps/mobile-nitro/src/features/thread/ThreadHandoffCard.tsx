@@ -158,7 +158,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
       threadHandoffEnvironment.cancel,
       {
         environmentId: thread.environmentId,
-        input: { threadId: thread.id },
+        input: { threadId: thread.id, handoffId: handoff.handoffId },
       },
       { reportFailure: false },
     );
@@ -193,7 +193,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
 
   const title =
     handoff.state === "pending"
-      ? m(msg`Moving to ${{ machine }} when this turn ends`)
+      ? m(msg`Moving to ${{ machine }} once its work finishes`)
       : handoff.state === "departing"
         ? m(msg`Moving to ${{ machine }}…`)
         : handoff.state === "departed"
@@ -208,7 +208,9 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
         ? m(msg("This copy is read-only."))
         : handoff.state === "failed"
           ? handoff.lastError
-          : null;
+          : handoff.confirmingImport
+            ? m(msg("Setting it up there. You can work in other threads."))
+            : m(msg("Sending its conversation and files. You can work in other threads."));
 
   return (
     <View
@@ -222,11 +224,9 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
       >
         {title}
       </Text>
-      {detail === null ? null : (
-        <Text fontSize={14} color={theme.secondary}>
-          {detail}
-        </Text>
-      )}
+      <Text fontSize={14} color={theme.secondary}>
+        {detail}
+      </Text>
       {handoff.state === "pending" ? (
         <Button
           label={cancelling ? m(msg("Cancelling…")) : m(msg("Keep it here"))}
