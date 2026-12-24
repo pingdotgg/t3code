@@ -770,6 +770,11 @@ export default defineConfig({
                   message:
                     "A forge's client entry is UI-only; the server reads its `shared/definition`.",
                 },
+                {
+                  group: ["@t3tools/shared/*Copy"],
+                  message:
+                    "The server stays English without gt-i18n; import the non-Copy sibling from @t3tools/shared.",
+                },
               ],
             },
           ],
