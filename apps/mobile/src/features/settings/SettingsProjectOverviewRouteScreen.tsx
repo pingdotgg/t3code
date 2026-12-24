@@ -247,7 +247,9 @@ export function SettingsProjectRouteScreen() {
             finishRemoval={finishRemoval}
             projectKey={selectedProjectKey}
             onProjectRemoved={finishProjectRemoval}
-            onMoved={selectProject}
+            onMoved={(from, to) => {
+              if (getSelectedProjectKey() === from) selectProject(to);
+            }}
           />
         )}
       </ScrollView>
@@ -268,8 +270,8 @@ function ProjectOverviewContent(props: {
   readonly finishRemoval: () => void;
   readonly projectKey: string | null;
   readonly onProjectRemoved: (projectKey: string | null) => void;
-  /** A new grouping rule left this project without checkouts and moved its last one to `groupKey`. */
-  readonly onMoved: (groupKey: string) => void;
+  /** A new grouping rule left `from` without checkouts and moved its last one to `to`. */
+  readonly onMoved: (from: string, to: string) => void;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -556,7 +558,7 @@ function CheckoutRow(props: {
   readonly groupKey: string;
   /** The environments the Settings filter shows. */
   readonly visibleEnvironmentIds: ReadonlySet<EnvironmentId>;
-  readonly onMoved: (groupKey: string) => void;
+  readonly onMoved: (from: string, to: string) => void;
   readonly onRemove?: () => void;
   readonly isRemoving: boolean;
 }) {
@@ -585,7 +587,7 @@ function CheckoutRow(props: {
       projects.filter((project) => props.visibleEnvironmentIds.has(project.environmentId)),
       next,
     );
-    if (movedTo !== props.groupKey) props.onMoved(movedTo);
+    if (movedTo !== props.groupKey) props.onMoved(props.groupKey, movedTo);
     const result = await savePreferences({
       transform: (current) => ({
         projectGroupingOverrides: withProjectGroupingOverride(
@@ -595,7 +597,8 @@ function CheckoutRow(props: {
         ),
       }),
     });
-    if (result._tag === "Failure" && movedTo !== props.groupKey) props.onMoved(props.groupKey);
+    if (result._tag === "Failure" && movedTo !== props.groupKey)
+      props.onMoved(movedTo, props.groupKey);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       Dialog.alert(
         gt`Could not save grouping rule`,

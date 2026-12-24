@@ -58,6 +58,10 @@ function systemLocales(): ReadonlyArray<string> {
 
 let loaded = false;
 let writes: Promise<void> = Promise.resolve();
+let written: Preferences = DEFAULT_PREFERENCES;
+
+/** What the file holds, for undoing a change whose write failed. */
+export const readWrittenPreferences = (): Preferences => written;
 
 /**
  * Reads the saved preferences and applies the theme, once, before the app module loads. The
@@ -74,6 +78,7 @@ export function loadPreferences(): void {
     raw = undefined;
   }
   const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
+  written = preferences;
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   setClockFormat(preferences.timestampFormat);
@@ -98,6 +103,9 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   }
   writes = writes
     .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
+    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)))
+    .then(() => {
+      written = next;
+    });
   return writes;
 }
