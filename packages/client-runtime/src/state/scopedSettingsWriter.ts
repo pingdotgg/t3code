@@ -23,12 +23,14 @@ import {
   type AtomCommandResult,
   createAtomCommandScheduler,
   isAtomCommandInterrupted,
+  mapAtomCommandResult,
   runAtomCommand,
 } from "./runtime.ts";
-import type {
-  ScopedServerWrite,
-  ScopedSettingsEnvironment,
-  ScopedSettingsPlan,
+import {
+  planEnvironmentPatches,
+  type ScopedServerWrite,
+  type ScopedSettingsEnvironment,
+  type ScopedSettingsPlan,
 } from "./scopedServerSettings.ts";
 
 const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
@@ -113,7 +115,19 @@ export function applyPendingScopedWrites<T extends ScopedSettingsEnvironment>(
   });
 }
 
+/** Clients get a stored secret as dots, a masked part of a URL, or a flag next to an empty value. */
+const holdsRedactedSecret = (saved: unknown): boolean =>
+  typeof saved === "string"
+    ? /•••|redacted/i.test(saved)
+    : typeof saved === "object" &&
+      saved !== null &&
+      ((saved as { readonly valueRedacted?: unknown }).valueRedacted === true ||
+        Object.values(saved).some(holdsRedactedSecret));
+
 function writeWasDropped(value: unknown, before: unknown, saved: unknown): boolean {
+  // A replaced secret comes back as the same marker as the one before it.
+  const redacted = isPlainObject(saved) ? saved.valueRedacted === true : holdsRedactedSecret(saved);
+  if (value !== null && redacted) return false;
   if (value === null) return before != null && Equal.equals(saved, before);
   if (isPlainObject(value) && !Array.isArray(before) && !Array.isArray(saved)) {
     const field = (source: unknown, key: string) =>
@@ -330,7 +344,11 @@ export function createScopedSettingsWriter(options: {
         ),
       ),
     );
-    const outcomes = sent.map((entry) => ({ ...entry.write, message: failureMessage(entry, m) }));
+    const outcomes = sent.map((entry) => ({
+      ...entry.write,
+      result: entry.result,
+      message: failureMessage(entry, m),
+    }));
     return {
       unavailableReason: planned.unavailableReason,
       leftOut: planned.leftOut,
@@ -343,6 +361,46 @@ export function createScopedSettingsWriter(options: {
 }
 
 export type ScopedSettingsWriter = ReturnType<typeof createScopedSettingsWriter>;
+
+/** What to save to one environment. A patch built from its settings has to be a function of them. */
+export type EnvironmentSettingsChange =
+  | ServerSettingsPatch
+  | ((latest: ServerSettings) => ServerSettingsPatch);
+
+/**
+ * One environment's save as a command result, in line with every other save, for a row or form that
+ * words its own errors; `previous` is what it planned from. It passes on the server's reply as is:
+ * a replaced secret comes back as the same marker, which would read as a setting the server dropped.
+ */
+export async function saveEnvironmentSettingsWith(
+  save: ScopedSettingsWriter,
+  environment: ScopedSettingsEnvironment | null | undefined,
+  change: EnvironmentSettingsChange,
+  m: M = mSource,
+): Promise<
+  AtomCommandResult<
+    { readonly settings: ServerSettings; readonly previous: ServerSettings },
+    unknown
+  >
+> {
+  const { savedEnvironments, failedEnvironments, unavailableReason } = await save(
+    environment ? [environment] : [],
+    (current) =>
+      planEnvironmentPatches(
+        current,
+        (_environmentId, latest) => (typeof change === "function" ? change(latest) : change),
+        m,
+      ),
+    m,
+  );
+  const [outcome] = [...savedEnvironments, ...failedEnvironments];
+  return outcome === undefined
+    ? AsyncResult.failure(Cause.fail(new Error(unavailableReason ?? "")))
+    : mapAtomCommandResult(outcome.result, (settings) => ({
+        settings,
+        previous: outcome.previous,
+      }));
+}
 
 /** What to tell the user about a save, or null once every environment has it. */
 export function scopedSettingsSaveFailure(
