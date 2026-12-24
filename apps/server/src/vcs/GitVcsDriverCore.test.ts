@@ -6543,6 +6543,54 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("releases its index lock after another program briefly holds the file open", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const lockPath = path.join(cwd, ".git", "index.lock");
+        yield* fileSystem.utimes(path.join(cwd, "README.md"), 1_000_000_000, 1_000_000_000);
+
+        // Windows refuses to delete a file that a scanner opened without delete sharing.
+        const nodeFs: typeof NodeFS = NodeModule.createRequire(import.meta.url)("node:fs");
+        const remove = nodeFs.rmSync;
+        const refused = yield* Deferred.make<void>();
+        yield* Effect.acquireUseRelease(
+          Effect.sync(() => {
+            let held = true;
+            const spy = vi.spyOn(nodeFs, "rmSync").mockImplementation((file, options) => {
+              if (held && String(file) === lockPath) {
+                held = false;
+                Deferred.doneUnsafe(refused, Exit.void);
+                throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+              }
+              return remove(file, options);
+            });
+            NodeModule.syncBuiltinESMExports();
+            return spy;
+          }),
+          () =>
+            Effect.gen(function* () {
+              const reading = yield* Effect.forkScoped(Effect.exit(driver.statusDetailsLocal(cwd)));
+              yield* Deferred.await(refused);
+              yield* TestClock.adjust("1 minute");
+              yield* Fiber.join(reading);
+            }),
+          (spy) =>
+            Effect.sync(() => {
+              spy.mockRestore();
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+
+        const next = yield* Effect.result(driver.statusDetailsLocal(cwd));
+        assert.isTrue(Result.isSuccess(next), "the next status read finds the index locked");
+        assert.isFalse(yield* fileSystem.exists(lockPath));
+      }),
+    );
+
     it.effect("reads status and the numstat from the refreshed index", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
