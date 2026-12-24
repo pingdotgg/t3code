@@ -167,7 +167,7 @@ jobs:
         run: |
           needs_install=false
           if ! git diff --quiet "$BASE_SHA" HEAD -- \
-            pnpm-lock.yaml pnpm-workspace.yaml .npmrc package.json patches/ apps/mobile/deps/ \
+            pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs patches/ apps/mobile/deps/ \
             ':(glob)**/package.json'; then
             needs_install=true
           fi
@@ -178,7 +178,7 @@ jobs:
             # against head's installed packages.
             pnpm install --filter=@t3tools/mobile... --prefer-offline
           else
-            echo "Lockfile, patches, and package manifests unchanged; reusing node_modules for base fingerprint."
+            echo "Install inputs unchanged; reusing node_modules for the base fingerprint."
           fi
           cd apps/mobile
           npx expo-updates fingerprint:generate --platform ios > "$RUNNER_TEMP/fp/base/ios.json" &
