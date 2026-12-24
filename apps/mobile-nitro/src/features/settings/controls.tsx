@@ -258,7 +258,15 @@ export function ScopedToggleRow(props: {
           {details === null ? null : (
             <Pressable
               onPress={() => alert(title, details)}
-              layout={{ width: 32, height: 44, alignItems: "center", justifyContent: "center" }}
+              // The margins keep the 44 pt target from making the row taller.
+              layout={{
+                width: 32,
+                height: 44,
+                marginTop: -10,
+                marginBottom: -10,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
             >
               <Icon name="info.circle" size={20} color={theme.iconMuted} />
             </Pressable>

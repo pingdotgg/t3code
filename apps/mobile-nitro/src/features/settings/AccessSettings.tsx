@@ -26,7 +26,7 @@ import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { RELAY_URL } from "../../cloud/config.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
@@ -40,6 +40,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { accessEnvironmentsAtom } from "./accessClients.ts";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ScopedToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
@@ -81,8 +82,10 @@ const ICONS: Record<AccessSettingId, string> = {
 };
 
 /** The switches of Sharing & access, each written to every environment in view that can take it. */
-export function AccessSettingRows(props: {
+export function AccessSettingsSection(props: {
   readonly environments: ReadonlyArray<AccessEnvironment>;
+  /** Rows below the switches. */
+  readonly children: ReactNode;
 }) {
   const m = useMessages();
   const theme = useTheme();
@@ -92,7 +95,7 @@ export function AccessSettingRows(props: {
     props.environments.some(({ environmentId }) => environmentId === environment.environmentId),
   );
   return (
-    <>
+    <GroupedSection separated title={m(msg("Settings"))}>
       {ACCESS_SETTINGS.map(({ id, label, description }) => {
         const account = id === "tunnel" || id === "activity" || id === "webhooks";
         const presence = accessSettingPresence(id, settings);
@@ -147,7 +150,8 @@ export function AccessSettingRows(props: {
           />
         ),
       )}
-    </>
+      {props.children}
+    </GroupedSection>
   );
 }
 

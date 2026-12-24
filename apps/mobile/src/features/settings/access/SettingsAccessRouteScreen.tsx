@@ -35,7 +35,7 @@ import { SettingsScreen } from "../components/SettingsScreen";
 import { SettingsSection } from "../components/SettingsSection";
 import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 import { pushSettingsPage } from "../settings-navigation";
-import { AccessSettingRows } from "./AccessSettings";
+import { AccessSettingsSection } from "./AccessSettings";
 import {
   CLIENT_ICONS,
   confirmRevokeOthers,
@@ -95,15 +95,14 @@ export function SettingsAccessRouteScreen({
         <>
           <UnreadAccess environments={environments} />
           <Clients {...access} />
-          <SettingsSection title={gt`Settings`}>
-            <AccessSettingRows environments={online} />
+          <AccessSettingsSection environments={online}>
             <ListRow
               icon="person.crop.circle"
               label={gt`Your permissions`}
               {...(summary === null ? {} : { detail: messages(summary) })}
               onPress={() => pushSettingsPage(navigation, "SettingsAccessPermissions")}
             />
-          </SettingsSection>
+          </AccessSettingsSection>
           <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
         </>
       )}

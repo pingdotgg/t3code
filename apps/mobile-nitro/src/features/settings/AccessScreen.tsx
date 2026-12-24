@@ -28,7 +28,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
-import { AccessSettingRows } from "./AccessSettings.tsx";
+import { AccessSettingsSection } from "./AccessSettings.tsx";
 import {
   CLIENT_ICONS,
   confirmRevokeOthers,
@@ -66,8 +66,7 @@ export function AccessScreen() {
         <>
           <UnreadAccess environments={environments} />
           <Clients {...access} />
-          <GroupedSection title={m(msg("Settings"))}>
-            <AccessSettingRows environments={online} />
+          <AccessSettingsSection environments={online}>
             <MatrixListRow
               leading={<Icon name="person.crop.circle" size={22} color={theme.icon} />}
               title={m(msg("Your permissions"))}
@@ -75,7 +74,7 @@ export function AccessScreen() {
               chevron
               onPress={() => navigation.push("AccessPermissions")}
             />
-          </GroupedSection>
+          </AccessSettingsSection>
           <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
         </>
       )}
