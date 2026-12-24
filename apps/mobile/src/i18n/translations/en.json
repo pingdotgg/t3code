@@ -8607,5 +8607,6 @@
   "a25679ec22b49778": ["Agents on ", ["environment"], " can then work with threads there."],
   "05f20f73a7787414": "First in project pickers.",
   "4fe134b7f6a99d88": "Hidden from pickers. Nothing is deleted.",
-  "5cb248fcd866a3ad": "Hides it from pickers. Nothing is deleted."
+  "5cb248fcd866a3ad": "Hides it from pickers. Nothing is deleted.",
+  "dd86157bde66a373": "New threads start on the project's least busy machine."
 }

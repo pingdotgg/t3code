@@ -41,7 +41,7 @@ export function LoadBalancingSection(props: {
   return (
     <SettingsSection
       title={gt`Load balancing`}
-      footer={gt`New threads start on the project's machine with the most free CPU and memory.`}
+      footer={gt`New threads start on the project's least busy machine.`}
     >
       <ListToggleRow
         label={gt`Automatically balance load`}

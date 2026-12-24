@@ -9742,5 +9742,6 @@
   "a25679ec22b49778": ["Agenci na ", ["environment"], " będą mogli tam pracować z wątkami."],
   "05f20f73a7787414": "Na początku listy wyboru projektów.",
   "4fe134b7f6a99d88": "Ukryty na listach wyboru. Nic nie jest usuwane.",
-  "5cb248fcd866a3ad": "Ukrywa na listach wyboru. Nic nie jest usuwane."
+  "5cb248fcd866a3ad": "Ukrywa na listach wyboru. Nic nie jest usuwane.",
+  "dd86157bde66a373": "Nowe wątki startują na najmniej obciążonym komputerze projektu."
 }

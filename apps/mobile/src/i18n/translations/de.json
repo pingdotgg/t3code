@@ -9257,5 +9257,6 @@
   "a25679ec22b49778": ["Agenten auf ", ["environment"], " können dann dort mit Threads arbeiten."],
   "05f20f73a7787414": "Steht in der Projektauswahl oben.",
   "4fe134b7f6a99d88": "Nicht in der Auswahl. Nichts wird gelöscht.",
-  "5cb248fcd866a3ad": "Blendet es in der Auswahl aus. Nichts wird gelöscht."
+  "5cb248fcd866a3ad": "Blendet es in der Auswahl aus. Nichts wird gelöscht.",
+  "dd86157bde66a373": "Neue Threads starten auf dem freiesten Rechner des Projekts."
 }
