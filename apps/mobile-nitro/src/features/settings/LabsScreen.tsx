@@ -339,6 +339,7 @@ function ServerBetaSection(
     <GroupedSection footer={managed ?? denied ?? props.description}>
       <ToggleRow
         title={props.label}
+        oneLine
         // Switching a mixed row turns the rest on.
         value={shown ?? false}
         {...(value === null
@@ -366,7 +367,14 @@ function SkippedRunsRow({ environments }: BetaProps) {
   ].sort((left, right) => left - right);
   const save = async (next: number | null) => {
     if (next === null || next === kept) return;
-    const drops = targets.some((target) => target.settings.workflowSkippedRunsKept > next);
+    // Read now: another client may have raised it since this menu opened.
+    const drops = targets.some((target) => {
+      const settings =
+        appAtomRegistry.get(
+          serverEnvironment.settingsValueAtom(target.environment.environmentId),
+        ) ?? target.settings;
+      return settings.workflowSkippedRunsKept > next;
+    });
     if (
       drops &&
       !(await confirm({

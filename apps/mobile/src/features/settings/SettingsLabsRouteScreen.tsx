@@ -22,6 +22,8 @@ import * as Dialog from "../../components/ui/Dialog";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
@@ -138,7 +140,7 @@ function ServerBetas() {
       {hasCloudPublicConfig() ? <GuestLinksWithSignIn /> : <GuestLinks />}
       <ServerBetaSection
         label={gt`Workflows`}
-        icon="point.3.connected.trianglepath.dotted"
+        icon="flowchart"
         setting="workflowsEnabled"
         description={gt`Run multi-step workflows from files on the server. While off, runs wait until it is on again.`}
       >
@@ -285,7 +287,15 @@ function SkippedRunsRow() {
   const save = (next: number) => {
     if (next === kept) return;
     const apply = () => write({ workflowSkippedRunsKept: next });
-    if (targets.every((target) => target.settings.workflowSkippedRunsKept <= next)) return apply();
+    // Read now: another client may have raised it since this menu opened.
+    const drops = targets.some((target) => {
+      const settings =
+        appAtomRegistry.get(
+          serverEnvironment.settingsValueAtom(target.environment.environmentId),
+        ) ?? target.settings;
+      return settings.workflowSkippedRunsKept > next;
+    });
+    if (!drops) return apply();
     void Dialog.confirm({
       ...skippedRunsConfirmation(
         next,
@@ -298,6 +308,7 @@ function SkippedRunsRow() {
   };
   return (
     <SettingsSelectRow
+      icon="list.number"
       label={label}
       value={kept === null ? gt`Mixed` : String(kept)}
       borderTop
