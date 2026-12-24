@@ -198,6 +198,7 @@ export default defineConfig({
       inputOptions: sharedTreeshakeInputOptions,
       define: publicConfigDefine,
       entry: [
+        "src/app/DesktopWaylandOutputWorker.ts",
         "src/backend/DesktopBackendRecoveryWorker.ts",
         "src/electron/WindowsForegroundFocusWorker.ts",
         "src/snapShot/GlobalShiftShortcutWorker.ts",

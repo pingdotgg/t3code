@@ -3,6 +3,7 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { makeGroupClientCache, remoteApiBaseUrl } from "./authHttp.ts";
 
 export {
+  environmentRequestFailure,
   executeEnvironmentHttpRequest,
   layerRemoteHttpClient,
   RemoteEnvironmentAuthFetchError,
