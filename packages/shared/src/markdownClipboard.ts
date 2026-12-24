@@ -43,10 +43,16 @@ function isSkippedElement(element: Element, inTableCell = false): boolean {
 }
 
 function wrapInlineSegment(content: string, marker: string): string {
-  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(content);
-  const core = match?.[2] ?? "";
-  if (!core) return content;
-  return `${match?.[1] ?? ""}${marker}${core}${marker}${match?.[3] ?? ""}`;
+  // A break at either edge belongs outside the delimiters, just like whitespace.
+  const leading = /^(?:\s|<br>)*/.exec(content)![0];
+  let end = content.trimEnd().length;
+  while (end > leading.length && content.endsWith("<br>", end)) {
+    const before = content.slice(0, end - 4);
+    if (before.endsWith("\\") && ODD_BACKSLASH.test(before)) break;
+    end = before.trimEnd().length;
+  }
+  if (end <= leading.length) return content;
+  return `${leading}${marker}${content.slice(leading.length, end)}${marker}${content.slice(end)}`;
 }
 
 function wrapInlineMarker(content: string, marker: string): string {
@@ -824,7 +830,7 @@ function serializeNode(
 
   switch (element.tagName) {
     case "BR":
-      return "\n";
+      return inTableCell ? "<br>" : "\n";
     case "HR":
       return `${BLOCK_GUARD}---\n\n`;
     case "P":
@@ -1445,6 +1451,10 @@ function sanitizedHtmlFrom(container: Element): string {
       }
       continue;
     }
+    if (node.tagName === "INPUT" && !isSkippedElement(node, true)) {
+      node.replaceWith(checkboxMarker(node));
+      continue;
+    }
     node.remove();
   }
   return `<meta charset="utf-8">${container.innerHTML}`;
@@ -1581,6 +1591,8 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   for (let depth = 1; depth < wrappers.length; depth += 1) clone = clone?.firstChild ?? null;
   // A row copied from mid-row lacks its earlier cells; padding waits so the chain walk stays intact.
   const rowPadding: Array<[Element, Element]> = [];
+  // Checkboxes before a mid-item start also wait, since they go in front of the first child.
+  const taskBoxes: Array<[Element, Element]> = [];
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
     if (!(clone instanceof Element) || !(source instanceof Element)) continue;
@@ -1591,8 +1603,7 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     if (source.tagName === "LI" && clone.tagName === "LI") {
       const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
       if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
-        // Keep the first-child chain intact for nested items.
-        clone.append(checkbox.cloneNode(false));
+        taskBoxes.push([clone, checkbox]);
       }
       continue;
     }
@@ -1611,6 +1622,11 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   if (item) {
     item.querySelector(LIST_ITEM_CHECKBOX)?.remove();
     item.replaceWith(...item.childNodes);
+  }
+  for (const [copy, checkbox] of taskBoxes) {
+    const first = copy.firstElementChild;
+    const line = checkbox.parentElement?.tagName === "P" && first?.tagName === "P" ? first : copy;
+    line.prepend(checkbox.cloneNode(false), " ");
   }
   for (const [row, firstCell] of rowPadding) {
     const table = row.closest("table");
