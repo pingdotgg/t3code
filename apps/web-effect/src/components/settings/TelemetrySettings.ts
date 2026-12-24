@@ -96,7 +96,15 @@ class ApplyTelemetryTier extends Command.Service<ApplyTelemetryTier>()(
 }
 
 /** Why a host keeps its level, in a few words. */
-function hostNote(host: TelemetryHost, m: M): string | null {
+export function hostNote(
+  host: {
+    readonly state: TelemetryHost["state"];
+    readonly status?:
+      | { readonly lockDetail?: string | undefined; readonly paused?: boolean | undefined }
+      | undefined;
+  },
+  m: M,
+): string | null {
   switch (host.state) {
     case "locked":
       return host.status?.lockDetail === undefined

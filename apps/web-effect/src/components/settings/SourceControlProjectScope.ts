@@ -225,6 +225,7 @@ export const UNREACHABLE_SOURCE_CONTROL_SETTINGS: AgentsSourceControlSettings = 
   textGenerationModel: null,
   models: [],
   textGeneratorIds: [],
+  textGenerators: [],
   unusableProjectModels: {},
   defaultAutoPull: DEFAULT_SERVER_SETTINGS.defaultAutoPull,
   removeAgentCreditsOnMerge: DEFAULT_SERVER_SETTINGS.removeAgentCreditsOnMerge,

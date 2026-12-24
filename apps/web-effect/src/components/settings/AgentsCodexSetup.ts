@@ -7,6 +7,8 @@ import * as Html from "effect/ui/html/Html";
 import { ChatGptHandoffInput, ChatGptTransferredProfile } from "@t3tools/contracts/providerSetup";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { chatGptSignInHint, chatGptSignOutWarning } from "@t3tools/client-runtime/chatgpt-accounts";
+import { managedCodexStatus } from "@t3tools/client-runtime/provider-install";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
@@ -583,8 +585,6 @@ function derive(
     methods,
     hasSavedAccount: methods.some((method) => isSavedProfile(method.id)),
     reconnectEmail: methods.find((method) => method.id === "chatgpt")?.accountEmail ?? null,
-    requestedAccountEmail:
-      methods.find((method) => method.id === model.requestedMethodId)?.accountEmail ?? null,
   };
 }
 
@@ -975,37 +975,19 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
     const { auth, installation } = view;
     const url = auth?.url ?? null;
     const needsManualCallback = model.remoteWeb;
-    const megabytes = (bytes: number) =>
-      new Intl.NumberFormat(localeOf(m), {
-        minimumFractionDigits: 1,
-        maximumFractionDigits: 1,
-      }).format(bytes / 1_000_000);
-    const runtimeDescription =
-      installation?.phase === "downloading"
-        ? installation.totalBytes === null
-          ? m(msg`Downloading ${{ downloaded: megabytes(installation.downloadedBytes) }} MB.`)
-          : m(
-              msg`Downloading ${{ downloaded: megabytes(installation.downloadedBytes) }} of ${{ total: megabytes(installation.totalBytes) }} MB.`,
-            )
-        : installation?.phase === "extracting"
-          ? m(msg("Installing Codex."))
-          : installation?.phase === "verifying"
-            ? m(msg("Checking Codex."))
-            : // apps/web's managedCodexStatus: a version says which Codex runs; without one, why.
-              installation?.installedVersion
-              ? installation.source === "local"
-                ? m(
-                    msg`Using your installed Codex · v${{ version: installation.installedVersion }}.`,
-                  )
-                : m(msg`Managed by T3 Code · v${{ version: installation.installedVersion }}.`)
-              : (installation?.message ?? m(msg("T3 Code downloads and manages Codex for you.")));
+    const runtimeDescription = managedCodexStatus(
+      installation,
+      new Intl.NumberFormat(localeOf(m), { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+      m,
+    );
+    const signInHint = chatGptSignInHint(auth, model.requestedMethodId);
     const accountDescription = view.finishingSignIn
       ? m(msg("Finishing sign-in..."))
       : view.installActive
         ? runtimeDescription
         : view.authActive || auth?.phase === "failed" || auth?.phase === "cancelled"
-          ? auth?.phase === "waiting" && view.requestedAccountEmail
-            ? m(msg`Continue as ${{ email: view.requestedAccountEmail }} on OpenAI.`)
+          ? signInHint !== null
+            ? m(signInHint)
             : (auth?.message ?? m(msg("Finish signing in in your browser.")))
           : view.authenticated
             ? props.provider?.email?.trim()
@@ -1231,10 +1213,7 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
                 : null,
             ];
 
-    const logoutWarning =
-      auth?.phase === "idle" && auth.message?.startsWith("Signed out locally.")
-        ? auth.message
-        : null;
+    const logoutWarning = chatGptSignOutWarning(auth);
     const failure =
       model.error ??
       (installation?.phase === "failed"

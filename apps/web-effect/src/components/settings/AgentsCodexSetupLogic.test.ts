@@ -40,7 +40,12 @@ describe("Codex setup logic", () => {
   });
 
   it("the page opens once its own flow waits", () => {
-    const waiting = { ...idleAuth, phase: "waiting", flowId: "f1", url: "https://x" };
+    const waiting: AgentsAuthState = {
+      ...idleAuth,
+      phase: "waiting",
+      flowId: "f1",
+      url: "https://x",
+    };
     expect(settleAuthorizationPage(waiting, "f2")).toBe(undefined);
     expect(settleAuthorizationPage(waiting, "f1")).toBe("https://x");
     expect(settleAuthorizationPage({ ...waiting, phase: "cancelled" }, "f1")).toBe(null);

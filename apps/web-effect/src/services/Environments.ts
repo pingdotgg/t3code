@@ -318,6 +318,11 @@ export class Environments extends Context.Service<
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<PreparedConnection>>;
     /** Which scopes this client's session on the environment grants, read from the host. */
+    /**
+     * This browser's DPoP device key, which environments know its T3 Connect sessions by; null
+     * while unknown, as client-runtime's deviceKeyAtom.
+     */
+    readonly deviceKey: Effect.Effect<string | null>;
     readonly sessionGrants: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<SessionGrants, SessionGrantsError>;
@@ -1072,6 +1077,11 @@ const make = Effect.gen(function* () {
       return yield* registry
         .run(environmentId, currentPrepared)
         .pipe(Effect.orElseSucceed(() => Option.none<PreparedConnection>()));
+    }),
+    deviceKey: Option.match(signer, {
+      onNone: () => Effect.succeed(null),
+      onSome: (present): Effect.Effect<string | null> =>
+        present.thumbprint.pipe(Effect.orElseSucceed(() => null)),
     }),
     sessionGrants: Effect.fn("Environments.sessionGrants")(function* (
       environmentId: EnvironmentId,

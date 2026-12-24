@@ -32,6 +32,10 @@ export const AgentsModelOption = Schema.Struct({
   instanceLabel: Schema.String,
   model: Schema.String,
   modelName: Schema.String,
+  /** The provider's driver, which another environment's instance of that id must share. */
+  driver: Schema.String,
+  /** Whether the provider can investigate a checkout, which review guides need. */
+  investigatesCheckout: Schema.Boolean,
 });
 export type AgentsModelOption = typeof AgentsModelOption.Type;
 
@@ -78,6 +82,15 @@ export const AgentsSourceControlSettings = Schema.Struct({
   models: Schema.Array(AgentsModelOption),
   /** Enabled text generators: they may write source control text, never review guides. */
   textGeneratorIds: Schema.Array(ProviderInstanceId),
+  /** Every saved text generator, for whether another environment reaches the same API. */
+  textGenerators: Schema.Array(
+    Schema.Struct({
+      instanceId: ProviderInstanceId,
+      kind: Schema.String,
+      baseUrl: Schema.String,
+      enabled: Schema.Boolean,
+    }),
+  ),
   /** Per project, the model overrides the server ignores because their provider is off. */
   unusableProjectModels: Schema.Record(
     Schema.String,

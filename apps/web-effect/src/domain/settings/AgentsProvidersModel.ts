@@ -1,5 +1,5 @@
 import { AcpRegistryDistribution } from "@t3tools/contracts/acpRegistry";
-import { ChatGptTransferredProfile } from "@t3tools/contracts/providerSetup";
+import { ChatGptTransferredProfile, ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ServerSettings } from "@t3tools/contracts/settings";
@@ -23,7 +23,7 @@ export const AgentsProviderSettings = Schema.Struct({
 export type AgentsProviderSettings = typeof AgentsProviderSettings.Type;
 
 export const AgentsInstallState = Schema.Struct({
-  phase: Schema.String,
+  phase: ProviderInstallState.fields.phase,
   operationId: Schema.NullOr(Schema.String),
   downloadedBytes: Schema.Number,
   totalBytes: Schema.NullOr(Schema.Number),
@@ -32,7 +32,7 @@ export const AgentsInstallState = Schema.Struct({
   /** The version the managed runtime would install, to tell an update apart. */
   version: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** `local` when a found CLI is used instead of T3 Code's managed copy. */
-  source: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  source: Schema.optionalKey(Schema.NullOr(Schema.Literals(["managed", "local"]))),
   executablePath: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type AgentsInstallState = typeof AgentsInstallState.Type;

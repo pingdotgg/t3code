@@ -15,6 +15,7 @@ import { AppRoute } from "../src/routes.ts";
 import { openedTabs } from "../testkit/FakeBrowser.ts";
 import { provider } from "../testkit/FakeServer.ts";
 import {
+  DEFAULT_CAPABILITIES,
   makePlayApp,
   PlayServers,
   type PlayAppOptions,
@@ -239,4 +240,60 @@ it.effect(
       assert.strictEqual(url.pathname, "/settings/providers");
       assert.strictEqual(url.searchParams.get("instanceId"), "codex");
     }).pipe(Effect.provide(welcomeApp("/welcome", [failingCodex]))),
+);
+
+it.effect("the usage data notice says the organization turned it off, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play
+      .expect(Locator.text("Acme turned off product usage data.", { exact: false }))
+      .toExist();
+    yield* play
+      .expect(Locator.text("collects pseudonymous product usage data", { exact: false }))
+      .toHaveCount(0);
+  }).pipe(
+    Effect.provide(
+      welcomeApp("/welcome", [readyClaude], {
+        serverConfig: {
+          providers: [readyClaude],
+          managedPolicy: { organization: "Acme", lockedSettings: [], limits: { telemetry: false } },
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect("the usage data notice says what locks this computer's telemetry off, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play
+      .expect(
+        Locator.text("Telemetry is off on this computer. Locked by DO_NOT_TRACK.", {
+          exact: false,
+        }),
+      )
+      .toExist();
+  }).pipe(
+    Effect.provide(
+      welcomeApp("/welcome", [readyClaude], {
+        capabilities: { ...DEFAULT_CAPABILITIES, telemetryTiers: true },
+        serverConfig: {
+          providers: [readyClaude],
+          observability: {
+            logsDirectoryPath: "/workspace/.t3/logs",
+            localTracingEnabled: false,
+            otlpTracesEnabled: false,
+            otlpMetricsEnabled: false,
+            otlpLogsEnabled: false,
+            telemetry: {
+              effectiveTier: "off",
+              configuredTier: "full",
+              lockedBy: "environment",
+              lockDetail: "DO_NOT_TRACK",
+            },
+          },
+        },
+      }),
+    ),
+  ),
 );

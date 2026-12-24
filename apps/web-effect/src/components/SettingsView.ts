@@ -84,6 +84,7 @@ import {
   Kbd,
   LucideIcon,
   PlainButton,
+  SegmentedControl,
   Settings,
   Spinner,
   Toast,
@@ -107,6 +108,7 @@ import {
   type ScopeNoticeTarget,
 } from "./settings/CoreScopeNotice.ts";
 import { AccessEnvironmentPicker } from "./settings/AccessEnvironmentPicker.ts";
+import { AccessClientsSettings, ALL_CLIENTS_SECTION_ID } from "./settings/AccessClientsSettings.ts";
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import { faviconTargetsKey } from "./settings/DataProjectFavicon.ts";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
@@ -167,6 +169,13 @@ export type SettingsProps = typeof SettingsProps.Type;
 // Pages that act on one environment, so they offer no "All environments" (apps/web's singleEnvironment).
 // Sharing & access shows one machine at a time, as apps/web's "Showing access for".
 const SINGLE_ENVIRONMENT_SECTIONS = new Set(["providers", "tools", "secrets", "access"]);
+
+/** apps/web: a search or link target shows the access view it is in. */
+const accessViewFor = (
+  targetId: string,
+  view: SettingsModel["accessView"],
+): SettingsModel["accessView"] =>
+  targetId === "" ? view : targetId === ALL_CLIENTS_SECTION_ID ? "clients" : "environments";
 
 const PRIMARY_SCOPE = "\u0000primary";
 type ScopeKey = "" | typeof PRIMARY_SCOPE | EnvironmentId;
@@ -325,6 +334,8 @@ const SettingsAvailabilityModel = Schema.Struct({
 export const SettingsModel = Schema.Struct({
   /** Whether Sharing & access's "Showing access for" picker is open. */
   accessPickerOpen: Schema.Boolean,
+  /** Sharing & access by environment, or every client across them (with several environments). */
+  accessView: Schema.Literals(["environments", "clients"]),
   /** The open scope menu in the "Applying settings for" sentence. */
   scopeMenu: Schema.NullOr(Schema.Literals(["project", "environment", "checkout"])),
   /** The environments' order when the scope picker opened, so a pin does not move a row. */
@@ -368,6 +379,9 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   CompletedPinScopeEnvironment: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   OpenedAccessPicker: {},
   ClosedAccessPicker: {},
+  PickedAccessView: { view: Schema.Literals(["environments", "clients"]) },
+  /** A device waiting in the clients view: its environment, where it can be approved. */
+  OpenedAccessRequest: { environmentId: EnvironmentId },
   ClosedScopeMenu: {},
   PickedScopeProject: { project: Schema.NullOr(Schema.String) },
   PickedScopeCheckout: { checkout: Schema.NullOr(Schema.String) },
@@ -1264,6 +1278,7 @@ const SettingsViewBase = SettingsDef.make({
   init: ($) => {
     const step = $.set({
       accessPickerOpen: false,
+      accessView: "environments",
       scopeMenu: null,
       scopeEnvironmentOrder: [],
       checkoutScope: null,
@@ -1291,7 +1306,7 @@ const SettingsViewBase = SettingsDef.make({
   },
   update: {
     OpenedHashTarget: ($, { targetId }) =>
-      $.evolve({ scrollTarget: targetId }).run(
+      $.evolve({ scrollTarget: targetId, accessView: (view) => accessViewFor(targetId, view) }).run(
         Router.replace(
           AppRoute,
           AppRoute.SettingsSection({
@@ -1309,6 +1324,13 @@ const SettingsViewBase = SettingsDef.make({
             search: { machine: environmentId },
           }),
         ).pipe(Command.asNoop),
+      ),
+    PickedAccessView: ($, { view }) =>
+      // A section that never appeared would otherwise take the focus when it does.
+      $.evolve({ accessView: view, scrollTarget: "" }),
+    OpenedAccessRequest: ($, { environmentId }) =>
+      $.evolve({ accessView: "environments", scrollTarget: "connect-devices" }).emit(
+        SettingsEvents.SelectedEnvironment({ environmentId }),
       ),
     OpenedAccessPicker: ($) => $.evolve({ accessPickerOpen: true }),
     ClosedAccessPicker: ($) => $.evolve({ accessPickerOpen: false }),
@@ -1356,6 +1378,7 @@ const SettingsViewBase = SettingsDef.make({
         ? $
         : $.evolve({
             scrollTarget: targetId,
+            accessView: (view) => accessViewFor(targetId, view),
             checkoutScope: checkout === undefined ? $.model.checkoutScope : checkout,
           }).emit(SettingsEvents.HandledJump({ seq })),
     PickedNoticeScope: ($, { environmentId, project, checkout }) => {
@@ -1381,10 +1404,16 @@ const SettingsViewBase = SettingsDef.make({
       );
     },
     RevealedScrollTarget: ($, { targetId }) =>
-      $.model.scrollTarget === targetId ? $.evolve({ scrollTarget: "" }) : $.model,
+      $.model.scrollTarget === targetId ||
+      ($.model.scrollTarget === ALL_CLIENTS_SECTION_ID && targetId === "authorized-clients")
+        ? $.evolve({ scrollTarget: "" })
+        : $.model,
     IndicatedSection: ($, { section }) => $.run(prefetchSection($.props, section)),
     JumpedToSearchResult: ($, { section, targetId }) => {
-      const step = $.evolve({ scrollTarget: targetId });
+      const step = $.evolve({
+        scrollTarget: targetId,
+        accessView: (view) => accessViewFor(targetId, view),
+      });
       return resolveActiveSection($.props.section) === section
         ? step
         : step.emit(SettingsEvents.SelectedSection({ section }));
@@ -1595,8 +1624,10 @@ const SettingsViewBase = SettingsDef.make({
       h.props.scope ?? null,
       scopeEnvironments.find((env) => env.primary)?.environmentId ?? null,
     );
+    const severalAccess = activeSection === "access" && accessCandidates.length > 1;
+    const showsClients = severalAccess && model.accessView === "clients";
     const accessPicker =
-      activeSection === "access" && accessCandidates.length > 1 && accessEnvironment !== null
+      severalAccess && !showsClients && accessEnvironment !== null
         ? AccessEnvironmentPicker(h, m, {
             candidates: accessCandidates,
             selected: accessEnvironment,
@@ -1606,6 +1637,23 @@ const SettingsViewBase = SettingsDef.make({
             onPick: (environmentId) => SettingsMessage.SelectedEnvironment({ environmentId }),
           })
         : null;
+    const accessBar = severalAccess
+      ? h.div
+          .class("flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 sm:px-4")
+          .children(
+            SegmentedControl(h, {
+              key: "access-view",
+              label: m(msg("Show access by")),
+              value: model.accessView,
+              options: [
+                { value: "environments", label: m(msg("Environments")) },
+                { value: "clients", label: m(msg("Clients")) },
+              ],
+              onChange: (view) => SettingsMessage.PickedAccessView({ view }),
+            }),
+            accessPicker,
+          )
+      : null;
     // apps/web's SettingsScopeBoundary renders device pages, Projects and Scheduled tasks, which
     // shows disconnected machines itself and keeps an open editor's draft, whatever the scope.
     const offlineScope =
@@ -1744,15 +1792,19 @@ const SettingsViewBase = SettingsDef.make({
             "topbar-scroll-fade min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]",
           )
           .onMount(
-            RevealSettingsTarget({ targetId: model.scrollTarget }).pipe(
-              Mount.map((targetId) => SettingsMessage.RevealedScrollTarget({ targetId })),
-            ),
+            RevealSettingsTarget({
+              // With one environment the clients list is its own section.
+              targetId:
+                model.scrollTarget === ALL_CLIENTS_SECTION_ID && !severalAccess
+                  ? "authorized-clients"
+                  : model.scrollTarget,
+            }).pipe(Mount.map((targetId) => SettingsMessage.RevealedScrollTarget({ targetId }))),
           )
           .children(
             h.div.class("flex w-full flex-col").children(
               showScope ||
                 targetNotice !== null ||
-                accessPicker !== null ||
+                accessBar !== null ||
                 model.error ||
                 model.statusMessage
                 ? Settings.Page(h, {
@@ -1764,7 +1816,7 @@ const SettingsViewBase = SettingsDef.make({
                           (h.props.projectScope ?? null) !== null,
                         )),
                   }).children(
-                    accessPicker,
+                    accessBar,
                     !showScope
                       ? null
                       : CoreScopeSentenceView(h, {
@@ -1827,7 +1879,17 @@ const SettingsViewBase = SettingsDef.make({
                     offlineNotice,
                   )
                 : null,
-              targetNotice !== null || offlineNotice !== null ? null : section,
+              targetNotice !== null || offlineNotice !== null
+                ? null
+                : showsClients
+                  ? Settings.Page(h, { width: settingsSectionWidth(activeSection) }).children(
+                      AccessClientsSettings(h, {
+                        props: {},
+                        onEmit: ({ environmentId }) =>
+                          SettingsMessage.OpenedAccessRequest({ environmentId }),
+                      }),
+                    )
+                  : section,
               model.restoreConfirmOpen
                 ? Dialog.AlertRoot(h, {
                     key: "restore-defaults",
