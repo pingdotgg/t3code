@@ -644,6 +644,7 @@ describe("GitHubIssueTracker", () => {
   it.effect("shares linked issue reads between badges that ask one at a time", () =>
     Effect.gen(function* () {
       const reads: number[][] = [];
+      let failing = false;
       const http = HttpClient.make((request) => {
         if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
         const { query, variables } = decodeVariables(new TextDecoder().decode(request.body.body));
@@ -671,6 +672,7 @@ describe("GitHubIssueTracker", () => {
           HttpClientResponse.fromWeb(
             request,
             new Response(JSON.stringify({ data }), {
+              status: failing ? 500 : 200,
               headers: { "content-type": "application/json" },
             }),
           ),
@@ -717,6 +719,20 @@ describe("GitHubIssueTracker", () => {
       yield* settle;
       yield* Fiber.join(after);
       expect(reads.slice(6)).toContainEqual([42]);
+
+      // A failed refresh is reported, not covered by the expired answer, and tried again.
+      const ask = Effect.fnUntraced(function* () {
+        const badge = yield* Effect.forkChild(
+          Effect.result(api.getIssueSummaries({ ...target, keys: ["41"] })),
+        );
+        yield* settle;
+        return yield* Fiber.join(badge);
+      });
+      yield* TestClock.adjust("31 seconds");
+      failing = true;
+      expect(yield* ask()).toMatchObject({ _tag: "Failure" });
+      failing = false;
+      expect(yield* ask()).toMatchObject({ _tag: "Success", success: [{ key: "41" }] });
     }),
   );
 

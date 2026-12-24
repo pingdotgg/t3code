@@ -3,6 +3,7 @@ import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/enviro
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
   IssueListResult,
+  IssueOperationError,
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
@@ -383,8 +384,19 @@ export function createIssueEnvironmentAtoms<R, E>(
             Effect.exit,
           );
           for (const entry of batch) {
+            const { key, tracker } = entry.request.ref;
+            // The others of its batch can hide that a GitHub issue's read failed. As a failure, a
+            // badge keeps what it shows and asks again when it next mounts.
+            const failed = tracker === "github" && Exit.isSuccess(result) && !result.value.has(key);
             entry.completeUnsafe(
-              Exit.map(result, (items) => items.get(entry.request.ref.key) ?? null),
+              failed
+                ? Exit.fail(
+                    new IssueOperationError({
+                      operation: "summaries",
+                      detail: "GitHub did not return this issue.",
+                    }),
+                  )
+                : Exit.map(result, (items) => items.get(key) ?? null),
             );
           }
         }),
@@ -404,9 +416,12 @@ export function createIssueEnvironmentAtoms<R, E>(
           input: detailRef(target.input),
         });
         const result = peek(registry, full);
-        const current = result && selectEnvironmentQueryData(result);
-        if (!current || result.waiting || current.updatedAt >= issue.updatedAt) return;
-        owe(registry, full);
+        if (result === undefined || result.waiting) return;
+        const current = selectEnvironmentQueryData(result);
+        const outdated = current !== null && current.updatedAt < issue.updatedAt;
+        // The tracker answers again, so a panel whose own read failed can recover too.
+        if (!outdated && result._tag !== "Failure") return;
+        if (outdated) owe(registry, full);
         registry.refresh(full);
       }),
     staleTimeMs: 30_000,

@@ -94,8 +94,11 @@ export const make = Effect.fnUntraced(function* (
     const missing = asked.filter(
       ([, entry]) => !isFresh(entry, now) && entry.pending === undefined,
     );
-    if (missing.length > 0) {
-      yield* start(repository, missing, now);
+    const started = missing.length > 0 ? start(repository, missing, now) : undefined;
+    // Noted before the read runs: a paused host fails it at once, and the caller must hear that.
+    const waiting = asked.map(([key, entry]) => ({ key, entry, ...entry }));
+    if (started !== undefined) {
+      yield* started;
       const ahead: Array<readonly [string, Entry]> = [];
       for (const [key, entry] of entries) {
         if (now - entry.askedAt > SHOWN_MS) entries.delete(key);
@@ -109,13 +112,13 @@ export const make = Effect.fnUntraced(function* (
       );
     }
     const answers = yield* Effect.forEach(
-      asked,
-      Effect.fnUntraced(function* ([key, entry]) {
-        const { answer, pending } = entry;
-        if (isFresh(entry, now) || pending === undefined) return answer?.result;
+      waiting,
+      Effect.fnUntraced(function* ({ key, entry, answer, pending }) {
+        if (pending === undefined) return answer?.result;
         const result = (yield* Deferred.await(pending)).get(key);
-        // A full read of the issue may have answered since.
-        return entry.answer?.result ?? result;
+        // A full read of the issue may have answered since. An answer from before the read is not
+        // one: passing it off as new would keep a badge from retrying after a failure.
+        return entry.answer === answer ? result : entry.answer?.result;
       }),
       { concurrency: "unbounded" },
     );

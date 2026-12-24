@@ -25,6 +25,7 @@ import {
 } from "./issues.ts";
 import * as Story from "../../testkit/story/Story.ts";
 import { makeAtomRuntime } from "../../testkit/story/Runner.ts";
+import { selectEnvironmentQueryData } from "./runtime.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
@@ -139,6 +140,12 @@ describe("linked GitHub issues", () => {
     });
     const requests: Array<string> = [];
     let issue = entry({ key: "7" });
+    let github: "up" | "down" | "missing" = "up";
+    const down = {
+      _tag: "IssueOperationError",
+      operation: "detail",
+      detail: "GitHub API rate limit exceeded.",
+    };
     const detailOf = () => ({
       ...issue,
       body: "",
@@ -175,14 +182,16 @@ describe("linked GitHub issues", () => {
         h.setRpcHandler(WS_METHODS.issuesSummaries, ({ socket, request }) =>
           Effect.sync(() => {
             requests.push("summary");
-            socket.sendExitSuccess(request.id, [issue]);
+            if (github === "down") socket.sendExitFail(request.id, down);
+            else socket.sendExitSuccess(request.id, github === "missing" ? [] : [issue]);
           }),
         );
         h.setRpcHandler(WS_METHODS.issuesDetail, ({ socket, request }) =>
           Effect.sync(() => {
             const { refresh } = request.payload as { readonly refresh?: boolean };
             requests.push(refresh ? "fresh detail" : "detail");
-            socket.sendExitSuccess(request.id, detailOf());
+            if (github === "down") socket.sendExitFail(request.id, down);
+            else socket.sendExitSuccess(request.id, detailOf());
           }),
         );
       }),
@@ -238,6 +247,27 @@ describe("linked GitHub issues", () => {
           registry.mount(panel);
           expect(yield* answered(panel)).toMatchObject({ state: { category: "open" } });
           expect(requests.slice(6)).toEqual(["fresh detail"]);
+
+          // A panel whose first read failed recovers with the badge.
+          github = "down";
+          issue = entry({ key: "8" });
+          const other = { environmentId, input: { ...input, key: "8" } };
+          const failedPanel = issues.detail(other);
+          const failedBadge = issues.summary(other, "sidebar");
+          registry.mount(failedPanel);
+          registry.mount(failedBadge);
+          expect(yield* Effect.exit(answered(failedPanel))).toMatchObject({ _tag: "Failure" });
+          expect(yield* Effect.exit(answered(failedBadge))).toMatchObject({ _tag: "Failure" });
+          github = "up";
+          registry.refresh(failedBadge);
+          yield* answered(failedBadge);
+          expect(yield* answered(failedPanel)).toMatchObject({ key: "8" });
+
+          // Left out of a batch's answer, a badge keeps its state and stays due for a retry.
+          github = "missing";
+          registry.refresh(failedBadge);
+          expect(yield* Effect.exit(answered(failedBadge))).toMatchObject({ _tag: "Failure" });
+          expect(selectEnvironmentQueryData(registry.get(failedBadge))).toMatchObject({ key: "8" });
         }),
       ),
     );
