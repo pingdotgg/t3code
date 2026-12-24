@@ -42,11 +42,23 @@ describe("secretRequestAnswerInput", () => {
   } as const;
   const ids = { threadId: "thread", turnItemId: "item" };
 
-  it("answers a single request with its trimmed secret", () => {
+  it.each([" ", "  pw  "])("keeps a typed secret's spaces: %j", (secret) => {
     expect(
-      secretRequestAnswerInput(single as never, { type: "save", values: { "": " t " } }),
-    ).toEqual({ ...ids, answer: { type: "save", secret: "t" } });
-    expect(secretRequestAnswerInput(single as never, { type: "save", values: { "": " " } })).toBe(
+      secretRequestAnswerInput(single as never, { type: "save", values: { "": secret } }),
+    ).toEqual({ ...ids, answer: { type: "save", secret } });
+    expect(
+      secretRequestAnswerInput(login as never, {
+        type: "save",
+        values: { email: "a@acme.dev", password: secret },
+      }),
+    ).toEqual({
+      ...ids,
+      answer: { type: "save", values: { email: "a@acme.dev", password: secret } },
+    });
+  });
+
+  it("does not answer a single request with an empty field", () => {
+    expect(secretRequestAnswerInput(single as never, { type: "save", values: { "": "" } })).toBe(
       null,
     );
   });
