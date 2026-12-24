@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import {
   findExistingAddProject,
@@ -114,6 +114,53 @@ describe("add project shared logic", () => {
     ] as const) {
       expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
     }
+  });
+
+  it("clones the repository from any page of a Bitbucket repository", () => {
+    for (const page of [
+      "src",
+      "branches/",
+      "branch/feature/login",
+      "pull-requests/?state=MERGED",
+      "pipelines#latest",
+    ]) {
+      const cloneUrl = normalizePastedCloneUrl(`https://bitbucket.org/workspace/repo/${page}`);
+      expect.soft(cloneUrl, page).toBe("https://bitbucket.org/workspace/repo");
+      expect.soft(getCloneDirectoryName(cloneUrl), page).toBe("repo");
+    }
+    for (const repositoryUrl of [
+      "https://bitbucket.org/workspace/downloads",
+      "https://bitbucket.org/workspace/repo/wiki",
+      "https://bitbucket.org/workspace/workspace/pull-requests/",
+      "https://bitbucket.example.test/scm/ops/pipelines",
+      "https://bitbucket.example.test/git/scm/pipelines/repo",
+    ]) {
+      expect.soft(normalizePastedCloneUrl(repositoryUrl)).toBe(repositoryUrl);
+    }
+  });
+
+  it("clones the repository from any page of an Azure DevOps repository", () => {
+    for (const repositoryUrl of [
+      "https://dev.azure.com/org/My%20Project/_git/repo",
+      "https://org.visualstudio.com/_git/repo",
+    ]) {
+      for (const page of ["?path=/README.md&version=GBmain", "/commits", "/pullrequest/12"]) {
+        const cloneUrl = normalizePastedCloneUrl(`${repositoryUrl}${page}`);
+        expect.soft(cloneUrl, page).toBe(repositoryUrl);
+        expect.soft(getCloneDirectoryName(cloneUrl), page).toBe("repo");
+      }
+    }
+    for (const cloneUrl of [
+      "https://dev.azure.com/org/project/_git/_full/repo",
+      "https://dev.azure.com/org/project/_git/_optimized/repo",
+      // On an unrecognized host `_git` can be a plain folder.
+      "https://code.example.test/team/_git/subgroup/pullrequest/12",
+    ]) {
+      expect.soft(normalizePastedCloneUrl(cloneUrl)).toBe(cloneUrl);
+    }
+    expect(
+      normalizePastedCloneUrl("https://code.example.test/team/app/-/blob/main/_git/config"),
+    ).toBe("https://code.example.test/team/app");
   });
 
   it("derives the clone folder name from any pasted clone URL", () => {
