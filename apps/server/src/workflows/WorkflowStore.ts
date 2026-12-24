@@ -74,10 +74,8 @@ export interface RunRow extends RunSummaryRow {
   readonly input_json: string | null;
 }
 const CANCEL_STOP_PASS = "engine/cancel-stop-pass";
-/** Starts the mark of an action whose result is not stored yet, which counts the crashes in it. */
-const OPEN = "engine/open/";
-/** Marks, under no run, that an engine is up, with the process it is in as the count. */
-const ENGINE_UP = "engine/up";
+/** Starts the mark that counts the starts in a row of an action that the server may have died in. */
+export const OPEN = "engine/open/";
 
 interface RunningThread {
   readonly name: string;
@@ -391,12 +389,9 @@ export class WorkflowStore extends Context.Service<
     readonly signalSeen: (signalId: string) => Effect.Effect<boolean>;
     /** Counts one more arrival at `name` in this run and returns the count. */
     readonly mark: (runId: string, name: string) => Effect.Effect<number>;
-    /** An engine that was still up ended in a crash, which counts for every action then open. */
-    readonly engineUp: Effect.Effect<void>;
-    readonly engineDown: Effect.Effect<void>;
-    /** Opens `action` of the run and returns how many crashes it was open in. */
-    readonly actionOpened: (runId: string, action: string) => Effect.Effect<number>;
-    readonly actionClosed: (runId: string, action: string) => Effect.Effect<void>;
+    readonly unmark: (runId: string, name: string) => Effect.Effect<void>;
+    /** A planned stop is no crash, so the starts it cuts off are not counted. */
+    readonly engineStopping: Effect.Effect<void>;
     /** The runs this one directly invoked. */
     readonly children: (
       runId: string,
@@ -595,17 +590,6 @@ export interface PlaceRow {
   readonly name: string;
   readonly state: "queued" | "returning";
 }
-
-/**
- * Takes the engine for stopped as asked if it was in process `pid`, which was ended without a
- * chance to say so itself.
- */
-export const stoppedFor = Effect.fn("WorkflowStore.stoppedFor")(function* (pid: number) {
-  const sql = yield* SqlClient.SqlClient;
-  yield* sql`
-    DELETE FROM workflow_marks WHERE run_id = '' AND name = ${ENGINE_UP} AND count = ${pid}
-  `;
-});
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -1183,9 +1167,9 @@ export const make = Effect.gen(function* () {
           Effect.andThen(
             sql`
               UPDATE workflow_steps
-              SET status = ${status}, detail = ${detail === null ? null : detailCut(detail)}, ended_at = ${at},
+              SET status = ${status}, detail = ${detail === null ? null : detailCut(detail)}, ended_at = ${at}
                 -- A crash can come between a result and the end of its action.
-                result_json = CASE WHEN ${status} = 'failed' THEN NULL ELSE result_json END
+                ${status === "failed" ? sql`, result_json = NULL, said = NULL` : sql``}
               WHERE run_id = ${runId} AND name = ${name}
             `,
             // A step that finished is progress: the next pause is the first in a row again.
@@ -1437,42 +1421,14 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       return Number(rows[0]?.count ?? 1);
     }),
-    engineUp: sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const crashed = yield* sql`
-            DELETE FROM workflow_marks WHERE run_id = '' AND name = ${ENGINE_UP} RETURNING name
-          `;
-          if (crashed.length > 0) {
-            // Nothing of a paused run was going.
-            yield* sql`
-              UPDATE workflow_marks SET count = count + 1
-              WHERE name LIKE ${`${OPEN}%`}
-                AND run_id NOT IN (SELECT run_id FROM workflow_runs WHERE status = 'paused')
-            `;
-          }
-          yield* sql`
-            INSERT INTO workflow_marks (run_id, name, count) VALUES ('', ${ENGINE_UP}, ${process.pid})
-          `;
-        }),
-      )
-      .pipe(Effect.orDie),
-    engineDown: sql`
-      DELETE FROM workflow_marks WHERE run_id = '' AND name = ${ENGINE_UP}
+    unmark: Effect.fn("WorkflowStore.unmark")(function* (runId, name) {
+      yield* sql`DELETE FROM workflow_marks WHERE run_id = ${runId} AND name = ${name}`.pipe(
+        Effect.orDie,
+      );
+    }),
+    engineStopping: sql`
+      UPDATE workflow_marks SET count = count - 1 WHERE name LIKE ${`${OPEN}%`} AND count > 0
     `.pipe(Effect.orDie, Effect.asVoid),
-    actionOpened: Effect.fn("WorkflowStore.actionOpened")(function* (runId, action) {
-      const rows = yield* sql<{ count: number | bigint }>`
-        INSERT INTO workflow_marks (run_id, name, count) VALUES (${runId}, ${`${OPEN}${action}`}, 0)
-        ON CONFLICT (run_id, name) DO UPDATE SET count = count
-        RETURNING count
-      `.pipe(Effect.orDie);
-      return Number(rows[0]?.count ?? 0);
-    }),
-    actionClosed: Effect.fn("WorkflowStore.actionClosed")(function* (runId, action) {
-      yield* sql`
-        DELETE FROM workflow_marks WHERE run_id = ${runId} AND name = ${`${OPEN}${action}`}
-      `.pipe(Effect.orDie);
-    }),
     children: Effect.fn("WorkflowStore.children")(function* (runId, state, result) {
       const columns = result === "preview" ? previewColumns : summaryColumns;
       const rows = yield* sql<RunSummaryRow>`
@@ -2116,7 +2072,4 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(
-  WorkflowStore,
-  Effect.tap(make, (store) => Effect.acquireRelease(store.engineUp, () => store.engineDown)),
-);
+export const layer = Layer.effect(WorkflowStore, make);

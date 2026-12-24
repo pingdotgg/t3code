@@ -195,7 +195,9 @@ const untypedResult = (value: unknown): Effect.Effect<Schema.Json> => {
 
 // A script runs inside the server, so an error it throws in a late callback ends the server, and
 // running its step again at each start would keep it down.
-const CRASHES_ALLOWED = 1;
+const CRASHES_ALLOWED = 2;
+// A server that lives this long is up long enough for a person to cancel the run.
+const CRASHES_WITHIN = Duration.minutes(2);
 
 /**
  * One journaled action of the step `name`: it happens once, and a replay returns what it stored.
@@ -219,13 +221,16 @@ export const journaled = <A, I, E>(
       ? Effect.fail(new StepFailed({ step: name, reason: "The run is paused." }))
       : Effect.void,
   );
+  const open = `${WorkflowStore.OPEN}${action}`;
   const pausing = (error: StepFailed, hold: boolean) =>
-    Effect.andThen(
-      run.store.stepEnded(run.runId, name, "failed", error.reason),
-      Effect.andThen(run.store.runPaused(run.runId, error.message, hold), run.placesFreed),
-    ).pipe(
-      // A resume starts counting anew.
-      Effect.andThen(run.store.actionClosed(run.runId, action)),
+    Effect.all(
+      [
+        run.store.stepEnded(run.runId, name, "failed", error.reason),
+        run.store.runPaused(run.runId, error.message, hold),
+        run.placesFreed,
+        run.store.unmark(run.runId, open),
+      ],
+      { discard: true },
     );
   return Activity.make({
     name: action,
@@ -244,21 +249,25 @@ export const journaled = <A, I, E>(
       ),
       Effect.tapError((error) => pausing(error, held)),
       (attempt) =>
-        Effect.flatMap(run.store.actionOpened(run.runId, action), (crashes) => {
-          if (crashes <= CRASHES_ALLOWED) return Effect.andThen(unlessPaused, attempt);
-          const crashed = new StepFailed({
-            step: name,
-            reason:
-              "The server stopped unexpectedly more than once while this step was running, so it was not run again.",
-          });
-          // Held: resuming by itself would take the server down again.
-          return Effect.andThen(pausing(crashed, true), Effect.fail(crashed));
+        Effect.gen(function* () {
+          yield* unlessPaused;
+          // A success leaves its count: until the engine has stored it, a crash runs this again.
+          if ((yield* run.store.mark(run.runId, open)) > CRASHES_ALLOWED) {
+            const crashed = new StepFailed({
+              step: name,
+              reason:
+                "The server stopped unexpectedly more than once while this step was running, so it was not run again.",
+            });
+            // Held: resuming by itself would take the server down again.
+            yield* pausing(crashed, true);
+            return yield* crashed;
+          }
+          yield* Effect.forkChild(Effect.delay(run.store.unmark(run.runId, open), CRASHES_WITHIN));
+          // An interrupted attempt is tried again by the engine, with the server still up.
+          return yield* Effect.onInterrupt(attempt, () => run.store.unmark(run.runId, open));
         }),
     ),
-  }).pipe(
-    // Only now is the result stored: a crash before this runs the action again.
-    Effect.tap(() => run.store.actionClosed(run.runId, action)),
-  );
+  });
 };
 
 /** How an invoked run ended, as its parent's wait receives it. */

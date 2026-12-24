@@ -2041,21 +2041,26 @@ it.effect(
         ),
       );
       const { boot, database } = yield* harness();
-      // A planned stop takes this mark away; a crash leaves it.
-      const crashed = Effect.flatMap(
-        SqlClient.SqlClient,
-        (sql) => sql`INSERT INTO workflow_marks (run_id, name, count) VALUES ('', 'engine/up', 0)`,
-      ).pipe(Effect.provide(database));
+      // A planned stop takes the start it cut off back out of this count; a crash leaves it.
+      const crashed = (runId: string, starts: number) =>
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`
+            INSERT OR REPLACE INTO workflow_marks (run_id, name, count)
+            VALUES (${runId}, 'engine/open/step/hold', ${starts})
+          `,
+        ).pipe(Effect.provide(database));
       const start = Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         const { runId } = yield* workflows.start("long", {}, { idempotencyKey: "long" });
         yield* Queue.take(started);
         return runId;
       });
-      for (let restart = 0; restart < 3; restart++) yield* boot(start, [long]);
-      yield* crashed;
+      for (let restart = 0; restart < 2; restart++) yield* boot(start, [long]);
       const runId = yield* boot(start, [long]);
-      yield* crashed;
+      yield* crashed(runId, 1);
+      yield* boot(start, [long]);
+      yield* crashed(runId, 2);
       yield* boot(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
