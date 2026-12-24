@@ -313,7 +313,7 @@ function EnvironmentProviders(props: {
   }
   const setOffered = (kind: string, value: boolean) => {
     setFailure(null);
-    void runAtomCommand(
+    return runAtomCommand(
       appAtomRegistry,
       serverEnvironment.updateSettings,
       {
