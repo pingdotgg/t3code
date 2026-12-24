@@ -11,7 +11,7 @@ import {
 } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
+import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -38,10 +38,11 @@ import {
 
 export function QuestionAttachments(props: {
   requestId: string;
-  question: UserInputQuestion;
-  questions: ReadonlyArray<UserInputQuestion>;
+  question: ThreadUserInputQuestion;
+  questions: ReadonlyArray<ThreadUserInputQuestion>;
   disabled: boolean;
   value: string;
+  hasSelection: boolean;
   onChangeText: (value: string) => void;
   onInputFocusChange?: ((focused: boolean) => void) | undefined;
 }) {
@@ -217,7 +218,11 @@ export function QuestionAttachments(props: {
             onInputFocusChange?.(false);
           }}
           placeholder={
-            props.question.options.length === 0 ? gt`Type your answer` : gt`Or type a custom answer`
+            props.question.options.length === 0
+              ? gt`Type your answer`
+              : props.question.supportsNote && props.hasSelection
+                ? gt`Add a note to your choice (optional)`
+                : gt`Or type a custom answer`
           }
           className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
         />

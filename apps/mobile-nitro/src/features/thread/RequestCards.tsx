@@ -415,6 +415,7 @@ export function PendingUserInputCard(props: {
         <ScrollViewContent layout={{ gap: 10 }}>
           {request.questions.map((question) => {
             const draft = drafts[question.id];
+            const hasSelection = Boolean(draft?.selectedOptionValues?.length);
             const hint = question.multiSelect ? m(msg("Select all that apply")) : null;
             return (
               <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
@@ -501,7 +502,9 @@ export function PendingUserInputCard(props: {
                     placeholder={
                       question.options.length === 0
                         ? m(msg("Type your answer"))
-                        : m(msg("Or type a custom answer"))
+                        : question.supportsNote && hasSelection
+                          ? m(msg("Add a note to your choice (optional)"))
+                          : m(msg("Or type a custom answer"))
                     }
                     onTextChanged={(change) =>
                       setUserInputCustomAnswer(props.threadRef, request, question, change.text)

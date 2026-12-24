@@ -43,10 +43,11 @@ export function QuestionAnswerHistory(props: {
 }) {
   return (
     <View className="ms-8 gap-2 pt-1.5">
-      {props.entries.map(({ id, question, text, attachments }) => (
+      {props.entries.map(({ id, question, text, note, attachments }) => (
         <View key={id} className="gap-1">
           {question ? <Text className="text-sm text-foreground-muted">{question}</Text> : null}
           {text ? <Text className="ms-3 text-sm text-foreground">{text}</Text> : null}
+          {note ? <Text className="ms-3 text-sm text-foreground">{note}</Text> : null}
           {attachments.map((attachment) => (
             <AnswerFile
               key={attachment.id}

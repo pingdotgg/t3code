@@ -1374,7 +1374,7 @@ function WorkRowDetail(props: {
     const { entries } = getQuestionAnswerHistory(answer, questions, m);
     return (
       <View layout={{ paddingLeft: 26, paddingTop: 8, paddingBottom: 4, gap: 8 }}>
-        {entries.map(({ id, question, text, attachments }) => (
+        {entries.map(({ id, question, text, note, attachments }) => (
           <View key={id} layout={{ gap: 4 }}>
             {question ? (
               <Text fontSize={14} color={theme.muted}>
@@ -1384,6 +1384,11 @@ function WorkRowDetail(props: {
             {text ? (
               <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>
                 {text}
+              </Text>
+            ) : null}
+            {note ? (
+              <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>
+                {note}
               </Text>
             ) : null}
             {attachments.map((attachment) => (
