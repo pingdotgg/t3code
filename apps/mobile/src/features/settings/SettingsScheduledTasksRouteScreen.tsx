@@ -1,3 +1,12 @@
+import {
+  DEFAULT_WEBHOOK_SIGNATURE,
+  type ScheduleDraft,
+  webhookSignatureIncomplete,
+  parseIntervalMinutes,
+  scheduleDraftForTask,
+  scheduleFromDraft,
+} from "@t3tools/client-runtime/scheduled-task-schedule";
+import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { scheduledTaskLastRun } from "@t3tools/client-runtime/scheduled-task-runs";
 import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -79,7 +88,7 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
-import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { WEBHOOK_HOLD_NOTE, webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
@@ -104,9 +113,6 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 import {
   changeDraftProject,
   editDraft,
-  parseIntervalMinutes,
-  scheduleDraftForTask,
-  scheduleFromDraft,
   unbindDraftFromThread,
   type ScheduledTaskDraft as Draft,
 } from "./scheduledTaskDraft";
@@ -226,6 +232,9 @@ function FormField(props: {
   readonly disabled?: boolean;
   readonly placeholder?: string;
   readonly borderTop?: boolean;
+  /** For header names, templates and paths: the keyboard leaves the text as typed. */
+  readonly verbatim?: boolean;
+  readonly secret?: boolean;
 }) {
   return (
     <View
@@ -234,17 +243,32 @@ function FormField(props: {
       }
     >
       <Text className="text-sm text-foreground-muted">{props.label}</Text>
-      <RNTextInput
-        accessibilityLabel={props.label}
-        value={props.value}
-        readOnly={props.disabled}
-        onChangeText={props.onChange}
-        textAlignVertical="center"
-        keyboardType={props.keyboardType}
-        placeholder={props.placeholder}
-        placeholderTextColorClassName="accent-foreground-muted"
-        className="min-h-8 font-sans text-base text-foreground"
-      />
+      {props.secret ? (
+        <SecretTextInput
+          plain
+          accessibilityLabel={props.label}
+          placeholder={props.placeholder ?? ""}
+          value={props.value}
+          editable={!props.disabled}
+          onChangeText={props.onChange}
+          onSubmitEditing={() => {}}
+        />
+      ) : (
+        <RNTextInput
+          accessibilityLabel={props.label}
+          value={props.value}
+          readOnly={props.disabled}
+          onChangeText={props.onChange}
+          textAlignVertical="center"
+          keyboardType={props.keyboardType}
+          placeholder={props.placeholder}
+          placeholderTextColorClassName="accent-foreground-muted"
+          {...(props.verbatim
+            ? { autoCapitalize: "none", autoCorrect: false, spellCheck: false }
+            : {})}
+          className="min-h-8 font-sans text-base text-foreground"
+        />
+      )}
     </View>
   );
 }
@@ -289,6 +313,7 @@ function WebhookFilterRows(props: {
             label={gt({ context: "webhook payload field path" })`Path`}
             value={filter.path}
             placeholder="body.action"
+            verbatim
             disabled={props.disabled}
             onChange={(path) => update(filter.id, { path })}
           />
@@ -344,6 +369,90 @@ function WebhookFilterRows(props: {
           </T>
         </Text>
       ) : null}
+    </>
+  );
+}
+
+const SIGNATURE_ENCODINGS = ["hex", "base64"] as const;
+
+function WebhookSignatureRows(props: {
+  readonly schedule: ScheduleDraft;
+  readonly hasStoredSecret: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (patch: Partial<Pick<ScheduleDraft, "signature" | "signatureSecret">>) => void;
+}) {
+  const gt = useGT();
+  const { signature, savedSignature, signatureSecret } = props.schedule;
+  return (
+    <>
+      <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+        <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+          <T>Require signature</T>
+        </Text>
+        <ThemedSwitch
+          accessibilityLabel={gt`Require signature`}
+          value={signature !== null}
+          disabled={props.disabled}
+          onValueChange={(on) =>
+            props.onChange({
+              signature: on ? (savedSignature ?? DEFAULT_WEBHOOK_SIGNATURE) : null,
+              signatureSecret: "",
+            })
+          }
+        />
+      </View>
+      {signature === null ? null : (
+        <>
+          <FormField
+            label={gt`Header`}
+            value={signature.header}
+            placeholder={DEFAULT_WEBHOOK_SIGNATURE.header}
+            verbatim
+            disabled={props.disabled}
+            borderTop
+            onChange={(header) => props.onChange({ signature: { ...signature, header } })}
+          />
+          <FormField
+            label={gt`Prefix`}
+            value={signature.prefix}
+            placeholder={gt`None`}
+            verbatim
+            disabled={props.disabled}
+            borderTop
+            onChange={(prefix) => props.onChange({ signature: { ...signature, prefix } })}
+          />
+          <SettingsSelectRow
+            label={gt`Encoding`}
+            value={signature.encoding}
+            borderTop
+            actions={
+              props.disabled
+                ? []
+                : SIGNATURE_ENCODINGS.map((encoding) => ({
+                    id: encoding,
+                    title: encoding,
+                    state: encoding === signature.encoding ? "on" : "off",
+                  }))
+            }
+            onSelect={(id) => {
+              const encoding = SIGNATURE_ENCODINGS.find((entry) => entry === id);
+              if (encoding) props.onChange({ signature: { ...signature, encoding } });
+            }}
+          />
+          <FormField
+            label={gt`Secret`}
+            value={signatureSecret}
+            placeholder={props.hasStoredSecret ? gt`Saved. Type to replace it.` : gt`Shared secret`}
+            secret
+            disabled={props.disabled}
+            borderTop
+            onChange={(next) => props.onChange({ signatureSecret: next })}
+          />
+        </>
+      )}
+      <Text className="px-4 pb-3 text-sm text-foreground-muted">
+        <T>Reject requests without a valid HMAC-SHA256 signature of the body.</T>
+      </Text>
     </>
   );
 }
@@ -838,12 +947,10 @@ function TaskForm({
       draft.task?.schedule.type,
       liveTask?.schedule.type,
     );
-    // Preserve signatures edited on other clients by sending the task's current value.
     const schedule = scheduleFromDraft(
-      draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
-        ? { ...draft.schedule, signature: liveTask.schedule.signature }
-        : draft.schedule,
+      draft.schedule,
       sendWebhookSettings,
+      liveTask?.schedule.type === "webhook" ? liveTask.schedule.signature : undefined,
     );
     if (
       draft.schedule.mode === "webhook" &&
@@ -853,6 +960,10 @@ function TaskForm({
         gt`Invalid age limit`,
         gt`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
       );
+      return;
+    }
+    if (webhookSignatureIncomplete(draft.schedule, liveTask?.webhook?.hasSecret === true)) {
+      Dialog.alert(gt`Signing secret is required`, gt`Enter the signature header and secret.`);
       return;
     }
     if (draft.schedule.mode === "once" && !offersOnce) {
@@ -1399,7 +1510,6 @@ function TaskForm({
                     ? (tasks.data.tasks.find((task) => task.id === draft.task?.id) ?? null)
                     : draft.task
                 }
-                signatureConfigured={draft.schedule.signature !== null}
                 disabled={!canOperate || saving || environmentUnavailable}
               />
               <FormField
@@ -1430,6 +1540,7 @@ function TaskForm({
                 label={gt`Duplicate request key`}
                 value={draft.schedule.replayKey}
                 placeholder="{{headers.delivery-id}}"
+                verbatim
                 disabled={saving}
                 borderTop
                 onChange={(replayKey) =>
@@ -1446,6 +1557,7 @@ function TaskForm({
                 label={gt`Coalesce key template`}
                 value={draft.schedule.coalesceKey}
                 placeholder="{{body.id}}"
+                verbatim
                 disabled={saving}
                 borderTop
                 onChange={(coalesceKey) =>
@@ -1475,6 +1587,20 @@ function TaskForm({
                   Empty keys run normally.
                 </T>
               </Text>
+              <WebhookSignatureRows
+                schedule={draft.schedule}
+                hasStoredSecret={
+                  tasks.data?.tasks.find((task) => task.id === draft.task?.id)?.webhook
+                    ?.hasSecret === true
+                }
+                disabled={saving}
+                onChange={(patch) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, ...patch },
+                  }))
+                }
+              />
             </>
           ) : (
             <>
@@ -1513,6 +1639,7 @@ function TaskForm({
                 value={draft.gateScript}
                 // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
                 placeholder='test -n "$(git status --porcelain)"'
+                verbatim
                 disabled={saving}
                 borderTop
                 onChange={(gateScript) => setDraft((current) => ({ ...current, gateScript }))}
@@ -1562,12 +1689,10 @@ function TaskForm({
 function WebhookScheduleDetails({
   environmentId,
   task,
-  signatureConfigured,
   disabled,
 }: {
   readonly environmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
-  readonly signatureConfigured: boolean;
   readonly disabled: boolean;
 }) {
   const gt = useGT();
@@ -1582,6 +1707,7 @@ function WebhookScheduleDetails({
     preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null;
   const webhook = task?.schedule.type === "webhook" ? task.webhook : undefined;
   const resolved = webhook ? webhookAddress(webhook, httpBaseUrl, m) : null;
+  const note = webhook?.url ? m(WEBHOOK_HOLD_NOTE) : (resolved?.note ?? null);
   return (
     <View className="gap-2 border-t border-border-subtle px-4 py-3">
       <Text className="text-sm text-foreground-muted">
@@ -1608,9 +1734,7 @@ function WebhookScheduleDetails({
               {resolved.address}
             </Text>
           </Pressable>
-          {resolved.note !== null ? (
-            <Text className="text-sm text-foreground-muted">{resolved.note}</Text>
-          ) : null}
+          {note !== null ? <Text className="text-sm text-foreground-muted">{note}</Text> : null}
           <Button
             label={rotating ? gt`Rotating…` : gt`Rotate URL`}
             tone="danger"
@@ -1640,11 +1764,6 @@ function WebhookScheduleDetails({
           />
         </>
       )}
-      {signatureConfigured ? (
-        <Text className="text-sm text-foreground-muted">
-          <T>Signature check configured on desktop/web.</T>
-        </Text>
-      ) : null}
     </View>
   );
 }
@@ -1688,6 +1807,7 @@ function EnvironmentTasks({
     reportFailure: false,
   });
   const selectDetail = useSelectWorkspaceDetail();
+  const navigation = useNavigation();
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       void getMessages().then((resolveMessage) => {
@@ -1808,7 +1928,7 @@ function EnvironmentTasks({
                     attributes: { disabled: !canOperate },
                   },
                   ...(task.schedule.type === "webhook"
-                    ? []
+                    ? [{ id: "deliveries", title: gt`Deliveries` }]
                     : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),
                   {
                     id: "delete",
@@ -1822,6 +1942,11 @@ function EnvironmentTasks({
                     Dialog.alert(gt`Last run failed`, lastRun?.error ?? "");
                   } else if (action === "blocked") {
                     Dialog.alert(task.title, task.blockedByPolicy);
+                  } else if (action === "deliveries") {
+                    navigation.navigate("SettingsScheduledTaskDeliveries", {
+                      environmentId,
+                      taskId: task.id,
+                    });
                   } else if (action === "edit") {
                     onEdit(task);
                   } else if (action === "thread" && task.threadId !== null) {
