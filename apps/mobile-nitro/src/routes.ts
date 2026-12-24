@@ -360,6 +360,11 @@ export type SettingsRoutes = {
   CustomModelChoice: { readonly optionKey: string; readonly choiceKey: string };
   CustomModelCopy: undefined;
   /** Forms over the Provider page, which holds the instance they save to. */
+  ProviderSessions: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly projectId?: ProjectId;
+  };
   ProviderSecret: {
     readonly environmentId: EnvironmentId;
     readonly instanceId: ProviderInstanceId;
