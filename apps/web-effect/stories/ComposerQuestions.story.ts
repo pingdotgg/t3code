@@ -22,10 +22,11 @@ import {
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "../src/lib/keybindings.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "@t3tools/client-runtime/state/thread-retention";
 import { AppNoDeps } from "../src/components/App.ts";
 import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
 import { Composer, ComposerEvents } from "../src/components/Composer.ts";
-import { AppRoute } from "../src/routes.ts";
+import { AppRoute, threadRoute } from "../src/routes.ts";
 import type { PendingQuestion } from "../src/model.ts";
 import { VoiceOwnerIndicator } from "../src/components/composer/VoiceOwnerIndicator.ts";
 import {
@@ -47,6 +48,7 @@ import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { I18n } from "../src/i18n/I18n.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { thread } from "../testkit/FakeServer.ts";
+import { storedLocally } from "../testkit/FakeBrowser.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import { threadApp } from "../testkit/ThreadHost.ts";
 
@@ -896,37 +898,35 @@ const OPEN_QUESTION = {
   resolvedAt: null,
 };
 
+const appAskingTimeline = {
+  projection: {
+    runtimeRequests: [OPEN_QUESTION],
+    visibleTurnItems: [
+      Timeline.item("thread-1", 1, {
+        id: "question-card",
+        type: "user_input_request",
+        status: "running",
+        completedAt: null,
+        requestId: OPEN_QUESTION.id,
+        questions: [
+          {
+            id: "db",
+            header: "Database",
+            question: "Which database?",
+            options: [{ label: "SQLite", description: "Local" }],
+            allowCustomAnswer: true,
+          },
+        ],
+      }),
+    ],
+  },
+};
+
 const appAsking = threadApp({
   url: "/local/thread-1",
   primary: {
     shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" })] },
-    threads: {
-      timelines: {
-        "thread-1": {
-          projection: {
-            runtimeRequests: [OPEN_QUESTION],
-            visibleTurnItems: [
-              Timeline.item("thread-1", 1, {
-                id: "question-card",
-                type: "user_input_request",
-                status: "running",
-                completedAt: null,
-                requestId: OPEN_QUESTION.id,
-                questions: [
-                  {
-                    id: "db",
-                    header: "Database",
-                    question: "Which database?",
-                    options: [{ label: "SQLite", description: "Local" }],
-                    allowCustomAnswer: true,
-                  },
-                ],
-              }),
-            ],
-          },
-        },
-      },
-    },
+    threads: { timelines: { "thread-1": appAskingTimeline } },
   },
 });
 
@@ -940,6 +940,102 @@ it.effect("a dismissed question's typed answer goes back to the thread's draft [
     assert.strictEqual(yield* editorValue, "Use MySQL");
     assert.strictEqual(yield* threadDraftText, "Use MySQL");
   }).pipe(Effect.provide(appAsking)),
+);
+
+const appAskingBesideAnother = threadApp({
+  url: "/local/thread-1",
+  primary: {
+    shell: {
+      threads: [
+        thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" }),
+        thread({ id: "thread-2", projectId: "proj-1", title: "Other thread" }),
+      ],
+    },
+    threads: {
+      timelines: {
+        "thread-1": appAskingTimeline,
+        "thread-2": { projection: {} },
+      },
+    },
+  },
+});
+
+/** Types an answer to thread-1's question, leaves for thread-2 until thread-1's view is gone, then the question expires. */
+const answerThenLeaveUntilExpired = Effect.gen(function* () {
+  const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+  yield* play.expect(Locator.text("Which database?")).toExist();
+  yield* play.mounted(MountPromptEditor, edited("Use MySQL"));
+  const router = yield* Router.Router;
+  yield* router.push(
+    threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") }),
+  );
+  // The hidden thread view, and its composer, go once their idle time runs out.
+  yield* TestClock.adjust(THREAD_SNAPSHOT_IDLE_TTL_MS + 1_000);
+  yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+  (yield* PlayServers).primary.threads.emit("thread-1", [
+    {
+      type: "runtime-request.updated",
+      threadId: ThreadId.make("thread-1"),
+      occurredAt: Timeline.at(30),
+      payload: { ...OPEN_QUESTION, status: "expired", resolvedAt: Timeline.at(30) },
+    },
+  ]);
+  yield* play.expect(Locator.text("Other thread")).toExist();
+  return { play, router };
+});
+
+it.effect(
+  "a question that closes while its thread is away gives its answer to the draft once",
+  () =>
+    Effect.gen(function* () {
+      const { play, router } = yield* answerThenLeaveUntilExpired;
+      yield* router.push(
+        threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+      );
+      yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+      assert.strictEqual(yield* editorValue, "Use MySQL");
+      assert.strictEqual(yield* threadDraftText, "Use MySQL");
+    }).pipe(Effect.provide(appAskingBesideAnother)),
+);
+
+it.effect(
+  "a question that closes while its thread is away still has its typed answer in the composer after a reload",
+  () =>
+    Effect.gen(function* () {
+      const saved = yield* Effect.gen(function* () {
+        yield* answerThenLeaveUntilExpired;
+        return yield* storedLocally;
+      }).pipe(Effect.provide(appAskingBesideAnother));
+
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+        yield* play.expect(Locator.text("Asking thread")).toExist();
+        assert.strictEqual(yield* editorValue, "Use MySQL");
+      }).pipe(
+        Effect.provide(
+          threadApp({
+            url: "/local/thread-1",
+            storage: { local: saved.local ?? {} },
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" })],
+              },
+              threads: {
+                timelines: {
+                  "thread-1": {
+                    projection: {
+                      runtimeRequests: [
+                        { ...OPEN_QUESTION, status: "expired", resolvedAt: Timeline.at(30) },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }),
 );
 
 it.effect("a question the provider lets expire gives its typed answer to the thread's draft", () =>

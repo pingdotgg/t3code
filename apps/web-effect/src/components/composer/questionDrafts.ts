@@ -1,5 +1,6 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  appendUnsentAnswers,
   onThreadRequestsResolved,
   unsentCustomAnswers,
   userInputDraftKey,
@@ -18,6 +19,7 @@ import {
   withAnswerTranscript,
 } from "../../domain/composer/pendingQuestion.ts";
 import { PendingQuestion } from "../../model.ts";
+import { readDraft, writeDraft } from "./composerDraftFile.ts";
 
 /** An open question and the answers given to it so far; null before any. */
 export const StoredQuestion = Schema.Struct({
@@ -51,6 +53,17 @@ export const ReturnedQuestionAnswers = UiAtom.family(returnedAtom, {
   schema: Schema.Array(ReturnedQuestion),
 });
 
+/**
+ * apps/web's setPrompt on the thread's draft: the answers are saved at once, so a reload before
+ * the thread's composer is back still finds them. A shown composer adds them to its own text.
+ */
+const saveReturnedAnswers = (draftKey: string, returned: ReadonlyArray<ReturnedQuestion>) => {
+  const answers = returned.flatMap((entry) => entry.answers);
+  if (answers.length === 0) return;
+  const saved = readDraft(draftKey) ?? { text: "", attachments: [] };
+  writeDraft(draftKey, { ...saved, text: appendUnsentAnswers(saved.text, answers) });
+};
+
 // Resolution can come from anywhere, another device or the turn ending, with the thread closed.
 const questionsAtom = Atom.family((draftKey: string) =>
   Atom.writable(
@@ -73,6 +86,7 @@ const questionsAtom = Atom.family((draftKey: string) =>
               return [{ requestId, answers }];
             });
             if (returned.length > 0) {
+              saveReturnedAnswers(draftKey, returned);
               get.registry.update(returnedAtom(draftKey), (list) => [...list, ...returned]);
             }
             const kept = Object.entries(current).filter(([requestId]) =>

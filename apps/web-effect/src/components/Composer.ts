@@ -7606,7 +7606,10 @@ const takeReturnedQuestions = ($: ComposerStep, returned: ReadonlyArray<Returned
   const requestIds = new Set<string>(returned.map((entry) => entry.requestId));
   const files = $.model.questionAttachments.filter((entry) => requestIds.has(entry.requestId));
   const answers = returned.flatMap((entry) => entry.answers);
-  const text = answers.length === 0 ? $.model.draft : appendUnsentAnswers($.model.draft, answers);
+  // A composer that loaded after they were saved has them already.
+  const saved = answers.length > 0 && $.model.draft.trimEnd().endsWith(answers.join("\n\n"));
+  const text =
+    answers.length === 0 || saved ? $.model.draft : appendUnsentAnswers($.model.draft, answers);
   if (files.length === 0 && text === $.model.draft) return $;
   const room =
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS - $.model.attachments.length - $.model.pending.length;
