@@ -1,3 +1,4 @@
+import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -157,6 +158,19 @@ describe("theme files", () => {
       const [warnRed, warnGreen, warnBlue] = channels(colors.warning);
       expect(warnRed).toBeGreaterThan(warnBlue);
       expect(warnGreen).toBeGreaterThan(warnBlue);
+    }
+  });
+
+  it("keeps error text readable in every built-in theme", () => {
+    for (const theme of BUILT_IN_THEMES) {
+      for (const mode of getThemeModes(theme)) {
+        const { error, canvas, surface } = getThemeColorsForMode(theme, mode)!;
+        for (const background of [canvas, surface]) {
+          expect(contrastRatio(error, background), `${theme.id} ${mode}`).toBeGreaterThanOrEqual(
+            4.5,
+          );
+        }
+      }
     }
   });
 
