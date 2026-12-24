@@ -231,6 +231,7 @@ import {
   claudeLaunchArgDirectories,
   claudeLaunchArgParseOptions,
   claudeLaunchArgPluginDirectories,
+  claudeSkillsAddSessionHooks,
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeLaunchArgSettings,
@@ -6376,6 +6377,17 @@ interface ClaudeLiveQueryContext {
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
   transcriptPath: string | undefined;
+  // Skills this process ran that have not been checked for hooks yet.
+  readonly uncheckedSkills: Set<string>;
+  hasSkillHooks: boolean;
+}
+
+/** Claude runs `/name` only when it starts the message's last text block. */
+function claudeCommandName(message: SDKUserMessage): string | undefined {
+  const { content } = message.message;
+  const last = typeof content === "string" ? content : content.at(-1);
+  const text = typeof last === "string" ? last : last?.type === "text" ? last.text : "";
+  return /^\/(\S+)/u.exec(text)?.[1];
 }
 
 // Once T3 stops the process or its output ends, it takes no further input.
@@ -14691,6 +14703,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 (toolCall.toolName.startsWith("mcp__") ? withoutForgedMcpApp(output) : output),
               completedAt: yield* DateTime.now,
             });
+            if (
+              toolCall.toolName === "Skill" &&
+              parentToolUseId === null &&
+              !isClaudeToolResultError(toolResult)
+            ) {
+              const skill = inputRecordValue(toolCall.input, "skill");
+              if (typeof skill === "string")
+                liveQuery.uncheckedSkills.add(skill.replace(/^\//u, ""));
+            }
             // Brief mode answers through this tool; the turn's closing text only refers to it.
             const sentMessage =
               toolCall.toolName === "SendUserMessage" &&
@@ -16732,6 +16753,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
             emittedMessageUuids: new Set(),
             transcriptPath: undefined,
+            uncheckedSkills: new Set(),
+            hasSkillHooks: false,
           };
           // One step, so the replaced process cannot exit between the install and the handoff.
           yield* Ref.update(queryContext, (replaced) => {
@@ -17327,6 +17350,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (userMessage !== null && !turnInput.resume) {
               yield* turnInput.onPromptOffer ?? Effect.void;
               yield* attachTurn;
+              const command = claudeCommandName(userMessage);
+              if (command !== undefined) querySession.uncheckedSkills.add(command);
               yield* offerUserMessage;
               return;
             }
@@ -17793,6 +17818,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return next;
               });
               yield* emitSteerStatus(currentTurn, messageId, "pending");
+              const command = claudeCommandName(userMessage);
+              if (command !== undefined) existing.uncheckedSkills.add(command);
               yield* existing.query.offer(userMessage, commitOffer);
             }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY));
             yield* Effect.uninterruptibleMask((restore) =>
@@ -18486,6 +18513,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
             }
             return false;
+          }),
+          holdsSkillHooks: Effect.gen(function* () {
+            const live = yield* Ref.get(queryContext);
+            if (live === null || hasClaudeQueryEnded(live)) return false;
+            if (!live.hasSkillHooks && live.uncheckedSkills.size > 0) {
+              const names = new Set(live.uncheckedSkills);
+              live.hasSkillHooks = yield* claudeSkillsAddSessionHooks(
+                names,
+                adapterOptions.settings,
+                live.settingsCwd ?? undefined,
+                adapterOptions.environment,
+              ).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              );
+              for (const name of names) live.uncheckedSkills.delete(name);
+            }
+            return live.hasSkillHooks;
           }),
           hasPendingBackgroundWorkForThread,
           owesBackgroundWake: Effect.fnUntraced(function* (providerThread) {

@@ -38,6 +38,7 @@ type SkillFrontmatter =
       readonly description?: string;
       readonly userInvocationOnly?: boolean;
       readonly userInvocable?: boolean;
+      readonly addsSessionHooks?: boolean;
     };
 
 /** Claude accepts YAML 1.1 booleans that this YAML 1.2 parser leaves as strings or numbers. */
@@ -100,6 +101,13 @@ function parseSkillFrontmatter(
       : {}),
     ...(parseFrontmatterBoolean(record["user-invocable"]) === false
       ? { userInvocable: false }
+      : {}),
+    // A forked skill's hooks end with its own agent.
+    ...(typeof record.hooks === "object" &&
+    record.hooks !== null &&
+    Object.keys(record.hooks).length > 0 &&
+    record.context !== "fork"
+      ? { addsSessionHooks: true }
       : {}),
   };
 }
@@ -1215,4 +1223,24 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
   }
 
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
+});
+
+/** Whether one of these skills adds hooks that Claude keeps until its process ends. */
+export const claudeSkillsAddSessionHooks = Effect.fn("claudeSkillsAddSessionHooks")(function* (
+  names: ReadonlySet<string>,
+  ...discovery: Parameters<typeof discoverClaudeSkills>
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  for (const skill of yield* discoverClaudeSkills(...discovery)) {
+    if (!names.has(skill.name)) continue;
+    const contents = yield* fileSystem
+      .readFileString(skill.path)
+      .pipe(Effect.orElseSucceed(() => ""));
+    const source = FRONTMATTER_PATTERN.exec(contents)?.[1];
+    if (source === undefined) continue;
+    const { parse } = yield* Effect.promise(() => import("yaml"));
+    const frontmatter = parseSkillFrontmatter(source, parse);
+    if (frontmatter.kind === "parsed" && frontmatter.addsSessionHooks === true) return true;
+  }
+  return false;
 });
