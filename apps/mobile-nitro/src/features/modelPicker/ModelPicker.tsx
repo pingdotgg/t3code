@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
+import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import {
   isReasoningSelect,
   selectableProviderOptionChoices,
@@ -46,7 +47,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -74,6 +75,7 @@ import {
   buildModelOptions,
   findModelOption,
   groupByProvider,
+  offeredProviders,
   type ModelOption,
   optionDescriptors,
   withOption,
@@ -133,8 +135,8 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const selection: ModelSelection | null =
     settings.modelSelection ??
     (shell
-      ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
-          defaultNewThreadModel(config, project),
+      ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], (instanceId) =>
+          defaultNewThreadModel(config, project, instanceId),
         )
       : null) ??
     (draftProjectId ? defaultNewThreadModel(config, project) : null);
@@ -654,6 +656,7 @@ function EmptyView(props: { readonly message: string }) {
 function ModelPickerContent() {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useLocale();
   const insets = useSafeArea("top", "left", "right");
   const bottomInset = useBottomInset();
   const sheetSize = useViewControllerSize(useRootContext());
@@ -966,6 +969,17 @@ function ModelPickerContent() {
         key: `legacyToggle:${rail}`,
         data: { providerKey: rail, expanded: legacyExpanded },
       });
+    }
+  }
+
+  const projectId = draftTarget ? draftTarget.projectId : threadPicks.projectId;
+  for (const provider of offeredProviders(config, projectId)) {
+    const { instanceId } = provider;
+    // A provider left without models has no rail tab, so its notice shows on every one.
+    if (!searching && provider.models.length > 0 && instanceId !== rail) continue;
+    const message = formatProviderUpdateRequiredNotice(provider, query, m, locale);
+    if (message) {
+      mainItems.push({ type: "empty", key: `notice:${instanceId}`, data: { message } });
     }
   }
 

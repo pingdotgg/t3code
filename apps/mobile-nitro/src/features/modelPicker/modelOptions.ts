@@ -111,24 +111,27 @@ function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
     : null;
 }
 
+/** The providers the picker lists, also those left without any model to pick. */
+export const offeredProviders = (config: ServerConfig | null, projectId: ProjectId | null) =>
+  (config?.providers ?? []).filter(
+    (provider) =>
+      (!isProviderDriverKind(provider.driver) ||
+        isManagedDriverAllowed(config?.managedPolicy, provider.driver)) &&
+      (config?.settings
+        ? resolveReportedProviderEnabled(config.settings, projectId, provider)
+        : provider.enabled) &&
+      provider.installed &&
+      provider.auth.status !== "unauthenticated" &&
+      !(provider.driver === "antigravity" && provider.availability === "unavailable"),
+  );
+
 function computeModelOptions(
   config: ServerConfig | null,
   current: ModelSelection | null,
   projectId: ProjectId | null,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
-  const usable = (provider: Provider) =>
-    (!isProviderDriverKind(provider.driver) ||
-      isManagedDriverAllowed(config?.managedPolicy, provider.driver)) &&
-    (config?.settings
-      ? resolveReportedProviderEnabled(config.settings, projectId, provider)
-      : provider.enabled) &&
-    provider.installed &&
-    provider.auth.status !== "unauthenticated" &&
-    !(provider.driver === "antigravity" && provider.availability === "unavailable");
-
-  for (const provider of config?.providers ?? []) {
-    if (!usable(provider)) continue;
+  for (const provider of offeredProviders(config, projectId)) {
     const providerLabel = resolveProviderInstanceDisplayName({
       instanceId: provider.instanceId,
       driver: provider.driver,

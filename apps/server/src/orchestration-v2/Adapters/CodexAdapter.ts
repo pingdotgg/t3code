@@ -38,6 +38,7 @@ import {
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
   makeCodexPluginSkillsReady,
+  requestAllCodexModels,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
 import {
@@ -109,7 +110,11 @@ import {
   dynamicToolSurface,
   dynamicToolTitle,
 } from "@t3tools/shared/toolActivity";
-import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  getModelSelectionStringOptionValue,
+  modelSelectionsEqual,
+  readCustomModelEntries,
+} from "@t3tools/shared/model";
 import {
   appendGeneratedImageEmbeds,
   generatedMediaEmbed,
@@ -191,6 +196,7 @@ import {
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
+import { codexKnowsModel } from "../../provider/codexModelCatalog.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
@@ -2515,6 +2521,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     | "onUsageLimits"
     | "usageLogin"
     | "resolveRuntime"
+    | "installedProgram"
     | "compatibility"
     | "models"
     | "skillNamesByCwd"
@@ -2589,6 +2596,8 @@ export interface CodexAdapterOptions {
   /** Enabled skills per workspace, shared with the driver's scan for the composer. */
   readonly skillNamesByCwd?: Map<string, ReadonlySet<string>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
+  /** The managed Codex program; each update installs to its own path. */
+  readonly installedProgram?: Effect.Effect<string | null>;
   readonly compatibility?: (
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
@@ -2663,6 +2672,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           return usageLogin.account === confirmed;
         };
         const scope = yield* Scope.Scope;
+        const installedProgram = adapterOptions.installedProgram ?? Effect.succeed(null);
+        // Read first: an update that lands while the runtime resolves must count as one.
+        const programBeforeOpen = yield* installedProgram;
         const resolvedRuntime =
           adapterOptions.resolveRuntime === undefined
             ? undefined
@@ -2676,6 +2688,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
+        const launchedProgram = programBeforeOpen ?? resolvedRuntime?.config.binaryPath;
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
@@ -9540,12 +9553,45 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ).pipe(Effect.raceFirst(Deferred.await(continuation.stop)));
         };
 
+        // A ChatGPT connection runs any slug, and Codex runs one it does not know on fallback
+        // settings that send every tool with each request, compacting until the quota is gone.
+        const knownModels = new Set(
+          readCustomModelEntries(adapterOptions.settings.customModels).map((entry) => entry.slug),
+        );
+        const requireKnownModel = Effect.fn("CodexAdapter.requireKnownModel")(function* (
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+        ) {
+          const { model } = turnInput.modelSelection;
+          if (resolvedRuntime === undefined || knownModels.has(model)) return;
+          const listed = yield* requestAllCodexModels(client, true).pipe(
+            Effect.map((models) => models.map((entry) => entry.slug)),
+            Effect.timeout("5 seconds"),
+            // An unread list proves nothing about the model.
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          );
+          if (codexKnowsModel(listed, model)) knownModels.add(model);
+          if (listed.length === 0 || knownModels.has(model)) return;
+          return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver: CODEX_PROVIDER,
+            threadId: turnInput.threadId,
+            providerThreadId: turnInput.providerThread.id,
+            runId: turnInput.runId,
+            refusedBeforePrompt: true,
+            cause: new ProviderSetupError({
+              instanceId: adapterOptions.instanceId,
+              operation: "runtime",
+              detail: `This Codex version cannot run ${model}. Update Codex (Settings → Providers, or the way you installed it) or choose another model. If you just updated it, wait for running threads to finish and stop dev servers agents started, then try again.`,
+            }),
+          });
+        });
+
         const prepareNativeTurn = Effect.fn("CodexAdapter.prepareNativeTurn")(
           function* (
             threadId: string,
             turnInput: ProviderAdapter.ProviderAdapterTurnInput,
             codexInput: ReadonlyArray<CodexSchema.V2UserInput>,
           ) {
+            yield* requireKnownModel(turnInput);
             // A turn writes the rollout a "no rollout found" archive did not find.
             archivedThreads.delete(threadId);
             // A thread can reach its first turn without ensureThread or resumeThread, like a fork.
@@ -10726,7 +10772,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           isThreadArchived: (providerThread) =>
             archivedThreads.has(providerThread.nativeThreadRef?.nativeId ?? ""),
           releaseOnNetworkChange: Effect.succeed(true),
-          programReplaced: Effect.suspend(() => programReplaced),
+          programReplaced: installedProgram.pipe(
+            Effect.flatMap((program) =>
+              program === null || program === launchedProgram
+                ? programReplaced
+                : Effect.succeed(true),
+            ),
+          ),
           // Dropping this connection's subscription lets the shared app-server
           // shut the native thread (and its MCP servers) down once it is idle.
           unloadThread: Effect.fn("CodexAdapter.unloadThread")(

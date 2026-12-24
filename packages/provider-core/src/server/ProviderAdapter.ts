@@ -935,7 +935,7 @@ export interface ProviderAdapterSessionRuntime {
    * resume the conversation, and T3 sees the background work and dev servers it started.
    */
   readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
-  /** Whether something outside T3 deleted or replaced the program this process runs. */
+  /** Whether the program this process runs was deleted, replaced, or superseded by an update. */
   readonly programReplaced?: Effect.Effect<boolean>;
   /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
   readonly closeSessionOnStop?: true;

@@ -31,6 +31,22 @@ describe("resolveUnstartedThreadModelSelection", () => {
     expect(resolveUnstartedThreadModelSelection(unstarted, disabled, () => claude)).toBe(claude);
   });
 
+  // regression: #54348 the startup thread is seeded with a model an older Codex cannot run
+  it("replaces an unstarted thread's seed whose model needs a provider update", () => {
+    const outdated = codexProvider({
+      installed: true,
+      status: "ready",
+      updateRequiredModels: [{ slug: codex.model, name: "GPT-5.4", minVersion: "2.0.0" }],
+    });
+    const own = { ...codex, model: "gpt-older" };
+    const resolve = (ownDefault: typeof own | null) =>
+      resolveUnstartedThreadModelSelection(unstarted, [outdated], (instanceId) =>
+        instanceId === codex.instanceId ? ownDefault : claude,
+      );
+    expect(resolve(own)).toBe(own);
+    expect(resolve(null)).toBe(claude);
+  });
+
   it("keeps the seed while its agent is still being checked, or once the thread started", () => {
     const checking = [codexProvider({ status: "warning" })];
     expect(resolveUnstartedThreadModelSelection(unstarted, checking, () => claude)).toBe(codex);

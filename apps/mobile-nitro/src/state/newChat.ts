@@ -1,5 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { modelNeedsProviderUpdate } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   CommandId,
@@ -280,15 +281,28 @@ export function projectSettingsOf(config: ServerConfig | null, project: Environm
 /**
  * The model a new thread starts on when the composer has no pick, as apps/mobile resolves it:
  * the project's default, else the provider default, swapped for the fallback while its limit is
- * spent. The t3.json project file's overrides are not read.
+ * spent. The t3.json project file's overrides are not read. `instanceId` limits it to one
+ * provider, which a project default that needs a provider update does too.
  */
 export function defaultNewThreadModel(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
+  instanceId?: ModelSelection["instanceId"],
 ): ModelSelection | null {
   const settings = projectSettingsOf(config, project);
-  const options = buildModelOptions(config, null, project?.id ?? null);
+  const options = buildModelOptions(config, null, project?.id ?? null).filter(
+    ({ selection }) => instanceId === undefined || selection.instanceId === instanceId,
+  );
   const projectDefault = settings.defaultModelSelection ?? null;
+  if (projectDefault !== null && instanceId === undefined) {
+    const provider = config?.providers.find(
+      (entry) => entry.instanceId === projectDefault.instanceId,
+    );
+    const own = modelNeedsProviderUpdate(provider, projectDefault.model)
+      ? defaultNewThreadModel(config, project, projectDefault.instanceId)
+      : null;
+    if (own !== null) return own;
+  }
   const usableDefault =
     projectDefault !== null && findModelOption(config, options, projectDefault) !== null
       ? projectDefault

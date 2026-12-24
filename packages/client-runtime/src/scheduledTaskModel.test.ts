@@ -113,5 +113,34 @@ describe("scheduledTaskDefaultModel", () => {
       }) as unknown as ServerConfig;
     expect(scheduledTaskDefaultModel(withSavedDefault(true), null)?.model).toBe("hidden");
     expect(scheduledTaskDefaultModel(withSavedDefault(false), null)?.model).toBe("listed");
+    const outdated = withSavedDefault(false);
+    const gated = {
+      settings: {
+        ...outdated.settings,
+        defaultModelSelection: { instanceId: claude, model: "other-provider" },
+        providerModelPreferences: {},
+      },
+      providers: [
+        outdated.providers[0],
+        {
+          ...provider(codex, [{ slug: "listed" }]),
+          updateRequiredModels: [{ slug: "hidden", name: "Hidden", minVersion: "2.0.0" }],
+        },
+      ],
+    } as unknown as ServerConfig;
+    const project = {
+      id: projectId,
+      defaultModelSelection: { instanceId: codex, model: "hidden" },
+    };
+    expect(scheduledTaskDefaultModel(gated, project)?.model).toBe("listed");
+    // A hidden project default still gives way to the environment's.
+    const hidden = {
+      ...outdated,
+      settings: {
+        ...outdated.settings,
+        defaultModelSelection: gated.settings.defaultModelSelection,
+      },
+    };
+    expect(scheduledTaskDefaultModel(hidden, project)?.model).toBe("other-provider");
   });
 });

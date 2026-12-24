@@ -1109,9 +1109,13 @@ export default function ChatView(props: ChatViewProps) {
     ? (providersByEnvironment.get(serverThread.environmentId) ?? [])
     : [];
   const serverThreadModelSelection = serverThread
-    ? resolveUnstartedThreadModelSelection(serverThread, serverThreadProviders, () =>
+    ? resolveUnstartedThreadModelSelection(serverThread, serverThreadProviders, (instanceId) =>
         resolveProjectDefaultProviderModelSelection(
-          serverThreadProviders.filter((provider) => provider.installed),
+          serverThreadProviders.filter(
+            (provider) =>
+              provider.installed &&
+              (instanceId === undefined || provider.instanceId === instanceId),
+          ),
           settings,
           serverThread.projectId,
         ),

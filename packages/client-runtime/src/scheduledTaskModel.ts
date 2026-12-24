@@ -13,6 +13,8 @@ import {
   type LegacyProjectSettingsFields,
 } from "@t3tools/shared/projectSettings";
 
+import { modelNeedsProviderUpdate } from "./providerUpdateRequiredModels.ts";
+
 export type ScheduledTaskModelSource = {
   readonly settings: ServerSettings;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -30,7 +32,8 @@ function findModel(provider: ServerProvider, model: string) {
 /**
  * The model a new scheduled task starts on: the project's default, then the environment's, then
  * the first model the picker lists (its default first). Each must be one the task can run and
- * the picker lists; a hidden default falls back within its own provider first.
+ * the picker lists; a default that is hidden or needs a provider update falls back within its own
+ * provider first.
  */
 export function scheduledTaskDefaultModel(
   source: ScheduledTaskModelSource | null,
@@ -51,15 +54,21 @@ export function scheduledTaskDefaultModel(
 
   const configured = resolveProjectSettings(settings, projectId, project).settings
     .defaultModelSelection;
-  let hiddenDefaultInstanceId: ModelSelection["instanceId"] | null = null;
+  let unlistedDefaultInstanceId: ModelSelection["instanceId"] | null = null;
   for (const selection of [configured, settings.defaultModelSelection]) {
     if (!selection) continue;
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     if (!provider || !runnable(provider)) continue;
     const model = findModel(provider, selection.model);
     if (model?.isLegacy || (!model && provider.driver === "antigravity")) continue;
-    if (!model?.isCustom && hiddenModels(provider).has(model?.slug ?? selection.model)) {
-      hiddenDefaultInstanceId ??= provider.instanceId;
+    const outdated = modelNeedsProviderUpdate(provider, selection.model);
+    if (
+      !model?.isCustom &&
+      (outdated || hiddenModels(provider).has(model?.slug ?? selection.model))
+    ) {
+      unlistedDefaultInstanceId ??= provider.instanceId;
+      // An update brings this model back, so a default of another provider must not replace it.
+      if (outdated && settings.defaultModelSelection?.instanceId !== provider.instanceId) break;
       continue;
     }
     return normalizeSelectionOptions(selection, provider.driver, model?.capabilities);
@@ -74,7 +83,7 @@ export function scheduledTaskDefaultModel(
       .sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity))
       .map((model) => ({ instanceId: provider.instanceId, model }));
   });
-  const sameProvider = listed.filter(({ instanceId }) => instanceId === hiddenDefaultInstanceId);
+  const sameProvider = listed.filter(({ instanceId }) => instanceId === unlistedDefaultInstanceId);
   const candidates = sameProvider.length > 0 ? sameProvider : listed;
   const fallback = candidates.find(({ model }) => model.isDefault) ?? candidates[0];
   return fallback ? { instanceId: fallback.instanceId, model: fallback.model.slug } : null;

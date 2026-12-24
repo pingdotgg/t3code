@@ -704,6 +704,8 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
+    readonly resolveRuntime?: CodexAdapter.CodexAdapterOptions["resolveRuntime"];
+    readonly installedProgram?: CodexAdapter.CodexAdapterOptions["installedProgram"];
     readonly sampleUsage?: CodexAdapter.CodexAdapterOptions["sampleUsage"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
     readonly backgroundCompaction?: Effect.Effect<boolean>;
@@ -739,6 +741,10 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
+    ...(options.resolveRuntime === undefined ? {} : { resolveRuntime: options.resolveRuntime }),
+    ...(options.installedProgram === undefined
+      ? {}
+      : { installedProgram: options.installedProgram }),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -827,6 +833,64 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           isProviderAdapterEventStreamError(Cause.squash(streamExit.cause)),
         "the session manager must receive process death so it can retire the shared process",
       );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #54348 an unknown model re-sends every tool and compacts until the quota is gone
+  it.effect("refuses a model the running managed Codex does not know until it is updated", () =>
+    Effect.gen(function* () {
+      const installed = yield* Ref.make("/codex/0.166.0/bin/codex");
+      const known = yield* Ref.make<ReadonlyArray<string>>(["gpt-other", "gpt-5.4"]);
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "managed-unknown-model",
+        resolveRuntime: Ref.get(installed).pipe(
+          Effect.map((binaryPath) => ({
+            config: { ...DEFAULT_CODEX_SETTINGS, setupMode: "managed" as const, binaryPath },
+            environment: {},
+            revision: "account",
+          })),
+        ),
+        installedProgram: Ref.get(installed),
+        client: {
+          // One model per page: a model on a later page is known too.
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "model/list"
+              ? Ref.get(known).pipe(
+                  Effect.map((slugs) => {
+                    const page = Number(
+                      Predicate.hasProperty(params, "cursor") ? params.cursor : 0,
+                    );
+                    return {
+                      data: slugs.slice(page, page + 1).map((model) => ({
+                        model,
+                        displayName: model,
+                        defaultReasoningEffort: "medium",
+                        supportedReasoningEfforts: [],
+                      })),
+                      nextCursor: page + 1 < slugs.length ? String(page + 1) : null,
+                    };
+                  }),
+                )
+              : fallback(),
+        },
+      });
+      const turnStarts = () =>
+        controller.requests().filter((request) => request.method === "turn/start").length;
+      const modelSelection = { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-next" };
+
+      const refused = yield* thread.startTurn("work", { modelSelection }).pipe(Effect.flip);
+      assert.include(Cause.pretty(Cause.fail(refused)), "cannot run gpt-next. Update Codex");
+      assert.equal(turnStarts(), 0);
+      assert.equal((yield* thread.turn("work")).terminal.status, "completed");
+
+      assert.isFalse(yield* harness.session.programReplaced!);
+      yield* Ref.set(installed, "/codex/0.177.4/bin/codex");
+      assert.isTrue(yield* harness.session.programReplaced!);
+
+      // A list that did not load proves nothing about the model.
+      yield* Ref.set(known, []);
+      yield* thread.turn("work", { modelSelection });
+      assert.equal(turnStarts(), 2);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

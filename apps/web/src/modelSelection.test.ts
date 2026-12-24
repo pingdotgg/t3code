@@ -215,6 +215,38 @@ describe("instance-scoped model selection", () => {
     expect(dispatch.modelOptionsForDispatch).toBeUndefined();
   });
 
+  // regression: #54348 yesterday's model seeded every new thread, whose first message was refused
+  it("seeds a new thread past a remembered model that needs a provider update", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const driver = ProviderDriverKind.make("codex");
+    const providers = [
+      {
+        ...provider({ provider: driver, instanceId, models: ["gpt-6-astra"] }),
+        updateRequiredModels: [{ slug: "gpt-next", name: "GPT Next", minVersion: "2.0.0" }],
+      },
+    ];
+    const selectedModel = (explicit: boolean) =>
+      deriveEffectiveComposerModelState({
+        threadStarted: false,
+        draft: {
+          activeProvider: instanceId,
+          modelSelectionByProvider: {
+            [instanceId]: createModelSelection(instanceId, "gpt-next"),
+          },
+          ...(explicit ? { modelSelectionExplicit: true } : {}),
+        },
+        providers,
+        selectedProvider: driver,
+        selectedInstanceId: instanceId,
+        threadModelSelection: null,
+        projectModelSelection: null,
+        settings: settingsWithProviderInstances(),
+      }).selectedModel;
+
+    expect(selectedModel(false)).toBe("gpt-6-astra");
+    expect(selectedModel(true)).toBe("gpt-next");
+  });
+
   it("keeps a Codex thread's stored model when a catalog refresh omits it", () => {
     const instanceId = ProviderInstanceId.make("codex");
     const driver = ProviderDriverKind.make("codex");

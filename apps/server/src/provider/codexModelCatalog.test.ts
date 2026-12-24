@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 
-import { applyCodexModelCatalog } from "./codexModelCatalog.ts";
+import { applyCodexModelCatalog, withholdModelsUnknownToCodex } from "./codexModelCatalog.ts";
 
 const model = (overrides: Partial<ServerProviderModel>): ServerProviderModel => ({
   slug: "gpt-test",
@@ -65,5 +65,26 @@ describe("applyCodexModelCatalog", () => {
     ]) {
       assert.isUndefined(result.updateRequiredModels);
     }
+  });
+});
+
+// regression: #54348 a ChatGPT account lists models its installed Codex cannot run properly
+it("withholds account models the installed Codex does not list and names the update", () => {
+  const known = model({ slug: "gpt-known" });
+  const dated = model({ slug: "gpt-known-2026-12-01" });
+  const namespaced = model({ slug: "openai/gpt-known" });
+  const next = model({ slug: "gpt-next", name: "GPT Next" });
+  const unversioned = model({ slug: "gpt-unversioned", name: "GPT Unversioned" });
+  const account = [next, known, dated, namespaced, unversioned];
+  assert.deepStrictEqual(withholdModelsUnknownToCodex(account, [known], "1.1.9", catalog), {
+    models: [known, dated, namespaced],
+    updateRequiredModels: [
+      { slug: "gpt-next", name: "GPT Next", minVersion: "1.2.0" },
+      { slug: "gpt-unversioned", name: "GPT Unversioned", minVersion: "1.1.10" },
+    ],
+  });
+  // A Codex that returned no list must not empty the picker.
+  assert.deepStrictEqual(withholdModelsUnknownToCodex(account, [], "1.1.9", catalog), {
+    models: account,
   });
 });

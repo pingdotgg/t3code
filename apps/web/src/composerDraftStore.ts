@@ -78,6 +78,7 @@ import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { modelNeedsProviderUpdate } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
@@ -1474,7 +1475,15 @@ export function deriveEffectiveComposerModelState(input: {
         input.settings,
         input.providers,
         activeSelection.model,
-        { preserveUnavailableSelection: true },
+        {
+          preserveUnavailableSelection:
+            input.threadStarted ||
+            draft?.modelSelectionExplicit === true ||
+            !modelNeedsProviderUpdate(
+              input.providers.find((entry) => entry.instanceId === activeSelectionInstanceId),
+              activeSelection.model,
+            ),
+        },
       ) ??
       (input.selectedProvider === "antigravity" ? "" : null) ??
       resolveAppModelSelection(
