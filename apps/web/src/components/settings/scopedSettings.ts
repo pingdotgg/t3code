@@ -211,6 +211,22 @@ export function scopedSettingsTargetMember(
   );
 }
 
+/** `scope` with only the environments or checkouts in `targets`. */
+export const narrowSettingsScope = (
+  scope: ResolvedSettingsScope,
+  targets: readonly ScopedSettingsTarget[],
+): ResolvedSettingsScope => ({
+  ...scope,
+  environmentIds: scope.environmentIds.filter((id) =>
+    targets.some((target) => target.environmentId === id),
+  ),
+  members: scope.members.filter((member) =>
+    targets.some(
+      (target) => target.environmentId === member.environmentId && target.projectId === member.id,
+    ),
+  ),
+});
+
 /**
  * Servers store the idle compaction mode differently by version, so selected
  * environments are compared by the mode each resolves to, and "Never" is offered

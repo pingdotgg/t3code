@@ -6548,7 +6548,6 @@
   "354e20c203638cd8": "Descargando el archivo…",
   "11ac2059c450348e": "Podrás pegarlo cuando termine la descarga.",
   "21394636104a9b95": "Copiando el archivo…",
-  "fd0322cdd77dacec": "Preparando la descarga del archivo…",
   "5b1c5de444b1e917": "No se pudo descargar el archivo",
   "d498e8e9a32fe62b": "No se pudo acceder al servidor.",
   "0f6d03b1323bca27": "Algo salió mal. Vuelve a intentarlo.",
@@ -13102,5 +13101,7 @@
   "8a68fa7b54d944e5": "Los proyectos conservan sus propios valores.",
   "cc44d16a4d9be075": "Restaurar valores predeterminados",
   "663d705def9eac8b": "Esta app no puede editarlo allí.",
-  "d94d4dd444c65354": "Varía según el checkout"
+  "d94d4dd444c65354": "Varía según el checkout",
+  "9b85cddd49582738": ["Modelo no disponible en ", ["environments"], ". Se mantuvo la selección anterior en esos entornos."],
+  "e52765b6de6e856c": "Aplicar a todos"
 }

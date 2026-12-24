@@ -6740,7 +6740,6 @@
   "354e20c203638cd8": "Datei wird heruntergeladen…",
   "11ac2059c450348e": "Du kannst sie einfügen, sobald der Download abgeschlossen ist.",
   "21394636104a9b95": "Datei wird kopiert…",
-  "fd0322cdd77dacec": "Dateidownload wird vorbereitet…",
   "5b1c5de444b1e917": "Datei konnte nicht heruntergeladen werden",
   "d498e8e9a32fe62b": "Der Server ist nicht erreichbar.",
   "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
@@ -13356,5 +13355,7 @@
   "8a68fa7b54d944e5": "Projekte behalten ihre eigenen Werte.",
   "cc44d16a4d9be075": "Standards wiederherstellen",
   "663d705def9eac8b": "Diese App kann es dort nicht bearbeiten.",
-  "d94d4dd444c65354": "Je nach Checkout verschieden"
+  "d94d4dd444c65354": "Je nach Checkout verschieden",
+  "9b85cddd49582738": ["Modell nicht verfügbar auf ", ["environments"], ". Die bisherige Auswahl bleibt dort erhalten."],
+  "e52765b6de6e856c": "Auf alle anwenden"
 }

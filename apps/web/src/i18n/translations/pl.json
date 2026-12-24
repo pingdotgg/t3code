@@ -7093,7 +7093,6 @@
   "354e20c203638cd8": "Pobieranie pliku…",
   "11ac2059c450348e": "Możesz go wkleić po zakończeniu pobierania.",
   "21394636104a9b95": "Kopiowanie pliku…",
-  "fd0322cdd77dacec": "Przygotowywanie pobierania pliku…",
   "5b1c5de444b1e917": "Nie udało się pobrać pliku",
   "d498e8e9a32fe62b": "Nie udało się połączyć z serwerem.",
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
@@ -13906,5 +13905,7 @@
   "8a68fa7b54d944e5": "Projekty zachowają własne wartości.",
   "cc44d16a4d9be075": "Przywróć domyślne",
   "663d705def9eac8b": "Ta aplikacja nie może tego tam edytować.",
-  "d94d4dd444c65354": "Różni się między checkoutami"
+  "d94d4dd444c65354": "Różni się między checkoutami",
+  "9b85cddd49582738": ["Model jest niedostępny w środowiskach ", ["environments"], ". Zachowano tam dotychczasowy wybór."],
+  "e52765b6de6e856c": "Zastosuj do wszystkich"
 }
