@@ -551,6 +551,35 @@ describe("prepareTurnAttachments", () => {
       }),
   );
 
+  // regression: #64675 a native upload that never settled held its thread's messages for good
+  it.effect("ends a transfer that never sends a byte so the outbox can retry it", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      const started = Promise.withResolvers<void>();
+      mocks.upload.mockImplementation(
+        (_uri: string, _url: string, options: { signal: AbortSignal }) =>
+          new Promise((_, reject) => {
+            options.signal.addEventListener("abort", () => reject(new Error("cancelled")), {
+              once: true,
+            });
+            started.resolve();
+          }),
+      );
+      const preparing = yield* Effect.forkChild(
+        prepare({ environmentId, attachments: [fileBackedImage], supportsImageUploads: true }),
+      );
+      yield* Effect.promise(() => started.promise);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+
+      const exit = preparing.pollUnsafe();
+      expect(exit, "the upload is still waiting after 10 minutes without progress").toBeDefined();
+      const failure = yield* Effect.flip(Fiber.join(preparing));
+      expect(shouldRetryThreadOutboxDelivery(failure)).toBe(true);
+      expect(removeCallsFor(MINTED_ID)).toBe(1);
+    }),
+  );
+
   it.effect.each([
     { status: 429, retry: true },
     { status: 503, retry: true },
