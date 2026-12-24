@@ -10,6 +10,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
@@ -912,6 +913,42 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         ),
       );
     }),
+  );
+
+  it.effect("claims an answer while the turn start that waits for it is still running", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const key = "outbox-answer-during-start";
+      const threadId = ThreadId.make(`thread:${key}`);
+      const startId = `effect:${key}:start`;
+      const answerId = `effect:${key}:answer`;
+      yield* outbox.enqueue([
+        {
+          id: startId,
+          commandId: CommandId.make(`command:${key}:start`),
+          threadId,
+          request: { type: "provider-turn.start", runId: RunId.make(`run:${key}`) },
+        },
+      ]);
+      const start = yield* outbox.claimNext({ workerId: "answer-worker", lane: "turns" });
+      assert.equal(Option.getOrThrow(start).id, startId);
+
+      yield* outbox.enqueue([
+        {
+          id: answerId,
+          commandId: CommandId.make(`command:${key}:answer`),
+          threadId,
+          request: {
+            type: "runtime-request.respond",
+            providerSessionId: ProviderSessionId.make(`provider-session:${key}`),
+            requestId: RuntimeRequestId.make(`runtime-request:${key}`),
+            decision: "accept",
+          },
+        },
+      ]);
+      const answer = yield* outbox.claimNext({ workerId: "answer-worker", lane: "control" });
+      assert.equal(Option.getOrUndefined(answer)?.id, answerId);
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
   it.effect(
