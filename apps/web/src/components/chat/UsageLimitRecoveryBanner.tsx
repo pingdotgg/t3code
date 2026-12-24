@@ -36,7 +36,6 @@ type RecoveryProps = {
   recovery: OrchestrationV2LimitRecovery | null;
   timestampFormat: TimestampFormat;
   resetPassed?: boolean;
-  displayPassed?: boolean;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
 };
 
@@ -49,7 +48,7 @@ function parseEpochMs(isoDate: string | null): number | null {
 function limitRecoveryScheduleState(
   props: Pick<
     RecoveryProps,
-    "runId" | "resetAt" | "stoppedAt" | "settled" | "requestPending" | "recovery" | "snoozedUntil"
+    "runId" | "resetAt" | "stoppedAt" | "settled" | "requestPending" | "recovery"
   >,
 ) {
   // The server refuses recovery changes while a request is pending.
@@ -63,14 +62,7 @@ function limitRecoveryScheduleState(
     props.recovery?.runId === props.runId &&
     props.recovery.resetAt === props.resetAt &&
     props.recovery.autoResume;
-  const displayAt =
-    resumes &&
-    props.resetAt &&
-    props.snoozedUntil &&
-    Date.parse(props.snoozedUntil) > Date.parse(props.resetAt)
-      ? props.snoozedUntil
-      : props.resetAt;
-  return { canSchedule, resumes, displayAt };
+  return { canSchedule, resumes };
 }
 
 export function useUsageLimitRecoveryBannerItem(
@@ -79,11 +71,9 @@ export function useUsageLimitRecoveryBannerItem(
 ): ComposerBannerStackItem | null {
   const currentMessages = useMessages();
   const resolve = providedResolve ?? currentMessages;
-  const displayAt = props === null ? null : limitRecoveryScheduleState(props).displayAt;
   const resetPassed = useDeadlinePassed(props === null ? null : parseEpochMs(props.resetAt));
-  const displayPassed = useDeadlinePassed(parseEpochMs(displayAt));
   if (props === null) return null;
-  return usageLimitRecoveryBannerItem({ ...props, resetPassed, displayPassed }, resolve);
+  return usageLimitRecoveryBannerItem({ ...props, resetPassed }, resolve);
 }
 
 function usageLimitRecoveryBannerItem(
@@ -91,23 +81,20 @@ function usageLimitRecoveryBannerItem(
   resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const { runId, errorCode, resetAt, timestampFormat } = props;
-  const { canSchedule, resumes, displayAt } = limitRecoveryScheduleState(props);
+  const { canSchedule, resumes } = limitRecoveryScheduleState(props);
   const resetAtMs = parseEpochMs(resetAt);
-  const displayAtMs = parseEpochMs(displayAt);
   const resetPassed = props.resetPassed ?? (resetAtMs !== null && resetAtMs <= Date.now());
-  const displayPassed = props.displayPassed ?? (displayAtMs !== null && displayAtMs <= Date.now());
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const recoveryActions = canSchedule ? (
     <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
   ) : null;
-  const resumesUpcoming = resumes && !displayPassed;
-  const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const formattedTime = shownAt
-    ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
+  const resumesUpcoming = resumes && !resetPassed;
+  const formattedTime = resetAt
+    ? formatUpcomingTimestamp(resetAt, timestampFormat, undefined, undefined, resolve)
     : null;
   const resetDescription =
-    props.isRetry && displayPassed
+    props.isRetry && resetPassed
       ? resolve(msg("Waiting to retry"))
       : formattedTime !== null
         ? resumesUpcoming
