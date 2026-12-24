@@ -9,9 +9,11 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -90,9 +92,12 @@ import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComp
 import { mergeListSlices, parseResumePoint } from "../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
+import * as ServerConfig from "../config.ts";
+import { makeScratchRoot, scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -974,6 +979,15 @@ const make = Effect.gen(function* () {
   const toPullRequestError = toPullRequestErrorWith(requirementOf);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const projects = yield* ProjectService.ProjectService;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const { baseDir } = yield* ServerConfig.ServerConfig;
+  const vcsDrivers = yield* VcsDriverRegistry.VcsDriverRegistry;
+  const scratchFolder = scratchFolderRoot(baseDir, yield* Path.Path);
+  const { scratchRoot } = yield* makeScratchRoot(
+    vcsDrivers
+      .detect({ cwd: baseDir })
+      .pipe(Effect.map((handle) => (handle?.kind === "git" ? handle.repository.rootPath : null))),
+  );
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const sourceControlProviders = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const rateLimits = yield* SourceControlRateLimit.SourceControlRateLimit;
@@ -1107,16 +1121,44 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.map((resolved) => new Map(resolved)));
   });
 
+  let realScratchFolder: string | undefined;
+  // The No project shell among `shells`, when it holds clones a listing has to leave out. Resolving
+  // the No project root asks Git and the disk, so only a project at the scratch path gets that far.
+  const scratchProjectWithClones = Effect.fnUntraced(function* (
+    shells: ReadonlyArray<OrchestrationProjectShell>,
+  ) {
+    const holdClones = shells.filter((project) =>
+      project.trackedFolders?.some((folder) => folder.discovered === true),
+    );
+    const at = (root: string) => holdClones.find((project) => project.workspaceRoot === root);
+    if (holdClones.length === 0) return undefined;
+    if (at(scratchFolder) === undefined) {
+      // A symlinked scratch folder can keep No project at its target. Looked up once per server.
+      realScratchFolder ??= yield* fileSystem
+        .realPath(scratchFolder)
+        .pipe(Effect.orElseSucceed(() => scratchFolder));
+      if (at(realScratchFolder) === undefined) return undefined;
+    }
+    // None when No project is off, and a project at that path is then one of the user's own.
+    return Option.getOrUndefined(Option.map(yield* scratchRoot, at));
+  });
+
+  /**
+   * `forListing` leaves out the repositories cloned in No project threads' folders, which are not
+   * the user's projects. Reads that name a pull request or one project still go through them.
+   */
   const listWorkspaceProjects = (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    forListing = false,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
     Effect.flatMap(sharedProjectReads, (shared) => {
-      if (shared === null || !shared.open) return readWorkspaceProjects(filter);
-      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
+      const listing = forListing && filter.projectId === undefined;
+      if (shared === null || !shared.open) return readWorkspaceProjects(filter, listing);
+      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host, listing]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
       return Effect.cached(
-        readWorkspaceProjects(filter).pipe(
+        readWorkspaceProjects(filter, listing).pipe(
           // Drop a failed read before any waiter sees it, so the next lookup reads again.
           Effect.tapCause(() => Effect.sync(() => shared.reads.delete(key))),
         ),
@@ -1216,6 +1258,7 @@ const make = Effect.gen(function* () {
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    listing: boolean,
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
@@ -1246,6 +1289,8 @@ const make = Effect.gen(function* () {
             ),
       { concurrency: REPOSITORY_CONCURRENCY },
     );
+    const scratch = listing ? yield* scratchProjectWithClones(rawShells) : undefined;
+    const unlisted = new Set<OrchestrationProjectShell>();
     // A multi-repository project's folder is usually not a repository itself: each tracked
     // repository stands in as the project, checked out at its own folder.
     const expanded = (yield* Effect.forEach(
@@ -1256,11 +1301,14 @@ const make = Effect.gen(function* () {
           (folder) =>
             repositoryIdentities.resolve(folder.path).pipe(
               Effect.orElseSucceed(() => null),
-              Effect.map((repositoryIdentity) =>
-                repositoryIdentity === null
-                  ? []
-                  : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
-              ),
+              Effect.map((repositoryIdentity) => {
+                if (repositoryIdentity === null) return [];
+                const checkout = { ...project, workspaceRoot: folder.path, repositoryIdentity };
+                if (project.id === scratch?.id && folder.discovered === true) {
+                  unlisted.add(checkout);
+                }
+                return [checkout];
+              }),
             ),
           { concurrency: REPOSITORY_CONCURRENCY },
         ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
@@ -1323,7 +1371,8 @@ const make = Effect.gen(function* () {
           projectRepos.push(repoEntry);
         }
       }
-      if (seen.has(key)) continue;
+      // The repository index above still covers an unlisted clone, so refreshes reach its threads.
+      if (unlisted.has(project) || seen.has(key)) continue;
       seen.add(key);
       if (api === null) {
         const counted = unimplemented.get(host);
@@ -1825,7 +1874,7 @@ const make = Effect.gen(function* () {
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+    } = yield* listWorkspaceProjects(input, true);
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -3324,7 +3373,7 @@ const make = Effect.gen(function* () {
   const filterOptions: PullRequestService["Service"]["filterOptions"] = Effect.fn(
     "PullRequestService.filterOptions",
   )(function* (input) {
-    const { supported } = yield* listWorkspaceProjects(input);
+    const { supported } = yield* listWorkspaceProjects(input, true);
     // Worktrees of one checkout are separate projects over the same repository.
     const repositories = [
       ...new Map(supported.map((project) => [project.cursorKey, project])).values(),

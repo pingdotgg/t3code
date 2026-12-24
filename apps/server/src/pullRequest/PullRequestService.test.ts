@@ -16,6 +16,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -324,6 +325,98 @@ it.effect(
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
     }),
+);
+
+it.effect("leaves clones in No project threads out of listings but still reads through them", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "pr-scratch-" });
+    const clone = `${baseDir}/scratch/thread/app`;
+    const cloneOfApp = `${baseDir}/scratch/thread/other`;
+    const added = "/work/added";
+    const repositories: Record<string, string> = {
+      [clone]: "acme/clone",
+      [cloneOfApp]: "acme/app",
+      [added]: "acme/added",
+    };
+    const detailCwds: Array<string> = [];
+    const makeScratchService = makeService({
+      baseDir,
+      projects: [
+        {
+          ...project({ id: "scratch", title: "No project", workspaceRoot: `${baseDir}/scratch` }),
+          trackedFolders: [
+            { name: "app", path: clone, discovered: true },
+            { name: "other", path: cloneOfApp, discovered: true },
+            { name: "added", path: added },
+          ],
+        },
+        project({
+          id: "app",
+          title: "app",
+          workspaceRoot: "/work/app",
+          repository: "acme/app",
+          provider: "gitlab",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+          getChangeRequest: ({ cwd }) =>
+            Effect.sync(() => {
+              detailCwds.push(cwd);
+              return hostedChangeRequest("Body");
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(
+          repositories[cwd] === undefined
+            ? null
+            : project({
+                id: "x",
+                title: "x",
+                workspaceRoot: cwd,
+                repository: repositories[cwd],
+                provider: "gitlab",
+              }).repositoryIdentity!,
+        ),
+    });
+    const service = yield* makeScratchService;
+    const scratch = "scratch" as ProjectId;
+    const listed = (input: Partial<PullRequestListInput>, from = service) =>
+      from
+        .list({ state: "open", ...input })
+        .pipe(
+          Effect.map(({ entries }) =>
+            entries.map(({ projectId, repository }) => `${projectId} ${repository}`).toSorted(),
+          ),
+        );
+    // The user's own checkout of a repository is listed even though a thread cloned it too.
+    const expected = ["app acme/app", "scratch acme/added"];
+    assert.deepStrictEqual(yield* listed({}), expected);
+    assert.deepStrictEqual(yield* listed({ projectIds: [scratch, "app" as ProjectId] }), expected);
+    assert.isTrue(yield* service.servesProject(scratch));
+    yield* service.detail({
+      projectId: scratch,
+      host: "gitlab.com",
+      repository: "acme/clone",
+      number: 1,
+    });
+    assert.deepStrictEqual(detailCwds, [clone]);
+
+    // No project is off when the T3 home is inside a repository, so this is a project like any other.
+    yield* fileSystem.makeDirectory(`${baseDir}/.git/objects`, { recursive: true });
+    yield* fileSystem.makeDirectory(`${baseDir}/.git/refs`);
+    yield* fileSystem.writeFileString(`${baseDir}/.git/HEAD`, "ref: refs/heads/main\n");
+    const inRepository = yield* listed({}, yield* makeScratchService);
+    assert.include(inRepository, "scratch acme/clone");
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>

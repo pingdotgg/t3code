@@ -231,44 +231,22 @@ const isGitMissing = (error: GitManagerServiceError) =>
   PlatformError.isPlatformError(error.cause.cause) &&
   error.cause.cause.reason._tag === "NotFound";
 
-const make = Effect.gen(function* () {
+/**
+ * Resolves the No project root. Apart from the service because `PullRequestService` needs it too
+ * and sits below the Git workflow this service uses. The caller supplies how to find the Git
+ * repository that holds the T3 home.
+ */
+export const makeScratchRoot = Effect.fnUntraced(function* <E>(
+  baseDirRepositoryRoot: Effect.Effect<string | null, E>,
+) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
-  const git = yield* GitVcsDriver.GitVcsDriver;
   const projects = yield* ProjectService.ProjectService;
-  const random = yield* SecureRandom.SecureRandom;
-
-  // Non-recursive mkdir atomically claims a name; racers move on after AlreadyExists.
-  const claimFreeFolder = Effect.fnUntraced(function* <E>(
-    folderFor: (attempt: number) => Effect.Effect<Option.Option<string>, E>,
-    onError: (folder: string, cause: PlatformError.PlatformError) => E,
-    isOwned: (folder: string) => Effect.Effect<boolean, E> = () => Effect.succeed(false),
-  ) {
-    for (let attempt = 1; ; attempt++) {
-      const folder = yield* folderFor(attempt);
-      if (Option.isNone(folder)) return folder;
-      const claimed = yield* fileSystem.makeDirectory(folder.value).pipe(
-        Effect.as(true),
-        Effect.catchIf(
-          (error) => error.reason._tag === "AlreadyExists",
-          () => Effect.succeed(false),
-        ),
-        Effect.mapError((cause) => onError(folder.value, cause)),
-      );
-      if (!claimed) continue;
-      const release = fileSystem.remove(folder.value).pipe(Effect.ignoreCause);
-      const owned = yield* isOwned(folder.value).pipe(Effect.onError(() => release));
-      if (!owned) return folder;
-      yield* release;
-    }
-  });
 
   // Scratch inside a checkout would inherit its git status and checkpoints; require a data dir outside work trees.
   const [probe, invalidate] = yield* Effect.cachedInvalidateWithTTL(
-    gitWorkflow.repositoryRoot(config.baseDir).pipe(
-      Effect.catchIf(isGitMissing, () => Effect.succeed(null)),
+    baseDirRepositoryRoot.pipe(
       Effect.flatMap(
         (repositoryRoot): Effect.Effect<Result.Result<string, ScratchUnavailableError>> => {
           if (repositoryRoot === null) {
@@ -319,6 +297,50 @@ const make = Effect.gen(function* () {
     Effect.onInterrupt(() => invalidate),
     Effect.flatMap(rootFromProbe),
   );
+
+  return { scratchProbe, scratchProjectRoot, scratchRoot, settledScratchRoot };
+});
+
+const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const projects = yield* ProjectService.ProjectService;
+  const random = yield* SecureRandom.SecureRandom;
+
+  // Non-recursive mkdir atomically claims a name; racers move on after AlreadyExists.
+  const claimFreeFolder = Effect.fnUntraced(function* <E>(
+    folderFor: (attempt: number) => Effect.Effect<Option.Option<string>, E>,
+    onError: (folder: string, cause: PlatformError.PlatformError) => E,
+    isOwned: (folder: string) => Effect.Effect<boolean, E> = () => Effect.succeed(false),
+  ) {
+    for (let attempt = 1; ; attempt++) {
+      const folder = yield* folderFor(attempt);
+      if (Option.isNone(folder)) return folder;
+      const claimed = yield* fileSystem.makeDirectory(folder.value).pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => error.reason._tag === "AlreadyExists",
+          () => Effect.succeed(false),
+        ),
+        Effect.mapError((cause) => onError(folder.value, cause)),
+      );
+      if (!claimed) continue;
+      const release = fileSystem.remove(folder.value).pipe(Effect.ignoreCause);
+      const owned = yield* isOwned(folder.value).pipe(Effect.onError(() => release));
+      if (!owned) return folder;
+      yield* release;
+    }
+  });
+
+  const { scratchProbe, scratchProjectRoot, scratchRoot, settledScratchRoot } =
+    yield* makeScratchRoot(
+      gitWorkflow
+        .repositoryRoot(config.baseDir)
+        .pipe(Effect.catchIf(isGitMissing, () => Effect.succeed(null))),
+    );
 
   const makeScratchFolder = (folder: string) =>
     fileSystem
