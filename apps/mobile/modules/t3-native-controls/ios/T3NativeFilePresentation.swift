@@ -207,8 +207,18 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
     try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
   }
 
+  /// A link named like a file can serve a page about it (a forge's file view), or an error when it
+  /// needs the browser's login. JS matches this message and opens the link in the browser.
+  nonisolated private static var webLinkMismatch: Error {
+    NSError(
+      domain: "T3NativePresentation",
+      code: 4,
+      userInfo: [NSLocalizedDescriptionKey: "The link did not serve the file."]
+    )
+  }
+
   /// Writes the bytes behind a file, data or http(s) URL to `destination`, returning the MIME type it declares.
-  nonisolated private static func copyOriginal(_ url: URL, to destination: URL) async throws -> String? {
+  nonisolated private static func copyOriginal(_ url: URL, to destination: URL, webLink: Bool) async throws -> String? {
     if url.isFileURL {
       try FileManager.default.copyItem(at: url, to: destination)
       return nil
@@ -220,7 +230,7 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
     guard ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { throw URLError(.unsupportedURL) }
     let (temporaryFile, response) = try await URLSession.shared.download(from: url)
     guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
-      throw URLError(.badServerResponse)
+      throw webLink ? webLinkMismatch : URLError(.badServerResponse)
     }
     try FileManager.default.moveItem(at: temporaryFile, to: destination)
     return response.mimeType
@@ -233,7 +243,7 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     do {
       let download = directory.appendingPathComponent("original")
-      let mimeType = try await copyOriginal(url, to: download)
+      let mimeType = try await copyOriginal(url, to: download, webLink: webLink)
       try Task.checkCancellation()
       // Detect images and PDFs by content; preserve other extensions so Quick Look can decide support.
       let filename = URL(fileURLWithPath: title).lastPathComponent as NSString
@@ -249,13 +259,7 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
         // ImageIO cannot read SVG, and served images such as QR codes often have no extension.
         type = .svg
       } else if webLink, ["text/html", "application/xhtml+xml"].contains(mimeType?.lowercased() ?? "") {
-        // A link named like a file can serve a page about it (a forge's file view); JS opens the
-        // link in the browser instead of handing the page to Quick Look under the file's extension.
-        throw NSError(
-          domain: "T3NativePresentation",
-          code: 4,
-          userInfo: [NSLocalizedDescriptionKey: "The link served a web page instead of the file."]
-        )
+        throw webLinkMismatch
       }
       let fileExtension: String
       if let type {

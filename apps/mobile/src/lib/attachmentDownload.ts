@@ -193,7 +193,10 @@ export function nativeViewerErrorMessage(cause: unknown, m: M): string {
     : m(msg("The file could not be opened. Check the connection and try again."));
 }
 
-/** The response is not the file its URL names, such as a forge's page about that file. */
+/**
+ * The response is not the file its URL names: a forge's page about that file, or an HTTP error from
+ * a site that wants the browser's login.
+ */
 export class FileResponseMismatchError extends Schema.TaggedError<FileResponseMismatchError>()(
   "FileResponseMismatchError",
   { message: Schema.String },
@@ -201,25 +204,27 @@ export class FileResponseMismatchError extends Schema.TaggedError<FileResponseMi
 
 const isFileResponseMismatchError = Schema.is(FileResponseMismatchError);
 
-/** iOS reports the same case from its native viewer, which reads the response's Content-Type. */
+/** Native code reports it by message: the iOS viewer, and expo-file-system for an HTTP error. */
 export function isFileResponseMismatch(cause: unknown): boolean {
   return (
     isFileResponseMismatchError(cause) ||
-    (cause instanceof Error && /served a web page/i.test(cause.message))
+    (cause instanceof Error &&
+      (/did not serve the file|response has status: \d/i.test(cause.message) ||
+        isFileResponseMismatch(cause.cause)))
   );
 }
 
-/** Saves the file a web link names, unless the server sends a web page in its place. */
+/** Saves the file a web link names, unless the server answers with an error or a web page. */
 async function downloadWebLink(uri: string, file: ExpoFile, signal: AbortSignal): Promise<void> {
   // expo/fetch, not File.downloadFileAsync: that one does not return the Content-Type.
   const { fetch } = await import("expo/fetch");
   const response = await fetch(uri, { signal });
-  if (!response.ok || !response.body) throw new Error(`The link returned ${response.status}.`);
   const mimeType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-  if (mimeType === "text/html" || mimeType === "application/xhtml+xml") {
-    await response.body.cancel();
-    throw new FileResponseMismatchError({ message: "The link served a web page." });
+  if (!response.ok || mimeType === "text/html" || mimeType === "application/xhtml+xml") {
+    await response.body?.cancel();
+    throw new FileResponseMismatchError({ message: "The link did not serve the file." });
   }
+  if (!response.body) throw new Error("The link returned no content.");
   await response.body.pipeTo(file.writableStream(), { signal });
 }
 
