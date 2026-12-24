@@ -9017,8 +9017,6 @@
   "9540ac14fc2ed0ee": "Benutzerdefiniert (OpenAI-kompatibel)",
   "a4ac071959ee3a5d": "Gib eine Adresse mit http:// oder https:// ein.",
   "1793f7e5eb11a599": "Gib den API-Schlüssel ein.",
-  "1c23a00ae67aca65": "Es funktioniert.",
-  "cd043ba0ef5cc2b0": "Bittet ein Modell um ein paar Wörter.",
   "e154835da5c058b1": "Test",
   "ecea0195303bda42": "Wird getestet…",
   "dd34523bd7749fdc": "Test fehlgeschlagen",
@@ -9212,5 +9210,13 @@
   "dbcb24b060cb8669": "Logische Bytes",
   "002cdca641ce0cb6": "Alle I/O-Bytes",
   "bed764f3d7060bcc": "Vor Ablauf des Caches",
-  "85a695899f0fee37": "Für Claude-Threads mit über 200.000 Tokens. „Vor Ablauf des Caches“ ist Beta."
+  "85a695899f0fee37": "Für Claude-Threads mit über 200.000 Tokens. „Vor Ablauf des Caches“ ist Beta.",
+  "c6132779c1e7afef": "Bittet ein Modell um ein paar Wörter",
+  "2017f50f8e3dbf05": "Funktioniert",
+  "51de7858c12b0b21": "Verbinde eine Umgebung, in der dieser Textgenerator eingeschaltet ist.",
+  "64f8b95e206833c8": "Modelle schließen",
+  "a5a8add2948abdeb": [["name"], ", Modell-ID ", ["id"], " kopieren"],
+  "81455f5b24e73e15": "Keine Modelle",
+  "a9b91d063ebaeefd": "Der Dienst listet keine auf.",
+  "27b707093b09ad86": "Modelle konnten nicht geladen werden"
 }

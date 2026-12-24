@@ -8617,8 +8617,6 @@
   "9540ac14fc2ed0ee": "Anpassad (OpenAI-kompatibel)",
   "a4ac071959ee3a5d": "Ange en adress med http:// eller https://.",
   "1793f7e5eb11a599": "Ange API-nyckeln.",
-  "1c23a00ae67aca65": "Det fungerar.",
-  "cd043ba0ef5cc2b0": "Ber en modell om några ord.",
   "e154835da5c058b1": "Testa",
   "ecea0195303bda42": "Testar…",
   "dd34523bd7749fdc": "Testet misslyckades",
@@ -8812,5 +8810,13 @@
   "dbcb24b060cb8669": "Logiska byte",
   "002cdca641ce0cb6": "Alla I/O-byte",
   "bed764f3d7060bcc": "Innan cachen går ut",
-  "85a695899f0fee37": "För Claude-trådar över 200 000 tokens. ”Innan cachen går ut” är i beta."
+  "85a695899f0fee37": "För Claude-trådar över 200 000 tokens. ”Innan cachen går ut” är i beta.",
+  "c6132779c1e7afef": "Ber en modell om några ord",
+  "2017f50f8e3dbf05": "Fungerar",
+  "51de7858c12b0b21": "Anslut en miljö där den här textgeneratorn är på.",
+  "64f8b95e206833c8": "Stäng modeller",
+  "a5a8add2948abdeb": [["name"], ", kopiera modell-ID ", ["id"]],
+  "81455f5b24e73e15": "Inga modeller",
+  "a9b91d063ebaeefd": "Tjänsten listar inga.",
+  "27b707093b09ad86": "Det gick inte att läsa in modellerna"
 }

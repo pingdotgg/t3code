@@ -9510,8 +9510,6 @@
   "9540ac14fc2ed0ee": "Niestandardowy (zgodny z OpenAI)",
   "a4ac071959ee3a5d": "Wpisz adres http:// lub https://.",
   "1793f7e5eb11a599": "Wpisz klucz API.",
-  "1c23a00ae67aca65": "Działa.",
-  "cd043ba0ef5cc2b0": "Prosi model o kilka słów.",
   "e154835da5c058b1": "Testuj",
   "ecea0195303bda42": "Testowanie…",
   "dd34523bd7749fdc": "Test nie powiódł się",
@@ -9705,5 +9703,13 @@
   "dbcb24b060cb8669": "Bajty logiczne",
   "002cdca641ce0cb6": "Wszystkie bajty we/wy",
   "bed764f3d7060bcc": "Przed wygaśnięciem cache",
-  "85a695899f0fee37": "Wątki Claude powyżej 200 000 tokenów. „Przed wygaśnięciem cache” to beta."
+  "85a695899f0fee37": "Wątki Claude powyżej 200 000 tokenów. „Przed wygaśnięciem cache” to beta.",
+  "c6132779c1e7afef": "Prosi model o kilka słów",
+  "2017f50f8e3dbf05": "Działa",
+  "51de7858c12b0b21": "Połącz środowisko, w którym ten generator tekstu jest włączony.",
+  "64f8b95e206833c8": "Zamknij modele",
+  "a5a8add2948abdeb": [["name"], ", kopiuj identyfikator modelu ", ["id"]],
+  "81455f5b24e73e15": "Brak modeli",
+  "a9b91d063ebaeefd": "Usługa nie podaje żadnych.",
+  "27b707093b09ad86": "Nie udało się wczytać modeli"
 }

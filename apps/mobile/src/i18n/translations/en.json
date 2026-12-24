@@ -8365,8 +8365,6 @@
   "9540ac14fc2ed0ee": "Custom (OpenAI-compatible)",
   "a4ac071959ee3a5d": "Enter an http:// or https:// address.",
   "1793f7e5eb11a599": "Enter the API key.",
-  "1c23a00ae67aca65": "It works.",
-  "cd043ba0ef5cc2b0": "Asks a model for a few words.",
   "e154835da5c058b1": "Test",
   "ecea0195303bda42": "Testing…",
   "dd34523bd7749fdc": "Test failed",
@@ -8560,5 +8558,13 @@
   "dbcb24b060cb8669": "Logical bytes",
   "002cdca641ce0cb6": "All I/O bytes",
   "bed764f3d7060bcc": "Before cache expires",
-  "85a695899f0fee37": "For Claude threads over 200,000 tokens. “Before cache expires” is in beta."
+  "85a695899f0fee37": "For Claude threads over 200,000 tokens. “Before cache expires” is in beta.",
+  "c6132779c1e7afef": "Asks a model for a few words",
+  "2017f50f8e3dbf05": "Works",
+  "51de7858c12b0b21": "Connect an environment that has this text generator turned on.",
+  "64f8b95e206833c8": "Close models",
+  "a5a8add2948abdeb": [["name"], ", copy model ID ", ["id"]],
+  "81455f5b24e73e15": "No models",
+  "a9b91d063ebaeefd": "The service lists none.",
+  "27b707093b09ad86": "Couldn't load the models"
 }

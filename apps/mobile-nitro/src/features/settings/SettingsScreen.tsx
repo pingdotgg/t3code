@@ -132,6 +132,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "AddUsageSource":
     case "TextGenerator":
     case "TextGeneratorForm":
+    case "TextGeneratorModels":
     case "AddProvider":
     case "AddProviderEnvironments":
     case "AddProviderAgent":

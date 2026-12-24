@@ -8857,8 +8857,6 @@
   "9540ac14fc2ed0ee": "Personalizado (compatible con OpenAI)",
   "a4ac071959ee3a5d": "Introduce una dirección http:// o https://.",
   "1793f7e5eb11a599": "Introduce la clave de API.",
-  "1c23a00ae67aca65": "Funciona.",
-  "cd043ba0ef5cc2b0": "Pide unas palabras a un modelo.",
   "e154835da5c058b1": "Probar",
   "ecea0195303bda42": "Probando…",
   "dd34523bd7749fdc": "La prueba falló",
@@ -9052,5 +9050,13 @@
   "dbcb24b060cb8669": "Bytes lógicos",
   "002cdca641ce0cb6": "Todos los bytes de E/S",
   "bed764f3d7060bcc": "Antes de caducar la caché",
-  "85a695899f0fee37": "Hilos de Claude de más de 200.000 tokens. «Antes de caducar la caché»: beta."
+  "85a695899f0fee37": "Hilos de Claude de más de 200.000 tokens. «Antes de caducar la caché»: beta.",
+  "c6132779c1e7afef": "Pide unas palabras a un modelo",
+  "2017f50f8e3dbf05": "Funciona",
+  "51de7858c12b0b21": "Conecta un entorno que tenga activado este generador de texto.",
+  "64f8b95e206833c8": "Cerrar modelos",
+  "a5a8add2948abdeb": [["name"], ", copiar ID de modelo ", ["id"]],
+  "81455f5b24e73e15": "Sin modelos",
+  "a9b91d063ebaeefd": "El servicio no muestra ninguno.",
+  "27b707093b09ad86": "No se pudieron cargar los modelos"
 }

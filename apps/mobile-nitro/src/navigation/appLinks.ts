@@ -130,6 +130,7 @@ export type SettingsLinkScreen =
         | "AddUsageSource"
         | "TextGenerator"
         | "TextGeneratorForm"
+        | "TextGeneratorModels"
         | "AddProvider"
         | "AddProviderEnvironments"
         | "AddProviderAgent"

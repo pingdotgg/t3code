@@ -10,6 +10,7 @@ import {
   removeTextGenerator,
   setTextGeneratorEnabled,
   testTextGenerator,
+  textGeneratorFailure,
   textGeneratorLock,
   type TextGeneratorRow,
 } from "@t3tools/client-runtime/text-generators";
@@ -78,18 +79,9 @@ export function SettingsTextGeneratorRouteScreen({
   const test = async () => {
     setBusy("test");
     setTested(null);
-    const { failed } = await testTextGenerator(testable, textGeneratorCommands.listModels);
+    const outcome = await testTextGenerator(testable, textGeneratorCommands.listModels);
     setBusy(null);
-    setTested({
-      problem:
-        failed.length === 0
-          ? null
-          : failed
-              .map(({ environment, reason }) =>
-                single ? reason(m) : `${environment.label}: ${reason(m)}`,
-              )
-              .join("\n"),
-    });
+    setTested({ problem: textGeneratorFailure(outcome, single, m) });
   };
   const remove = () => {
     const last = editable.length === cells.length;
@@ -154,21 +146,27 @@ export function SettingsTextGeneratorRouteScreen({
                     : showReason(gt`Connection`, row.config.baseUrl)
                 }
               />
+              {testable.length === 0 ? null : (
+                <ListRow
+                  label={gt`Models`}
+                  onPress={() =>
+                    navigation.navigate("SettingsTextGeneratorModels", { generatorKey: row.key })
+                  }
+                />
+              )}
             </SettingsSection>
             {testable.length === 0 ? null : (
-              <SettingsSection
-                footer={
-                  tested !== null && testProblem === null
-                    ? gt`It works.`
-                    : gt`Asks a model for a few words.`
-                }
-              >
+              <SettingsSection>
                 <ListActionRow
                   icon="checkmark.circle"
                   label={busy === "test" ? gt`Testing…` : gt({ context: "verb" })`Test`}
                   loading={busy === "test"}
                   disabled={busy !== null}
-                  problem={testProblem === null ? undefined : gt`Test failed`}
+                  {...(testProblem === null
+                    ? {
+                        description: tested === null ? gt`Asks a model for a few words` : gt`Works`,
+                      }
+                    : { problem: gt`Test failed` })}
                   onPress={() =>
                     testProblem === null
                       ? void test()

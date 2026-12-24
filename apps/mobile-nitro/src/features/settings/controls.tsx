@@ -418,6 +418,8 @@ export function ActionRow(props: {
   readonly busy?: boolean;
   /** That the row's last action failed, in one line. */
   readonly problem?: string | undefined;
+  /** What it does or how it went, in one line; `problem` replaces it. */
+  readonly line?: string | undefined;
   /** Spins while busy, for what can take minutes. */
   readonly spinner?: boolean;
   readonly disabled?: boolean;
@@ -427,12 +429,13 @@ export function ActionRow(props: {
   const theme = useTheme();
   const danger = props.destructive === true ? theme.danger : undefined;
   const inert = props.disabled === true || props.busy === true;
+  const line = props.problem ?? props.line;
   const title = (
     <Text
       fontSize={17}
       color={inert ? theme.tertiary : (danger ?? theme.foreground)}
       numberOfLines={0}
-      {...(props.problem === undefined ? { layout: { flex: 1 } } : {})}
+      {...(line === undefined ? { layout: { flex: 1 } } : {})}
     >
       {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
     </Text>
@@ -449,13 +452,18 @@ export function ActionRow(props: {
       }}
     >
       <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
-      {props.problem === undefined ? (
+      {line === undefined ? (
         title
       ) : (
         <View layout={{ flex: 1, gap: 2, paddingTop: 10, paddingBottom: 10 }}>
           {title}
-          <Text fontSize={14} color={theme.danger} numberOfLines={1} ellipsizeMode="tail">
-            {props.problem}
+          <Text
+            fontSize={14}
+            color={props.problem === undefined ? theme.muted : theme.danger}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {line}
           </Text>
         </View>
       )}

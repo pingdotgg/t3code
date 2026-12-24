@@ -7,12 +7,19 @@ import {
   type ServerSettings,
   TextGeneratorConfig,
   type TextGeneratorKind,
+  type TextGeneratorModel,
   type TextGeneratorUpdate,
 } from "@t3tools/contracts/settings";
+import { foldSearchText } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
-import { type M, mSource, msg } from "gt-i18n";
+import { type M, mSource, msg, type Msg } from "gt-i18n";
 
 import {
   type EnvironmentFormChoice,
@@ -28,6 +35,7 @@ import {
   sortMatrixRows,
   writeToEnvironments,
 } from "./environmentMatrix.ts";
+import { errorDisplayMessage } from "./errors/index.ts";
 import { providerClients } from "./providerClients.ts";
 import { type ProvidersEnvironment, providerSettingLock } from "./providersMatrix.ts";
 import {
@@ -37,7 +45,7 @@ import {
   secretSettingDraftValue,
   settingSecretSources,
 } from "./secretRequest.ts";
-import type { AtomCommandResult } from "./state/runtime.ts";
+import type { AtomCommand, AtomCommandResult } from "./state/runtime.ts";
 
 type TextGenerators = ServerSettings["textGenerators"];
 const decodeTextGenerator = Schema.decodeUnknownOption(TextGeneratorConfig);
@@ -385,6 +393,11 @@ const sameTextGenerator = (held: TextGeneratorDraft, sent: TextGeneratorDraft) =
 export const sameSentTextGenerator = (left: SentTextGenerator, right: SentTextGenerator) =>
   sameTextGenerator(left.draft, right.draft);
 
+interface ListModelsTarget {
+  readonly environmentId: EnvironmentId;
+  readonly input: ListTextGeneratorModelsInput;
+}
+
 export interface TextGeneratorCommands {
   /** The environment's settings now, not when the form last rendered. */
   readonly settings: (
@@ -398,10 +411,11 @@ export interface TextGeneratorCommands {
       >;
     },
   ) => Promise<AtomCommandResult<unknown, unknown>>;
-  readonly listModels: (target: {
-    readonly environmentId: EnvironmentId;
-    readonly input: ListTextGeneratorModelsInput;
-  }) => Promise<AtomCommandResult<ListTextGeneratorModelsResult, unknown>>;
+  readonly listModels: (
+    target: ListModelsTarget,
+  ) => Promise<AtomCommandResult<ListTextGeneratorModelsResult, unknown>>;
+  /** Has open model lists ask again: a saved key changes nothing else that a client can see. */
+  readonly rereadModels: (environmentId: EnvironmentId, id: ProviderInstanceId) => void;
 }
 
 /** Older servers reject `{ update }`; they keep the plain write they always took. */
@@ -415,7 +429,7 @@ export async function saveTextGenerator(
   environments: ReadonlyArray<ProvidersEnvironment>,
   { editing, preset, choice }: TextGeneratorForm,
   generator: TextGeneratorConfig,
-  { settings, update, listModels }: TextGeneratorCommands,
+  { settings, update, listModels, rereadModels }: TextGeneratorCommands,
 ): Promise<{
   readonly sent: SentTextGenerator;
   readonly outcome: EnvironmentWriteOutcome<ProvidersEnvironment>;
@@ -458,9 +472,14 @@ export async function saveTextGenerator(
     if (checked._tag === "Failure") return checked;
     if (editing === null) return update(environmentId, { textGenerators: { [id]: next } });
     // It can be removed during the check, and saving would add it back.
-    return readGenerator(settings(environmentId)?.textGenerators ?? {}, id) === undefined
-      ? REMOVED
-      : update(environmentId, { textGenerators: { [id]: updateEntry(environment, next) } });
+    if (readGenerator(settings(environmentId)?.textGenerators ?? {}, id) === undefined) {
+      return REMOVED;
+    }
+    const result = await update(environmentId, {
+      textGenerators: { [id]: updateEntry(environment, next) },
+    });
+    rereadModels(environmentId, id);
+    return result;
   });
   return { sent, outcome };
 }
@@ -507,3 +526,153 @@ export const testTextGenerator = (
         },
       }),
   );
+
+/** Why something failed, with the environment's name where it could be one of several. */
+export const textGeneratorFailure = (
+  { failed }: EnvironmentWriteOutcome<ProvidersEnvironment>,
+  single: boolean,
+  resolve: M = mSource,
+): string | null =>
+  failed.length === 0
+    ? null
+    : failed
+        .map(({ environment, reason }) =>
+          single ? reason(resolve) : `${environment.label}: ${reason(resolve)}`,
+        )
+        .join("\n");
+
+/** Asks the service for its models again, past the environment's own cache. */
+export async function refreshTextGeneratorModels(
+  cells: ReadonlyArray<TextGeneratorCell>,
+  { listModels, rereadModels }: Pick<TextGeneratorCommands, "listModels" | "rereadModels">,
+): Promise<EnvironmentWriteOutcome<ProvidersEnvironment>> {
+  const outcome = await writeToEnvironments(
+    cells.map(({ environment }) => environment),
+    (environment) =>
+      listModels({
+        environmentId: environment.environmentId,
+        input: {
+          id: cells.find((candidate) => candidate.environment === environment)!.id,
+          refresh: true,
+        },
+      }),
+  );
+  for (const { environment, id } of cells) rereadModels(environment.environmentId, id);
+  return outcome;
+}
+
+type ModelsKey = readonly [
+  environmentId: EnvironmentId,
+  id: ProviderInstanceId,
+  // The connection settings, so editing them asks again instead of reusing a stale list.
+  kind: TextGeneratorKind,
+  baseUrl: string,
+  apiKey: TextGeneratorConfig["apiKey"],
+];
+
+export const textGeneratorModelsKey = (
+  environmentId: EnvironmentId,
+  id: ProviderInstanceId,
+  { kind, baseUrl, apiKey }: TextGeneratorConfig,
+): string => JSON.stringify([environmentId, id, kind, baseUrl, apiKey] satisfies ModelsKey);
+
+/** Each saved generator's model list, by `textGeneratorModelsKey`. */
+export function createTextGeneratorModelAtoms<E>(
+  command: AtomCommand<ListModelsTarget, ListTextGeneratorModelsResult, E>,
+) {
+  const refreshCountAtom = Atom.family((key: string) =>
+    Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`text-generator-refresh:${key}`)),
+  );
+  const modelsAtom = Atom.family((key: string) => {
+    const [environmentId, id] = JSON.parse(key) as ModelsKey;
+    return Atom.make((get) => {
+      // Read again after a refresh; the server's cache already holds the new list by then.
+      get(refreshCountAtom(`${environmentId}:${id}`));
+      return command
+        .run(get.registry, { environmentId, input: { id } })
+        .pipe(Effect.map(({ models }) => models));
+    }).pipe(Atom.setIdleTTL(5 * 60_000), Atom.withLabel(`text-generator-models:${key}`));
+  });
+  return {
+    modelsAtom,
+    /** The lists for a JSON array of keys, in its order. */
+    catalogAtom: Atom.family((keys: string) =>
+      Atom.make((get) =>
+        (JSON.parse(keys) as ReadonlyArray<string>).map((key) => get(modelsAtom(key))),
+      ).pipe(Atom.withLabel(`text-generator-catalog:${keys}`)),
+    ),
+    /**
+     * Has open lists ask the server again. Needed after a saved key changes: clients only see the
+     * redaction marker, so the key does not change with it.
+     */
+    reread: (
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentId,
+      id: ProviderInstanceId,
+    ) => {
+      const atom = refreshCountAtom(`${environmentId}:${id}`);
+      registry.set(atom, registry.get(atom) + 1);
+    },
+  };
+}
+
+export interface TextGeneratorModelRow {
+  readonly id: string;
+  readonly name: string;
+  /** The environments that list it, when not all of them do. */
+  readonly where: string | Msg | null;
+}
+
+/** The models of a generator, each once, and what kept a list from loading. */
+export function textGeneratorModelRows(
+  cells: ReadonlyArray<TextGeneratorCell>,
+  results: ReadonlyArray<AsyncResult.AsyncResult<ReadonlyArray<TextGeneratorModel>, unknown>>,
+  query: string,
+  resolve: M = mSource,
+) {
+  const found = new Map<string, { readonly name: string; readonly labels: string[] }>();
+  const problems: string[] = [];
+  let loaded = 0;
+  let loading = false;
+  for (const [index, { environment }] of cells.entries()) {
+    const result = results[index];
+    // A list that loaded before stays while a newer request runs or after it failed.
+    const models = result && AsyncResult.getOrElse(result, () => null);
+    if (models) {
+      loaded += 1;
+      for (const { id, name } of models) {
+        const model = found.get(id) ?? { name, labels: [] };
+        model.labels.push(environment.label);
+        found.set(id, model);
+      }
+    }
+    if (result?._tag === "Failure") {
+      const reason = Cause.hasInterruptsOnly(result.cause)
+        ? resolve(msg("The connection dropped before this finished."))
+        : (errorDisplayMessage(Cause.squash(result.cause), resolve) ??
+          resolve(msg("The environment request failed.")));
+      problems.push(cells.length === 1 ? reason : `${environment.label}: ${reason}`);
+    } else if (!models) loading = true;
+  }
+  const needle = foldSearchText(query.trim());
+  return {
+    rows: [...found].flatMap(([id, { name, labels }]): TextGeneratorModelRow[] =>
+      foldSearchText(id).includes(needle) || foldSearchText(name).includes(needle)
+        ? [
+            {
+              id,
+              name,
+              where:
+                labels.length === loaded
+                  ? null
+                  : labels.length === 1
+                    ? labels[0]!
+                    : msg`${{ count: labels.length }} of ${{ total: loaded }}`,
+            },
+          ]
+        : [],
+    ),
+    loading,
+    problem: problems.length === 0 ? null : problems.join("\n"),
+  };
+}

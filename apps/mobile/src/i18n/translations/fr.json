@@ -8877,8 +8877,6 @@
   "9540ac14fc2ed0ee": "Personnalisé (compatible OpenAI)",
   "a4ac071959ee3a5d": "Saisissez une adresse http:// ou https://.",
   "1793f7e5eb11a599": "Saisissez la clé API.",
-  "1c23a00ae67aca65": "Cela fonctionne.",
-  "cd043ba0ef5cc2b0": "Demande quelques mots à un modèle.",
   "e154835da5c058b1": "Tester",
   "ecea0195303bda42": "Test en cours…",
   "dd34523bd7749fdc": "Échec du test",
@@ -9072,5 +9070,13 @@
   "dbcb24b060cb8669": "Octets logiques",
   "002cdca641ce0cb6": "Tous les octets d’E/S",
   "bed764f3d7060bcc": "Avant expiration du cache",
-  "85a695899f0fee37": "Fils Claude de plus de 200 000 tokens. « Avant expiration du cache » : bêta."
+  "85a695899f0fee37": "Fils Claude de plus de 200 000 tokens. « Avant expiration du cache » : bêta.",
+  "c6132779c1e7afef": "Demande quelques mots à un modèle",
+  "2017f50f8e3dbf05": "Fonctionne",
+  "51de7858c12b0b21": "Connectez un environnement où ce générateur de texte est activé.",
+  "64f8b95e206833c8": "Fermer les modèles",
+  "a5a8add2948abdeb": [["name"], ", copier l’ID du modèle ", ["id"]],
+  "81455f5b24e73e15": "Aucun modèle",
+  "a9b91d063ebaeefd": "Le service n’en propose aucun.",
+  "27b707093b09ad86": "Impossible de charger les modèles"
 }

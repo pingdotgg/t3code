@@ -10,7 +10,9 @@ import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-mat
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   buildTextGeneratorRows,
+  createTextGeneratorModelAtoms,
   hasTextGeneratorInput,
+  refreshTextGeneratorModels,
   removeTextGenerator,
   sameSentTextGenerator,
   saveTextGenerator,
@@ -19,34 +21,49 @@ import {
   TEXT_GENERATOR_PRESETS,
   type TextGeneratorCommands,
   type TextGeneratorForm,
+  textGeneratorFailure,
   textGeneratorForm,
   textGeneratorHost,
   textGeneratorLock,
   textGeneratorLogo,
+  textGeneratorModelRows,
+  textGeneratorModelsKey,
   textGeneratorView,
   toggleTextGeneratorEnvironment,
 } from "@t3tools/client-runtime/text-generators";
 import type { TextGeneratorConfig } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { Platform } from "nitro-ui-core";
 import { View } from "nitro-ui-renderer";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
+import { copyText } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { useDeadlinePassed } from "../../state/threadList.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { middleEllipsis } from "../../ui/middleEllipsis.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage, StatusRow } from "./controls.tsx";
+import {
+  ActionRow,
+  ChoiceRow,
+  FieldRow,
+  Note,
+  SETTINGS_SECTION_GAP,
+  SettingsPage,
+  StatusRow,
+} from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { FormEnvironments } from "./FormEnvironments.tsx";
-import { showReason } from "./ProblemRow.tsx";
+import { ProblemRow, showReason } from "./ProblemRow.tsx";
 import { secretValueSections } from "./ProviderSecretScreens.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
@@ -58,6 +75,8 @@ const generatorForm = sheetForm<TextGeneratorForm>("nitro:text-generator-form");
 
 // A failure's cause can hold the key, so it's shown and not logged.
 const SILENT = { reportFailure: false, reportDefect: false };
+
+const generatorModels = createTextGeneratorModelAtoms(serverEnvironment.listTextGeneratorModels);
 
 const commands: TextGeneratorCommands = {
   settings: (environmentId) =>
@@ -71,6 +90,7 @@ const commands: TextGeneratorCommands = {
     ),
   listModels: (target) =>
     runAtomCommand(appAtomRegistry, serverEnvironment.listTextGeneratorModels, target, SILENT),
+  rereadModels: (environmentId, id) => generatorModels.reread(appAtomRegistry, environmentId, id),
 };
 
 function TextGeneratorIcon({
@@ -343,18 +363,9 @@ export function TextGeneratorScreen() {
   const test = async () => {
     setBusy("test");
     setTested(null);
-    const { failed } = await testTextGenerator(testable, commands.listModels);
+    const outcome = await testTextGenerator(testable, commands.listModels);
     setBusy(null);
-    setTested({
-      problem:
-        failed.length === 0
-          ? null
-          : failed
-              .map(({ environment, reason }) =>
-                single ? reason(m) : `${environment.label}: ${reason(m)}`,
-              )
-              .join("\n"),
-    });
+    setTested({ problem: textGeneratorFailure(outcome, single, m) });
   };
   const remove = async () => {
     const last = editable.length === cells.length;
@@ -422,16 +433,17 @@ export function TextGeneratorScreen() {
                   navigation.navigate("TextGeneratorForm");
                 }}
               />
+              {testable.length === 0 ? null : (
+                <StatusRow
+                  title={m(msg("Models"))}
+                  onPress={() =>
+                    navigation.navigate("TextGeneratorModels", { generatorKey: row.key })
+                  }
+                />
+              )}
             </GroupedSection>,
             testable.length === 0 ? null : (
-              <GroupedSection
-                key="test"
-                footer={
-                  tested !== null && testProblem === null
-                    ? m(msg("It works."))
-                    : m(msg("Asks a model for a few words."))
-                }
-              >
+              <GroupedSection key="test">
                 <ActionRow
                   icon="checkmark.circle"
                   title={m(msg({ context: "verb" })`Test`)}
@@ -440,6 +452,7 @@ export function TextGeneratorScreen() {
                   spinner
                   disabled={busy !== null}
                   problem={testProblem === null ? undefined : m(msg("Test failed"))}
+                  line={tested === null ? m(msg("Asks a model for a few words")) : m(msg("Works"))}
                   onPress={() => {
                     if (testProblem === null) void test();
                     else void showReason(m(msg("Test failed")), testProblem, () => void test());
@@ -487,6 +500,133 @@ export function TextGeneratorScreen() {
             ),
           ]
         )}
+      </SettingsPage>
+    </View>
+  );
+}
+
+/** The models a text generator's service lists, each once for all environments. */
+export function TextGeneratorModelsScreen() {
+  const m = useMessages();
+  const theme = useTheme();
+  const { generatorKey } = useRoute().params as SettingsRoutes["TextGeneratorModels"];
+  const { environments } = useProviderAccounts();
+  const generator = buildTextGeneratorRows(environments, m).find(({ key }) => key === generatorKey);
+  const cells = (generator?.cells ?? []).filter(
+    ({ environment, id, config }) =>
+      environment.online && config.enabled && textGeneratorLock(environment, id) === null,
+  );
+  const results = useAtomValue(
+    generatorModels.catalogAtom(
+      JSON.stringify(
+        cells.map(({ environment, id, config }) =>
+          textGeneratorModelsKey(environment.environmentId, id, config),
+        ),
+      ),
+    ),
+  );
+  const [query, setQuery] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshProblem, setRefreshProblem] = useState<string | null>(null);
+  const { rows, loading, problem: listProblem } = textGeneratorModelRows(cells, results, query, m);
+  const problem = refreshProblem ?? listProblem;
+  const refresh = async () => {
+    setRefreshing(true);
+    const outcome = await refreshTextGeneratorModels(cells, commands);
+    setRefreshing(false);
+    setRefreshProblem(textGeneratorFailure(outcome, cells.length === 1, m));
+  };
+  const [copied, setCopied] = useState<{ readonly id: string; readonly untilMs: number } | null>(
+    null,
+  );
+  const copiedEnded = useDeadlinePassed(copied?.untilMs ?? null);
+  const radius = Platform.OS === "android" ? 28 : 24;
+  const empty = loading
+    ? m(msg("Loading…"))
+    : cells.length === 0
+      ? m(msg("Connect an environment that has this text generator turned on."))
+      : query.trim() !== ""
+        ? m(msg("No models match"))
+        : problem === null
+          ? m(msg("The service lists none."))
+          : null;
+  return (
+    <View layout={{ flex: 1 }}>
+      <NavigationBar
+        itemStyle="standard"
+        title={{ text: m(msg("Models")) }}
+        search={{ placeholder: m(msg("Search models")), onChange: setQuery }}
+      />
+      <SettingsPage
+        lazy
+        gap={0}
+        {...(cells.length === 0
+          ? {}
+          : { refreshControl: { refreshing, onRefresh: () => void refresh() } })}
+      >
+        {problem === null ? null : (
+          <View key="problem" layout={{ paddingBottom: SETTINGS_SECTION_GAP }}>
+            <GroupedSection>
+              <ProblemRow
+                title={m(msg("Couldn't load the models"))}
+                reason={problem}
+                retry={() => void refresh()}
+              />
+            </GroupedSection>
+          </View>
+        )}
+        {rows.length > 0 || empty === null ? null : <Note key="empty">{empty}</Note>}
+        {/* One List cell per row, so a long catalog only mounts the rows on screen. */}
+        {rows.map((model, index) => {
+          const first = index === 0;
+          const last = index === rows.length - 1;
+          const value = model.where && m(model.where);
+          const showsCopied = copied?.id === model.id && !copiedEnded;
+          return (
+            <View
+              key={`model:${model.id}`}
+              layout={{ overflow: "hidden" }}
+              style={{
+                background: theme.groupedCard,
+                cornerRadius: first || last ? radius : 0,
+                maskedCorners: [
+                  ...(first ? (["topLeft", "topRight"] as const) : []),
+                  ...(last ? (["bottomLeft", "bottomRight"] as const) : []),
+                ],
+              }}
+            >
+              {first ? null : (
+                <View
+                  layout={{ height: 1, marginLeft: 18 }}
+                  style={{ background: theme.separator }}
+                />
+              )}
+              <MatrixListRow
+                // The character counts are about what each line holds on a small phone.
+                title={middleEllipsis(model.name, value === null ? 30 : 17)}
+                note={
+                  model.name === model.id
+                    ? null
+                    : { tone: "muted", text: middleEllipsis(model.id, value === null ? 34 : 19) }
+                }
+                oneLine
+                {...(value === null ? {} : { value })}
+                // One icon takes the other's place, so nothing moves on a tap.
+                trailing={
+                  <Icon
+                    name={showsCopied ? "checkmark" : "doc.on.doc"}
+                    size={18}
+                    color={showsCopied ? theme.foreground : theme.iconMuted}
+                  />
+                }
+                onPress={() => {
+                  copyText(model.id);
+                  setCopied({ id: model.id, untilMs: Date.now() + 1_200 });
+                }}
+              />
+            </View>
+          );
+        })}
       </SettingsPage>
     </View>
   );

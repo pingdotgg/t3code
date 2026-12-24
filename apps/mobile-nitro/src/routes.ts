@@ -398,6 +398,7 @@ export type SettingsRoutes = {
   AddUsageSource: undefined;
   TextGenerator: { readonly generatorKey: string };
   TextGeneratorForm: undefined;
+  TextGeneratorModels: { readonly generatorKey: string };
   /** The Add provider sheet and its pages, on the form `startAddProvider` made. */
   AddProvider: undefined;
   AddProviderEnvironments: undefined;
