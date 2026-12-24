@@ -51,6 +51,7 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
       refEpoch({ ...ref, host: project.host, repository: project.address }),
       fileRevisionsEpoch({ ...ref, host: project.host, repository: project.address }),
       ref.projectId,
+      project.host,
       project.address.trim().toLowerCase(),
       ref.number,
     ].join(" ");
