@@ -26,7 +26,7 @@ import {
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
 } from "@t3tools/contracts/issue";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SecretReference } from "@t3tools/contracts/secretReference";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
@@ -58,6 +58,7 @@ import {
   Spinner,
   Switch,
   Textarea,
+  Toast,
   Tooltip,
 } from "../../ui/index.ts";
 import { Check, Copy, ExternalLink, Eye, EyeOff, GitPullRequestArrow } from "lucide";
@@ -104,6 +105,7 @@ import { SecretSourceInput } from "./SecretSourceInput.ts";
 import { LoadSettingsWriteGrant } from "./SettingsWriteGrant.ts";
 import {
   OtherEnvironment,
+  connectedOtherIds,
   ReadOtherEnvironments,
   SaveOtherEnvironments,
 } from "./SourceControlOtherEnvironments.ts";
@@ -400,6 +402,7 @@ const SourceControlSettingsMessage = UiSchema.TaggedEnum({
   SucceededFetchProviderModels: { models: Schema.Array(SettingsDataApi.DataModelOption) },
   ReceivedWriteGrant: { canWrite: Schema.Boolean },
   ReceivedOtherEnvironments: { settings: Schema.Array(OtherEnvironment) },
+  ChangedConnectedEnvironments: {},
   PressedWriteInstructionsForAll: {},
   ChangedInstructionsForAll: { value: Schema.String },
   PressedApplyInstructionsToAll: {},
@@ -412,6 +415,11 @@ const SourceControlSettingsMessage = UiSchema.TaggedEnum({
   ToggledRemoveAgentCredits: { enabled: Schema.Boolean },
   PickedMergeMethod: { value: Schema.String },
   CompletedSaveSettings: { error: Schema.NullOr(Schema.String) },
+  AppliedToAll: {
+    key: Schema.String,
+    row: Schema.optionalKey(Schema.String),
+    source: Schema.String,
+  },
   PressedClearProjectOverride: {
     row: Schema.Literals([
       "defaultAutoPull",
@@ -2475,8 +2483,8 @@ const hostsPatch = (
   sourceControlHosts: { [kind]: fields },
 });
 
-const saveOthers = (patch: AgentsSourceControlPatch) =>
-  SaveOtherEnvironments.make({ patch }).pipe(
+const saveOthers = (patch: AgentsSourceControlPatch, skip: ReadonlyArray<EnvironmentId> = []) =>
+  SaveOtherEnvironments.make({ patch, skip }).pipe(
     Command.map((settings) => SourceControlSettingsMessage.ReceivedOtherEnvironments({ settings })),
   );
 
@@ -2485,32 +2493,128 @@ type SaveCommand =
   | ReturnType<typeof saveProjectPatch>
   | ReturnType<typeof saveOthers>;
 
+type SaveContext = {
+  readonly props: SettingsSectionProps;
+  readonly model: { readonly otherEnvironments: ReadonlyArray<OtherEnvironment> };
+  readonly queries: {
+    readonly settings: AsyncResult.AsyncResult<
+      AgentsSourceControlSettings,
+      SettingsAgentsApi.SettingsAgentsError
+    >;
+  };
+};
+
+/** An environment can run a model when its providers list it or a text generator serves it. */
+const runsModel = (settings: AgentsSourceControlSettings, choice: AgentsModelChoice) =>
+  settings.textGeneratorIds.includes(choice.instanceId) ||
+  settings.models.some(
+    (option) => option.instanceId === choice.instanceId && option.model === choice.model,
+  );
+
+/** The model choices a patch sets; a reset (null) goes everywhere, as apps/web's does. */
+const patchModels = (patch: AgentsSourceControlPatch) =>
+  [patch.writerModel, patch.reviewGuideModel].filter(
+    (choice): choice is AgentsModelChoice => choice !== undefined && choice !== null,
+  );
+
 /**
  * apps/web's scoped write: with a project picked, a setting goes into its overrides. Review
- * guides on/off is environment-wide, so its row is inert there and never reaches this.
+ * guides on/off is environment-wide, so its row is inert there and never reaches this. With
+ * "All environments" a model is saved only where it can run; `lacking` names the others.
  */
-const saveCommands = (
-  $: {
-    readonly props: SettingsSectionProps;
-    readonly queries: {
-      readonly settings: AsyncResult.AsyncResult<
-        AgentsSourceControlSettings,
-        SettingsAgentsApi.SettingsAgentsError
-      >;
-    };
-  },
+const planSave = (
+  $: SaveContext,
   patch: AgentsSourceControlPatch,
-): ReadonlyArray<SaveCommand> => {
+): { readonly commands: ReadonlyArray<SaveCommand>; readonly lacking: ReadonlyArray<string> } => {
   const members = projectScopeMembers($.props);
-  // "All environments" writes every connected environment, as apps/web's scoped settings do.
   if (members.length === 0) {
-    return $.props.environmentId === null && ($.props.projectScope ?? null) === null
-      ? [saveSettings(patch), saveOthers(patch)]
-      : [saveSettings(patch)];
+    // "All environments" writes every connected environment, as apps/web's scoped settings do.
+    if ($.props.environmentId !== null || ($.props.projectScope ?? null) !== null) {
+      return { commands: [saveSettings(patch)], lacking: [] };
+    }
+    const own = settingsOf($.queries.settings);
+    const models = patchModels(patch);
+    const lacks = (settings: AgentsSourceControlSettings) =>
+      models.some((choice) => !runsModel(settings, choice));
+    const others = $.model.otherEnvironments;
+    if (own === null || models.length === 0 || others.length === 0) {
+      return { commands: [saveSettings(patch), saveOthers(patch)], lacking: [] };
+    }
+    const ownLacks = lacks(own);
+    const skipped = others.filter((other) => lacks(other.settings));
+    return {
+      commands: [
+        ...(ownLacks ? [] : [saveSettings(patch)]),
+        ...(skipped.length === others.length
+          ? []
+          : [
+              saveOthers(
+                patch,
+                skipped.map((other) => other.environmentId),
+              ),
+            ]),
+      ],
+      lacking: [
+        ...(ownLacks ? [$.props.serverSummary?.environmentLabel ?? ""] : []),
+        ...skipped.map((other) => other.label),
+      ],
+    };
   }
   const settings = settingsOf($.queries.settings);
   const scoped = settings === null ? null : projectSourceControlPatch(settings, members, patch);
-  return scoped === null ? [] : [saveProjectPatch(scoped)];
+  return { commands: scoped === null ? [] : [saveProjectPatch(scoped)], lacking: [] };
+};
+
+const saveCommands = ($: SaveContext, patch: AgentsSourceControlPatch) =>
+  planSave($, patch).commands;
+
+/** apps/web's warning when a model is kept off the environments that lack it. */
+const modelLackingToast = (lacking: ReadonlyArray<string>, m: M) =>
+  Toast.add({
+    id: "source-control-model-unavailable",
+    variant: "warning",
+    title: m(
+      msg`Model unavailable on ${{ environments: [...new Set(lacking)].join(", ") }}. Kept the existing selection there.`,
+    ),
+  });
+
+/** The patch that copies `key` (the row's part of it) from `source` to the others. */
+const applyToAllPatch = (
+  source: AgentsSourceControlSettings,
+  key: string,
+  row: string | undefined,
+): AgentsSourceControlPatch | null => {
+  switch (key) {
+    case "defaultAutoPull":
+      return { defaultAutoPull: source.defaultAutoPull };
+    case "removeAgentCreditsOnMerge":
+      return { removeAgentCreditsOnMerge: source.removeAgentCreditsOnMerge };
+    case "pullRequestMergeMethod":
+      return { pullRequestMergeMethod: source.pullRequestMergeMethod };
+    case "reviewGuidesEnabled":
+      return { reviewGuidesEnabled: source.reviewGuidesEnabled };
+    case "reviewGuideInstructions":
+      return { reviewGuideInstructions: source.reviewGuideInstructions };
+    case "sourceControlWriterModelSelection":
+      return { writerModel: source.writerModel };
+    case "reviewGuideModelSelection":
+      return { reviewGuideModel: source.reviewGuideModel };
+    case "sourceControlWritingStyle":
+      return {
+        writingStyle:
+          row === "followChangeRequestTemplates"
+            ? { followChangeRequestTemplates: source.followChangeRequestTemplates }
+            : row === "sourceControlWritingStyle"
+              ? { mode: source.writingMode, customInstructions: source.customInstructions }
+              : {
+                  mode: source.writingMode,
+                  customInstructions: source.customInstructions,
+                  followChangeRequestTemplates: source.followChangeRequestTemplates,
+                },
+      };
+    default:
+      return null;
+  }
 };
 
 export const SourceControlSettings = Html.component({
@@ -2583,15 +2687,6 @@ export const SourceControlSettings = Html.component({
         }).pipe(
           Command.map((canWrite) => SourceControlSettingsMessage.ReceivedWriteGrant({ canWrite })),
         ),
-        ...($.props.environmentId === null
-          ? [
-              ReadOtherEnvironments.make({}).pipe(
-                Command.map((settings) =>
-                  SourceControlSettingsMessage.ReceivedOtherEnvironments({ settings }),
-                ),
-              ),
-            ]
-          : []),
       ),
     update: {
       PressedRescan: ($) => $.run(RescanSourceControl.make({})),
@@ -2979,12 +3074,15 @@ export const SourceControlSettings = Html.component({
           [settings.writerModel, settings.textGenerationModel].find(usable) ??
           (models[0] ? { instanceId: models[0].provider, model: models[0].model } : null);
         const value = enabled && fallback ? fallback : null;
-        return $.run(
-          ...saveCommands(
-            $,
-            field === "writer" ? { writerModel: value } : { reviewGuideModel: value },
-          ),
+        const { commands, lacking } = planSave(
+          $,
+          field === "writer" ? { writerModel: value } : { reviewGuideModel: value },
         );
+        return lacking.length === 0
+          ? $.run(...commands)
+          : $.send(Toast.Owner, modelLackingToast(lacking, messagesFor($.reads.i18n.locale))).run(
+              ...commands,
+            );
       },
       ChangedModelOptions: ($, { field, options }) => {
         const raw = settingsOf($.queries.settings);
@@ -2993,16 +3091,29 @@ export const SourceControlSettings = Html.component({
         const current = field === "writer" ? settings.writerModel : settings.reviewGuideModel;
         if (current === null) return $.model;
         const next = { ...current, options: options.map((option) => ({ ...option })) };
-        return $.run(
-          ...saveCommands(
-            $,
-            field === "writer" ? { writerModel: next } : { reviewGuideModel: next },
-          ),
+        const { commands, lacking } = planSave(
+          $,
+          field === "writer" ? { writerModel: next } : { reviewGuideModel: next },
         );
+        return lacking.length === 0
+          ? $.run(...commands)
+          : $.send(Toast.Owner, modelLackingToast(lacking, messagesFor($.reads.i18n.locale))).run(
+              ...commands,
+            );
       },
       SucceededFetchProviderModels: ($, { models }) => $.evolve({ providerModels: models }),
       ReceivedWriteGrant: ($, { canWrite }) => $.evolve({ canWrite }),
       ReceivedOtherEnvironments: ($, { settings }) => $.evolve({ otherEnvironments: settings }),
+      ChangedConnectedEnvironments: ($) =>
+        $.props.environmentId === null
+          ? $.run(
+              ReadOtherEnvironments.make({}).pipe(
+                Command.map((settings) =>
+                  SourceControlSettingsMessage.ReceivedOtherEnvironments({ settings }),
+                ),
+              ),
+            )
+          : $.model,
       PressedWriteInstructionsForAll: ($) =>
         $.evolve({ editingAllInstructions: true, allInstructions: null }),
       ChangedInstructionsForAll: ($, { value }) => $.evolve({ allInstructions: value }),
@@ -3017,12 +3128,15 @@ export const SourceControlSettings = Html.component({
       },
       PickedModel: ($, { field, instanceId, model }) => {
         const picked = { instanceId, model };
-        return $.run(
-          ...saveCommands(
-            $,
-            field === "writer" ? { writerModel: picked } : { reviewGuideModel: picked },
-          ),
+        const { commands, lacking } = planSave(
+          $,
+          field === "writer" ? { writerModel: picked } : { reviewGuideModel: picked },
         );
+        return lacking.length === 0
+          ? $.run(...commands)
+          : $.send(Toast.Owner, modelLackingToast(lacking, messagesFor($.reads.i18n.locale))).run(
+              ...commands,
+            );
       },
       ToggledFollowTemplates: ($, { enabled }) =>
         $.run(...saveCommands($, { writingStyle: { followChangeRequestTemplates: enabled } })),
@@ -3040,6 +3154,22 @@ export const SourceControlSettings = Html.component({
         return $.run(...saveCommands($, { pullRequestMergeMethod: method }));
       },
       CompletedSaveSettings: ($, { error }) => $.evolve({ error }),
+      AppliedToAll: ($, { key, row, source }) => {
+        const own = settingsOf($.queries.settings);
+        const settings =
+          source === ($.props.serverSummary?.environmentId ?? "")
+            ? own
+            : ($.model.otherEnvironments.find((other) => other.environmentId === source)
+                ?.settings ?? null);
+        const patch = settings === null ? null : applyToAllPatch(settings, key, row);
+        if (patch === null) return $.model;
+        const { commands, lacking } = planSave($, patch);
+        return lacking.length === 0
+          ? $.run(...commands)
+          : $.send(Toast.Owner, modelLackingToast(lacking, messagesFor($.reads.i18n.locale))).run(
+              ...commands,
+            );
+      },
       PressedClearProjectOverride: ($, { row }) => {
         const settings = settingsOf($.queries.settings);
         const members = projectScopeMembers($.props);
@@ -3053,6 +3183,13 @@ export const SourceControlSettings = Html.component({
         SourceControlSettingsMessage.JumpedIntoAdvanced(),
       ),
       HtmlSubscription.onWindow("focus", () => SourceControlSettingsMessage.FocusedWindow()),
+      // "All environments" reads the others again as they connect and drop.
+      Subscription.make(
+        "connected-environments",
+        connectedOtherIds.pipe(
+          Stream.map(() => SourceControlSettingsMessage.ChangedConnectedEnvironments()),
+        ),
+      ),
       Subscription.make(
         "timestamp-format",
         Stream.unwrap(
@@ -3178,18 +3315,14 @@ export const SourceControlSettings = Html.component({
           ? ["sourceControlWritingStyle"]
           : []),
       ]);
-      // apps/web's useScopedModelDisabledReason: a model one of the targets can't use is listed
-      // but not pickable, and says which environment to pick to choose it there.
+      // apps/web's useScopedModelDisabledReason: saving skips the environments that lack a
+      // model, so it is not pickable only when none of them can run it.
       const unavailableOn = (environment: string | undefined) =>
-        environment === undefined
-          ? m(
-              msg(
-                "This model is unavailable on a selected environment. Select that environment to choose its model separately.",
-              ),
-            )
-          : m(
-              msg`This model is unavailable on ${{ environment }}. Select that environment to choose its model separately.`,
-            );
+        m(
+          msg`This model is unavailable on ${{ environment: environment ?? m(msg("Environment")) }}. Select that environment to choose its model separately.`,
+        );
+      const acrossEnvironments =
+        !projectScoped && h.props.environmentId === null && model.otherEnvironments.length > 0;
       const unavailable = (instanceId: ProviderInstanceId, modelSlug: string): string | null => {
         if (settings === null) return null;
         const turnedOff = members.some(
@@ -3198,15 +3331,34 @@ export const SourceControlSettings = Html.component({
               ?.enabled === false,
         );
         if (turnedOff) return unavailableOn(h.props.serverSummary?.environmentLabel);
-        if (projectScoped || h.props.environmentId !== null) return null;
-        const missing = model.otherEnvironments.find(
-          (other) =>
-            !other.settings.models.some(
-              (option) => option.instanceId === instanceId && option.model === modelSlug,
-            ),
-        );
-        return missing === undefined ? null : unavailableOn(missing.label);
+        if (!acrossEnvironments) return null;
+        const choice = { instanceId, model: modelSlug };
+        return runsModel(settings, choice) ||
+          model.otherEnvironments.some((other) => runsModel(other.settings, choice))
+          ? null
+          : unavailableOn(h.props.serverSummary?.environmentLabel);
       };
+      const primaryId = h.props.serverSummary?.environmentId ?? "";
+      const machineOf = (environmentId: string) =>
+        h.props.environments?.find((entry) => entry.environmentId === environmentId)?.machine ??
+        "server";
+      const inheritanceTargets =
+        settings === null || !acrossEnvironments
+          ? []
+          : [
+              {
+                id: primaryId,
+                label: h.props.serverSummary?.environmentLabel ?? m(msg("Environment")),
+                machine: h.props.machine ?? machineOf(primaryId),
+                settings: settings.inheritance,
+              },
+              ...model.otherEnvironments.map((other) => ({
+                id: other.environmentId,
+                label: other.label,
+                machine: machineOf(other.environmentId),
+                settings: other.settings.inheritance,
+              })),
+            ];
       const layers: Layers = (key, row) =>
         InheritanceBadge(
           h,
@@ -3217,6 +3369,17 @@ export const SourceControlSettings = Html.component({
           row === undefined ? "" : `-${row}`,
           mixed.has(key),
           row === undefined ? undefined : PROJECT_OVERRIDE_FIELDS[row],
+          {
+            targets: inheritanceTargets,
+            onApplyToAll: model.canWrite
+              ? (source) =>
+                  SourceControlSettingsMessage.AppliedToAll({
+                    key,
+                    ...(row === undefined ? {} : { row }),
+                    source,
+                  })
+              : undefined,
+          },
         );
       const offered = AsyncResult.isSuccess(h.queries.environment)
         ? h.queries.environment.value.offeredSourceControlProviders

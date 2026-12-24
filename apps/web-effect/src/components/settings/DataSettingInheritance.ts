@@ -19,19 +19,18 @@ import * as Schema from "effect/Schema";
 import { msg, plural, part } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M as Messages } from "gt-i18n";
-import { Check, Layers } from "lucide";
+import { Check, ChevronRight, Layers } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { Button, LucideIcon, Popover } from "../../ui/index.ts";
+import { Button, Collapsible, LucideIcon, Popover } from "../../ui/index.ts";
 import { scopeProjectKey, scopeProjectLabel } from "./CoreScopeSentence.ts";
 import { MachineIcon } from "./AgentsMachineIcon.ts";
 import { projectScopeMembers } from "./DataProjectScope.ts";
 import type { SettingsSectionProps } from "./SettingsSectionProps.ts";
 
-// apps/web's SettingInheritance: the layers icon beside a setting's title, whose popover shows
-// where its value comes from (the project, the environment, or the built-in default) and which
-// projects override it. One environment's chain; the t3.json layer needs the server's resolved
+// apps/web's SettingInheritance: where a setting's value comes from and which projects override
+// it, grouped by value across environments. The t3.json layer needs the server's resolved
 // sources, which the settings stream doesn't carry.
 
 type SettingKey = Exclude<keyof ServerSettings, "projectSettingsOverrides">;
@@ -53,6 +52,15 @@ const Layer = Schema.Struct({
 
 const State = Schema.Literals(["default", "environment", "inherited", "overridden", "mixed"]);
 
+/** Environments that resolve a setting the same way, as apps/web groups its chains. */
+const Group = Schema.Struct({
+  /** The first member's id, which "Apply to all" copies from. */
+  id: Schema.String,
+  members: Schema.Array(Schema.Struct({ label: Schema.String, machine: EnvironmentMachineKind })),
+  layers: Schema.Array(Layer),
+  canApply: Schema.Boolean,
+});
+
 const SettingInheritanceProps = Schema.Struct({
   summary: Schema.String,
   state: State,
@@ -60,12 +68,21 @@ const SettingInheritanceProps = Schema.Struct({
   machine: EnvironmentMachineKind,
   layers: Schema.Array(Layer),
   overriding: Schema.Array(Schema.Struct({ label: Schema.String, value: Schema.String })),
+  /** Set with several environments in scope; `layers` is then the first group's. */
+  groups: Schema.optionalKey(Schema.Array(Group)),
 });
 type SettingInheritanceProps = typeof SettingInheritanceProps.Type;
 
 const SettingInheritanceMessage = UiSchema.TaggedEnum({
   RequestedOpenPopover: {},
   RequestedClosePopover: {},
+  ToggledGroup: { id: Schema.String },
+  PressedApplyToAll: { source: Schema.String },
+});
+
+export const SettingInheritanceEvents = UiSchema.TaggedEnum({
+  /** Copy the value of the environment with this id to every other one in scope. */
+  AppliedToAll: { source: Schema.String },
 });
 
 const ENV_MODE_LABELS: Record<string, string> = {
@@ -326,24 +343,240 @@ export function settingInheritance<K extends SettingKey>(input: {
   };
 }
 
+/** One environment in a multi-environment scope, as `settingInheritanceAcross` reads it. */
+export interface InheritanceTarget<K extends SettingKey> {
+  readonly id: string;
+  readonly label: string;
+  readonly machine: EnvironmentMachineKind;
+  readonly settings: InheritanceSettings<K>;
+}
+
+/**
+ * apps/web's chains across environments: each environment's layers, grouped where the winner,
+ * the layers and the row's value agree. `canApplyToAll` lets a group set on its environment be
+ * copied to the others.
+ */
+export function settingInheritanceAcross<K extends SettingKey>(input: {
+  readonly key: K;
+  readonly targets: ReadonlyArray<InheritanceTarget<K>>;
+  readonly projectLabel: (projectId: ProjectId) => string | null;
+  readonly field?: SettingField | undefined;
+  readonly canApplyToAll: boolean;
+  readonly m: Messages;
+}): SettingInheritanceProps | null {
+  const { key, field, m } = input;
+  const chains = input.targets.map((target) => {
+    const props = settingInheritance({
+      key,
+      settings: target.settings,
+      members: [],
+      environmentLabel: target.label,
+      machine: target.machine,
+      projectLabel: input.projectLabel,
+      field,
+      m,
+    });
+    return {
+      target,
+      props,
+      resolution: {
+        winner: props.layers.find((layer) => layer.effective)?.key,
+        layers: props.layers.map((layer) => [layer.key, layer.value]),
+        value: pickSettingField(layerValue(target.settings, key), field),
+      },
+    };
+  });
+  const first = chains[0];
+  if (first === undefined) return null;
+  const grouped: Array<Array<(typeof chains)[number]>> = [];
+  for (const chain of chains) {
+    const group = grouped.find(([head]) => Equal.equals(head!.resolution, chain.resolution));
+    if (group) group.push(chain);
+    else grouped.push([chain]);
+  }
+  const groups = grouped.map((members) => {
+    const head = members[0]!;
+    return {
+      id: head.target.id,
+      members: members.map(({ target }) => ({ label: target.label, machine: target.machine })),
+      layers: head.props.layers,
+      canApply:
+        input.canApplyToAll && grouped.length > 1 && head.resolution.winner === "environment",
+    };
+  });
+  return {
+    ...first.props,
+    ...(grouped.length > 1
+      ? { state: "mixed" as const, summary: m(msg("Mixed across selected environments")) }
+      : {}),
+    overriding: chains.flatMap((chain) => chain.props.overriding),
+    groups,
+  };
+}
+
+type LayerView = typeof Layer.Type;
+
+const chainList = <M>(h: Html.H<M>, m: Messages, layers: ReadonlyArray<LayerView>) =>
+  h.ol
+    .attr("role", "list")
+    .class("text-sm")
+    .children(
+      layers.map((layer) =>
+        h.li
+          .key(layer.key)
+          .class(
+            "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1",
+            layer.effective ? "bg-foreground/[0.06]" : "",
+          )
+          .children(
+            h.span
+              .class(
+                "min-w-0 truncate",
+                layer.effective ? "font-medium text-foreground" : "text-muted-foreground",
+              )
+              .children(layer.key === "environment" ? m(msg("Environment")) : layer.label),
+            h.span
+              .class(
+                "flex items-center gap-1.5 tabular-nums",
+                layer.effective
+                  ? "text-foreground"
+                  : layer.set
+                    ? "text-muted-foreground"
+                    : "text-muted-foreground/60",
+              )
+              .children(
+                h.span.attr("dir", "ltr").class("max-w-32 truncate").children(layer.value),
+                layer.effective
+                  ? LucideIcon(h, Check, { size: 14 }).attr(
+                      "class",
+                      "size-3.5 shrink-0 text-primary",
+                    )
+                  : h.span.attr("aria-hidden", "true").class("size-3.5 shrink-0"),
+              ),
+          ),
+      ),
+    );
+
+/** One group of environments: its value and who has it, unfolding to the chain. */
+const GroupSection = (
+  h: Html.H<typeof SettingInheritanceMessage.Type>,
+  m: Messages,
+  group: typeof Group.Type,
+  groupCount: number,
+  openGroups: ReadonlyArray<string>,
+) => {
+  const winner = group.layers.find((layer) => layer.effective);
+  const apply = group.canApply
+    ? h.div.class("px-2.5 pt-1.5").children(
+        Button(h, {
+          size: "xs",
+          variant: "outline",
+          onPress: SettingInheritanceMessage.PressedApplyToAll({ source: group.id }),
+        }).children(m(msg("Apply to all"))),
+      )
+    : null;
+  if (groupCount === 1) {
+    return h.section
+      .key(group.id)
+      .class("px-3 py-2.5")
+      .children(
+        chainList(h, m, group.layers),
+        h.p
+          .class("px-2 pt-1.5 text-xs text-muted-foreground")
+          .children(m(msg("Same on all machines"))),
+        apply,
+      );
+  }
+  const open = openGroups.includes(group.id);
+  return h.section
+    .key(group.id)
+    .class("px-3 py-2.5")
+    .children(
+      Collapsible.Root(h, {
+        key: `group-${group.id}`,
+        props: { open },
+        onEmit: Collapsible.events(h, {
+          onToggle: () => SettingInheritanceMessage.ToggledGroup({ id: group.id }),
+        }),
+        view: (fold) =>
+          fold.root(h.div).children(
+            Button(h, {
+              variant: "ghost",
+              size: "sm-multiline",
+              element: fold.trigger(h.button),
+            })
+              .class("w-full justify-start text-left")
+              .children(
+                h.span.class("flex w-full min-w-0 flex-col").children(
+                  h.span.class("flex min-w-0 items-center gap-2").children(
+                    h.span
+                      .attr("dir", "ltr")
+                      .class("min-w-0 flex-1 truncate text-sm text-foreground tabular-nums")
+                      .children(winner?.value ?? ""),
+                    h.span
+                      .class("text-xs text-muted-foreground")
+                      .children(
+                        winner?.key === "environment"
+                          ? m(msg("Environment"))
+                          : (winner?.label ?? ""),
+                      ),
+                    LucideIcon(h, ChevronRight, { size: 12 }).attr(
+                      "class",
+                      open
+                        ? "size-3 shrink-0 rotate-90 text-muted-foreground"
+                        : "size-3 shrink-0 text-muted-foreground",
+                    ),
+                  ),
+                  h.span
+                    .class("flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground")
+                    .children(
+                      group.members.map((member) =>
+                        h.span
+                          .key(member.label)
+                          .class("flex min-w-0 max-w-full items-center gap-1")
+                          .children(
+                            MachineIcon(h, member.machine, 12).attr("class", "size-3 shrink-0"),
+                            h.span.attr("dir", "auto").class("truncate").children(member.label),
+                          ),
+                      ),
+                    ),
+                ),
+              ),
+            Collapsible.Panel(h, fold)?.children(
+              h.div.class("pt-1.5").children(chainList(h, m, group.layers)),
+            ) ?? null,
+          ),
+      }),
+      apply,
+    );
+};
+
 export const SettingInheritance = Html.component({
   name: "SettingInheritance",
   props: SettingInheritanceProps,
-  model: Schema.Struct({ open: Schema.Boolean }),
+  model: Schema.Struct({ open: Schema.Boolean, openGroups: Schema.Array(Schema.String) }),
   message: SettingInheritanceMessage,
+  events: SettingInheritanceEvents,
   // Optional: settings rows take this badge in a slot typed without requirements, and a required
   // owner read is one. Rendered only under SettingsView, whose tree has the owner.
   reads: { i18n: { owner: I18n, optional: true } },
-  restore: () => ({ open: false }),
+  restore: () => ({ open: false, openGroups: [] }),
 }).make({
-  init: () => ({ open: false }),
+  init: () => ({ open: false, openGroups: [] }),
   update: {
     RequestedOpenPopover: ($) => $.evolve({ open: true }),
     RequestedClosePopover: ($) => $.evolve({ open: false }),
+    ToggledGroup: ($, { id }) =>
+      $.evolve({
+        openGroups: (open) =>
+          open.includes(id) ? open.filter((entry) => entry !== id) : [...open, id],
+      }),
+    PressedApplyToAll: ($, { source }) =>
+      $.evolve({ open: false }).emit(SettingInheritanceEvents.AppliedToAll({ source })),
   },
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n?.locale);
-    const { state, layers, overriding } = h.props;
+    const { state, layers, overriding, groups } = h.props;
     // A value set right here explains nothing new, so its marker waits for hover or focus.
     const quiet = (state === "default" || state === "environment") && overriding.length === 0;
     return h.span
@@ -385,64 +618,30 @@ export const SettingInheritance = Html.component({
                 padding: "none",
                 popupClass: "w-80",
                 children: [
-                  h.section.class("px-3 py-2.5").children(
-                    h.h4
-                      .class(
-                        "flex items-center gap-1.5 pb-1.5 text-xs font-medium text-muted-foreground",
-                      )
-                      .children(
-                        MachineIcon(h, h.props.machine, 14).attr("class", "size-3.5 shrink-0"),
-                        h.span
-                          .attr("dir", "auto")
-                          .class("min-w-0 truncate")
-                          .children(h.props.environmentLabel),
-                      ),
-                    h.ol
-                      .attr("role", "list")
-                      .class("text-sm")
-                      .children(
-                        layers.map((layer) =>
-                          h.li
-                            .key(layer.key)
-                            .class(
-                              "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1",
-                              layer.effective ? "bg-foreground/[0.06]" : "",
-                            )
-                            .children(
-                              h.span
-                                .class(
-                                  "min-w-0 truncate",
-                                  layer.effective
-                                    ? "font-medium text-foreground"
-                                    : "text-muted-foreground",
-                                )
-                                .children(
-                                  layer.key === "environment" ? m(msg("Environment")) : layer.label,
-                                ),
-                              h.span
-                                .class(
-                                  "flex items-center gap-1.5 tabular-nums",
-                                  layer.effective
-                                    ? "text-foreground"
-                                    : layer.set
-                                      ? "text-muted-foreground"
-                                      : "text-muted-foreground/60",
-                                )
-                                .children(
-                                  h.span
-                                    .attr("dir", "ltr")
-                                    .class("max-w-32 truncate")
-                                    .children(layer.value),
-                                  layer.effective
-                                    ? LucideIcon(h, Check, { size: 14 }).attr(
-                                        "class",
-                                        "size-3.5 shrink-0 text-primary",
-                                      )
-                                    : h.span.attr("aria-hidden", "true").class("size-3.5 shrink-0"),
-                                ),
-                            ),
+                  groups === undefined
+                    ? null
+                    : h.div
+                        .class("divide-y divide-border/60")
+                        .children(
+                          groups.map((group) =>
+                            GroupSection(h, m, group, groups.length, model.openGroups),
+                          ),
                         ),
-                      ),
+                  h.section.class("px-3 py-2.5", groups === undefined ? "" : "pt-0").children(
+                    groups !== undefined
+                      ? null
+                      : h.h4
+                          .class(
+                            "flex items-center gap-1.5 pb-1.5 text-xs font-medium text-muted-foreground",
+                          )
+                          .children(
+                            MachineIcon(h, h.props.machine, 14).attr("class", "size-3.5 shrink-0"),
+                            h.span
+                              .attr("dir", "auto")
+                              .class("min-w-0 truncate")
+                              .children(h.props.environmentLabel),
+                          ),
+                    groups === undefined ? chainList(h, m, layers) : null,
                     overriding.length === 0
                       ? null
                       : h.div.class("mt-2 border-t border-border/60 pt-2").children(
@@ -492,29 +691,50 @@ export const InheritanceBadge = <M, K extends SettingKey>(
   row = "",
   mixed = false,
   field?: SettingField,
+  /** Every environment in scope, when there are several; the first is `settings`' own. */
+  across?: {
+    readonly targets: ReadonlyArray<InheritanceTarget<K>>;
+    readonly onApplyToAll?: ((source: string) => M) | undefined;
+  },
 ) => {
   if (settings === null || settings === undefined) return null;
   const primary = props.serverSummary?.environmentId ?? null;
+  const projectLabel = (projectId: ProjectId) => {
+    const own = props.environmentId ?? props.serverSummary?.environmentId ?? null;
+    const item = props.projects.find(
+      (project) => project.environmentId === own && project.id === projectId,
+    );
+    return item === undefined
+      ? null
+      : scopeProjectLabel(props.projects, scopeProjectKey(item), primary);
+  };
+  const grouped =
+    across !== undefined && across.targets.length > 1
+      ? settingInheritanceAcross({
+          key,
+          targets: across.targets,
+          projectLabel,
+          field,
+          canApplyToAll: across.onApplyToAll !== undefined,
+          m,
+        })
+      : null;
+  const onApplyToAll = across?.onApplyToAll;
   return SettingInheritance(h, {
     key: `inherit-${key}${row}`,
-    props: settingInheritance({
-      key,
-      settings,
-      members: projectScopeMembers(props),
-      environmentLabel: props.serverSummary?.environmentLabel ?? m(msg("Environment")),
-      machine: props.machine,
-      projectLabel: (projectId) => {
-        const own = props.environmentId ?? props.serverSummary?.environmentId ?? null;
-        const item = props.projects.find(
-          (project) => project.environmentId === own && project.id === projectId,
-        );
-        return item === undefined
-          ? null
-          : scopeProjectLabel(props.projects, scopeProjectKey(item), primary);
-      },
-      mixed,
-      field,
-      m,
-    }),
+    props:
+      grouped ??
+      settingInheritance({
+        key,
+        settings,
+        members: projectScopeMembers(props),
+        environmentLabel: props.serverSummary?.environmentLabel ?? m(msg("Environment")),
+        machine: props.machine,
+        projectLabel,
+        mixed,
+        field,
+        m,
+      }),
+    ...(onApplyToAll === undefined ? {} : { onEmit: ({ source }) => onApplyToAll(source) }),
   });
 };
