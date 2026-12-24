@@ -767,6 +767,7 @@ export const make = Effect.gen(function* () {
         event.preventDefault();
         return;
       }
+      previewManager.attachUnloadedTab(params);
       // The guest always runs the app's own preload, whatever the element asked for.
       webPreferences.preload = environment.previewPickPreloadPath;
       webPreferences.sandbox = true;

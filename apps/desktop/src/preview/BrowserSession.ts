@@ -317,6 +317,8 @@ export class BrowserSession extends Context.Service<
     readonly clearCache: (
       partitions?: ReadonlyArray<string>,
     ) => Effect.Effect<void, BrowserSessionCacheClearError>;
+    /** Whether the page was given the camera or microphone. Electron does not say when it stops. */
+    readonly usesCaptureDevice: (webContents: WebContents) => boolean;
   }
 >()("@t3tools/desktop/preview/BrowserSession") {}
 
@@ -359,6 +361,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
   // One prompt at a time, so a page cannot stack dialogs by looping a deep link.
   let permissionPromptOpen = false;
   let mediaRecoveryOpen = false;
+  const capturingPages = new WeakSet<WebContents>();
   /** Settles with `undefined` when the user gave no answer: another prompt was open or the dialog failed. */
   const promptPermission = (
     requester: WebContents | null,
@@ -831,6 +834,10 @@ ${{ url: truncateForPrompt(url) }}`),
                         ),
                     );
                   }
+                  if (systemGranted && requester) {
+                    capturingPages.add(requester);
+                    requester.once("did-navigate", () => capturingPages.delete(requester));
+                  }
                   callback(systemGranted);
                 },
                 () => callback(false),
@@ -967,6 +974,7 @@ ${{ url: truncateForPrompt(url) }}`),
   });
 
   return BrowserSession.of({
+    usesCaptureDevice: (webContents) => capturingPages.has(webContents),
     getPartition,
     isPartition: (partition) =>
       partition.startsWith(PREVIEW_PARTITION_PREFIX) ||

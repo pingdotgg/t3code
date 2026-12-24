@@ -263,6 +263,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(AppleSpeech.AppleSpeech, {}),
           Layer.mock(LoopbackTunnel.LoopbackTunnel, {}),
           Layer.mock(PreviewManager.PreviewManager, {
+            attachUnloadedTab: () => {},
             isBrowserPartition: () => {
               throw new Error("unexpected browser partition lookup");
             },
