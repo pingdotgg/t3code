@@ -33,6 +33,7 @@ import {
   RpcClientId,
   ThreadId,
   type MessageId,
+  type ProjectId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
@@ -96,6 +97,7 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import {
   RelayClientInstallFailedError,
   type RelayClientInstallProgressEvent,
@@ -3523,20 +3525,29 @@ const layerWsRpc = (
                 Effect.orElseSucceed(() => null),
               );
         // Pull request list rows and older thread links name a GitHub proxy, newer links github.com.
-        const threadLinkKeys = Effect.fn("ws.threadLinkKeys")(function* (
+        const otherPullRequestHost = Effect.fn("ws.otherPullRequestHost")(function* (
+          projectId: ProjectId,
+          key: ThreadPullRequestKey,
+        ) {
+          return (
+            (yield* pullRequests.publicHost(projectId, key)) ??
+            (yield* pullRequests.proxyHost(projectId, key))
+          );
+        });
+        const requestPullRequestSync = Effect.fn("ws.requestPullRequestSync")(function* (
           reference: PullRequestRef,
         ) {
           const key = yield* resolvePullRequestSyncKey(reference);
-          if (key === null) return [];
-          const host =
-            (yield* pullRequests.publicHost(reference.projectId, key)) ??
-            (yield* pullRequests.proxyHost(reference.projectId, key));
-          return host === null ? [key] : [key, { ...key, host }];
-        });
-        const requestPullRequestSync = (reference: PullRequestRef) =>
-          threadLinkKeys(reference).pipe(
-            Effect.flatMap(Effect.forEach(pullRequestSync.requestSync, { discard: true })),
+          if (key === null) return;
+          yield* pullRequestSync.requestSync(key);
+          // The caller does not wait to learn the other host.
+          yield* otherPullRequestHost(reference.projectId, key).pipe(
+            Effect.flatMap((host) =>
+              host === null ? Effect.void : pullRequestSync.requestSync({ ...key, host }),
+            ),
+            Effect.forkDetach,
           );
+        });
         const usage = yield* UsageService.UsageService;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
@@ -4542,13 +4553,14 @@ const layerWsRpc = (
           [WS_METHODS.pullRequestsStack]: (input) =>
             withPullRequestViewer(input, pullRequests.stack(input)),
           [WS_METHODS.pullRequestsLinkedThreads]: (input) =>
-            threadLinkKeys(input).pipe(
-              Effect.flatMap(([key, ...aliases]) =>
-                key === undefined
+            resolvePullRequestSyncKey(input).pipe(
+              Effect.flatMap((key) =>
+                key === null
                   ? Effect.succeed({ threads: [] })
-                  : listLinkedPullRequestThreads(key, ...aliases).pipe(
-                      Effect.provideService(SqlClient.SqlClient, sql),
-                    ),
+                  : listLinkedPullRequestThreads(
+                      key,
+                      otherPullRequestHost(input.projectId, key),
+                    ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
               ),
             ),
           [WS_METHODS.pullRequestsDetail]: (input) =>

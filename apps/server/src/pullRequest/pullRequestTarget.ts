@@ -95,7 +95,7 @@ export interface ResolvedTarget {
  * GitHub proxy's host, keeps that name, while its URL has the current one once it has synced.
  * `publicHost` recognizes a proxy's link that hasn't.
  */
-export const linksTo = Effect.fnUntraced(function* (
+export const linksTo = Effect.fn("pullRequestTarget.linksTo")(function* (
   links: ReadonlyArray<ThreadPullRequestLink>,
   target: ResolvedTarget,
   publicHost: (link: ThreadPullRequestLink) => Effect.Effect<string | null>,

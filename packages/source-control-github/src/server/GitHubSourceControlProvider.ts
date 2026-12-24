@@ -839,8 +839,14 @@ export const make = Effect.gen(function* () {
   ) {
     if (reference.kind !== "url") return yield* resolveRepository(input);
     const named = reference.locator;
-    // As in `PullRequestService`, only an HTTP(S) remote can be a proxy.
-    if (isSshRemoteUrl(input.context?.remoteUrl ?? "")) return named;
+    // As in `PullRequestService`, only an HTTP(S) remote on another host can be a proxy.
+    if (
+      input.context === undefined ||
+      isSshRemoteUrl(input.context.remoteUrl) ||
+      contextHost(input.context)?.toLowerCase() === named.host
+    ) {
+      return named;
+    }
     const own = yield* resolveRepository(input).pipe(Effect.orElseSucceed(() => named));
     if (
       own.host === named.host ||
