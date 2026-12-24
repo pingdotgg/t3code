@@ -1006,7 +1006,7 @@ interface FailedCommit {
   readonly createdBranch: string | undefined;
 }
 
-// Dialog state of failed commits, for a control that left the page. One per environment and folder.
+// Outlives the control, which unmounts when you open a thread in another folder.
 const failedCommits = new Map<string, FailedCommit>();
 
 // Local state belongs to one checkout; a new key drops it when the target changes.

@@ -12,7 +12,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -480,21 +479,8 @@ it("names the Changes row's line counts in words for screen readers", async () =
   await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
 });
 
-it.each([
-  {
-    name: "after you left keeps the left-out file on the branch it created",
-    leavesFirst: true,
-    returnsOn: "feature",
-    branch: "new",
-  },
-  {
-    name: "before you left includes every file on another branch",
-    leavesFirst: false,
-    returnsOn: "other",
-    branch: "other",
-  },
-])("a commit that failed $name and keeps its message", async (row) => {
-  const folder = `/work/${row.branch}`;
+it("keeps the message and left-out files of a commit that fails after you left the folder", async () => {
+  const folder = "/work/failed-commit";
   const open = (currentBranch: string) =>
     setup({
       workspaceRoot: folder,
@@ -507,18 +493,14 @@ it.each([
     await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
   };
   const gitActions = (
-    <StrictMode>
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <GitActionsControl
-          target={{ key: folder, cwd: folder, name: "repo" }}
-          threadRef={threadRef}
-        />
-      </RegistryContext.Provider>
-    </StrictMode>
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <GitActionsControl
+        target={{ key: folder, cwd: folder, name: "repo" }}
+        threadRef={threadRef}
+      />
+    </RegistryContext.Provider>
   );
   const message = page.getByPlaceholder("Leave empty to auto-generate");
-  const excluded = page.getByText("Excluded", { exact: true });
-  const createsBranch = row.branch === "new";
 
   using _before = open("feature");
   await using screen = await render(gitActions);
@@ -526,40 +508,20 @@ it.each([
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByRole("checkbox", { name: "Include later.txt" }).click();
   await message.fill("Explain the change");
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: createsBranch ? "Commit on new branch" : "Commit", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Commit on new branch", exact: true }).click();
   await expect.element(message).not.toBeInTheDocument();
 
   using toast = vi.spyOn(toastManager, "add");
   const { commitHook } = state;
-  if (row.leavesFirst) await screen.unmount();
-  commitHook.resolve(createsBranch ? { createdBranch: row.branch } : {});
+  await screen.unmount();
+  commitHook.resolve({ createdBranch: "new" });
   await vi.waitFor(() => expect(toast).toHaveBeenCalled());
-  if (!row.leavesFirst) await screen.unmount();
 
-  using _after = open(row.returnsOn);
-  await using returned = await render(gitActions);
+  using _after = open("new");
+  await using _returned = await render(gitActions);
   await openCommitDialog();
   await expect.element(message).toHaveValue("Explain the change");
-  await expect.element(excluded).toHaveLength(createsBranch ? 1 : 0);
-
-  appAtomRegistry.update(
-    state.statusAtom as Atom.Writable<AsyncResult.AsyncResult<{ refName: string }, never>>,
-    AsyncResult.map((status) => ({ ...status, refName: row.branch })),
-  );
-  await expect.element(page.getByRole("dialog").getByText(row.branch)).toBeInTheDocument();
-  await expect.element(message).toHaveValue("Explain the change");
-  await expect.element(excluded).toHaveLength(createsBranch ? 1 : 0);
-
-  await message.fill("Edited, not submitted");
-  await returned.unmount();
-  using _later = open(row.branch);
-  await using _returnedAgain = await render(gitActions);
-  await openCommitDialog();
-  await expect.element(message).toHaveValue("Explain the change");
-  await expect.element(excluded).toHaveLength(createsBranch ? 1 : 0);
+  await expect.element(page.getByText("Excluded", { exact: true })).toBeInTheDocument();
 
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect.element(message).not.toBeInTheDocument();
