@@ -11410,10 +11410,13 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             modelSelection,
           });
         const refused = yield* switchTurn(2).pipe(Effect.flip);
+        const failure = makeProviderFailure({ cause: refused, class: "provider_error" });
         assert.equal(
-          makeProviderFailure({ cause: refused, class: "provider_error" }).message,
+          failure.message,
           new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError().message,
         );
+        // Mobile opens its hidden background line, which holds Stop, for this code.
+        assert.equal(failure.code, "background_work_running");
         assert.equal(h.claude.processCount(), 1);
 
         yield* h.runtime.interruptTurn({
@@ -12312,6 +12315,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const h = yield* makeClaudeHarness();
+              const startedAt = DateTime.formatIso(yield* DateTime.now);
               yield* h.startTurn(`/goal ${condition}`);
               yield* h.claude.emitAll([
                 syntheticFrame(`Goal set: ${condition}`),
@@ -12327,10 +12331,11 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
                   .eventsOf("provider_thread.updated")
                   .flatMap((e) => (e.providerThread.goal != null ? [e.providerThread.goal] : [])),
                 [
-                  { objective: condition, status: "active", checks: 0 },
+                  { objective: condition, status: "active", startedAt, checks: 0 },
                   {
                     objective: condition,
                     status: "active",
+                    startedAt,
                     checks: 1,
                     lastCheck: "One test still fails.",
                   },

@@ -7,7 +7,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import type { ZipTreeRow } from "@t3tools/client-runtime/zip/tree";
 
 const files = vi.hoisted(() => new Map<string, Uint8Array>());
-const navigation = vi.hoisted(() => ({ remove: null as (() => void) | null }));
+const navigation = vi.hoisted(() => ({ goBack: vi.fn(), remove: null as (() => void) | null }));
 const server = vi.hoisted(() => ({
   capabilities: { repositoryIdentity: false } as ServerConfig["environment"]["capabilities"],
   refresh: vi.fn(async () => "file:///first.zip"),
@@ -98,7 +98,7 @@ vi.mock("expo-file-system", () => ({
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("expo-crypto", () => ({ randomUUID: vi.fn() }));
 vi.mock("@react-navigation/native", () => ({
-  useNavigation: () => ({ canGoBack: () => false }),
+  useNavigation: () => ({ canGoBack: () => true, goBack: navigation.goBack }),
   usePreventRemove: (enabled: boolean, remove: () => void) => {
     navigation.remove = enabled ? remove : null;
   },
@@ -136,9 +136,18 @@ vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/Progress", () => ({ Progress: () => null }));
 vi.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({
-  FilePreviewModal: ({ source }: { source: { kind: string; name: string } }) => (
+  FilePreviewModal: ({
+    source,
+    onRequestClose,
+  }: {
+    source: { kind: string; name: string };
+    onRequestClose: () => void;
+  }) => (
     <div>
       {source.kind}:{source.name}
+      <button data-close-viewer onClick={onRequestClose}>
+        Close
+      </button>
     </div>
   ),
 }));
@@ -151,6 +160,9 @@ vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
 vi.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));
+vi.mock("../voice-input/VoiceInputProvider", () => ({
+  useGlobalVoiceInput: () => ({ pendingSendOwnerKey: null }),
+}));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({
     appearance: { codeWordBreak: false },
@@ -169,6 +181,7 @@ function setup() {
   // boundedZip yields on setTimeout once a slow runner spends 50ms reading, so settle drives both.
   vi.useFakeTimers({ toFake: ["setImmediate", "clearImmediate", "setTimeout", "clearTimeout"] });
   files.clear();
+  navigation.goBack.mockClear();
   navigation.remove = null;
   server.capabilities = { repositoryIdentity: false };
   server.refresh.mockClear();
@@ -218,7 +231,7 @@ function setup() {
   };
 }
 
-it("opens a Windows .tgz attachment in the native viewer without a tap", async () => {
+it("auto-opens a Windows .tgz and keeps draft actions available after closing", async () => {
   const screen = setup();
   await act(async () =>
     screen.root.render(
@@ -228,6 +241,7 @@ it("opens a Windows .tgz attachment in the native viewer without a tap", async (
             environmentId: "environment-1",
             threadId: "thread-1",
             attachmentId: "attachment-1",
+            draftKey: "draft-1",
             name: "source.tgz",
             mimeType: "application/x-compressed",
             sizeBytes: "1024",
@@ -237,6 +251,27 @@ it("opens a Windows .tgz attachment in the native viewer without a tap", async (
     ),
   );
   await screen.settle(() => expect(screen.container.textContent).toContain("document:source.tgz"));
+  const closeViewer = () =>
+    act(async () =>
+      screen.container.querySelector<HTMLButtonElement>("[data-close-viewer]")!.click(),
+    );
+  const pressAction = (title: string) =>
+    act(async () => {
+      const button = Array.from(screen.container.querySelectorAll("button")).find(
+        (item) => item.textContent === title,
+      );
+      button!.click();
+    });
+  await closeViewer();
+  expect(navigation.goBack).not.toHaveBeenCalled();
+  expect(screen.container.textContent).not.toContain("document:source.tgz");
+  expect(screen.container.textContent).not.toContain("No app on this device");
+  await pressAction("Open in file viewer");
+  expect(screen.container.textContent).toContain("document:source.tgz");
+  await closeViewer();
+  expect(navigation.goBack).not.toHaveBeenCalled();
+  await pressAction("Remove from draft");
+  expect(navigation.goBack).toHaveBeenCalledOnce();
 });
 
 it("opens an oversized ZIP chat attachment after the user confirms", async () => {
