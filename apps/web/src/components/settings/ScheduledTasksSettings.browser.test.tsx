@@ -323,7 +323,9 @@ describe("ScheduledTasksSettings", () => {
         }),
       );
     };
-    await expect.element(permissionsPicker).toHaveTextContent("Supervised");
+    const notice = /^The provider does not offer this mode right now/;
+    await expect.element(permissionsPicker).toHaveTextContent("Full access");
+    await expect.element(permissionsPicker).toHaveAccessibleDescription(notice);
     await saveTask("full-access");
 
     await screen.rerender(<ScheduledTasksSettings />);
@@ -331,6 +333,7 @@ describe("ScheduledTasksSettings", () => {
     await permissionsPicker.click();
     await page.getByRole("option", { name: /^Auto/ }).click();
     await expect.element(permissionsPicker).toHaveTextContent("Auto");
+    await expect.element(permissionsPicker).not.toHaveAccessibleDescription(notice);
     await saveTask("auto");
   });
 

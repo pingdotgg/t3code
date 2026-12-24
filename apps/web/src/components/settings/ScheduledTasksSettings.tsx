@@ -1822,12 +1822,11 @@ function ScheduledTaskEditorForm({
   // A mode above the administrator's ceiling would fail every run.
   const runtimeMode =
     clampManagedRuntimeMode(managedPolicy, draft.runtimeMode) ?? draft.runtimeMode;
-  // Only shown: a provider can stop offering a mode for a while, so saving keeps the chosen one.
-  const { modes: runtimeModes, mode: shownRuntimeMode } = resolveCompatibleRuntimeMode(
+  const { modes: runtimeModes } = resolveCompatibleRuntimeMode(
     runtimeMode,
     activeEntry?.snapshot.supportedRuntimeModes,
   );
-  const ShownRuntimeModeIcon = runtimeModeConfig[shownRuntimeMode].icon;
+  const RuntimeModeIcon = runtimeModeConfig[runtimeMode].icon;
   const checkoutPath = useDebouncedValue(draft.existingWorktreePath.trim(), 300);
   const runtimeModeLimits = useProviderRuntimeModeLimits(
     runtimeModeLimitsTarget(
@@ -1840,6 +1839,16 @@ function ScheduledTaskEditorForm({
           : (selectedProject?.workspaceRoot ?? null),
     ),
   );
+  const runtimeModeChoices = resolveRuntimeModeOptions(
+    runtimeModes,
+    managedPolicy,
+    messages,
+    runtimeModeLimits,
+  );
+  // A provider can offer the mode again before the next run, so the task keeps it and says so.
+  const runtimeModeNotice = runtimeModes.includes(runtimeMode)
+    ? runtimeModeChoices.find(({ mode }) => mode === runtimeMode)?.disabledReason
+    : gt`The provider does not offer this mode right now. Until it does, runs use Supervised.`;
 
   const reportFailure = (title: string, error: unknown) => {
     toastManager.add(
@@ -2291,42 +2300,50 @@ function ScheduledTaskEditorForm({
           {draft.threadId ? null : (
             <Field label={gt`Permissions`} htmlFor="scheduled-task-permissions">
               <Select
-                value={shownRuntimeMode}
+                value={runtimeMode}
                 disabled={saving || !connected}
                 onValueChange={(value) => {
                   if (value) setDraft((current) => ({ ...current, runtimeMode: value }));
                 }}
               >
-                <SelectTrigger size="sm" id="scheduled-task-permissions">
-                  <ShownRuntimeModeIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <SelectValue>{messages(runtimeModeConfig[shownRuntimeMode].label)}</SelectValue>
+                <SelectTrigger
+                  size="sm"
+                  id="scheduled-task-permissions"
+                  aria-describedby={
+                    runtimeModeNotice ? "scheduled-task-permissions-notice" : undefined
+                  }
+                >
+                  <RuntimeModeIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <SelectValue>{messages(runtimeModeConfig[runtimeMode].label)}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup alignItemWithTrigger={false}>
-                  {resolveRuntimeModeOptions(
-                    runtimeModes,
-                    managedPolicy,
-                    messages,
-                    runtimeModeLimits,
-                  ).map(({ mode, label, description, disabledReason, icon: Icon }) => (
-                    <SelectItem
-                      key={mode}
-                      value={mode}
-                      disabled={disabledReason !== undefined}
-                      className="min-w-64"
-                    >
-                      <div className="grid gap-0.5">
-                        <span className="inline-flex items-center gap-1.5 font-medium">
-                          <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                          {label}
-                        </span>
-                        <span className="text-xs leading-4 text-muted-foreground">
-                          {disabledReason ?? description}
-                        </span>
-                      </div>
-                    </SelectItem>
-                  ))}
+                  {runtimeModeChoices.map(
+                    ({ mode, label, description, disabledReason, icon: Icon }) => (
+                      <SelectItem
+                        key={mode}
+                        value={mode}
+                        disabled={disabledReason !== undefined}
+                        className="min-w-64"
+                      >
+                        <div className="grid gap-0.5">
+                          <span className="inline-flex items-center gap-1.5 font-medium">
+                            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                            {label}
+                          </span>
+                          <span className="text-xs leading-4 text-muted-foreground">
+                            {disabledReason ?? description}
+                          </span>
+                        </div>
+                      </SelectItem>
+                    ),
+                  )}
                 </SelectPopup>
               </Select>
+              {runtimeModeNotice ? (
+                <p id="scheduled-task-permissions-notice" className="text-xs text-muted-foreground">
+                  {runtimeModeNotice}
+                </p>
+              ) : null}
             </Field>
           )}
 
