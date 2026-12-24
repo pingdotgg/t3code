@@ -531,7 +531,11 @@ export interface PullRequestProviderApi {
   >;
 
   readonly getChangeRequestSummary?: (
-    input: ProviderRepositoryRef & { readonly number: number },
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      /** A sweep's read, which may share a request with others and reuse checks that settled. */
+      readonly background?: boolean;
+    },
   ) => Effect.Effect<ProviderChangeRequestSummary, PullRequestProviderError>;
 
   /** Null means unknown; an absent method requires full watch reads. */

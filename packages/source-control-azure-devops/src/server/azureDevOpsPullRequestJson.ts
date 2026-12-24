@@ -29,6 +29,10 @@ const RawIdentitySchema = Schema.Struct({
 
 const RawLabelSchema = Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) });
 
+const RawCommitSchema = Schema.optional(
+  Schema.NullOr(Schema.Struct({ commitId: Schema.optional(Schema.NullOr(Schema.String)) })),
+);
+
 const RawPullRequestSchema = Schema.Struct({
   pullRequestId: Schema.Int,
   title: Schema.String,
@@ -54,6 +58,9 @@ const RawPullRequestSchema = Schema.Struct({
   targetRefName: GitRefName,
   creationDate: TrimmedNonEmptyString,
   closedDate: Schema.optional(Schema.NullOr(Schema.String)),
+  lastMergeSourceCommit: RawCommitSchema,
+  lastMergeTargetCommit: RawCommitSchema,
+  lastMergeCommit: RawCommitSchema,
   url: Schema.optional(Schema.NullOr(Schema.String)),
   repository: Schema.optional(
     Schema.NullOr(
@@ -78,9 +85,7 @@ const RawPullRequestSchema = Schema.Struct({
 });
 
 const RawPullRequestCompletionSchema = Schema.Struct({
-  lastMergeSourceCommit: Schema.optional(
-    Schema.NullOr(Schema.Struct({ commitId: Schema.optional(Schema.NullOr(Schema.String)) })),
-  ),
+  lastMergeSourceCommit: RawCommitSchema,
   completionOptions: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
   repository: RawPullRequestSchema.fields.repository,
 });
@@ -179,6 +184,8 @@ export interface AzureDevOpsPullRequest {
   readonly location: AzureDevOpsRepositoryLocation | null;
   readonly autoMergeEnabled: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
+  /** The commits Azure last merged for this pull request, which its checks ran on. */
+  readonly mergedCommits: string;
 }
 
 /** Logins must match the email from `az account show`. */
@@ -288,6 +295,9 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): AzureDevOpsPullRe
     location: toLocation(raw),
     autoMergeEnabled: (raw.autoCompleteSetBy ?? null) !== null,
     ...(autoMergeMethod === undefined ? {} : { autoMergeMethod }),
+    mergedCommits: [raw.lastMergeSourceCommit, raw.lastMergeTargetCommit, raw.lastMergeCommit]
+      .map((commit) => commit?.commitId ?? "")
+      .join(" "),
   };
 }
 

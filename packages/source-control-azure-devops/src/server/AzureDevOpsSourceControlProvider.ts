@@ -10,6 +10,7 @@ import * as AzureDevOpsChangeRequestTemplate from "./azureDevOpsChangeRequestTem
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import type { NormalizedAzureDevOpsPullRequestRecord } from "./azureDevOpsPullRequests.ts";
+import * as SharedListing from "./sharedListing.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import {
   combinedAuthOutput,
@@ -101,6 +102,7 @@ function toChangeRequest(summary: NormalizedAzureDevOpsPullRequestRecord): Chang
 export const make = Effect.gen(function* () {
   const azure = yield* AzureDevOpsCli.AzureDevOpsCli;
   const { git } = yield* SourceControlHost.SourceControlHost;
+  const shareListing = SharedListing.make<ReadonlyArray<NormalizedAzureDevOpsPullRequestRecord>>();
 
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("azure-devops"),
@@ -108,6 +110,7 @@ export const make = Effect.gen(function* () {
     headBranchProbe: ({ headSelectors }) => ({
       headSelectors: headSelectors.filter((selector) => !selector.includes(":")),
       limit: 100,
+      batches: true,
     }),
     readChangeRequestTemplate: Effect.fn(
       "AzureDevOpsSourceControlProvider.readChangeRequestTemplate",
@@ -131,32 +134,48 @@ export const make = Effect.gen(function* () {
     listChangeRequests: Effect.fn("AzureDevOpsSourceControlProvider.listChangeRequests")(
       function (input) {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
-        return azure
-          .listPullRequests({
-            cwd: input.cwd,
-            ...remoteOf(input),
-            headSelector: input.headSelector,
-            ...(source !== undefined ? { source } : {}),
-            state: input.state,
-            ...(input.limit !== undefined ? { limit: input.limit } : {}),
-          })
-          .pipe(
-            Effect.map((items) => items.map(toChangeRequest)),
-            Effect.mapError(
-              (error) =>
-                new SourceControlProviderError({
-                  provider: SourceControlProviderKind.make("azure-devops"),
-                  operation: "listChangeRequests",
-                  command: error.command,
-                  cwd: input.cwd,
-                  reference: SourceControlProvider.transportSafeSourceControlErrorValue(
-                    input.headSelector,
-                  ),
-                  detail: error.detail,
-                  cause: error,
-                }),
-            ),
-          );
+        const alone = azure.listPullRequests({
+          cwd: input.cwd,
+          ...remoteOf(input),
+          headSelector: input.headSelector,
+          ...(source !== undefined ? { source } : {}),
+          state: input.state,
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
+        });
+        const branch = SourceControlProvider.sourceBranch(input);
+        return (
+          input.background === true
+            ? shareListing({
+                // Worktrees of one repository share a listing.
+                repository: input.context?.remoteUrl ?? input.cwd,
+                list: azure.listOpenPullRequests({ cwd: input.cwd, ...remoteOf(input) }),
+                pick: (open) => {
+                  const own = open.filter((pullRequest) => pullRequest.headRefName === branch);
+                  // Only a pull request from the repository itself settles the lookup.
+                  return own.some((pullRequest) => pullRequest.isCrossRepository === false)
+                    ? own
+                    : undefined;
+                },
+                alone,
+              })
+            : alone
+        ).pipe(
+          Effect.map((items) => items.map(toChangeRequest)),
+          Effect.mapError(
+            (error) =>
+              new SourceControlProviderError({
+                provider: SourceControlProviderKind.make("azure-devops"),
+                operation: "listChangeRequests",
+                command: error.command,
+                cwd: input.cwd,
+                reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                  input.headSelector,
+                ),
+                detail: error.detail,
+                cause: error,
+              }),
+          ),
+        );
       },
     ),
     getChangeRequest: Effect.fn("AzureDevOpsSourceControlProvider.getChangeRequest")(

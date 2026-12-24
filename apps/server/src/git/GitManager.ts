@@ -2727,6 +2727,7 @@ export const make = Effect.gen(function* () {
         ? `${headContext.headRepositoryOwnerLogin}:${defaultBranch}`
         : undefined,
     );
+    const background = yield* GitVcsDriver.BackgroundGitWork;
     let pageWasFull = false;
     for (const headSelector of probe.headSelectors) {
       const read = provider.listChangeRequests({
@@ -2734,6 +2735,7 @@ export const make = Effect.gen(function* () {
         headSelector,
         state: "all",
         limit: probe.limit,
+        ...(background ? { background } : {}),
       });
       const pullRequests = yield* probe.batches ? read : withBackgroundPermit(read);
       pageWasFull ||= pullRequests.length >= probe.limit;

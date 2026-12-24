@@ -96,6 +96,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
@@ -2433,8 +2434,8 @@ const make = Effect.gen(function* () {
   });
 
   const summaryUncached: PullRequestService["Service"]["summary"] = (input) =>
-    requireProject(input).pipe(
-      Effect.flatMap((project) => {
+    Effect.all([requireProject(input), VcsProcess.Background]).pipe(
+      Effect.flatMap(([project, background]) => {
         const providerInput = {
           cwd: project.project.workspaceRoot,
           repository: project.repository,
@@ -2447,7 +2448,10 @@ const make = Effect.gen(function* () {
         > =
           project.api.getChangeRequestSummary === undefined
             ? project.api.getChangeRequest(providerInput)
-            : project.api.getChangeRequestSummary(providerInput);
+            : project.api.getChangeRequestSummary({
+                ...providerInput,
+                ...(background ? { background } : {}),
+              });
         return read.pipe(
           Effect.mapError(toPullRequestError("summary")),
           observeRead,

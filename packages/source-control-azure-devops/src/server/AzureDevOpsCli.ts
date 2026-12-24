@@ -27,6 +27,9 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 // Endpoint security that scans each of the ~800 files az opens can make it take a minute to start.
 export const AZ_TIMEOUT_MS = 120_000;
 
+/** Newest first; a pull request past these is read on its own. */
+export const OPEN_PULL_REQUESTS_LISTED = 100;
+
 const azureDevOpsCommandErrorFields = {
   operation: Schema.Literal("execute"),
   command: Schema.Literal("az"),
@@ -252,6 +255,12 @@ export class AzureDevOpsCli extends Context.Service<
       readonly source?: SourceControlProvider.SourceControlRefSelector;
       readonly state: "open" | "closed" | "merged" | "all";
       readonly limit?: number;
+      readonly remoteUrl?: string;
+    }) => Effect.Effect<ReadonlyArray<NormalizedAzureDevOpsPullRequestRecord>, AzureDevOpsCliError>;
+
+    /** The repository's newest open pull requests, whichever branch they come from. */
+    readonly listOpenPullRequests: (input: {
+      readonly cwd: string;
       readonly remoteUrl?: string;
     }) => Effect.Effect<ReadonlyArray<NormalizedAzureDevOpsPullRequestRecord>, AzureDevOpsCliError>;
 
@@ -781,6 +790,33 @@ export const make = Effect.gen(function* () {
     return { args: [name.arg, `--project=${id}`], stdin: name.stdin };
   });
 
+  const readPullRequestList = (
+    input: { readonly cwd: string; readonly remoteUrl?: string },
+    filters: ReadonlyArray<string>,
+  ) =>
+    executeJson({
+      cwd: input.cwd,
+      ...remoteOf(input),
+      args: ["repos", "pr", "list", "--detect", "true", ...filters],
+    }).pipe(
+      Effect.map((result) => result.stdout.trim()),
+      Effect.flatMap((raw) => {
+        if (raw.length === 0) return Effect.succeed([]);
+        const decoded = decodeAzureDevOpsPullRequestListJson(raw);
+        return Result.isSuccess(decoded)
+          ? Effect.succeed(decoded.success)
+          : Effect.fail(
+              new AzureDevOpsPullRequestListDecodeError({
+                operation: "listPullRequests",
+                command: "az",
+                cwd: input.cwd,
+                outputLength: raw.length,
+                cause: decoded.failure,
+              }),
+            );
+      }),
+    );
+
   return AzureDevOpsCli.of({
     execute,
     executeAll,
@@ -790,47 +826,23 @@ export const make = Effect.gen(function* () {
       const refPrefix =
         ["refs/heads/", "refs/pull/", "refs/tags/"].find((prefix) => branch.startsWith(prefix)) ??
         "";
-      return executeJson({
-        cwd: input.cwd,
-        ...remoteOf(input),
-        args: [
-          "repos",
-          "pr",
-          "list",
-          "--detect",
-          "true",
-          // az puts this in the query string unescaped; a `#` would cut the request. Encoding
-          // also turns a leading `@` into `%40`; joined so a leading `-` stays the value.
-          `--source-branch=${refPrefix + encodeURIComponent(branch.slice(refPrefix.length))}`,
-          "--status",
-          toAzureStatus(input.state),
-          "--top",
-          String(input.limit ?? 20),
-        ],
-      }).pipe(
-        Effect.map((result) => result.stdout.trim()),
-        Effect.flatMap((raw) =>
-          raw.length === 0
-            ? Effect.succeed([])
-            : Effect.sync(() => decodeAzureDevOpsPullRequestListJson(raw)).pipe(
-                Effect.flatMap((decoded) => {
-                  if (!Result.isSuccess(decoded)) {
-                    return Effect.fail(
-                      new AzureDevOpsPullRequestListDecodeError({
-                        operation: "listPullRequests",
-                        command: "az",
-                        cwd: input.cwd,
-                        outputLength: raw.length,
-                        cause: decoded.failure,
-                      }),
-                    );
-                  }
-
-                  return Effect.succeed(decoded.success);
-                }),
-              ),
-        ),
-      );
+      return readPullRequestList(input, [
+        // az puts this in the query string unescaped; a `#` would cut the request. Encoding
+        // also turns a leading `@` into `%40`; joined so a leading `-` stays the value.
+        `--source-branch=${refPrefix + encodeURIComponent(branch.slice(refPrefix.length))}`,
+        "--status",
+        toAzureStatus(input.state),
+        "--top",
+        String(input.limit ?? 20),
+      ]);
+    }),
+    listOpenPullRequests: Effect.fn("AzureDevOpsCli.listOpenPullRequests")(function (input) {
+      return readPullRequestList(input, [
+        "--status",
+        toAzureStatus("open"),
+        "--top",
+        String(OPEN_PULL_REQUESTS_LISTED),
+      ]);
     }),
     getPullRequest: Effect.fn("AzureDevOpsCli.getPullRequest")(function (input) {
       const id = normalizeChangeRequestId(input.reference);

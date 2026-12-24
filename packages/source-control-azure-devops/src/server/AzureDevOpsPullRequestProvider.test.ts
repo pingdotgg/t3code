@@ -3,6 +3,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts/pullRequest";
 
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
@@ -34,6 +35,7 @@ const PULL_REQUEST = {
   labels: [],
   location: { project: "acme", repository: "web" },
   autoMergeEnabled: false,
+  mergedCommits: "head base merge",
 };
 
 function change(
@@ -567,3 +569,76 @@ describe("what one diff slice spends", () => {
     }),
   );
 });
+
+it.effect("sweeps open pull requests with one listing and leaves settled checks alone", () =>
+  Effect.gen(function* () {
+    const reads: string[] = [];
+    let commits = "head base merge";
+    let running = 0;
+    const pullRequest = (number: number) => ({ ...PULL_REQUEST, number, mergedCommits: commits });
+    const provider = yield* make.pipe(
+      Effect.provide(
+        Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+          getPullRequest: ({ number }) =>
+            Effect.sync(() => reads.push(`show ${number}`)).pipe(
+              Effect.andThen(Effect.yieldNow),
+              Effect.map(() =>
+                number === 4
+                  ? { ...pullRequest(number), state: "merged" as const }
+                  : pullRequest(number),
+              ),
+            ),
+          listPullRequests: () =>
+            Effect.sync(() => {
+              reads.push("list");
+              return {
+                items: [1, 2, 3].map(pullRequest),
+                truncated: false,
+                cursorAdvance: 3,
+              };
+            }),
+          readPolicies: ({ number }) =>
+            Effect.sync(() => {
+              reads.push(`checks ${number}`);
+              return policies([
+                {
+                  name: "build",
+                  status: number === running ? "pending" : "success",
+                  description: null,
+                  url: null,
+                },
+              ]);
+            }),
+        }),
+      ),
+    );
+    const sweep = Effect.gen(function* () {
+      reads.length = 0;
+      const summaries = yield* Effect.forEach(
+        [1, 2, 3, 4],
+        (number) =>
+          provider.getChangeRequestSummary!({
+            cwd: "/w",
+            repository: "web",
+            host: "dev.azure.com",
+            number,
+            background: true,
+          }),
+        { concurrency: "unbounded" },
+      );
+      yield* TestClock.adjust("1 minute");
+      return { states: summaries.map(({ state }) => state), reads: reads.toSorted() };
+    });
+    const states = ["open", "open", "open", "merged"];
+    const pullRequestReads = ["list", "show 1", "show 4"];
+    const everyCheck = ["checks 1", "checks 2", "checks 3", "checks 4"];
+
+    running = 2;
+    // Builds may start late, so checks are read again before they count as settled.
+    expect(yield* sweep).toEqual({ states, reads: [...everyCheck, ...pullRequestReads] });
+    expect(yield* sweep).toEqual({ states, reads: [...everyCheck, ...pullRequestReads] });
+    expect(yield* sweep).toEqual({ states, reads: ["checks 2", ...pullRequestReads] });
+    commits = "pushed base merge";
+    expect(yield* sweep).toEqual({ states, reads: [...everyCheck, ...pullRequestReads] });
+  }),
+);

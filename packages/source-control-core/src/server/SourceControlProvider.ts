@@ -226,6 +226,11 @@ export class SourceControlProvider extends Context.Service<
        * host with `createsChangeRequestsIn` can target another repository, so others ignore it.
        */
       readonly repository?: string;
+      /**
+       * A sweep looking for the branch's latest change request. The host may answer it from a read
+       * shared with others, and leave out closed ones when the branch has an open one.
+       */
+      readonly background?: boolean;
     }) => Effect.Effect<ReadonlyArray<ChangeRequest>, SourceControlProviderError>;
     readonly getChangeRequest: (input: {
       readonly cwd: string;

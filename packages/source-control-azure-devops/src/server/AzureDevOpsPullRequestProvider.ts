@@ -1,15 +1,18 @@
 import {
   resolvePullRequestAuthorFilter,
   type PullRequestCapabilities,
+  type PullRequestChecksState,
   type PullRequestViewerPermissions,
 } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 
+import { OPEN_PULL_REQUESTS_LISTED } from "./AzureDevOpsCli.ts";
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import {
   azureDevOpsFilePatch,
@@ -40,6 +43,7 @@ import type {
   AzureDevOpsPullRequest,
   AzureDevOpsRepositoryLocation,
 } from "./azureDevOpsPullRequestJson.ts";
+import * as SharedListing from "./sharedListing.ts";
 import { definition } from "../shared/definition.ts";
 
 /** A file the blob batch missed pays for two Python startups. */
@@ -49,6 +53,20 @@ const DIFF_FILE_CONCURRENCY = 4;
 export const MAX_DIFF_SPAWNS = 2 * DIFF_FILE_CONCURRENCY;
 
 const LOCATION_CACHE_CAPACITY = 128;
+
+const CHECKS_CACHE_CAPACITY = 1024;
+/** Azure queues a pull request's builds shortly after it opens or gets a push, not with it. */
+const CHECKS_START_WITHIN_MS = 60_000;
+/** How soon a build queued again on the same commits shows, as for any quiet pull request. */
+const SETTLED_CHECKS_REREAD_MS = 5 * 60_000;
+
+interface ChecksRead {
+  readonly revision: string;
+  readonly firstReadAtMs: number;
+  readonly readAtMs: number;
+  readonly state: PullRequestChecksState | null;
+  readonly pending: boolean;
+}
 
 /** A version's change list can run to thousands of paths. */
 const CHANGES_CACHE_CAPACITY = 32;
@@ -229,6 +247,12 @@ export const make = Effect.gen(function* () {
     >
   >();
 
+  const rememberLocation = (cwd: string, pullRequest: AzureDevOpsPullRequest) => {
+    if (pullRequest.location === null) return;
+    const key = `${cwd} ${pullRequest.number}`;
+    remember(locations, LOCATION_CACHE_CAPACITY, key, pullRequest.location);
+  };
+
   const readPullRequest = (input: { readonly cwd: string; readonly number: number }) =>
     Effect.suspend(() => {
       const key = `${input.cwd} ${input.number}`;
@@ -239,9 +263,7 @@ export const make = Effect.gen(function* () {
       pendingLocations.set(key, pending);
       return cli.getPullRequest({ cwd: input.cwd, number: input.number }).pipe(
         Effect.map((pullRequest) => {
-          if (pullRequest.location !== null) {
-            remember(locations, LOCATION_CACHE_CAPACITY, key, pullRequest.location);
-          }
+          rememberLocation(input.cwd, pullRequest);
           return pullRequest;
         }),
         Effect.onExit((exit) =>
@@ -271,12 +293,74 @@ export const make = Effect.gen(function* () {
         : Deferred.await(pending).pipe(Effect.catchCause(() => ownRead));
     });
 
-  const readPolicies = (input: { readonly cwd: string }, pullRequest: AzureDevOpsPullRequest) =>
-    cli.readPolicies({
+  const shareListing = SharedListing.make<ReadonlyArray<AzureDevOpsPullRequest>>();
+  const readSweptPullRequest = (input: {
+    readonly cwd: string;
+    readonly repository: string;
+    readonly number: number;
+  }) =>
+    shareListing({
+      repository: `${input.cwd} ${input.repository}`,
+      list: cli
+        .listPullRequests({
+          cwd: input.cwd,
+          repository: input.repository,
+          state: "open",
+          involvement: "all",
+          viewer: "",
+          limit: OPEN_PULL_REQUESTS_LISTED,
+        })
+        .pipe(Effect.map(({ items }) => items)),
+      pick: (open) => {
+        const pullRequest = open.find(({ number }) => number === input.number);
+        if (pullRequest !== undefined) rememberLocation(input.cwd, pullRequest);
+        return pullRequest;
+      },
+      alone: readPullRequest(input),
+    });
+
+  const checksReads = new Map<string, ChecksRead>();
+  const checksRevision = (pullRequest: AzureDevOpsPullRequest) =>
+    `${pullRequest.mergedCommits} ${pullRequest.baseBranch} ${pullRequest.isDraft}`;
+
+  const readPolicies = Effect.fnUntraced(function* (
+    input: { readonly cwd: string },
+    pullRequest: AzureDevOpsPullRequest,
+  ) {
+    const policies = yield* cli.readPolicies({
       cwd: input.cwd,
       number: pullRequest.number,
       isDraft: pullRequest.isDraft,
     });
+    const readAtMs = yield* Clock.currentTimeMillis;
+    const key = `${input.cwd} ${pullRequest.number}`;
+    const revision = checksRevision(pullRequest);
+    const previous = checksReads.get(key);
+    remember(checksReads, CHECKS_CACHE_CAPACITY, key, {
+      revision,
+      firstReadAtMs: previous?.revision === revision ? previous.firstReadAtMs : readAtMs,
+      readAtMs,
+      state: rollupCheckStatuses(policies.checks.map((check) => check.status)),
+      pending: policies.checks.some((check) => check.status === "pending"),
+    });
+    return policies;
+  });
+
+  /** The checks a sweep need not read again: settled, and on the commits they were read for. */
+  const settledChecks = (
+    input: { readonly cwd: string },
+    pullRequest: AzureDevOpsPullRequest,
+    nowMs: number,
+  ) => {
+    const read = checksReads.get(`${input.cwd} ${pullRequest.number}`);
+    return read !== undefined &&
+      !read.pending &&
+      read.revision === checksRevision(pullRequest) &&
+      read.readAtMs - read.firstReadAtMs >= CHECKS_START_WITHIN_MS &&
+      nowMs - read.readAtMs < SETTLED_CHECKS_REREAD_MS
+      ? read
+      : undefined;
+  };
 
   /** A later slice names its iteration, which the list it was cut from already holds. */
   const diffScope = Effect.fn("AzureDevOpsPullRequestProvider.diffScope")(function* (input: {
@@ -439,7 +523,16 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestSummary: Effect.fn("AzureDevOpsPullRequestProvider.getChangeRequestSummary")(
       function* (input) {
-        const pullRequest = yield* readPullRequest(input);
+        const pullRequest = yield* input.background === true
+          ? readSweptPullRequest(input)
+          : readPullRequest(input);
+        const settled =
+          input.background === true
+            ? settledChecks(input, pullRequest, yield* Clock.currentTimeMillis)
+            : undefined;
+        if (settled !== undefined) {
+          return { ...toSummary(pullRequest), checksState: settled.state };
+        }
         // Undefined keeps the last known state; null would claim no checks exist.
         const checksState = yield* readPolicies(input, pullRequest).pipe(
           Effect.map(({ checks }) => rollupCheckStatuses(checks.map((check) => check.status))),
