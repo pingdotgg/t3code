@@ -36,6 +36,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import { makePlacementBook, PlacementBookRef } from "./PlacementBook.ts";
 import { placementHandoverCompactionMessageId } from "./placementMessages.ts";
+import { PlacementPeers } from "./PlacementPeerCooldowns.ts";
 import { makePlacementWorker } from "./PlacementWorker.ts";
 
 // The real worker switches the account of a thread on a real orchestrator, whose agent asked to
@@ -155,6 +156,7 @@ const setup = (
     const worker = yield* makePlacementWorker().pipe(
       Effect.provide(context),
       Effect.provideService(PlacementBookRef, makePlacementBook()),
+      Effect.provideService(PlacementPeers, { claimWindowStart: () => Effect.succeed(true) }),
     );
     const until = (done: (projection: OrchestrationV2ThreadProjection) => boolean) =>
       orchestrator.streamStoredEventsFrom({ threadId, afterSequence: 0 }).pipe(

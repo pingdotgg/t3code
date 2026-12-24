@@ -28,11 +28,13 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import {
+  accountIdentity,
   hubModelSlug,
   instanceHubs,
   isModelScopedWindow,
   isUsageSpent,
   modelUsageWindows,
+  nativeReport,
 } from "./usageLimits.ts";
 
 const HOUR = 3_600_000;
@@ -377,6 +379,8 @@ export interface PlacementReading {
   readonly checkedAt: number;
   /** Names the account that was read, the same in each of its readings. */
   readonly holder: string;
+  /** Names it alike on every machine, or null when its login tells too little. */
+  readonly identity: string | null;
   /** Whether a usage hub reported it, rather than the provider instance itself. */
   readonly fromHub: boolean;
   readonly resetCredits: ServerProviderResetCredits | undefined;
@@ -406,6 +410,7 @@ function placementReadings(
       ),
       checkedAt: Date.parse(account.usageLimits.checkedAt),
       holder: `${source.id}\n${account.id}`,
+      identity: accountIdentity(account),
       fromHub: true,
       resetCredits: account.usageLimits.resetCredits,
       resetInput: (creditId) =>
@@ -421,6 +426,7 @@ function placementReadings(
       windows: modelUsageWindows(provider, selection.model),
       checkedAt: Date.parse(provider.usageLimits.checkedAt),
       holder: provider.instanceId,
+      identity: accountIdentity(nativeReport(provider)),
       fromHub: false,
       resetCredits: provider.usageLimits.resetCredits,
       resetInput: (creditId) => ({

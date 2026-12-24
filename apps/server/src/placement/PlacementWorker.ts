@@ -78,6 +78,7 @@ import {
   holdsReleasableLimit,
   type PlacementBook,
   PlacementBookRef,
+  placementWindowKey,
   placementCooldownKey,
   placementLimitedUntil,
   placementRefilledSince,
@@ -87,7 +88,9 @@ import {
   recordUnroutableEntry,
   recordWeeklySample,
   releaseDelegateFailure,
+  windowStartTaken,
 } from "./PlacementBook.ts";
+import { PlacementPeers } from "./PlacementPeerCooldowns.ts";
 import {
   placementHandoverCompactionMessageId,
   placementHeldMoveMessageId,
@@ -288,6 +291,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   const engine = yield* Orchestrator.OrchestratorV2;
   const eventSink = yield* Effect.serviceOption(EventSink.EventSinkV2);
   const book: PlacementBook = yield* PlacementBookRef;
+  const peers = yield* PlacementPeers;
   const queuedMoves = new Map<ThreadId, QueuedMove>();
   const lock = yield* Semaphore.make(1);
   const handledFailures = new Set<string>();
@@ -1036,20 +1040,24 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       if (reading === null || session === null) return null;
       // Models of one account can count against windows of their own.
       const key = `${placementAccountKey(selection)}\n${session.id}`;
+      const peerKey =
+        reading.identity === null ? null : placementWindowKey(reading.identity, session.id);
       if (!session.idle) {
         sessionStarts.delete(key);
+        if (peerKey !== null) book.windowStarts.delete(peerKey);
         return null;
       }
       // The usage can show the window late, or never when a gateway sent the request elsewhere.
       return at < (sessionStarts.get(key) ?? -Infinity) + PLACEMENT_SESSION_MS ||
+        (peerKey !== null && windowStartTaken(book, peerKey, at)) ||
         placementLimitedUntil(book, selection, at) !== null ||
         placementSelectionOutOfUsage(selection, providers, book.sources, at)
         ? null
-        : { ...reading, key };
+        : { ...reading, key, peerKey };
     };
     const start = Effect.fnUntraced(function* (
       { instanceId, model }: ModelSelection,
-      known: PlacementReading & { readonly key: string },
+      known: PlacementReading & { readonly key: string; readonly peerKey: string | null },
     ) {
       const refresh = known.fromHub
         ? usageSources.refresh
@@ -1066,11 +1074,25 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       if (!(reading.checkedAt > known.checkedAt)) return;
       const instance = yield* instances.getInstance(instanceId);
       if (instance?.enabled !== true) return;
-      yield* instance.textGeneration.generateThreadTitle({
-        cwd: process.cwd(),
-        message: "Hi",
-        modelSelection: selection,
-      });
+      const { peerKey } = reading;
+      // The next sweep tries again once the server that starts it instead no longer reports it.
+      if (peerKey !== null && !(yield* peers.claimWindowStart(peerKey))) {
+        sessionStartRetries.delete(known.key);
+        return;
+      }
+      yield* instance.textGeneration
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Hi",
+          modelSelection: selection,
+        })
+        .pipe(
+          Effect.onError(() =>
+            Effect.sync(() => {
+              if (peerKey !== null) book.windowStarts.delete(peerKey);
+            }),
+          ),
+        );
       sessionStarts.set(known.key, yield* currentTime);
       yield* Effect.logInfo("placement.session-started", {
         account: placementAccountKey(selection),
