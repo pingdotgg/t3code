@@ -5,6 +5,7 @@ import * as Story from "effect/ui/testing/Story";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { DesktopWindow } from "../../lib/desktop.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
 import { FilesRequestError } from "../../services/FilesApi.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
@@ -41,7 +42,9 @@ const root = {
 
 it.effect("a folder that can no longer be read closes instead of failing the tree", () =>
   Effect.gen(function* () {
-    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    const s = (yield* HtmlScene.make(FileBrowserNoDeps, props))
+      .shared(DesktopWindow, false)
+      .keepPending("clientHost");
     s.loaded("dirs", at(""), root).click(HtmlLocator.role("treeitem", { name: "src" }));
     // Saving which folders are open is not what this covers.
     s.resolve(SaveExpanded, Component.noop)
@@ -61,7 +64,9 @@ it.effect("a folder that can no longer be read closes instead of failing the tre
 
 it.effect("expand all skips ignored folders and keeps opening folders as they list", () =>
   Effect.gen(function* () {
-    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    const s = (yield* HtmlScene.make(FileBrowserNoDeps, props))
+      .shared(DesktopWindow, false)
+      .keepPending("clientHost");
     s.loaded("dirs", at(""), {
       entries: [
         { path: "node_modules", kind: "directory", ignored: true },
@@ -90,7 +95,9 @@ it.effect("expand all skips ignored folders and keeps opening folders as they li
 // press of a double click lands on the tree; its gap is told on Effect's clock, as the press's was.
 it.effect("a double click's second press on the tree keeps the file open only within 500 ms", () =>
   Effect.gen(function* () {
-    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    const s = (yield* HtmlScene.make(FileBrowserNoDeps, props))
+      .shared(DesktopWindow, false)
+      .keepPending("clientHost");
     s.loaded("dirs", at(""), root)
       .click(HtmlLocator.role("treeitem", { name: "README.md" }))
       .expectExact(StampFilePress)
@@ -107,6 +114,7 @@ it.effect("a double click's second press on the tree keeps the file open only wi
     opened
       .given((model) => ({ ...model, openedAt: 10_000 }))
       .keepPending("dirs")
+      .keepPending("clientHost")
       .send(FileBrowserMessage.DoubleClickedTree())
       .resolve(StampTreeDoubleClick, FileBrowserMessage.StampedTreeDoubleClick({ at: 10_400 }))
       .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: false }));
@@ -116,6 +124,7 @@ it.effect("a double click's second press on the tree keeps the file open only wi
     later
       .given((model) => ({ ...model, openedAt: 10_000 }))
       .keepPending("dirs")
+      .keepPending("clientHost")
       .send(FileBrowserMessage.DoubleClickedTree())
       .resolve(StampTreeDoubleClick, FileBrowserMessage.StampedTreeDoubleClick({ at: 30_000 }));
     assert.strictEqual(later.model.openedAt, 10_000);
@@ -126,7 +135,9 @@ it.effect(
   "a file under a folder literally named ~ opens workspace-relative, as apps/web (#61666)",
   () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+      const s = (yield* HtmlScene.make(FileBrowserNoDeps, props))
+        .shared(DesktopWindow, false)
+        .keepPending("clientHost");
       s.loaded("dirs", at(""), {
         entries: [{ path: "~", kind: "directory", ignored: false }],
         truncated: false,

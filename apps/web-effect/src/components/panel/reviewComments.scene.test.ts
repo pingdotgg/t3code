@@ -8,6 +8,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { DesktopWindow } from "../../lib/desktop.ts";
 import { RenderCommentableReviewDiff } from "../../lib/pierreDiff.ts";
 import {
   AddReviewComment,
@@ -89,6 +90,7 @@ it.effect("comments sit under their lines, a gutter press drafts one there, and 
     const saved = comment("saved-1", 1, "Rename this");
     const s = yield* HtmlScene.make(DiffPanelNoDeps, props);
     s.shared(I18n, { locale: "en" })
+      .shared(DesktopWindow, false)
       .shared(DiffWhitespaceOverride, null)
       .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
       .shared(DraftReviewComments, [saved])
@@ -138,6 +140,7 @@ it.effect(
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(DiffPanelNoDeps, props);
       s.shared(I18n, { locale: "en" })
+        .shared(DesktopWindow, false)
         .shared(DiffWhitespaceOverride, null)
         .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
         .shared(DraftReviewComments, [comment("saved-rtl", 1, RTL_COMMENT_WITH_CODE)])
@@ -166,6 +169,7 @@ it.effect(
       const saved = comment("saved-1", 1, "Rename this");
       const s = yield* HtmlScene.make(DiffPanelNoDeps, props);
       s.shared(I18n, { locale: "en" })
+        .shared(DesktopWindow, false)
         .shared(DiffWhitespaceOverride, null)
         .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
         .shared(DraftReviewComments, [saved])
