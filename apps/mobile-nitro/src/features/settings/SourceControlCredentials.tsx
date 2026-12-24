@@ -16,7 +16,7 @@ import {
   sourceControlCredentials,
 } from "@t3tools/client-runtime/source-control-credentials";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-i18n";
@@ -159,13 +159,14 @@ function CredentialForm(props: {
   const sources = credential.acceptsReference
     ? settingSecretSources(serverConfig, credential.saved, m)
     : [];
-  const send = async (patch: ServerSettingsPatch) => {
+  const send = async (patchOf: ReturnType<SourceControlCredential["patch"]>) => {
     setBusy(true);
     setProblem(undefined);
+    const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.updateSettings,
-      { environmentId, input: { patch } },
+      { environmentId, input: { patch: patchOf(latest ?? settings) } },
       { reportFailure: false },
     );
     setBusy(false);
