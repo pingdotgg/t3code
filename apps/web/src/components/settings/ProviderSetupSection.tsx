@@ -1,4 +1,3 @@
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -7,6 +6,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { providerRuntimeState } from "@t3tools/client-runtime/provider-install";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -150,39 +150,16 @@ function ProviderSetupActions({
   const [error, setError] = useState<string | null>(null);
   const authActive =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
   const usesCustomBinary = Boolean(binaryPath?.trim());
-  const installed =
-    provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
-  const checking = !installed && isProviderCheckPending(provider);
+  const runtime = providerRuntimeState(
+    provider,
+    installation,
+    { name, enabled, customBinary: usesCustomBinary, managedRuntime },
+    megabytes,
+    m,
+  );
   const queryError = authQuery.error ?? installQuery.error;
   const actionsDisabled = pendingLabel !== null || queryError !== null;
-  const installationStatusMessage =
-    installation === null
-      ? gt`Checking ${{ name }}.`
-      : installation?.phase === "downloading"
-        ? installation.totalBytes === null
-          ? gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} MB.`
-          : gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} MB of ${{ total: megabytes.format(installation.totalBytes / 1_000_000) }} MB.`
-        : installation?.phase === "extracting"
-          ? gt`Extracting ${{ name }}.`
-          : installation?.phase === "verifying"
-            ? gt`Checking ${{ name }}.`
-            : checking
-              ? gt`Checking ${{ name }}.`
-              : installed
-                ? gt`Installed.`
-                : usesCustomBinary
-                  ? enabled
-                    ? gt`The configured ${{ name }} binary is unavailable.`
-                    : gt`The configured ${{ name }} binary has not been checked.`
-                  : installation?.totalBytes
-                    ? gt`${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download.`
-                    : gt`Not installed.`;
-
   async function runCommand<A, E>(
     label: string,
     request: () => Promise<AtomCommandResult<A, E>>,
@@ -240,7 +217,7 @@ function ProviderSetupActions({
                 <T>Uses the custom binary path below. Installation keeps that path.</T>
               </p>
             ) : null}
-            {!installed && !provider.setup?.canInstall && !usesCustomBinary ? (
+            {!runtime.installed && !provider.setup?.canInstall && !usesCustomBinary ? (
               <p className="text-muted-foreground">
                 <T>
                   Automatic installation unavailable. Set a binary path or use another environment.
@@ -252,7 +229,7 @@ function ProviderSetupActions({
         control={
           <div className="flex w-full min-w-0 flex-col gap-2 @min-[32rem]/settings-row:w-56 @min-[32rem]/settings-row:text-right">
             <p role="status" className="min-h-4 text-muted-foreground tabular-nums">
-              {installationStatusMessage}
+              {runtime.status}
             </p>
             <div className="h-1">
               {installation?.phase === "downloading" &&
@@ -270,22 +247,18 @@ function ProviderSetupActions({
                 />
               ) : null}
             </div>
-            {!installActive &&
-            installation?.message &&
-            installation.message !== installationStatusMessage ? (
-              <p className="text-muted-foreground [overflow-wrap:anywhere]">
-                {installation.message}
-              </p>
+            {runtime.message && runtime.message !== runtime.status ? (
+              <p className="text-muted-foreground [overflow-wrap:anywhere]">{runtime.message}</p>
             ) : null}
             <div className="grid min-h-7 grid-cols-[1.75rem_minmax(0,1fr)] gap-2">
               <div className="col-start-2 row-start-1 grid">
-                {installActive && installation.operationId ? (
+                {runtime.running?.operationId ? (
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={actionsDisabled}
                     onClick={() => {
-                      const operationId = installation.operationId;
+                      const operationId = runtime.running?.operationId;
                       if (!operationId) return;
                       void runCommand(gt`Cancelling installation`, () =>
                         cancelInstall({ environmentId, input: { instanceId, operationId } }),
@@ -294,17 +267,7 @@ function ProviderSetupActions({
                   >
                     <T>Cancel installation</T>
                   </Button>
-                ) : !installActive &&
-                  !checking &&
-                  provider.setup?.canInstall &&
-                  !usesCustomBinary &&
-                  (managedRuntime ||
-                    !installed ||
-                    // The vendor scripts (Claude Code, and Codex outside ChatGPT account mode)
-                    // stop at an installed CLI, so they cannot reinstall it.
-                    (installation?.installedVersion &&
-                      provider.driver !== "claudeAgent" &&
-                      provider.driver !== "codex")) ? (
+                ) : runtime.install ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -313,20 +276,11 @@ function ProviderSetupActions({
                       void runCommand(gt`Starting installation`, () => startInstall(target))
                     }
                   >
-                    {installation?.installedVersion
-                      ? installation.version &&
-                        installation.version !== installation.installedVersion
-                        ? gt`Update ${{ name }}`
-                        : gt`Reinstall ${{ name }}`
-                      : installation?.phase === "failed" || installation?.phase === "cancelled"
-                        ? gt`Retry installation`
-                        : installed
-                          ? gt`Install managed runtime`
-                          : gt`Install ${{ name }}`}
+                    {runtime.install.label}
                   </Button>
                 ) : null}
               </div>
-              {installation?.canRemove && !installActive ? (
+              {runtime.canRemove ? (
                 <SharedTooltipTrigger
                   render={
                     <Button

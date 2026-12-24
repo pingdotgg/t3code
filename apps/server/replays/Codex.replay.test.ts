@@ -2,10 +2,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import * as Tracer from "effect/Tracer";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Predicate from "effect/Predicate";
 
 import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
 import { materializeReplayTranscriptWorkspace } from "@t3tools/provider-testing/replayTranscript";
+import soundWire from "../src/provider/testFixtures/codexSoundWire.json" with { type: "json" };
+import { projectionFor } from "../testkit/fixtures/shared.ts";
 import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import {
   findReplayFixture,
@@ -52,6 +55,81 @@ describe("Codex replay fixtures", () => {
           }),
     }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
   );
+
+  it.effect("persists the recorded Sound result as one playable assistant message", () => {
+    const fixture = findReplayFixture("simple")!;
+    const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
+    return runReplayFixture({
+      fixtureName: fixture.name,
+      buildInput: () => ({
+        steps: [
+          ...fixture.buildInput().steps,
+          {
+            type: "await_run_status",
+            targetRunIndex: 1,
+            status: "completed",
+            waitForTurnItemType: "assistant_message",
+          },
+        ],
+      }),
+      driver: {
+        ...driver,
+        // The app-server remains open while the WAV finishes downloading after the turn.
+        transcriptEntriesThroughLabel: "turn/completed",
+        assertOutput: (result) => {
+          const projection = projectionFor(result, fixture.name);
+          const replies = projection.messages.filter((message) => message.role === "assistant");
+          assert.lengthOf(replies, 1);
+          const message = replies[0]!;
+          assert.lengthOf(message.attachments, 1);
+          const attachment = message.attachments[0]!;
+          assert.equal(attachment.mimeType, "audio/wav");
+          assert.include(message.text, `![${attachment.name}](<`);
+          assert.include(message.text, `${attachment.id}.wav>)`);
+          const visible = projection.visibleTurnItems
+            .map(({ item }) => item)
+            .filter((item) => item.type === "assistant_message");
+          assert.lengthOf(visible, 1);
+          assert.equal(visible[0]?.text, message.text);
+          assert.isEmpty(visible[0]?.attachments ?? []);
+          assert.notInclude(JSON.stringify(projection), "?sig=private");
+        },
+      },
+      harness: CodexOrchestratorReplayHarness,
+      materializeWorkspace: (transcript, workspace) =>
+        Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
+      // Replace the simple fixture's text reply with the recorded Sound call in the same turn.
+      transformTranscript: (transcript) => ({
+        ...transcript,
+        entries: transcript.entries.flatMap((entry): ProviderReplayTranscript["entries"] => {
+          if (
+            entry.type !== "emit_inbound" ||
+            !Predicate.isObject(entry.frame) ||
+            !Predicate.isObject(entry.frame.params)
+          )
+            return [entry];
+          if (entry.label === "item/agentMessage/delta") return [];
+          const params = { ...entry.frame.params };
+          if (entry.label === "turn/completed" && Predicate.isObject(params.turn)) {
+            params.turn = { ...params.turn, items: [] };
+          } else if (Predicate.isObject(params.item) && params.item.type === "agentMessage") {
+            params.item =
+              entry.label === "item/started"
+                ? { ...soundWire.item, status: "inProgress", result: null }
+                : soundWire.item;
+          } else {
+            return [entry];
+          }
+          return [{ ...entry, frame: { ...entry.frame, params } }];
+        }),
+      }),
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, () =>
+        Promise.resolve(new Response(Buffer.from(soundWire.wavHex, "hex"))),
+      ),
+      Effect.provide(NodeCrypto.layerSecureRandom),
+    );
+  });
 
   it.effect.each([true, false])("records prompt delivery after Stop (received: %s)", (received) =>
     Effect.gen(function* () {
