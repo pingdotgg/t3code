@@ -36,7 +36,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { environmentThreadDetails } from "~/state/threads";
+import { environmentThreadDetails, environmentThreadShells } from "~/state/threads";
 import {
   composerFileNeedsReattach,
   DraftId,
@@ -1066,6 +1066,30 @@ it("opening the right panel keeps the chat on screen", async () => {
     expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
   );
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+});
+
+it("a run that starts leaves the command palette's thread actions where they were", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("palette-run", 1);
+  using _idle = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
+  // Listed above "Copy other" only until a run starts.
+  await expect.element(page.getByRole("option", { name: "Mark unread" })).toBeVisible();
+  await userEvent.hover(page.getByRole("option", { name: "Copy other" }));
+
+  using _running = installFakeEnvironment([{ ...thread, running: true }]);
+  const shell = environmentThreadShells.threadShellAtom(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  await vi.waitFor(() => expect(appAtomRegistry.get(shell)?.runtime?.status).toBe("running"));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("option", { name: "Thread ID" })).toBeVisible();
+
+  // Archive is refused during a run, also from the row kept from before it.
+  await userEvent.keyboard("{Backspace}");
+  await userEvent.click(page.getByRole("option", { name: "Archive thread" }));
+  await expect.element(page.getByText("Thread action unavailable")).toBeVisible();
+  expect(appAtomRegistry.get(shell)?.archivedAt ?? null).toBeNull();
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
