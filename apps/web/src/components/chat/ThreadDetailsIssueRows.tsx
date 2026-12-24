@@ -6,6 +6,7 @@ import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import { memo, type MouseEvent } from "react";
 
+import { canOpenLinksInApp, resolveLinkTarget } from "~/browser/browserLinkTarget";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { getClientSettings } from "~/hooks/useSettings";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -72,8 +73,17 @@ function LinkedIssueRow({
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      if (!offersIssues || !getClientSettings().pullRequestLinksOpenInApp) {
+      const settings = getClientSettings();
+      if (!offersIssues || !settings.pullRequestLinksOpenInApp) {
         void openLink(link.url, { event }).catch((error: unknown) => console.error(error));
+        const target = resolveLinkTarget({
+          url: link.url,
+          event,
+          preference: settings.browserLinkTarget,
+          canOpenInApp: canOpenLinksInApp(threadRef),
+        });
+        // The tab opens in this row's thread, which may not be the one on screen.
+        if (target === "app") onOpen?.();
         return;
       }
       useRightPanelStore.getState().openIssue(threadRef, link);
