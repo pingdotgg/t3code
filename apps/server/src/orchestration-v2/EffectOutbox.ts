@@ -329,6 +329,11 @@ export interface EffectOutboxV2Shape {
   readonly awaitRestartContinuations: (
     threadId: ThreadId,
   ) => Effect.Effect<void, EffectOutboxError>;
+  /** Rewinds that also restore files and had not settled; process loss retires them. */
+  readonly listUnsettledFileRewinds: Effect.Effect<
+    ReadonlyArray<OrchestrationEffectV2>,
+    EffectOutboxError
+  >;
   readonly reconcileAfterProcessLoss: Effect.Effect<
     { readonly requeued: number; readonly cancelled: number },
     EffectOutboxError
@@ -440,6 +445,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         discard: true,
       });
     };
+    // Replaying one after a restart would overwrite files edited since. An absent flag restores
+    // files; a conversation-only rewind stays safe to replay.
+    const isFileRewind = sql`
+      effect_type = 'provider-thread.rollback'
+      AND json_extract(payload_json, '$.restoreFiles') IS NOT 0
+    `;
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,
@@ -767,6 +778,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             : new EffectOutboxError({ operation: "await-restart-continuations", cause }),
         ),
       ),
+      listUnsettledFileRewinds: sql<EffectRow>`
+        SELECT *
+        FROM orchestration_v2_effect_outbox
+        WHERE status IN ('pending', 'running') AND ${isFileRewind}
+        ORDER BY created_at ASC, effect_id ASC
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.flatMap((rows) => decodeRows("list-file-rewinds", rows)),
+        Effect.mapError((cause) =>
+          isEffectOutboxError(cause)
+            ? cause
+            : new EffectOutboxError({ operation: "list-file-rewinds", cause }),
+        ),
+      ),
       reconcileAfterProcessLoss: Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
         const cancelledRows = yield* sql<{ readonly effect_id: string }>`
@@ -778,7 +803,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             updated_at = ${now},
             last_error = 'Cancelled because the server process ended before the effect completed.'
           WHERE status IN ('pending', 'running')
-            AND effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
+            AND (effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)} OR (${isFileRewind}))
           RETURNING effect_id
         `;
         const requeuedRows = yield* sql<{ readonly effect_id: string }>`

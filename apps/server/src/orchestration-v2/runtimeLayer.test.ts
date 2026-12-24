@@ -1285,17 +1285,70 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       });
       return {
         threadId,
-        rollback: (commandId: CommandId) =>
+        rollback: (commandId: CommandId, restoreFiles = false) =>
           orchestrator.dispatch({
             type: "checkpoint.rollback",
             commandId,
             threadId,
             checkpointId,
             scopeId: scope.id,
-            restoreFiles: false,
+            restoreFiles,
           }),
       };
     });
+
+  it.effect.each([
+    { stopped: "before the rewind was recorded", restoreFiles: true, recorded: false },
+    { stopped: "after the rewind was recorded", restoreFiles: true, recorded: true },
+    { stopped: "during a conversation-only rewind", restoreFiles: false, recorded: false },
+  ])("recovers a rewind when the server stopped $stopped", ({ restoreFiles, recorded }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const name = `interrupted-rewind-${restoreFiles}-${recorded}`;
+      const { threadId, rollback } = yield* seedFailingRollbackThread(name);
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const setRunStatus = (status: "completed" | "rolled_back") =>
+        eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${name}-${status}`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status, startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      yield* setRunStatus("completed");
+      const requestId = CommandId.make(`${name}-request`);
+      yield* rollback(requestId, restoreFiles);
+      const claimed = Option.getOrThrow(yield* outbox.claimNext({ workerId: "lost-worker" }));
+      assert.equal(claimed.commandId, requestId);
+      if (recorded) yield* setRunStatus("rolled_back");
+
+      yield* recovery.recover;
+
+      assert.equal(
+        (yield* outbox.listByCommandId(requestId))[0]?.status,
+        restoreFiles ? "cancelled" : "pending",
+      );
+      const warned = restoreFiles && !recorded;
+      const { thread, turnItems } = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(thread.rollbackFailure?.requestId, warned ? requestId : undefined);
+      // A client that opens the thread later sees only the transcript.
+      assert.deepEqual(
+        turnItems.flatMap((item) =>
+          item.type === "system_notice" && item.title === "Rewind interrupted" ? [item.runId] : [],
+        ),
+        warned ? [run.id] : [],
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
 
   it.effect("projects a rollback that fails every attempt and clears it on the next one", () =>
     Effect.gen(function* () {

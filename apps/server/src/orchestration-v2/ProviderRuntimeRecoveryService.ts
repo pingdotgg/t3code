@@ -1196,9 +1196,110 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const recordInterruptedFileRewind = Effect.fn(
+    "ProviderRuntimeRecoveryService.recordInterruptedFileRewind",
+  )(
+    function* (effect: EffectOutbox.OrchestrationEffectV2) {
+      if (effect.request.type !== "provider-thread.rollback") return;
+      const { checkpointId } = effect.request;
+      const { thread, runs, checkpoints } = yield* projections.getThreadRecords(effect.threadId, [
+        "runs",
+        "checkpoints",
+      ]);
+      const checkpoint = checkpoints.find((candidate) => candidate.id === checkpointId);
+      if (thread.deletedAt !== null || checkpoint === undefined) return;
+      const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
+      const lastRun = runs
+        .filter(
+          (run) =>
+            run.ordinal > targetOrdinal &&
+            (run.status === "completed" ||
+              run.status === "interrupted" ||
+              run.status === "failed" ||
+              run.status === "cancelled"),
+        )
+        .toSorted((left, right) => left.ordinal - right.ordinal)
+        .at(-1);
+      // The rewind's last write marks these runs rolled back: with none left, it had finished.
+      if (lastRun === undefined) return;
+      const now = yield* DateTime.now;
+      const message =
+        "The server stopped while Edit from here was reverting files. Some files may have been reverted, and the agent may no longer remember the messages being removed. Check your files, then use Edit from here again.";
+      const commandId = CommandId.make(`${effect.commandId}:interrupted`);
+      const allocateEventId = ids.allocate.event({ threadId: effect.threadId, commandId });
+      const events: Array<OrchestrationV2DomainEvent> = [
+        {
+          id: yield* allocateEventId,
+          type: "turn-item.updated",
+          threadId: effect.threadId,
+          runId: lastRun.id,
+          ...(lastRun.rootNodeId === null ? {} : { nodeId: lastRun.rootNodeId }),
+          providerInstanceId: lastRun.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            // On a run the rewind discards, so rewinding again also removes the notice.
+            id: ids.derive.runSignalTurnItem({
+              runId: lastRun.id,
+              signal: `rewind-interrupted:${effect.commandId}`,
+            }),
+            threadId: effect.threadId,
+            runId: lastRun.id,
+            nodeId: lastRun.rootNodeId,
+            providerThreadId: lastRun.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            // EventSink allocates the real position, after the run's existing items.
+            ordinal: 0,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "system_notice",
+            status: "completed",
+            title: "Rewind interrupted",
+            message,
+          },
+        },
+      ];
+      if (thread.rollbackRequestId === effect.commandId) {
+        events.push({
+          id: yield* allocateEventId,
+          type: "thread.metadata-updated",
+          threadId: effect.threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            rollbackFailure: { requestId: effect.commandId, message },
+            updatedAt: now,
+          },
+        });
+      }
+      yield* eventSink.write({ events });
+    },
+    // An unreadable thread must not keep the server from starting.
+    (recorded, effect) =>
+      recorded.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to record an interrupted file rewind", {
+            threadId: effect.threadId,
+            effectId: effect.id,
+            cause,
+          }),
+        ),
+      ),
+  );
+
   const reconcile = Effect.fn("ProviderRuntimeRecoveryService.reconcile")(function* (
     trigger: "startup" | "shutdown",
   ) {
+    // Before the loop below ends runs that began after a finished rewind; the drain retires these.
+    const interruptedRewinds = yield* outbox.listUnsettledFileRewinds.pipe(
+      Effect.mapError(
+        (cause) => new ProviderRuntimeRecoveryError({ operation: "drain-outbox", cause }),
+      ),
+    );
+    yield* Effect.forEach(interruptedRewinds, recordInterruptedFileRewind, { discard: true });
     if (trigger === "startup" && Option.isSome(launches)) {
       // Check the current allowance before resending a parked child on this instance.
       const now = yield* DateTime.now;

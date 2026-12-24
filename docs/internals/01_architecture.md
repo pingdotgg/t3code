@@ -40,7 +40,8 @@ The [effect worker](../../apps/server/src/orchestration-v2/EffectWorker.ts) runs
 commit and feeds results back as commands. A command acknowledgement therefore means intent
 committed, not that provider, checkpoint, or follow-up work finished. Never put external I/O in
 command decisions or the database transaction. Effects tied to a lost provider process are retired
-on recovery rather than replayed. Effects run in separate worker lanes by kind so a hung provider
+on recovery rather than replayed. So are rewinds that restore files, because the user may have
+edited those files while the server was down; the thread gets a notice instead. Effects run in separate worker lanes by kind so a hung provider
 call cannot hold up a Stop or cleanup, but one thread's effects still run in order across lanes.
 
 The event log retains only a bounded replay window, so projections cannot be rebuilt from scratch
