@@ -15,7 +15,7 @@ import { Check, CircleArrowUp, Download, RefreshCw, RotateCw } from "lucide";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
-import { isElectron } from "../../../lib/desktop.ts";
+import { DesktopWindow } from "../../../lib/desktop.ts";
 import { Button, ConfirmDialog, LucideIcon, PlainButton, Tooltip } from "../../../ui/index.ts";
 import * as Toast from "../../../ui/Toast.ts";
 import {
@@ -430,7 +430,7 @@ export const SidebarUpdatePill = Html.component({
   name: "SidebarUpdatePill",
   model: PillModel,
   message: SidebarUpdatePillMessage,
-  reads: { now: AppClock, i18n: I18n },
+  reads: { now: AppClock, i18n: I18n, desktop: DesktopWindow },
   // Fleet machines and the run hold live state; they come back from the subscriptions.
   restore: false,
 })
@@ -448,13 +448,10 @@ export const SidebarUpdatePill = Html.component({
       now: 0,
     }),
     subscriptions: ({ model }) => [
-      ...(isElectron
-        ? [
-            updateStateSubscription("desktop-update-state", (state) =>
-              SidebarUpdatePillMessage.ReceivedUpdateState({ state }),
-            ),
-          ]
-        : []),
+      // A browser's desktop host has no update state to stream.
+      updateStateSubscription("desktop-update-state", (state) =>
+        SidebarUpdatePillMessage.ReceivedUpdateState({ state }),
+      ),
       machinesSubscription("update-machines", (machines) =>
         SidebarUpdatePillMessage.ReceivedMachines({ machines }),
       ),
@@ -513,7 +510,7 @@ export const SidebarUpdatePill = Html.component({
           const opened = $.evolve({ confirming: true, checkingProviders: true, running: null });
           // With no app update on offer, a newer build found now adds this app's row too.
           const checked =
-            isElectron && everything.action === "none" && canCheckForUpdate(state)
+            $.reads.desktop && everything.action === "none" && canCheckForUpdate(state)
               ? opened.run(CheckForDesktopUpdate.make({ locale }).pipe(Command.asNoop))
               : opened;
           return checked
@@ -578,7 +575,7 @@ export const SidebarUpdatePill = Html.component({
           StartUpdateEverything.make({
             locale,
             local:
-              !isElectron || everything.action === "none"
+              !$.reads.desktop || everything.action === "none"
                 ? "none"
                 : everything.action === "download"
                   ? "download"
@@ -655,7 +652,7 @@ export const SidebarUpdatePill = Html.component({
           onCancel: SidebarUpdatePillMessage.CancelledInstall(),
         }),
       ];
-      if (!isElectron && !runsEverything && model.run === null) {
+      if (!h.reads.desktop && !runsEverything && model.run === null) {
         return h.span.class("contents").children(dialog);
       }
       const appStatus = iconStatusOf(state, pending);
