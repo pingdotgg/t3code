@@ -51,7 +51,10 @@ export function useTurnDetailAnnouncements(input: {
       speaker.reset();
       return;
     }
-    if (detailBehind) return;
+    if (detailBehind) {
+      speaker.pause();
+      return;
+    }
     speaker.update({
       threadKey: activeKey,
       level,

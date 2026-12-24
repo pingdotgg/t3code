@@ -274,7 +274,8 @@ export function createTurnDetailSpeaker(speak: (text: string) => void) {
   const now = () => Date.now();
   const say = (text: string) => {
     speak(text);
-    quietUntil = now() + spokenHoldMs(text);
+    // After what is still being read: announcements queue.
+    quietUntil = Math.max(quietUntil, now()) + spokenHoldMs(text);
   };
   return {
     /** Forgets the thread, so showing it again starts from a silent baseline. */
@@ -282,6 +283,12 @@ export function createTurnDetailSpeaker(speak: (text: string) => void) {
       takeWaiting();
       state = null;
       quietUntil = 0;
+    },
+    /** Holds a waiting step back until the next update, for while the thread's detail is behind. */
+    pause: () => {
+      if (takeWaiting() !== null && state !== null) {
+        state = { ...state, memory: { ...state.memory, activity: null } };
+      }
     },
     update: (input: {
       readonly threadKey: string;
