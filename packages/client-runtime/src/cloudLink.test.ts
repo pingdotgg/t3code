@@ -1,30 +1,27 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopBridge } from "@t3tools/contracts/ipc";
-import type { RelayClientInstallProgressEvent } from "@t3tools/contracts/relayClient";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { RelayWebClientId } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { mSource } from "gt-i18n";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
-import { afterEach, beforeEach, vi } from "vite-plus/test";
+import { afterEach, vi } from "vite-plus/test";
 import {
   AVAILABLE_CONNECTION_STATE,
   type PreparedConnection,
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   EnvironmentSupervisor,
-} from "@t3tools/client-runtime/connection";
-import { type RpcSession } from "@t3tools/client-runtime/rpc";
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import { ManagedRelay } from "@t3tools/client-runtime/relay";
-import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
-import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
+} from "./connection/index.ts";
+import { type RpcSession } from "./rpc/index.ts";
+import { EnvironmentRegistry } from "./connection/index.ts";
+import { ManagedRelay } from "./relay/index.ts";
+import { layerRemoteHttpClient } from "./rpc/index.ts";
 
-import { readCloudLinkState } from "./linkEnvironment";
+import { readCloudLinkState, unlinkEnvironmentFromCloud } from "./cloudLink.ts";
 
 const TARGET = {
   environmentId: "environment-1",
@@ -39,18 +36,6 @@ const SAVED_SERVICE_TARGET = {
   httpBaseUrl: "http://127.0.0.1:3773",
   wsBaseUrl: "ws://127.0.0.1:3773",
 };
-
-const relayClientInstallDialog = vi.hoisted(() => ({
-  requestConfirmation: vi.fn(),
-  reportProgress: vi.fn(),
-  finish: vi.fn(),
-}));
-
-vi.mock("./relayClientInstallDialog", () => ({
-  requestRelayClientInstallConfirmation: relayClientInstallDialog.requestConfirmation,
-  reportRelayClientInstallProgress: relayClientInstallDialog.reportProgress,
-  finishRelayClientInstall: relayClientInstallDialog.finish,
-}));
 
 const createProof = vi.fn(() => Effect.succeed("dpop-proof"));
 const layerDpopSigner = Layer.succeed(
@@ -72,19 +57,11 @@ function layerRelay() {
   );
 }
 
-function layerRegistry(options?: {
-  readonly status?: { readonly status: "available"; readonly version: string };
-  readonly installEvents?: ReadonlyArray<RelayClientInstallProgressEvent>;
-}) {
+function layerRegistry() {
   return Layer.effect(
     EnvironmentRegistry.EnvironmentRegistry,
     Effect.gen(function* () {
-      const client = {
-        [WS_METHODS.cloudGetRelayClientStatus]: () =>
-          Effect.succeed(options?.status ?? { status: "available", version: "2026.6.0" }),
-        [WS_METHODS.cloudInstallRelayClient]: () =>
-          Stream.fromIterable(options?.installEvents ?? []),
-      } as unknown as RpcSession["client"];
+      const client = {} as unknown as RpcSession["client"];
       const session: RpcSession = {
         client,
         initialConfig: Effect.never,
@@ -168,8 +145,8 @@ function layerRegistry(options?: {
   );
 }
 
-function layerServices(options?: Parameters<typeof layerRegistry>[0]) {
-  return Layer.mergeAll(layerRelay(), layerRegistry(options));
+function layerServices() {
+  return Layer.mergeAll(layerRelay(), layerRegistry());
 }
 
 function withServices<A, E>(
@@ -180,25 +157,16 @@ function withServices<A, E>(
     | ManagedRelay.ManagedRelayClient
     | EnvironmentRegistry.EnvironmentRegistry
   >,
-  options?: Parameters<typeof layerRegistry>[0],
 ) {
-  return effect.pipe(Effect.provide(layerServices(options)));
+  return effect.pipe(Effect.provide(layerServices()));
 }
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.example.test");
-  relayClientInstallDialog.requestConfirmation.mockResolvedValue(true);
-});
-
 afterEach(() => {
-  __resetDesktopPrimaryAuthForTests();
   vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
-describe("web cloud link environment client", () => {
+describe("readCloudLinkState", () => {
   it.effect("reads link state from the chosen environment with its own credentials", () =>
     Effect.gen(function* () {
       const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
@@ -212,12 +180,6 @@ describe("web cloud link environment client", () => {
         }),
       );
       vi.stubGlobal("fetch", fetchMock);
-      vi.stubGlobal("window", {
-        location: { origin: "t3code://app" },
-        desktopBridge: {
-          getLocalEnvironmentBearerToken: vi.fn().mockResolvedValue("desktop-bearer-token"),
-        } as unknown as DesktopBridge,
-      });
 
       for (const [target, token] of [
         [TARGET, "desktop-bearer-token"],
@@ -236,6 +198,40 @@ describe("web cloud link environment client", () => {
         expect(request.credentials).not.toBe("include");
         expect(request.headers.get("authorization")).toBe(`Bearer ${token}`);
       }
+    }),
+  );
+});
+
+describe("unlinkEnvironmentFromCloud", () => {
+  const unlink = (input: { readonly throughTunnel?: boolean }) =>
+    withServices(
+      unlinkEnvironmentFromCloud(
+        { relayUrl: "https://relay.example.test", m: mSource, prepareTunnel: () => Effect.void },
+        {
+          target: { environmentId: EnvironmentId.make(TARGET.environmentId) },
+          clerkToken: "clerk-token",
+          ...input,
+        },
+      ),
+    );
+
+  it.effect("removes the link from T3 Connect when the tunnel closes before it can answer", () =>
+    Effect.gen(function* () {
+      const requested: string[] = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const { origin } = new URL(new Request(input, init).url);
+        requested.push(origin);
+        return origin === TARGET.httpBaseUrl
+          ? new Response("The tunnel is gone", { status: 530 })
+          : Response.json({ ok: true });
+      });
+
+      yield* unlink({ throughTunnel: true });
+      expect(requested).toEqual([TARGET.httpBaseUrl, "https://relay.example.test"]);
+
+      requested.length = 0;
+      yield* Effect.flip(unlink({}));
+      expect(requested).toEqual([TARGET.httpBaseUrl]);
     }),
   );
 });

@@ -1,6 +1,8 @@
-import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
 import * as Schema from "effect/Schema";
-import { type M, msg } from "gt-react";
+import { type M, msg } from "gt-i18n";
+
+import { relayRequestFailureDetail } from "./errorPresentation.ts";
+import * as ManagedRelay from "./managedRelay.ts";
 
 const isRequestFailed = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
 const isRequestTimeout = Schema.is(ManagedRelay.ManagedRelayRequestTimeoutError);
