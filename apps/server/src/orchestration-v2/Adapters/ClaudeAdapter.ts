@@ -7528,6 +7528,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         };
         // Buffered idle outcomes must not settle a resumed child again.
         const appliedSubagentOutcomes = new WeakSet<SDKMessage>();
+        // Subagents that ended their turn to wait on their own background work. Claude reports that
+        // as `completed`, then starts the same task id again when the work ends.
+        const pausedSubagentTaskIds = new Set<string>();
+        const subagentPauses = new WeakSet<SDKMessage>();
         // A forked skill's frames arrive only after its task_notification; hold that until they are in.
         const forkedSkillToolUseIdsByTaskId = new Map<string, string>();
         const heldForkedSkillNotifications = new Map<string, SDKMessage>();
@@ -9965,7 +9969,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly nativeRunId?: string;
           readonly nativeOutcome?: Extract<
             SDKMessage,
-            { readonly type: "system"; readonly subtype: "task_notification" }
+            { readonly type: "system"; readonly subtype: "task_notification" | "task_updated" }
           >;
           // The process that ran it exited, which confirms the outcome as a native one would.
           readonly processExited?: true;
@@ -12270,7 +12274,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 message.task_id === taskId,
             );
             const completion =
-              latestLifecycle?.subtype === "task_notification" ? latestLifecycle : undefined;
+              latestLifecycle?.subtype === "task_notification" &&
+              !subagentPauses.has(latestLifecycle)
+                ? latestLifecycle
+                : undefined;
             yield* updateClaudeSubagentNode({
               context: input.context,
               taskId,
@@ -12469,9 +12476,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             message.type === "system" &&
             message.subtype === "task_started" &&
             (yield* Ref.get(sessionSubagentsByTaskId)).has(message.task_id);
-          // A completed subagent that Claude resumes on its own (under its launch
-          // call, unlike SendMessage) has no live run left to show it while the
-          // root is idle; only a continuation does.
+          // A completed or paused subagent that Claude resumes on its own (under its
+          // launch call, unlike SendMessage) has no live run left to show it while
+          // the root is idle; only a continuation does.
           let isResumedSubagentTaskStarted = false;
           if (
             isKnownSubagentTaskStarted &&
@@ -12479,6 +12486,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             message.subtype === "task_started"
           ) {
             const now = yield* DateTime.now;
+            const pausedSubagent = pausedSubagentTaskIds.delete(message.task_id)
+              ? (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id)
+              : undefined;
             const reopenedTerminalSubagent = yield* Ref.modify(
               sessionSubagentsByTaskId,
               (current) => {
@@ -12511,9 +12521,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (reopenedTerminalSubagent !== undefined) {
               // The replayed task_started finds the task running, so the old lifecycle's Stop goes here.
               workflowStops.delete(message.task_id);
-              isResumedSubagentTaskStarted =
-                reopenedTerminalSubagent.runToolUseId === message.tool_use_id;
             }
+            const resumedSubagent = reopenedTerminalSubagent ?? pausedSubagent;
+            isResumedSubagentTaskStarted =
+              resumedSubagent !== undefined && resumedSubagent.runToolUseId === message.tool_use_id;
           }
           const isWakeTurnStart = isClaudeTurnStartMessage(message);
           const isWakeEvidence =
@@ -13130,6 +13141,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return subagent?.task.status === "running" ? settled : null;
         });
 
+        // A fork ends with its launching turn and a workflow never pauses, so Claude resumes neither.
+        const subagentPausedForOwnWork = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          taskId: string,
+        ) {
+          if (forkedSkillToolUseIdsByTaskId.has(taskId)) return false;
+          const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+          if (registered?.task.workflow !== undefined) return false;
+          const roster = rosterForNativeThread(
+            yield* Ref.get(pendingBackgroundTasksByNativeThread),
+            nativeThreadId,
+          );
+          return [...roster.values()].some((task) => task.parentTaskId === taskId);
+        });
+
         const handleSdkMessageFrame = Effect.fnUntraced(function* (input: {
           readonly query: ClaudeAgentSdkQuerySession;
           readonly message: SDKMessage;
@@ -13222,6 +13248,42 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* Ref.update(nestedSubagentTaskIds, (current) =>
               current.has(message.task_id) ? current : new Set(current).add(message.task_id),
             );
+          }
+          // Decide on arrival: a buffered copy can replay after the work left the roster.
+          if (
+            message.type === "system" &&
+            message.subtype === "task_notification" &&
+            message.status === "completed" &&
+            (subagentPauses.has(message) ||
+              (!appliedSubagentOutcomes.has(message) &&
+                (yield* subagentPausedForOwnWork(liveQuery.nativeThreadId, message.task_id))))
+          ) {
+            subagentPauses.add(message);
+            appliedSubagentOutcomes.add(message);
+            pausedSubagentTaskIds.add(message.task_id);
+          }
+          // Stopping a paused subagent sends no task_notification, only this.
+          if (
+            message.type === "system" &&
+            message.subtype === "task_updated" &&
+            message.patch.status === "killed" &&
+            pausedSubagentTaskIds.delete(message.task_id)
+          ) {
+            const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
+            const turn =
+              (yield* Ref.get(activeTurn)) ??
+              settledTurnByNativeThread.get(liveQuery.nativeThreadId) ??
+              liveQuery.lastTurn;
+            if (registered !== undefined && turn !== null) {
+              yield* updateClaudeSubagentNode({
+                context: turn,
+                taskId: message.task_id,
+                nativeOutcome: message,
+                status: "cancelled",
+                onlyIfRunningInRun: registered.task.runId,
+              });
+            }
+            return;
           }
           if (message.type === "rate_limit_event") {
             const rateLimitInfo = message.rate_limit_info;
@@ -13342,8 +13404,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       entry.task_id === message.task_id,
                   ) ?? false;
               const canApplyOutcome =
-                subagentStopOutcomes.has(message.task_id) ||
-                (!hasBufferedStart && registered?.task.workflow === undefined);
+                !appliedSubagentOutcomes.has(message) &&
+                (subagentStopOutcomes.has(message.task_id) ||
+                  (!hasBufferedStart && registered?.task.workflow === undefined));
               if (registered !== undefined && settled !== undefined && canApplyOutcome) {
                 yield* discardBufferedSubagentStarts(
                   liveQuery.nativeThreadId,
@@ -14330,6 +14393,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 toolUseId: message.tool_use_id,
                 title: message.description,
               });
+              pausedSubagentTaskIds.delete(message.task_id);
               const isWorkflow =
                 claudeTaskTypeFromSdkMessage(message) === CLAUDE_WORKFLOW_TASK_TYPE;
               const workflowName = isWorkflow ? text(field(message, "workflow_name")) : undefined;

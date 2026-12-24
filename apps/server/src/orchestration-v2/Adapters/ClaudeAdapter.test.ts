@@ -10606,6 +10606,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
 
       yield* h.claude.emitAll([
         subagentToolResult(TOOL_USE_ID, IDLE_BASH),
+        F.taskNotification({ taskId: "idle-shell", ownedBySubagent: true }),
         F.taskNotification({ taskId: TASK_ID, toolUseId: TOOL_USE_ID, summary: "Still auditing." }),
       ]);
       yield* h.awaitContinuation(1);
@@ -10702,6 +10703,96 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         shellEntry.task_id,
       );
       assert.equal(h.harness.eventsOf("subagent.updated").at(-1)?.subagent.status, "running");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  const PAUSED_AGENT = "agent-paused";
+  const PAUSED_LAUNCH = "toolu_agent_paused";
+  const pausedAgentShell = {
+    task_id: "paused-agent-shell",
+    task_type: "local_bash",
+    description: "Run the tests",
+    parent_task_id: PAUSED_AGENT,
+  };
+  const pausesOnOwnShell = [
+    subagentStarted({ taskId: PAUSED_AGENT, toolUseId: PAUSED_LAUNCH }),
+    F.bgTasksChanged([{ task_id: PAUSED_AGENT, task_type: "local_agent" }, pausedAgentShell]),
+    F.taskNotification({ taskId: PAUSED_AGENT, toolUseId: PAUSED_LAUNCH, summary: "WAITING" }),
+    F.bgTasksChanged([pausedAgentShell]),
+  ];
+  const pausedAgentShellEnds = [
+    F.taskNotification({ taskId: pausedAgentShell.task_id, ownedBySubagent: true }),
+    F.bgTasksChanged([]),
+  ];
+
+  it.effect.each(["applied", "buffered"] as const)(
+    "settles a paused subagent only on its real result when its start was %s",
+    (start) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const updates = () => h.harness.eventsOf("subagent.updated").map((e) => e.subagent);
+        yield* h.startTurn("Launch a background agent.");
+        if (start === "applied") {
+          for (const frame of pausesOnOwnShell) yield* h.claude.emitAndWait(frame);
+          yield* h.finishTurn("LAUNCHED");
+          for (const frame of pausedAgentShellEnds) yield* h.claude.emitAndWait(frame);
+        } else {
+          yield* h.finishTurn("Nothing yet.");
+          // The shell ends before the continuation replays the pause.
+          for (const frame of [...pausesOnOwnShell, ...pausedAgentShellEnds]) {
+            yield* h.claude.emitAndWait(frame);
+          }
+          yield* h.awaitContinuation(1);
+          yield* h.claude.emitAndWait(F.result({ result: "Noted." }));
+          yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+          yield* h.awaitTerminal(2);
+        }
+        assert.equal(updates().at(-1)?.status, "running");
+
+        const continuations = h.continuationRequests.length;
+        yield* h.claude.emitAndWait(
+          subagentStarted({ taskId: PAUSED_AGENT, toolUseId: PAUSED_LAUNCH }),
+        );
+        // Its resumed work shows only through a continuation while the root is idle.
+        yield* h.awaitContinuation(continuations + 1);
+        yield* h.claude.emitAndWait(
+          F.taskNotification({
+            taskId: PAUSED_AGENT,
+            toolUseId: PAUSED_LAUNCH,
+            summary: "ALL PASSED",
+          }),
+        );
+        yield* h.claude.emitAndWait(F.result({ result: "Noted." }));
+        yield* h.startWakeTurn("Background task completed.", {
+          providerTurnOrdinal: start === "applied" ? 2 : 3,
+        });
+        yield* h.awaitTerminal(start === "applied" ? 2 : 3);
+        assert.deepInclude(updates().at(-1), { status: "completed", result: "ALL PASSED" });
+        assert.isFalse(updates().some((subagent) => subagent.result === "WAITING"));
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // Claude sends no task_notification for a paused subagent it stops.
+  it.effect("stops a subagent that waits on its own background command", () =>
+    Effect.gen(function* () {
+      const stopRequested = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        query: { onStopTask: () => Deferred.succeed(stopRequested, undefined).pipe(Effect.asVoid) },
+      });
+      yield* h.startTurn("Launch a background agent.");
+      for (const frame of pausesOnOwnShell) yield* h.claude.emitAndWait(frame);
+      yield* h.finishTurn("LAUNCHED");
+
+      const stopping = yield* h.runtime.stopSubagent!({
+        providerThread: h.providerThread,
+        nativeTaskId: PAUSED_AGENT,
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(stopRequested);
+      yield* h.claude.emitAndWait(
+        F.taskUpdated({ taskId: PAUSED_AGENT, patch: { status: "killed" } }),
+      );
+      yield* Fiber.join(stopping);
+      yield* h.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "cancelled");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

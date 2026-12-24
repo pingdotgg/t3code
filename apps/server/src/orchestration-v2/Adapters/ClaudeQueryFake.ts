@@ -312,6 +312,19 @@ export const ClaudeSdkFrames = {
       session_id: i.sessionId ?? DEFAULT_SESSION_ID,
     }),
 
+  taskUpdated: (i: {
+    readonly taskId: string;
+    readonly patch: Record<string, unknown>;
+  }): SDKMessage =>
+    asFrame({
+      type: "system",
+      subtype: "task_updated",
+      task_id: i.taskId,
+      patch: i.patch,
+      uuid: nextFrameUuid(),
+      session_id: DEFAULT_SESSION_ID,
+    }),
+
   taskProgress: (i: {
     readonly taskId: string;
     readonly toolUseId?: string;
