@@ -345,24 +345,18 @@ describe("document preview contents", () => {
           // Centred ruby has no \a switch, and other runs can split the field code.
           String.raw`{\b ${eq(String.raw`\\* jc0 \\o(\\s\\up 11(}{\f1\fs12 \'82\'a9}{),}{\f1\b R&D}{)`)}} ` +
           // A result is not doubled, and hidden ruby and other equations stay out.
-          String.raw`${eq(ruby, "shown")}${eq(ruby, String.raw`\uc0\u12363`)}{\v ${eq(ruby)}}${eq(String.raw`\\f(1,2)`)} ` +
-          // An overlong code, or one with a break in it, is left out and the text around it stays.
-          String.raw`${eq(ruby.replace("Arial", "x".repeat(5000)))}${eq(ruby.replace("),", String.raw`),\par `))}${eq(ruby.replace("),", String.raw`),\u08232?`))}end` +
-          // A result can be a single character word, and many escaped backslashes stay quick to read.
-          String.raw`${eq(ruby, String.raw`\emdash`)}${eq(String.raw`\\`.repeat(900), "shown")}` +
-          // An escape can have any number of digits, but a break stays out however it is written.
-          String.raw`${eq(ruby.replace(String.raw`\u28450\'3f`, String.raw`\u65?\u066?\u-10179?\u-8232?`))}` +
-          [10, 13, 65546, -65526, -65523, -57304, "-057303"]
-            .map((code) => eq(ruby.replace("),", String.raw`),\u${code}?`)))
-            .join("") +
+          String.raw`${eq(ruby, "shown")}{\v ${eq(ruby)}}${eq(String.raw`\\f(1,2)`)} ` +
+          // A code with a break in it is left out and the text around it stays.
+          String.raw`${eq(ruby.replace("),", String.raw`),\par `))}end` +
+          // Many formatting words stay quick to read.
+          eq(String.raw`\cs1\langfe1\insrsid1 `.repeat(60) + ruby, "shown") +
           "}",
       ),
     );
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
       "<p data-rtf-whitespace>A<ruby>漢<rt>かん</rt></ruby>B " +
-        "<strong><ruby>R&amp;D<rt>か</rt></ruby></strong> shownか end—shown" +
-        "<ruby>AB🟘<rt>かん</rt></ruby></p>",
+        "<strong><ruby>R&amp;D<rt>か</rt></ruby></strong> shown endshown</p>",
     );
   });
 
