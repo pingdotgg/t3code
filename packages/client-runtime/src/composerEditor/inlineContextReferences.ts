@@ -206,3 +206,40 @@ export function settleDraftFileReferences(
     settled = removeInlineContextReference(settled, contextId).prompt;
   return { text: settled, records: records.filter((record) => !dropped.has(record.contextId)) };
 }
+
+/** Where a range captured in an earlier `text` sits now; null when an edit touched it. */
+export function mapCapturedTextRange(
+  captured: { readonly text: string; readonly start: number; readonly end: number },
+  text: string,
+): { start: number; end: number } | null {
+  if (captured.text === text) return { start: captured.start, end: captured.end };
+  // A replaced selection is not safe to delete after edits; only a caret follows them.
+  if (captured.start !== captured.end) return null;
+  const previous = captured.text;
+  const shared = Math.min(previous.length, text.length);
+  let prefix = 0;
+  while (prefix < shared && previous[prefix] === text[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < shared - prefix &&
+    previous[previous.length - 1 - suffix] === text[text.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  // Text typed at the caret lands after it, so the insertion stays before that text.
+  if (captured.start <= prefix) return { start: captured.start, end: captured.end };
+  if (captured.start < previous.length - suffix) return null;
+  const caret = captured.start + text.length - previous.length;
+  return { start: caret, end: caret };
+}
+
+/**
+ * The caret a recording started at, as a collapsed insertion point that follows later edits. A
+ * selection made before or during the recording is never replaced.
+ */
+export function recordingStartInsertion(draft: {
+  readonly text: string;
+  readonly selection: { readonly start: number; readonly end: number };
+}): { readonly text: string; readonly start: number; readonly end: number } {
+  return { text: draft.text, start: draft.selection.end, end: draft.selection.end };
+}

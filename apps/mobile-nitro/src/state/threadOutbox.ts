@@ -368,7 +368,10 @@ async function deliver(chat: QueuedNewChat) {
     const workspace = await pullRequestWorkspace(chat, signal);
     if (workspace === null || signal.aborted) return;
     const isWorktree = workspace.workspaceMode === "worktree";
-    const context = uploadedComposerContext(chat.context, chat.attachments, uploaded.references);
+    const context =
+      uploaded.references.length > 0
+        ? uploadedComposerContext(chat.context, chat.attachments, uploaded.references)
+        : chat.context;
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.startTurn,

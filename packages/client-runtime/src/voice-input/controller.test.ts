@@ -99,6 +99,11 @@ describe("environment voice input", () => {
     expect(harness.controller.currentState.phase).toBe("recording");
     await harness.controller.stop();
     expect(attach).toHaveBeenCalledWith("file:///voice.m4a", {
+      draft: {
+        ownerKey: "environment:thread",
+        text: "hello world",
+        selection: { start: 6, end: 11 },
+      },
       durationMillis: 1234,
       signal: expect.any(AbortSignal),
     });

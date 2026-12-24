@@ -251,6 +251,8 @@ import {
   insertInlineContextReference,
   inlineContextReferenceReplacement,
   leadingBoundary,
+  mapCapturedTextRange,
+  recordingStartInsertion,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   attachmentContextRecord,
@@ -2407,9 +2409,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
-    attachAudio: async (wav) => {
+    attachAudio: async (wav, started) => {
       const file = recordingFile(wav);
-      const { staged } = await stageComposerAttachments([file]);
+      // The reference goes where recording started, after anything typed since; the live cursor
+      // takes it when an edit touched that place.
+      const selection =
+        (started &&
+          mapCapturedTextRange(recordingStartInsertion(started), readComposerSnapshot().value)) ??
+        undefined;
+      const { staged } = await stageComposerAttachments([file], selection ? { selection } : {});
       if (!staged) throw new Error(gt`Could not finish voice recording.`);
       saveVoiceRecording(file);
     },

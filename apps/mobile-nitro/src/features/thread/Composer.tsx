@@ -1,11 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { VoiceDraftSnapshot } from "@t3tools/client-runtime/voice-input";
 import {
   insertInlineContextReference,
+  mapCapturedTextRange,
+  recordingStartInsertion,
   removeInlineContextReference,
   settleDraftFileReferences,
   uploadedComposerContext,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { threadTitleTextFromPrompt } from "@t3tools/client-runtime/operations";
 import {
   formatComposerModelMention,
   type ComposerModelMentionOccurrence,
@@ -565,17 +567,32 @@ const citationInserters = new Map<string, (citation: AssistantCitation) => void>
  * Marks a recording's place in its draft with a Voice chip, as web does. A draft with no record
  * to spare keeps the recording as a plain attachment.
  */
-function insertRecordingChip(composerKey: string, draftKey: string, recording: DraftAttachment) {
+function insertRecordingChip(
+  composerKey: string,
+  draftKey: string,
+  recording: DraftAttachment,
+  started: VoiceDraftSnapshot | undefined,
+) {
   const record = voiceRecordingRecord(recording);
   if (!addComposerDraftRecord(draftKey, record)) return;
   const loader = draftLoaders.get(composerKey);
   const live = loader?.draftKey === draftKey ? loader : undefined;
   const document = live?.editor.current?.readDocument();
   const text = document?.text ?? readComposerDraft(draftKey).text;
-  const caret = document?.selectionEnd ?? live?.selection.current?.end ?? text.length;
-  const next = insertInlineContextReference(text, caret, record);
-  if (live) live.replace(next.prompt, next.cursor);
-  else setComposerDraftText(draftKey, next.prompt);
+  // The chip goes where recording started; the end when an edit since then touched that place.
+  const at =
+    (started && mapCapturedTextRange(recordingStartInsertion(started), text)?.start) ?? text.length;
+  const next = insertInlineContextReference(text, at, record);
+  if (!live) {
+    setComposerDraftText(draftKey, next.prompt);
+    return;
+  }
+  // Text typed since stays under the caret, which moves along with the inserted chip.
+  const caret = document?.selectionEnd ?? live.selection.current?.end ?? text.length;
+  live.replace(
+    next.prompt,
+    caret >= at ? Math.max(next.cursor, caret + next.prompt.length - text.length) : caret,
+  );
 }
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -1025,7 +1042,7 @@ export const Composer = memo(function Composer(props: {
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? async (path, { signal, durationMillis }) => {
+        ? async (path, { signal, durationMillis, draft }) => {
             const key = composerDraftKey(props.threadRef);
             const recording = await addVoiceRecording({
               key,
@@ -1040,7 +1057,7 @@ export const Composer = memo(function Composer(props: {
               maxBytes: maxAudioBytes,
               existingCount: keptAttachments.length,
             });
-            if (recording !== undefined) insertRecordingChip(composerKey, key, recording);
+            if (recording !== undefined) insertRecordingChip(composerKey, key, recording, draft);
           }
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
@@ -1506,10 +1523,7 @@ export const Composer = memo(function Composer(props: {
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
         props.threadRef,
-        (references.length > 0
-          ? threadTitleTextFromPrompt(reviewComments.text.split("\n")[0] ?? "", m)
-          : (reviewComments.text.split("\n")[0] ?? "")
-        ).slice(0, 60),
+        reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
       );
     }
     settle(failure, failure !== null ? reviewComments.restore : undefined);

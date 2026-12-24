@@ -947,6 +947,16 @@ describe("mobile composer drafts", () => {
     const [, migrated] = migrateLegacyNewTaskDraft(key, draft, "2026-12-24T00:00:00.000Z");
     expect(migrated.text).toBe(draft.text);
 
+    // Text selected while recording is kept: the chip goes to the caret recording started at.
+    const selected = "environment-1:voice-selected";
+    setComposerDraftText(selected, "please fix the login bug");
+    rememberComposerDraftSelection(selected, "please fix the login bug", { start: 0, end: 24 });
+    appendComposerDraftAttachments(selected, [{ ...recording, id: "voice-2" }], {
+      appendReference: true,
+      insertion: { text: "please fix the login bug", start: 24, end: 24 },
+    });
+    expect(getComposerDraftSnapshot(selected).text).toMatch(/^please fix the login bug \S/);
+
     const mentions = Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS }, (_, index) =>
       threadContextRecord(
         {

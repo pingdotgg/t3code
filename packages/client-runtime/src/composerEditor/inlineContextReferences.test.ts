@@ -6,7 +6,11 @@ import {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
-import { settleDraftFileReferences } from "./inlineContextReferences.ts";
+import {
+  mapCapturedTextRange,
+  recordingStartInsertion,
+  settleDraftFileReferences,
+} from "./inlineContextReferences.ts";
 
 const recording = (id: string): FileContextRecord => ({
   version: 1,
@@ -46,4 +50,19 @@ it("drops a draft file's chip when the file is gone or the message is full", () 
     text: `${chip(first)} intro ${chip(mention)} outro`,
     records: [first, mention],
   });
+});
+
+it("keeps a recording at the caret it started from", () => {
+  const started = recordingStartInsertion({
+    text: "before after",
+    selection: { start: 7, end: 7 },
+  });
+  // Typed at the caret while recording: the recording stays ahead of it.
+  expect(mapCapturedTextRange(started, "before more after")).toEqual({ start: 7, end: 7 });
+  // Typed ahead of the caret: the recording follows its place.
+  expect(mapCapturedTextRange(started, "well before after")).toEqual({ start: 12, end: 12 });
+  // A selection the recording started with is kept, not replaced.
+  expect(
+    recordingStartInsertion({ text: "please fix it", selection: { start: 7, end: 13 } }),
+  ).toMatchObject({ start: 13, end: 13 });
 });

@@ -558,8 +558,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ownerKey: composerDraftKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? (uri, { signal, durationMillis }) =>
+        ? (uri, { signal, durationMillis, draft }) =>
             attachVoiceRecording({
+              draft,
               driver: selectedProviderStatus?.driver,
               selectableModels: modelOptions
                 .filter((option) => !option.isHidden)
