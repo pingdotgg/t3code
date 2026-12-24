@@ -396,7 +396,8 @@ export function ActionRow(props: {
   readonly spinner?: boolean;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
-  readonly onPress: () => void;
+  /** Left out when something laid over the row takes the tap, such as a menu. */
+  readonly onPress?: () => void;
 }) {
   const theme = useTheme();
   const danger = props.destructive === true ? theme.danger : undefined;
@@ -436,7 +437,11 @@ export function ActionRow(props: {
       {props.spinner === true && props.busy === true ? <ActivityIndicator /> : null}
     </View>
   );
-  return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
+  return inert || props.onPress === undefined ? (
+    content
+  ) : (
+    <Pressable onPress={props.onPress}>{content}</Pressable>
+  );
 }
 
 /**

@@ -743,7 +743,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  const makeClaudeResetRegistry = (usageAccess: "allowed" | undefined) =>
+  const makeClaudeResetRegistry = (usageAccess: "allowed" | undefined, listsResets = true) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -764,13 +764,17 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             usageReads += 1;
             return HttpClientResponse.fromWeb(
               request,
-              Response.json({
-                cedar_ember: {
-                  eligible: true,
-                  next_grant_id: "grant_a",
-                  grants: [{ id: "grant_a", resets_left: 1, usable_now: true }],
-                },
-              }),
+              Response.json(
+                listsResets
+                  ? {
+                      cedar_ember: {
+                        eligible: true,
+                        next_grant_id: "grant_a",
+                        grants: [{ id: "grant_a", resets_left: 1, usable_now: true }],
+                      },
+                    }
+                  : {},
+              ),
             );
           }
           if (request.url.endsWith("/reset_rate_limits")) {
@@ -818,6 +822,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(limitsOnly.usageLimits?.resetCredits).toBeUndefined();
         expect(limitsOnly.auth.workspaceId).toBeUndefined();
         expect(usageReads()).toBe(0);
+        // Nor does redeeming a reset that was known before.
+        expect(yield* instance!.consumeResetCredit!("grant_a")).toBe("noCredit");
 
         yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess: "allowed" } });
         // Granting access keeps the running instance, so its sessions survive.
@@ -828,24 +834,29 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
 
-  it.live.skipIf(windowsHost)("refreshes Claude usage after redeeming a reset", () =>
-    Effect.gen(function* () {
-      const { registry, instanceId } = yield* makeClaudeResetRegistry("allowed");
-      const instance = yield* registry.getInstance(instanceId);
-      expect(instance).toBeDefined();
-      const before = yield* instance!.snapshot.refresh;
-      expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
-      expect(before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
-      const outcome = yield* instance!.consumeResetCredit!(undefined).pipe(Effect.result);
-      const after = yield* instance!.snapshot.getSnapshot;
-      expect(outcome).toMatchObject({ _tag: "Success", success: "reset" });
-      expect(after.usageLimits?.windows[0]?.usedPercent).toBe(0);
-    }).pipe(
-      // macOS logins live in the Keychain, where resets are never read.
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provide(layerTest),
-    ),
-  );
+  for (const { reset, listed, creditId } of [
+    { reset: "the next reset", listed: true, creditId: undefined },
+    { reset: "a known reset the usage no longer lists", listed: false, creditId: "grant_a" },
+  ]) {
+    it.live.skipIf(windowsHost)(`refreshes Claude usage after redeeming ${reset}`, () =>
+      Effect.gen(function* () {
+        const { registry, instanceId } = yield* makeClaudeResetRegistry("allowed", listed);
+        const instance = yield* registry.getInstance(instanceId);
+        expect(instance).toBeDefined();
+        const before = yield* instance!.snapshot.refresh;
+        expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
+        expect(before.usageLimits?.resetCredits?.nextCreditId).toBe(listed ? "grant_a" : undefined);
+        const outcome = yield* instance!.consumeResetCredit!(creditId).pipe(Effect.result);
+        const after = yield* instance!.snapshot.getSnapshot;
+        expect(outcome).toMatchObject({ _tag: "Success", success: "reset" });
+        expect(after.usageLimits?.windows[0]?.usedPercent).toBe(0);
+      }).pipe(
+        // macOS logins live in the Keychain, where resets are never read.
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provide(layerTest),
+      ),
+    );
+  }
 
   const makeClaudeCacheFixture = Effect.fnUntraced(function* (
     state: "signed-out" | "usage-failed",

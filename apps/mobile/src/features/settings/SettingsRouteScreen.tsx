@@ -282,7 +282,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
-        // Rules are for the accounts profiles list, and profiles are set up on web.
+        // Rules only act on the accounts profiles list, and profiles are set up on web.
         ...(selectedTargets.some((target) => hasPlacementRuleAccounts(target.serverConfig.settings))
           ? [serverPage("SettingsProfileRules", "slider.horizontal.3", gt`Profile rules`)]
           : []),
