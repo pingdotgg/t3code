@@ -62,10 +62,11 @@ export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(functio
 
   const removeUnlessRead = Effect.fn("SavedThreadLimit.removeUnlessRead")(function* (
     ref: ScopedThreadRef,
+    savedAt: number | undefined,
     mayRemove: () => boolean,
   ) {
     if (!(yield* readers.claim(ref)) || !mayRemove()) return false;
-    yield* store.removeThread(ref.environmentId, ref.threadId);
+    yield* store.removeThread(ref.environmentId, ref.threadId, { savedAt });
     return true;
   }, Effect.scoped);
 
@@ -80,17 +81,17 @@ export const makeLimitedThreadCache = Effect.fn("SavedThreadLimit.make")(functio
       );
       const dates = undated.size > 0 ? yield* loadShellDates(environmentId, undated) : undefined;
       const oldestFirst = pages
-        .map(({ threadId, savedAt }) => ({ threadId, at: savedAt ?? dates?.get(threadId) ?? 0 }))
+        .map((page) => ({ ...page, at: page.savedAt ?? dates?.get(page.threadId) ?? 0 }))
         .sort((left, right) => left.at - right.at);
       const isConnected = yield* connection(environmentId);
-      for (const { threadId } of oldestFirst) {
+      for (const { threadId, savedAt } of oldestFirst) {
         if (left.size <= MAX_SAVED_THREADS) break;
         // The next save starts over.
         if (!isConnected()) return;
         const ref = { environmentId, threadId };
         const mayRemove = () => isConnected() && unheld(ref) && !saved.has(threadId);
         if (!mayRemove()) continue;
-        if (!(yield* removeUnlessRead(ref, mayRemove))) continue;
+        if (!(yield* removeUnlessRead(ref, savedAt, mayRemove))) continue;
         left.delete(threadId);
         yield* Effect.sleep("100 millis");
       }

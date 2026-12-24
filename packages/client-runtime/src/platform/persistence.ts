@@ -140,9 +140,11 @@ export class EnvironmentCacheStore extends Context.Service<
       snapshot: OrchestrationV2ThreadDetailSnapshot,
       wanted: () => boolean,
     ) => Effect.Effect<boolean, ConnectionPersistenceError>;
+    /** With `listed`, a store that several runtimes share keeps a copy saved since that listing. */
     readonly removeThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,
+      listed?: { readonly savedAt: number | undefined },
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
      * The threads with a saved copy, listed without reading the copies. `savedAt` is missing for

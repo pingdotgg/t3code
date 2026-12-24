@@ -386,6 +386,8 @@ function removeDatabaseValueOnConnection(
   database: IDBDatabase,
   storeName: string,
   keys: ReadonlyArray<IDBValidKey>,
+  /** Removes nothing if another tab has changed this value. */
+  unlessChanged?: { readonly key: IDBValidKey; readonly value: unknown },
 ) {
   return Effect.callback<void, ConnectionTransientError>((resume) => {
     try {
@@ -397,7 +399,17 @@ function removeDatabaseValueOnConnection(
         resume(Effect.void);
       });
       const store = transaction.objectStore(storeName);
-      for (const key of keys) store.delete(key);
+      const remove = () => {
+        for (const key of keys) store.delete(key);
+      };
+      if (unlessChanged === undefined) {
+        remove();
+        return;
+      }
+      const stored = store.get(unlessChanged.key);
+      stored.addEventListener("success", () => {
+        if (stored.result === unlessChanged.value) remove();
+      });
     } catch (cause) {
       resume(Effect.fail(catalogError("remove", cause)));
     }
@@ -1305,13 +1317,16 @@ export const layer = Layer.effectContext(
         },
       ),
       removeThread: Effect.fn("Persistence.EnvironmentCacheStore.removeThread")(
-        function (environmentId, threadId) {
+        function (environmentId, threadId, listed) {
           threadWriteOrder.removeThread(environmentId, threadId);
-          return removeDatabaseValue(
-            database,
-            THREAD_STORE_NAME,
-            threadCacheKey(environmentId, threadId),
-            threadSavedAtKey(environmentId, threadId),
+          const savedAtKey = threadSavedAtKey(environmentId, threadId);
+          return withDatabase(database, (opened) =>
+            removeDatabaseValueOnConnection(
+              opened,
+              THREAD_STORE_NAME,
+              [threadCacheKey(environmentId, threadId), savedAtKey],
+              listed && { key: savedAtKey, value: listed.savedAt },
+            ),
           ).pipe(Effect.mapError((cause) => persistenceError("remove-thread", cause)));
         },
       ),
