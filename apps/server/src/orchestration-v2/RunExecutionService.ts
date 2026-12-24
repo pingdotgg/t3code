@@ -1340,11 +1340,7 @@ export const layer: Layer.Layer<
           threadDisposition: "reusable",
         });
         const loadProviderThread = Effect.gen(function* () {
-          if (
-            input.loadPendingBackgroundTasks === undefined ||
-            !input.providerThread.pendingBackgroundTasks?.length
-          )
-            return input.providerThread;
+          if (input.loadPendingBackgroundTasks === undefined) return input.providerThread;
           const pendingBackgroundTasks = yield* input.loadPendingBackgroundTasks();
           return { ...input.providerThread, pendingBackgroundTasks };
         });

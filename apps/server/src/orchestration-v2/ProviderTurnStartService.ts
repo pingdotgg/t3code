@@ -3338,6 +3338,12 @@ export const layer: Layer.Layer<
       if (!runningWrite.committed) {
         return;
       }
+      // The write merged in what an older run stored since this run read the thread.
+      const pendingBackgroundTasks = runningWrite.storedEvents.flatMap(({ event }) =>
+        event.type === "provider-thread.updated"
+          ? (event.payload.pendingBackgroundTasks ?? [])
+          : [],
+      );
       // Delegated (app_owned) children run their own runs; getTurnStartContext selects only routable provider-native routes.
       const { routableSubagents } = projection;
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
@@ -3713,8 +3719,12 @@ export const layer: Layer.Layer<
         ),
         recoverLostNativeSession,
         loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
-        loadPendingBackgroundTasks: () =>
-          runControls.loadPendingBackgroundTasks(runningProviderThread.pendingBackgroundTasks),
+        ...(pendingBackgroundTasks.length === 0
+          ? {}
+          : {
+              loadPendingBackgroundTasks: () =>
+                runControls.loadPendingBackgroundTasks(pendingBackgroundTasks),
+            }),
         relatedThreadIds: routableSubagents.flatMap((subagent) =>
           subagent.childThreadId === null ? [] : [subagent.childThreadId],
         ),

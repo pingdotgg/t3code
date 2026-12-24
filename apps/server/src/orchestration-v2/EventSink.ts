@@ -646,10 +646,10 @@ const layerBase: Layer.Layer<
     ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
       if (event.type !== "provider-thread.updated") return event;
       const loaded = event.payload.pendingBackgroundTasks ?? [];
-      if (loaded.length === 0) return event;
       const stored = yield* readStoredProviderThread(event.payload.id);
       if (stored === undefined) return event;
       const storedTasks = stored.pendingBackgroundTasks ?? [];
+      if (loaded.length === 0 && storedTasks.length === 0) return event;
       const idsOf = (tasks: typeof loaded) => new Set(tasks.map((task) => task.taskId));
       const before = idsOf(loadedFrom ?? loaded);
       const loadedIds = idsOf(loaded);

@@ -1943,6 +1943,25 @@ describe("EventSinkV2 background roster of a starting run", () => {
         providerThreads[0]?.pendingBackgroundTasks?.map((entry) => entry.taskId),
         ["kept", "reported-since", "found"],
       );
+
+      yield* eventSink.writeIfRunCurrent({
+        threadId,
+        runId: run.id,
+        activeAttemptId: attemptId,
+        expectedStatus: "starting",
+        loadedFromBackgroundTasks: [],
+        events: [
+          providerThreadUpdatedEvent("event:roster-load:empty", {
+            ...stored,
+            pendingBackgroundTasks: [],
+          }),
+        ],
+      });
+      assert.lengthOf(
+        (yield* projectionStore.getThreadProjection(threadId)).providerThreads[0]
+          ?.pendingBackgroundTasks ?? [],
+        3,
+      );
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 });
