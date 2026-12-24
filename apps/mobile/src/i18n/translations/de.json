@@ -9251,5 +9251,8 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
+  "c795fc8d513ff584": "Modell nicht gespeichert",
+  "41cac572ea32b8f2": [["environment"], " hat dieses Modell nicht. Wähle ein anderes."],
+  "0d673477030ed83e": [["environment"], " hat dieses Modell nicht. Wähle im Filter eine einzelne Umgebung oder ein anderes Modell."]
 }

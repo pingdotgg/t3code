@@ -9093,5 +9093,8 @@
   "bb1270b2126e33f3": ["En ", ["count"], " entornos"],
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
-  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
+  "c795fc8d513ff584": "Modelo no guardado",
+  "41cac572ea32b8f2": [["environment"], " no tiene este modelo. Elige otro."],
+  "0d673477030ed83e": [["environment"], " no tiene este modelo. Elige un solo entorno en el filtro u otro modelo."]
 }
