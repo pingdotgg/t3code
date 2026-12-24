@@ -3,26 +3,28 @@ import {
   EnvironmentId,
   GitRefName,
   ProjectId,
-  ProviderInstanceId,
-  PullRequestOperationError,
   RunId,
-  SourceControlProviderKind,
   ThreadId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2ServerCommand as OrchestrationCommand,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2ServerCommand as OrchestrationCommand } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import {
+  PullRequestOperationError,
   type PullRequestActionInput,
   type PullRequestActivity,
   type PullRequestDetail,
   type PullRequestDiffResult,
   type PullRequestListInput,
   type PullRequestRef,
-  type PullRequestReviewGuideResult,
   type PullRequestSubmitReviewInput,
   type PullRequestSummary,
   type PullRequestThreadComment,
-  type RuntimeMode,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
@@ -32,7 +34,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { McpSchema, type Tool } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import type * as Tool from "effect/ai/Tool";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import {
@@ -872,7 +875,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       mergeCapabilities: { merge: true, squash: true, rebase: true },
       checks: [
         { name: "CI", status: "success", description: null, url: null },
-        { name: "Lint", status: "failure", description: null, url: null },
+        { name: "Lint", status: "failure", description: "2 errors", url: null },
         { name: "E2E", status: "cancelled", description: null, url: null },
         { name: "Deploy", status: "pending", description: null, url: null },
         {
@@ -919,6 +922,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const body = "All lines covered";
         const preview = { author: null, markdown: body, body, truncated: false };
         const pages: number[] = [];
+        const collapsed = `Over budget.<!-- run:1 -->\n<details><summary><img alt="Failed"> 2 checks</summary>${"row\n".repeat(200)}</details>`;
+        const bot = { login: "reporter", name: null, avatarUrl: null, isBot: true };
         let reviewThreadsTruncated = false;
         const harness = yield* makeHarness({
           thread: branchThread,
@@ -946,8 +951,19 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                     reviewState: "APPROVED",
                     approvalConfirmed: false,
                   },
+                  ...[
+                    { id: "status", author: bot, kind: "issue-comment" as const },
+                    { id: "finding", author: bot, kind: "review" as const },
+                    { id: "human", author: null, kind: "issue-comment" as const },
+                  ].map((comment) => ({
+                    ...edited,
+                    ...comment,
+                    body: collapsed,
+                    path: null,
+                    reviewState: null,
+                  })),
                 ],
-                commentCount: 2,
+                commentCount: 5,
                 currentApprovers: [{ login: "julius", name: null, avatarUrl: null }],
                 reviewThreads: activity.reviewThreads.map((thread) => ({
                   ...thread,
@@ -1004,6 +1020,29 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           commentsOnly.conversation?.comments?.find((comment) => comment.id === "reset"),
         ).toMatchObject({ reviewState: "APPROVED", approvalConfirmed: false });
         expect(result.conversation?.reviewThreads?.[0]?.comments[0]).toMatchObject(timestamps);
+        // Only a bot's status report is shortened; its reviews and people's comments are not.
+        const [status, ...whole] = commentsOnly.conversation!.comments!.slice(2);
+        expect(status!.body).toBe(
+          "Over budget.\n[Failed 2 checks: 865 characters left out, read with fullTextCursor]",
+        );
+        expect(whole).toMatchObject([{ body: collapsed }, { body: collapsed }]);
+        const full = yield* harness.call("pull_request_read", { cursor: status!.fullTextCursor! });
+        expect(full.conversation?.comments).toMatchObject([{ id: "status", body: collapsed }]);
+        const open = yield* harness.call("pull_request_read", { include: ["checks"] });
+        expect(open.checkRuns?.map((check) => check.name)).toEqual([
+          "Lint",
+          "E2E",
+          "Deploy",
+          "Approval",
+        ]);
+        const all = yield* harness.call("pull_request_read", {
+          cursor: open.passedAndSkippedRunsCursor!,
+        });
+        expect(all.checkRuns).toHaveLength(detail.checks.length);
+        expect(all.checkRuns?.slice(0, 2)).toEqual([
+          { name: "CI", status: "success", url: null },
+          { name: "Lint", status: "failure", description: "2 errors", url: null },
+        ]);
         const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
         expect(threadsOnly.conversation?.truncated).toBe(true);
         expect(pages).toEqual([]);
@@ -1267,6 +1306,32 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         // Dropping the row or saying the host did not search both satisfy this.
         expect(yield* listWith(false)).not.toEqual(yield* listWith(true));
+      }),
+    );
+
+    it.effect("reads the branch PR's guide when the call names none", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ thread: branchThread });
+        expect(yield* harness.call("read_pull_request_guide", {})).toMatchObject({
+          repository: "t3tools/t3code",
+          number: 42,
+        });
+
+        const none = yield* makeHarness();
+        expect(yield* none.call("read_pull_request_guide", {}).pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestBranchHasNoneError",
+        });
+
+        // Unlinking and starting a run must not guess, and a client outside a thread has no branch.
+        const unlink = yield* harness.call("unlink_pull_request", {}).pipe(Effect.flip);
+        const outside = yield* harness
+          .call("read_pull_request_guide", {}, ["pull-requests"], false)
+          .pipe(Effect.flip);
+        expect(outside.message).toBe(unlink.message);
+        const { guides } = yield* harness.call("write_pull_request_guides", { pullRequests: [{}] });
+        expect(guides).toMatchObject([{ outcome: "failed", detail: unlink.message }]);
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+        expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
       }),
     );
 
@@ -1939,20 +2004,22 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
     it.effect("replies to and resolves a review thread, and refuses resolving without one", () =>
       Effect.gen(function* () {
-        const calls: Array<string> = [];
+        const calls: Array<object> = [];
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
-            replyToThread: (input) => Effect.sync(() => calls.push(`reply ${input.threadId}`)),
-            setThreadResolution: (input) =>
-              input.threadId === "locked-thread"
-                ? Effect.fail(
-                    new PullRequestOperationError({
-                      operation: "setThreadResolution",
-                      detail: "Locked.",
-                    }),
-                  )
-                : Effect.sync(() => void calls.push(`resolve ${input.threadId} ${input.resolved}`)),
+            respondToThread: ({ threadId, body, resolved }) =>
+              Effect.sync(() => {
+                calls.push({ threadId, body, resolved });
+                return threadId === "locked-thread"
+                  ? {
+                      resolutionError: new PullRequestOperationError({
+                        operation: "setThreadResolution",
+                        detail: "Locked.",
+                      }),
+                    }
+                  : {};
+              }),
           },
         });
         const result = yield* harness.call("pull_request_respond", {
@@ -1961,7 +2028,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           resolved: true,
         });
         expect(result).toMatchObject({ replied: true, resolved: true });
-        expect(calls).toEqual(["reply open-thread", "resolve open-thread true"]);
+        expect(calls).toEqual([{ threadId: "open-thread", body: "Fixed.", resolved: true }]);
         const partial = yield* harness
           .call("pull_request_respond", {
             reviewThreadId: "locked-thread",
