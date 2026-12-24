@@ -3,6 +3,7 @@ import * as Component from "effect/ui/Component";
 import * as Router from "effect/ui/Router";
 import * as UiAtom from "effect/ui/UiAtom";
 import { Toaster } from "../../ui/Toaster.ts";
+import { gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -261,8 +262,11 @@ export class RunThreadAction extends Command.Service<RunThreadAction>()("t3/RunT
 
 const WORKTREE_REMOVE_SCOPES = clientRpcRequiredScopes(WS_METHODS.vcsRemoveWorktree, undefined);
 
+// apps/web: a Git failure shows its detail and reason, not its internal operation and folder.
 const sidebarErrorReason = (error: SidebarApi.SidebarError) =>
-  error._tag === "SidebarRequestError" ? failureReason(error.cause) : error.message;
+  error._tag === "SidebarRequestError"
+    ? (gitCommandErrorDetail(error.cause) ?? failureReason(error.cause))
+    : error.message;
 
 /**
  * apps/web's worktree cleanup on a thread delete, live or archived: `offer` finds the worktree
