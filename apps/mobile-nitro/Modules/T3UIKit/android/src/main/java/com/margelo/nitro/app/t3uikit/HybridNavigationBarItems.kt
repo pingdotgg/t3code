@@ -105,6 +105,7 @@ private constructor(
       dirty = true
     }
 
+  // The dropdown measures its own title, so it knows when to show the heading.
   override var titleMenuTitle: String? = null
 
   // Android places Compose in the floating FAB or Material NavigationRail, never in the top header.
@@ -412,11 +413,6 @@ private constructor(
         else -> "$label, $subtitle"
       }
       setPadding(0, dp(context, 6f), dp(context, 8f), dp(context, 6f))
-      setOnClickListener { anchor ->
-        T3Menu.show(anchor, filterMenuSections(titleMenu.toList())) { id ->
-          onTitleMenuSelected?.callAndForget(id)
-        }
-      }
     }
     val text = TextView(context).apply {
       this.text = label
@@ -426,6 +422,17 @@ private constructor(
       letterSpacing = -0.02f
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
+    }
+    row.setOnClickListener { anchor ->
+      val cut = (text.layout?.getEllipsisCount(0) ?: 0) > 0
+      T3Menu.show(
+        anchor,
+        filterMenuSections(titleMenu.toList()),
+        title = if (cut) label else null,
+        titleMaxLines = Int.MAX_VALUE,
+      ) { id ->
+        onTitleMenuSelected?.callAndForget(id)
+      }
     }
     if (subtitle == null) {
       row.addView(text)

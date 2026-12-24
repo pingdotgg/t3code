@@ -81,6 +81,52 @@ function SearchableAppBar(props: AppBarProps & { readonly search: AppBarSearch }
   return <AppBarView {...props} searchState={{ searching, open, close, inputRef }} />;
 }
 
+function TitleMenu(
+  props: Pick<AppBarProps, "title" | "subtitle" | "subtitleAccent"> & {
+    readonly items: ReadonlyArray<AppBarMenuItem>;
+  },
+) {
+  const { items } = props;
+  const [titleCut, setTitleCut] = useState(false);
+  return (
+    <AndroidAnchoredMenu
+      // The popup retains its submenu until the available actions or their date change.
+      key={items
+        .flatMap((item) =>
+          "items" in item ? [item.id, ...item.items.map((choice) => choice.id)] : item.id,
+        )
+        .join("/")}
+      accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
+      actions={menuActionsFromAppBarItems(items)}
+      title={titleCut ? props.title : undefined}
+      onPressAction={({ nativeEvent }) => selectMenuItem(items, nativeEvent.event)}
+    >
+      <View className="flex-row items-center gap-1.5">
+        <AppText
+          textRole="title"
+          numberOfLines={1}
+          className="shrink text-header-foreground"
+          onTextLayout={({ nativeEvent }) =>
+            setTitleCut(nativeEvent.lines[0]?.text.trim() !== props.title.trim())
+          }
+        >
+          {props.title}
+        </AppText>
+        <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
+      </View>
+      {props.subtitle ? (
+        <AppText
+          textRole="label"
+          numberOfLines={1}
+          className={props.subtitleAccent ? "text-primary-text" : "text-foreground-muted"}
+        >
+          {props.subtitle}
+        </AppText>
+      ) : null}
+    </AndroidAnchoredMenu>
+  );
+}
+
 function AppBarView(props: AppBarProps & { readonly searchState?: SearchState }) {
   const gt = useGT();
   const { search, searchState } = props;
@@ -157,33 +203,12 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
 
   const titleMenu = props.titleMenu?.items;
   const titleContent = titleMenu?.length ? (
-    <AndroidAnchoredMenu
-      // The popup retains its submenu until the available actions or their date change.
-      key={titleMenu
-        .flatMap((item) =>
-          "items" in item ? [item.id, ...item.items.map((choice) => choice.id)] : item.id,
-        )
-        .join("/")}
-      accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
-      actions={menuActionsFromAppBarItems(titleMenu)}
-      onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
-    >
-      <View className="flex-row items-center gap-1.5">
-        <AppText textRole="title" numberOfLines={1} className="shrink text-header-foreground">
-          {props.title}
-        </AppText>
-        <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
-      </View>
-      {props.subtitle ? (
-        <AppText
-          textRole="label"
-          numberOfLines={1}
-          className={props.subtitleAccent ? "text-primary-text" : "text-foreground-muted"}
-        >
-          {props.subtitle}
-        </AppText>
-      ) : null}
-    </AndroidAnchoredMenu>
+    <TitleMenu
+      title={props.title}
+      subtitle={props.subtitle}
+      subtitleAccent={props.subtitleAccent}
+      items={titleMenu}
+    />
   ) : (
     props.titleContent
   );

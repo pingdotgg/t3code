@@ -56,6 +56,7 @@ internal data class T3MenuSection(val title: String? = null, val items: List<T3M
 internal class T3Menu private constructor(
   private val anchor: View,
   private val title: String?,
+  private val titleMaxLines: Int,
   private val gravity: Int,
   private val onSelect: (String) -> Unit,
   private val onDismiss: (() -> Unit)?,
@@ -252,7 +253,7 @@ internal class T3Menu private constructor(
       list.addView(backRow(header ?: ""))
       list.addView(divider())
     } else if (!header.isNullOrEmpty()) {
-      list.addView(heading(header))
+      list.addView(heading(header, titleMaxLines))
     }
     sections.forEachIndexed { index, section ->
       if (section.items.isEmpty()) return@forEachIndexed
@@ -386,9 +387,9 @@ internal class T3Menu private constructor(
     }
   }
 
-  private fun heading(label: String): View =
+  private fun heading(label: String, lines: Int = 2): View =
     text(label, 13f, style.muted, medium = true).apply {
-      maxLines = 2
+      maxLines = lines
       ellipsize = TextUtils.TruncateAt.END
       setPadding(dp(12f), dp(8f), dp(12f), dp(4f))
     }
@@ -440,12 +441,13 @@ internal class T3Menu private constructor(
       anchor: View,
       sections: List<T3MenuSection>,
       title: String? = null,
+      titleMaxLines: Int = 2,
       gravity: Int = Gravity.START,
       onDismiss: (() -> Unit)? = null,
       onSelect: (String) -> Unit,
     ): T3Menu? {
       if (sections.all { it.items.isEmpty() } || anchor.windowToken == null) return null
-      val menu = T3Menu(anchor, title?.takeIf { it.isNotEmpty() }, gravity, onSelect, onDismiss)
+      val menu = T3Menu(anchor, title?.takeIf { it.isNotEmpty() }, titleMaxLines, gravity, onSelect, onDismiss)
       menu.show(sections)
       return menu
     }
