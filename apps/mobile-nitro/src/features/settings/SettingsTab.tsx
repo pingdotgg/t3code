@@ -58,6 +58,7 @@ import {
 } from "./CustomModelScreens.tsx";
 import { ProviderModelsScreen } from "./ProviderModelsScreen.tsx";
 import { ProviderScreen } from "./ProviderScreen.tsx";
+import { ProviderSessionsScreen } from "./ProviderSessionsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
@@ -280,6 +281,11 @@ export function SettingsTab() {
         name="CustomModelCopy"
         component={CustomModelCopyScreen}
         options={{ title: m(msg("Copy options")) }}
+      />
+      <SettingsStack.Screen
+        name="ProviderSessions"
+        component={ProviderSessionsScreen}
+        options={{ title: m(msg("Native sessions")) }}
       />
       <SettingsStack.Screen
         name="ProviderSecret"
