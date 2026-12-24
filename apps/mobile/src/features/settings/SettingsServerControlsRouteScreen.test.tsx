@@ -123,6 +123,11 @@ vi.mock("./components/SettingsSwitchRow", () => ({
     </button>
   ),
 }));
+vi.mock("./WorktreeSettings", () => ({
+  useWorktreeLocation: () => ({ changed: false }),
+  WorktreeCleanupSection: () => null,
+  WorktreeLocationSection: () => null,
+}));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
 vi.mock("./components/BranchNamingSettings", () => ({
   BranchNamingSettings: (props: { onChange: (patch: ServerSettingsPatch) => void }) => {
