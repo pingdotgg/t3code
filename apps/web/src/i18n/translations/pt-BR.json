@@ -8012,7 +8012,6 @@
   "3d9febf0b185622d": "Escopos do cliente",
   "c01765f188188dcf": "Falha ao criar a URL de pareamento.",
   "78664316c3e044ca": "Não foi possível criar a URL de pareamento",
-  "dd875ef79956ae6a": "Revogar os outros",
   "7a561a33e7334fdb": "ex.: iPad da sala",
   "d8b7199edb364a4e": "Padrão",
   "b9a29a7513949379": "Os comandos do terminal podem ler ou alterar arquivos conforme as permissões da conta do servidor.",
@@ -12839,7 +12838,6 @@
   "6f67d1124faee517": ["Revogar em ", ["count"], " ambientes"],
   "923bdaf621ef007b": "dispositivos navegadores sessões acesso revogar última conexão todos",
   "8d4eca3355d9ff35": ["Não exibidos por estarem offline: ", ["environments"]],
-  "24c2ed79ad9fe161": ["Revogar todos os outros clientes em ", ["environment"], "?"],
   "bac62ec12d456c64": "Iniciar a cada sessão",
   "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta.",
   "9fe2138f65f17c92": "Personalizadas",
@@ -12861,7 +12859,6 @@
   "d957c0b43a644b6a": "Links de pareamento",
   "5f3dee6722e040bf": [["environment"], " não está conectado."],
   "b63693fdf33d30fb": ["Você não pode gerenciar o acesso a ", ["environment"], "."],
-  "2d9d3ae9615d03f3": ["Revogar todos os outros clientes em ", ["count"], " ambientes?"],
   "436d833f066e20b7": ["Isso desconecta todos os outros clientes de ", ["environments"], " e encerra links de pareamento não usados."],
   "242f1aecbd300a3e": ["Em ", ["environments"], ", eles podem entrar de novo pelo T3 Connect, porque a aprovação está desativada."],
   "482ac93c8b53e590": "A sessão que você está usando agora continua.",
@@ -12907,5 +12904,12 @@
   "1d8d992f311ad550": "Atividade dos agentes",
   "13c99e288a2f97be": "Enviar aos seus celulares",
   "151615723cf5ecd3": "Reter webhooks",
-  "078f435792420947": "Entregar quando voltar"
+  "078f435792420947": "Entregar quando voltar",
+  "c8b9f4a676c2c21e": "Máquina vinculada",
+  "0e814c9db0cce5b4": "Desconectar outros clientes",
+  "6c4164f24180e0ec": ["Em ", ["environment"]],
+  "bb1270b2126e33f3": ["Em ", ["count"], " ambientes"],
+  "7411bdeb7cecff5d": ["Desconectar todos os outros clientes em ", ["environment"], "?"],
+  "a3ba97233cdeb61c": ["Desconectar todos os outros clientes em ", ["count"], " ambientes?"],
+  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."]
 }

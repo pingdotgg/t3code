@@ -7520,7 +7520,6 @@
   "3d9febf0b185622d": "Client scopes",
   "c01765f188188dcf": "Failed to create pairing URL.",
   "78664316c3e044ca": "Could not create pairing URL",
-  "dd875ef79956ae6a": "Revoke others",
   "7a561a33e7334fdb": "e.g. Living room iPad",
   "d8b7199edb364a4e": "Standard",
   "b9a29a7513949379": "Terminal commands can read or change files within the server account’s permissions.",
@@ -12345,7 +12344,6 @@
   "6f67d1124faee517": ["Revoke on ", ["count"], " environments"],
   "923bdaf621ef007b": "devices browsers sessions access revoke last connected everywhere",
   "8d4eca3355d9ff35": ["Not shown while offline: ", ["environments"]],
-  "24c2ed79ad9fe161": ["Revoke all other clients on ", ["environment"], "?"],
   "bac62ec12d456c64": "Start with every session",
   "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
   "9fe2138f65f17c92": "Custom",
@@ -12367,7 +12365,6 @@
   "d957c0b43a644b6a": "Pairing links",
   "5f3dee6722e040bf": [["environment"], " isn't connected."],
   "b63693fdf33d30fb": ["You can't manage access to ", ["environment"], "."],
-  "2d9d3ae9615d03f3": ["Revoke all other clients on ", ["count"], " environments?"],
   "436d833f066e20b7": ["This signs every other client out of ", ["environments"], " and ends unused pairing links."],
   "242f1aecbd300a3e": ["On ", ["environments"], " they can sign back in through T3 Connect, because approval is off."],
   "482ac93c8b53e590": "The session you're using now stays.",
@@ -12413,5 +12410,12 @@
   "1d8d992f311ad550": "Agent activity",
   "13c99e288a2f97be": "Send it to your phones",
   "151615723cf5ecd3": "Hold webhooks",
-  "078f435792420947": "Deliver them when it's back"
+  "078f435792420947": "Deliver them when it's back",
+  "c8b9f4a676c2c21e": "Linked machine",
+  "0e814c9db0cce5b4": "Sign out all other clients",
+  "6c4164f24180e0ec": ["On ", ["environment"]],
+  "bb1270b2126e33f3": ["On ", ["count"], " environments"],
+  "7411bdeb7cecff5d": ["Sign out all other clients on ", ["environment"], "?"],
+  "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
+  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."]
 }

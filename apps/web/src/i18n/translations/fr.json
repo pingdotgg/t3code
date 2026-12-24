@@ -8103,7 +8103,6 @@
   "3d9febf0b185622d": "Portées du client",
   "c01765f188188dcf": "Échec de la création de l’URL d’appairage.",
   "78664316c3e044ca": "Impossible de créer l’URL d’appairage",
-  "dd875ef79956ae6a": "Révoquer les autres",
   "7a561a33e7334fdb": "ex. iPad du salon",
   "d8b7199edb364a4e": "Standard",
   "b9a29a7513949379": "Les commandes du terminal peuvent lire ou modifier des fichiers selon les autorisations du compte serveur.",
@@ -12938,7 +12937,6 @@
   "6f67d1124faee517": ["Révoquer sur ", ["count"], " environnements"],
   "923bdaf621ef007b": "appareils navigateurs sessions accès révoquer dernière connexion partout",
   "8d4eca3355d9ff35": ["Non affichés, car hors ligne : ", ["environments"]],
-  "24c2ed79ad9fe161": ["Révoquer tous les autres clients sur ", ["environment"], " ?"],
   "bac62ec12d456c64": "Démarrer à chaque session",
   "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port.",
   "9fe2138f65f17c92": "Personnalisées",
@@ -12960,7 +12958,6 @@
   "d957c0b43a644b6a": "Liens d’appairage",
   "5f3dee6722e040bf": [["environment"], " n’est pas connecté."],
   "b63693fdf33d30fb": ["Vous ne pouvez pas gérer l’accès à ", ["environment"], "."],
-  "2d9d3ae9615d03f3": ["Révoquer tous les autres clients sur ", ["count"], " environnements ?"],
   "436d833f066e20b7": ["Cela déconnecte tous les autres clients de ", ["environments"], " et annule les liens d’appairage non utilisés."],
   "242f1aecbd300a3e": ["Sur ", ["environments"], ", ils peuvent se reconnecter via T3 Connect, car l’approbation est désactivée."],
   "482ac93c8b53e590": "La session que vous utilisez actuellement reste active.",
@@ -13006,5 +13003,12 @@
   "1d8d992f311ad550": "Activité des agents",
   "13c99e288a2f97be": "L’envoyer à vos téléphones",
   "151615723cf5ecd3": "Retenir les webhooks",
-  "078f435792420947": "Les livrer à son retour"
+  "078f435792420947": "Les livrer à son retour",
+  "c8b9f4a676c2c21e": "Machine liée",
+  "0e814c9db0cce5b4": "Déconnecter les autres clients",
+  "6c4164f24180e0ec": ["Sur ", ["environment"]],
+  "bb1270b2126e33f3": ["Sur ", ["count"], " environnements"],
+  "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
+  "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
+  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."]
 }

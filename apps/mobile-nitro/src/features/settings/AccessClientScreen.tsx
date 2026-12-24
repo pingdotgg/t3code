@@ -7,32 +7,25 @@ import {
   accessPlacesKey,
   accessPlaceSummary,
   clientPageNote,
+  clientPermissions,
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
-  grantedPermissionsLabel,
-  grantedScopes,
   sessionRevocationCopy,
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
-import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
+import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { View } from "nitro-ui-renderer";
 import { useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
-import { useSecondClock } from "../../lib/useSecondClock.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -40,9 +33,11 @@ import { readEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { alert, confirmAlert } from "../../ui/uikit.ts";
 import { runDeviceRevoke, useAccessClients } from "./accessClients.ts";
-import { AccessPage, DisclosureIcon, MachineIcon } from "./AccessScreen.tsx";
-import { ActionRow, Note, TextBlock } from "./controls.tsx";
+import { AccessPage, MachineIcon } from "./AccessScreen.tsx";
+import { ActionRow, Note } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
+import { PairingLinkDetails } from "./PairingLinkDetails.tsx";
+import { PermissionTable } from "./PermissionTable.tsx";
 
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
@@ -51,6 +46,7 @@ const formatDate = (iso: string) =>
 export function AccessClientScreen() {
   const m = useMessages();
   const { clientKey, everywhere } = useRoute().params as SettingsRoutes["AccessClient"];
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const access = useAccessClients(everywhere);
   const listed = access.rows.find(({ key }) => key === clientKey);
   const [seen, setSeen] = useState(listed);
@@ -60,7 +56,10 @@ export function AccessClientScreen() {
   const [name, setName] = useState(row?.name);
   if (row !== undefined && row.name !== name) setName(row.name);
   return (
-    <AccessPage title={name ?? m(msg("Client"))}>
+    <AccessPage
+      title={row?.kind === "link" ? m(msg("Pairing link")) : (name ?? m(msg("Client")))}
+      subtitle={row != null && row.machine !== null ? m(msg("Linked machine")) : undefined}
+    >
       {row === undefined ? (
         <Note>
           {clientKey.startsWith("link:")
@@ -68,7 +67,20 @@ export function AccessClientScreen() {
             : m(msg("This client isn't listed by any connected environment."))}
         </Note>
       ) : (
-        <>{row.kind === "link" ? <OpenLink row={row} /> : <Client row={row} {...access} />}</>
+        <>
+          {row.kind !== "link" ? (
+            <Client row={row} {...access} />
+          ) : row.link === null ? null : (
+            <PairingLinkDetails
+              environment={row.places[0]!.environment}
+              link={row.link}
+              onRevoked={() => {
+                if (navigation.isFocused()) navigation.goBack();
+              }}
+              onCreateLink={(environmentId) => navigation.push("PairingLink", { environmentId })}
+            />
+          )}
+        </>
       )}
     </AccessPage>
   );
@@ -133,13 +145,14 @@ function Client({
     });
   };
   const footer = clientPageNote(row, revocation, m);
+  const permissions = clientPermissions(row);
 
   return (
     <>
       <GroupedSection
         separated
         title={
-          row.kind === "sessions" && row.places.length > 1
+          row.kind === "sessions" && row.machine === null && row.places.length > 1
             ? m(msg("Sessions"))
             : m(msg("Has access to"))
         }
@@ -186,7 +199,9 @@ function Client({
           );
         })}
       </GroupedSection>
-      <GrantedScopes row={row} />
+      {permissions.length === 0 ? null : (
+        <PermissionTable title={m(msg("Permissions"))} environments={permissions} />
+      )}
       {revocation !== null && revocation.targets.length > 1 ? (
         <GroupedSection>
           <ActionRow
@@ -201,120 +216,5 @@ function Client({
         </GroupedSection>
       ) : null}
     </>
-  );
-}
-
-/** A pairing link nobody has used yet, with the time it has left. */
-function OpenLink({ row }: { readonly row: AccessClientRow }) {
-  const m = useMessages();
-  const [busy, setBusy] = useState(false);
-  // Reads 0 while the page is covered, when nothing shows the countdown.
-  const clockMs = useSecondClock(useIsFocused());
-  const { link } = row;
-  const environment = row.places[0]?.environment;
-  if (link === null || environment === undefined) return null;
-  const { environmentId, label } = environment;
-  const revoke = async () => {
-    const confirmed = await confirmAlert({
-      title: m(msg`Revoke ${{ name: row.name }}?`),
-      message: m(msg("Nobody can pair with this link anymore.")),
-      confirmTitle: m(msg("Revoke")),
-      destructive: true,
-    });
-    if (!confirmed || !readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
-    setBusy(true);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      authEnvironment.revokePairingLink,
-      { environmentId, input: { id: link.id } },
-      { reportFailure: false },
-    );
-    setBusy(false);
-    // The page then says that the link is gone.
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
-    alert(
-      mNow(msg("Could not revoke pairing link")),
-      accessFailureMessage(squashAtomCommandFailure(result), label, mNow) ??
-        mNow(msg("The action could not be completed. Try again.")),
-    );
-  };
-  return (
-    <>
-      <GroupedSection separated title={m(msg("Pairing link"))}>
-        <MatrixListRow
-          leading={<MachineIcon environment={environment} />}
-          title={label}
-          {...(clockMs === 0
-            ? {}
-            : {
-                value: formatExpiresInLabel(
-                  link.expiresAt,
-                  toServerClock(environmentId, clockMs),
-                  m,
-                ),
-              })}
-        />
-      </GroupedSection>
-      <GrantedScopes row={row} />
-      {environment.canWrite ? (
-        <GroupedSection>
-          <ActionRow
-            icon="xmark.circle"
-            destructive
-            title={m(msg("Revoke"))}
-            busy={busy}
-            busyTitle={m(msg("Revoking…"))}
-            onPress={() => void revoke()}
-          />
-        </GroupedSection>
-      ) : null}
-    </>
-  );
-}
-
-/** What the client may do, in a word that opens to the list. */
-function GrantedScopes({ row }: { readonly row: AccessClientRow }) {
-  const m = useMessages();
-  const groups = grantedScopes(row);
-  if (groups.length === 0) return null;
-  return (
-    <GroupedSection {...(groups.length === 1 ? {} : { title: m(msg("Permissions")) })}>
-      {groups.map(({ environments, scopes }) => (
-        <PermissionsRow
-          key={environments[0]!.environmentId}
-          environment={
-            groups.length === 1 ? null : environments.map(({ label }) => label).join(", ")
-          }
-          scopes={scopes}
-        />
-      ))}
-    </GroupedSection>
-  );
-}
-
-function PermissionsRow(props: {
-  readonly environment: string | null;
-  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
-}) {
-  const m = useMessages();
-  const [open, setOpen] = useState(false);
-  return (
-    <View>
-      <MatrixListRow
-        oneLine
-        title={props.environment ?? m(msg("Permissions"))}
-        value={m(grantedPermissionsLabel(props.scopes))}
-        trailing={<DisclosureIcon open={open} />}
-        onPress={() => setOpen((value) => !value)}
-      />
-      {open ? (
-        <TextBlock
-          lines={props.scopes.map((scope) => {
-            const title = AUTH_SCOPE_OPTIONS.find((option) => option.scope === scope)?.title;
-            return title === undefined ? scope : m(title);
-          })}
-        />
-      ) : null}
-    </View>
   );
 }

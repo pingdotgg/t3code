@@ -8051,7 +8051,6 @@
   "3d9febf0b185622d": "Ámbitos del cliente",
   "c01765f188188dcf": "No se pudo crear la URL de emparejamiento.",
   "78664316c3e044ca": "No se pudo crear la URL de emparejamiento",
-  "dd875ef79956ae6a": "Revocar los demás",
   "7a561a33e7334fdb": "p. ej., iPad del salón",
   "d8b7199edb364a4e": "Estándar",
   "b9a29a7513949379": "Los comandos de terminal pueden leer o modificar archivos según los permisos de la cuenta del servidor.",
@@ -12879,7 +12878,6 @@
   "6f67d1124faee517": ["Revocar en ", ["count"], " entornos"],
   "923bdaf621ef007b": "dispositivos navegadores sesiones acceso revocar última conexión todos",
   "8d4eca3355d9ff35": ["No se muestran por estar sin conexión: ", ["environments"]],
-  "24c2ed79ad9fe161": ["¿Revocar todos los demás clientes en ", ["environment"], "?"],
   "bac62ec12d456c64": "Iniciar con cada sesión",
   "18865b1ff5d8d40d": "Si no, los agentes lo inician la primera vez que usan una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto.",
   "9fe2138f65f17c92": "Personalizados",
@@ -12901,7 +12899,6 @@
   "d957c0b43a644b6a": "Enlaces de emparejamiento",
   "5f3dee6722e040bf": [["environment"], " no está conectado."],
   "b63693fdf33d30fb": ["No puedes gestionar el acceso a ", ["environment"], "."],
-  "2d9d3ae9615d03f3": ["¿Revocar todos los demás clientes en ", ["count"], " entornos?"],
   "436d833f066e20b7": ["Esto cierra la sesión de todos los demás clientes en ", ["environments"], " y anula los enlaces de emparejamiento sin usar."],
   "242f1aecbd300a3e": ["En ", ["environments"], " pueden volver a iniciar sesión con T3 Connect, porque la aprobación está desactivada."],
   "482ac93c8b53e590": "La sesión que estás usando ahora se mantiene.",
@@ -12947,5 +12944,12 @@
   "1d8d992f311ad550": "Actividad de agentes",
   "13c99e288a2f97be": "Enviarla a tus teléfonos",
   "151615723cf5ecd3": "Retener webhooks",
-  "078f435792420947": "Entregarlos cuando vuelva"
+  "078f435792420947": "Entregarlos cuando vuelva",
+  "c8b9f4a676c2c21e": "Equipo vinculado",
+  "0e814c9db0cce5b4": "Cerrar los demás clientes",
+  "6c4164f24180e0ec": ["En ", ["environment"]],
+  "bb1270b2126e33f3": ["En ", ["count"], " entornos"],
+  "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
+  "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
+  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."]
 }
