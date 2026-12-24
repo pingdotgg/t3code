@@ -176,6 +176,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       ? resolvePullRequestReviewAnchor(location.anchor, [], [{ comments }])
       : null;
   const canReply = permissions.canReply && Boolean(thread);
+  const draftError = canReply ? store.error : null;
   const resolveLabel = thread?.isResolved
     ? gt({ context: "review thread" })`Unresolve`
     : gt({ context: "review thread" })`Resolve`;
@@ -303,9 +304,9 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                 onPress={() => void more()}
               />
             ) : null}
-            {error || activity.error ? (
+            {error || activity.error || draftError ? (
               <Text selectable className="py-4 text-sm text-danger-foreground">
-                {error ?? activity.error}
+                {error ?? activity.error ?? draftError}
               </Text>
             ) : null}
             {notice ? <Text className="py-4 text-sm text-foreground-muted">{notice}</Text> : null}

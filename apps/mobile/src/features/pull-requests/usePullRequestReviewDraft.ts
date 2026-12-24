@@ -35,8 +35,11 @@ function load() {
     try {
       const file = await draftFile();
       savedDrafts = decodeReviewDrafts(file.exists ? await file.text() : undefined);
-      const drafts = { ...appAtomRegistry.get(state).drafts, ...savedDrafts };
+      const typed = appAtomRegistry.get(state).drafts;
+      const drafts = Object.keys(typed).length ? { ...typed, ...savedDrafts } : savedDrafts;
       appAtomRegistry.set(state, { drafts, ready: true, error: null });
+      // Saves text typed during a slow load; without any there is nothing to write.
+      void persist();
     } catch {
       appAtomRegistry.set(state, {
         ...appAtomRegistry.get(state),

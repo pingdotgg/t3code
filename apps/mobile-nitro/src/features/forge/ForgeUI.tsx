@@ -131,6 +131,8 @@ export function CommentComposer(props: {
   readonly bottomInset?: number;
   /** The caller's saved text, which `onDraftChange` keeps up to date. */
   readonly savedDraft?: string;
+  /** Why the caller could not read or save it. */
+  readonly draftError?: string | null;
   readonly onDraftChange?: (text: string) => void;
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
@@ -144,7 +146,8 @@ export function CommentComposer(props: {
   // `setText` waits for a composing word to end; the input then reports its old text once more.
   const replacing = useRef(false);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [sendError, setError] = useState<string | null>(null);
+  const error = sendError ?? props.draftError ?? null;
   const canSend = draft.trim() !== "" && !sending;
 
   // The native input owns its text, so a draft the caller loads, clears or restores is pushed in.

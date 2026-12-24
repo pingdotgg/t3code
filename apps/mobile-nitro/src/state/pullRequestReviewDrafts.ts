@@ -36,8 +36,11 @@ function load() {
     .readCacheFile(DRAFTS_FILE)
     .then((raw) => {
       saved = decodeReviewDrafts(raw);
-      const drafts = { ...appAtomRegistry.get(state).drafts, ...saved };
+      const typed = appAtomRegistry.get(state).drafts;
+      const drafts = Object.keys(typed).length ? { ...typed, ...saved } : saved;
       appAtomRegistry.set(state, { drafts, ready: true, error: null });
+      // Saves text typed during a slow load; without any there is nothing to write.
+      void flush();
     })
     .catch(() => {
       loading = undefined;

@@ -51,6 +51,7 @@ function ReplyComposer(props: {
       placeholder={m(msg("Reply…"))}
       bottomInset={props.bottomInset}
       savedDraft={store.draft.comment}
+      draftError={store.error}
       onDraftChange={setReply}
       onSend={async (body) => {
         setReply("");
