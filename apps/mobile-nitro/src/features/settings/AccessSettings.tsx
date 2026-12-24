@@ -7,6 +7,7 @@ import {
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
   createAccessSettingWriter,
+  isAccessSettingSaving,
   tunnelOffQuestion,
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
@@ -16,17 +17,14 @@ import {
   createCloudLinkStateAtom,
   requireRelayClient,
 } from "@t3tools/client-runtime/cloud-link";
-import {
-  environmentWriteFailure,
-  writeToEnvironments,
-} from "@t3tools/client-runtime/environment-matrix";
+import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { type ReactNode, useEffect } from "react";
 
 import { RELAY_URL } from "../../cloud/config.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
@@ -40,6 +38,8 @@ import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { accessEnvironmentsAtom } from "./accessClients.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ScopedToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
@@ -55,7 +55,11 @@ const settingsAtom = createAccessSettingsAtom({
   cloudConfigured: () => true,
 });
 
-const { write, refreshLink } = createAccessSettingWriter({
+const {
+  save: saveSwitch,
+  refreshLink,
+  refreshLinks,
+} = createAccessSettingWriter({
   registry: appAtomRegistry,
   settingsAtom,
   linkStateAtom,
@@ -81,18 +85,25 @@ const ICONS: Record<AccessSettingId, string> = {
 };
 
 /** The switches of Sharing & access, each written to every environment in view that can take it. */
-export function AccessSettingRows(props: {
+export function AccessSettingsSection(props: {
   readonly environments: ReadonlyArray<AccessEnvironment>;
+  /** Rows below the switches. */
+  readonly children: ReactNode;
 }) {
   const m = useMessages();
   const theme = useTheme();
   const all = useAtomValue(settingsAtom);
+  const focused = useIsFocused();
+  // Other clients can change a link while this page is covered.
+  useEffect(() => {
+    if (focused) refreshLinks();
+  }, [focused]);
   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
   const settings = all.filter(({ environment }) =>
     props.environments.some(({ environmentId }) => environmentId === environment.environmentId),
   );
   return (
-    <>
+    <GroupedSection separated title={m(msg("Settings"))}>
       {ACCESS_SETTINGS.map(({ id, label, description }) => {
         const account = id === "tunnel" || id === "activity" || id === "webhooks";
         const presence = accessSettingPresence(id, settings);
@@ -147,7 +158,8 @@ export function AccessSettingRows(props: {
           />
         ),
       )}
-    </>
+      {props.children}
+    </GroupedSection>
   );
 }
 
@@ -179,23 +191,15 @@ function AccessSwitch(props: {
 }) {
   const m = useMessages();
   const { id, label, settings } = props;
-  const [pending, setPending] = useState<{ readonly on: boolean; readonly busy: boolean } | null>(
-    null,
-  );
   const state = scopedSwitch(
     settings.flatMap((entry) => accessSettingTarget(id, entry) ?? []),
     m,
   );
-  // Keeps showing what was picked until every environment reports it back.
-  if (pending !== null && !pending.busy && state.writes(pending.on).length === 0) setPending(null);
+  const saving = isAccessSettingSaving(id, settings);
 
   const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
-    setPending({ on, busy: true });
-    const outcome = await writeToEnvironments(environments, (environment) =>
-      write(id, environment, on, mNow),
-    );
+    const outcome = await saveSwitch(id, environments, on, mNow);
     const failure = environmentWriteFailure(outcome, mNow);
-    setPending(failure === null ? { on, busy: false } : null);
     if (failure === null) return;
     const pressed = await showAlert(failure.title, failure.message, [
       { title: mNow(msg("Close")), style: "cancel" },
@@ -213,7 +217,9 @@ function AccessSwitch(props: {
     const question =
       id === "tunnel" && !on
         ? tunnelOffQuestion(
-            settings.filter(({ environment }) => environments.includes(environment)),
+            settings.filter(({ environment }) =>
+              environments.some(({ environmentId }) => environmentId === environment.environmentId),
+            ),
             m,
           )
         : null;
@@ -234,7 +240,7 @@ function AccessSwitch(props: {
       title={label}
       description={props.description}
       state={state}
-      pending={pending}
+      saving={saving}
       onChange={(on) => void change(on)}
     />
   );

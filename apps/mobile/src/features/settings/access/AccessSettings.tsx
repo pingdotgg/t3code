@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useFocusEffect } from "@react-navigation/native";
 import {
   ACCESS_SETTINGS,
   type AccessSettingId,
@@ -7,6 +8,7 @@ import {
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
   createAccessSettingWriter,
+  isAccessSettingSaving,
   tunnelOffQuestion,
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
@@ -16,16 +18,13 @@ import {
   createCloudLinkStateAtom,
   requireRelayClient,
 } from "@t3tools/client-runtime/cloud-link";
-import {
-  environmentWriteFailure,
-  writeToEnvironments,
-} from "@t3tools/client-runtime/environment-matrix";
+import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import * as Effect from "effect/Effect";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import type { ReactNode } from "react";
 import { Linking } from "react-native";
 
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
@@ -41,6 +40,7 @@ import { environmentSession } from "../../../state/session";
 import { refreshManagedRelayEnvironments } from "../../cloud/managedRelayState";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import { openAccount } from "../../layout/account-presentation";
+import { SettingsSection } from "../components/SettingsSection";
 import { accessEnvironmentsAtom } from "./accessClients";
 
 const linkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
@@ -54,7 +54,11 @@ const settingsAtom = createAccessSettingsAtom({
   cloudConfigured: hasCloudPublicConfig,
 });
 
-const { write, refreshLink } = createAccessSettingWriter({
+const {
+  save: saveSwitch,
+  refreshLink,
+  refreshLinks,
+} = createAccessSettingWriter({
   registry: appAtomRegistry,
   settingsAtom,
   linkStateAtom,
@@ -84,18 +88,21 @@ const ICONS: Record<AccessSettingId, AppSymbolName> = {
 };
 
 /** The switches of Sharing & access, each written to every environment in view that can take it. */
-export function AccessSettingRows(props: {
+export function AccessSettingsSection(props: {
   readonly environments: ReadonlyArray<AccessEnvironment>;
+  /** Rows below the switches. */
+  readonly children: ReactNode;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const all = useAtomValue(settingsAtom);
+  useFocusEffect(refreshLinks);
   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
   const settings = all.filter(({ environment }) =>
     props.environments.some(({ environmentId }) => environmentId === environment.environmentId),
   );
   return (
-    <>
+    <SettingsSection separated title={gt`Settings`}>
       {ACCESS_SETTINGS.map(({ id, label, description }) => {
         const account = id === "tunnel" || id === "activity" || id === "webhooks";
         const presence = accessSettingPresence(id, settings);
@@ -159,7 +166,8 @@ export function AccessSettingRows(props: {
           />
         ),
       )}
-    </>
+      {props.children}
+    </SettingsSection>
   );
 }
 
@@ -171,29 +179,20 @@ function AccessSwitch(props: {
 }) {
   const messages = useMessages();
   const { id, label, settings } = props;
-  const [pending, setPending] = useState<{ readonly on: boolean; readonly busy: boolean } | null>(
-    null,
-  );
   const state = scopedSwitch(
     settings.flatMap((entry) => accessSettingTarget(id, entry) ?? []),
     messages,
   );
-  // Keeps showing what was picked until every environment reports it back.
-  if (pending !== null && !pending.busy && state.writes(pending.on).length === 0) setPending(null);
+  const saving = isAccessSettingSaving(id, settings);
 
   const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
-    setPending({ on, busy: true });
-    const m = await getMessages();
-    const outcome = await writeToEnvironments(environments, (environment) =>
-      write(id, environment, on, m),
-    );
-    const failure = environmentWriteFailure(outcome, m);
-    setPending(failure === null ? { on, busy: false } : null);
+    const outcome = await saveSwitch(id, environments, on, messages);
+    const failure = environmentWriteFailure(outcome, messages);
     if (failure === null) return;
     Dialog.alert(failure.title, failure.message, [
-      { text: m(msg("Close")), style: "cancel" },
+      { text: messages(msg("Close")), style: "cancel" },
       {
-        text: m(msg("Try again")),
+        text: messages(msg("Try again")),
         onPress: () =>
           void save(
             outcome.failed.map(({ environment }) => environment),
@@ -207,7 +206,9 @@ function AccessSwitch(props: {
     const question =
       id === "tunnel" && !on
         ? tunnelOffQuestion(
-            settings.filter(({ environment }) => environments.includes(environment)),
+            settings.filter(({ environment }) =>
+              environments.some(({ environmentId }) => environmentId === environment.environmentId),
+            ),
             messages,
           )
         : null;
@@ -226,7 +227,7 @@ function AccessSwitch(props: {
       label={label}
       description={props.description}
       state={state}
-      pending={pending}
+      saving={saving}
       onChange={change}
     />
   );

@@ -7,12 +7,10 @@ import {
   hiddenAccessNote,
   offlineAccessNote,
   pairingLinksDeniedNote,
+  otherClientsScope,
   otherClientsTargets,
-  permissionDetails,
-  permissionRows,
   permissionsSummary,
 } from "@t3tools/client-runtime/access-matrix";
-import type { MatrixRow } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
@@ -35,7 +33,9 @@ import { SettingsScreen } from "../components/SettingsScreen";
 import { SettingsSection } from "../components/SettingsSection";
 import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 import { pushSettingsPage } from "../settings-navigation";
-import { AccessSettingRows } from "./AccessSettings";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../../components/EnvironmentMachineSymbol";
+import { PermissionTable } from "./PermissionTable";
+import { AccessSettingsSection } from "./AccessSettings";
 import {
   CLIENT_ICONS,
   confirmRevokeOthers,
@@ -54,7 +54,7 @@ export function SettingsAccessRouteScreen({
   const gt = useGT();
   const messages = useMessages();
   const navigation = useNavigation();
-  const menu = useSettingsEnvironmentMenu();
+  const menu = useSettingsEnvironmentMenu({ projects: false });
   const { availableTargets, selectedTargets, selectAll, selectOnly } =
     useSettingsEnvironmentFilter();
   const access = useAccessClients();
@@ -95,15 +95,14 @@ export function SettingsAccessRouteScreen({
         <>
           <UnreadAccess environments={environments} />
           <Clients {...access} />
-          <SettingsSection title={gt`Settings`}>
-            <AccessSettingRows environments={online} />
+          <AccessSettingsSection environments={online}>
             <ListRow
               icon="person.crop.circle"
               label={gt`Your permissions`}
               {...(summary === null ? {} : { detail: messages(summary) })}
               onPress={() => pushSettingsPage(navigation, "SettingsAccessPermissions")}
             />
-          </SettingsSection>
+          </AccessSettingsSection>
           <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
         </>
       )}
@@ -114,8 +113,7 @@ export function SettingsAccessRouteScreen({
 /** What this phone's own session may do on each environment in view. */
 export function SettingsAccessPermissionsRouteScreen() {
   const gt = useGT();
-  const messages = useMessages();
-  const menu = useSettingsEnvironmentMenu();
+  const menu = useSettingsEnvironmentMenu({ projects: false });
   const { availableTargets } = useSettingsEnvironmentFilter();
   const online = useAccessClients().environments.filter((environment) => environment.online);
   return (
@@ -127,18 +125,7 @@ export function SettingsAccessPermissionsRouteScreen() {
             : gt`Use the filter above to select a connected environment.`}
         </Text>
       ) : (
-        <EnvironmentMatrix
-          rows={permissionRows(online, messages)}
-          environments={online}
-          renderIcon={() => null}
-          note={() => null}
-          {...(online.length === 1
-            ? {}
-            : {
-                onOpen: (row: MatrixRow) =>
-                  Dialog.alert(row.name, permissionDetails(row, online, messages)),
-              })}
-        />
+        <PermissionTable environments={online} />
       )}
     </AccessPage>
   );
@@ -179,7 +166,13 @@ function Clients({ environments, rows }: ReturnType<typeof useAccessClients>) {
       environments={accessColumns(environments)}
       renderIcon={(row: AccessClientRow) => (
         <SymbolView
-          name={row.kind === "link" ? "link" : CLIENT_ICONS[row.deviceType]}
+          name={
+            row.machine !== null
+              ? ENVIRONMENT_MACHINE_SYMBOLS[row.machine]
+              : row.kind === "link"
+                ? "link"
+                : CLIENT_ICONS[row.deviceType]
+          }
           size={22}
           tintColorClassName="accent-icon-muted"
           type="monochrome"
@@ -247,6 +240,7 @@ function RevokeOthers(props: {
   readonly deviceKey: string | null;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const [busy, setBusy] = useState(false);
   const targets = otherClientsTargets(props.environments, props.deviceKey);
   if (targets.length === 0 && !busy) return null;
@@ -255,7 +249,9 @@ function RevokeOthers(props: {
       <ListActionRow
         icon="xmark.circle"
         tone="danger"
-        label={busy ? gt`Revoking…` : gt`Revoke others`}
+        label={gt`Sign out all other clients`}
+        description={busy ? gt`Signing out…` : messages(otherClientsScope(targets))}
+        oneLine
         loading={busy}
         onPress={() => void confirmRevokeOthers(targets, setBusy)}
       />
