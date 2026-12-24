@@ -370,7 +370,7 @@ export function useThreadListActions(): {
       !(await confirmed(unpinConfirmation([thread], m)))
     )
       return false;
-    return unpinThread(thread);
+    return unpinThread(liveThread(thread));
   };
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,

@@ -1447,6 +1447,8 @@ function CommandOutputNotice({ path }: { path: string | null }) {
 }
 
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
+  // The date formatters read the setting outside React.
+  useAtomValue(preferencesAtom, (preferences) => preferences.timestampFormat);
   const theme = useTheme();
   const m = useMessages();
   const { copyWorkRow } = useActions();
