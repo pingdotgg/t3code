@@ -95,7 +95,13 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { useStore } from "zustand";
-import { type AnyRouter, type HistoryState, useMatches, useRouter } from "@tanstack/react-router";
+import {
+  type AnyRouter,
+  type HistoryState,
+  useLocation,
+  useMatches,
+  useRouter,
+} from "@tanstack/react-router";
 
 import {
   isAtomCommandInterrupted,
@@ -180,6 +186,7 @@ import {
   useEnvironmentScope,
   useEnvironmentsWithScope,
 } from "../state/session";
+import { pagePanelRef } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
@@ -1210,6 +1217,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftRedirect,
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
+  const routePagePanelRef = useLocation({ select: (location) => pagePanelRef(location.pathname) });
+  const shortcutPanelRef = routeThreadRef ?? routePagePanelRef;
 
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
@@ -3672,7 +3681,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           capture
             ? threadTraversalDirectionFromCommand(candidate) !== null
             : threadJumpIndexFromCommand(candidate) !== null,
-        readContext: () => threadShortcutContext(routeThreadRef),
+        readContext: () => threadShortcutContext(shortcutPanelRef),
       });
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
@@ -3720,11 +3729,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigateToThread,
     orderedRowKeys,
     routeRowKey,
-    routeThreadRef,
+    shortcutPanelRef,
     threadByKey,
   ]);
 
-  const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
+  const showJumpHints = useThreadJumpHintsVisible(keybindings, shortcutPanelRef);
   const draftJumpLabelById = showJumpHints
     ? new Map(
         listedDraftIds.flatMap((id) => {

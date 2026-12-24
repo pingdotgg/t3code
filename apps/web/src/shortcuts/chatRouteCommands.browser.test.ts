@@ -23,7 +23,12 @@ type Match = {
 };
 
 function routerAt(matches: Match[]) {
-  const state = { matches };
+  const state = {
+    matches,
+    get location() {
+      return { pathname: this.matches.at(-1)?.pathname ?? "/" };
+    },
+  };
   return {
     router: { state } as unknown as AnyRouter,
     navigate: (next: Match[]) => {

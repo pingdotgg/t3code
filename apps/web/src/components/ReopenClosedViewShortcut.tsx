@@ -8,7 +8,13 @@ import {
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ThreadFamily } from "@t3tools/contracts/orchestrationV2";
-import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
+import {
+  linkOptions,
+  useLocation,
+  useNavigate,
+  useParams,
+  useRouter,
+} from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useMessages, useGT } from "gt-react";
@@ -33,6 +39,7 @@ import {
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
+  pagePanelRef,
   selectActiveRightPanel,
   selectSelectedRightPanelSurface,
   selectThreadRightPanelState,
@@ -138,8 +145,10 @@ export function ReopenClosedViewShortcut() {
   const previewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "preview",
   );
+  const routePagePanelRef = useLocation({ select: (location) => pagePanelRef(location.pathname) });
   const rightPanelOpen = useRightPanelStore(
-    (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).isOpen,
+    (state) =>
+      selectThreadRightPanelState(state.byThreadKey, threadRef ?? routePagePanelRef).isOpen,
   );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hasHistory = useClosedViewStore((state) => state.entries.length > 0);
