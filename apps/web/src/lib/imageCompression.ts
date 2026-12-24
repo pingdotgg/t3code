@@ -11,11 +11,14 @@ import { base64Bytes } from "./base64";
 import { loadHeicDecoder } from "./heicDecoder";
 import {
   createCanvas,
+  decodeImage,
   type EncodeCanvas,
   encodeCanvasOnThisThread,
   fitImageToMaxEdge,
   iccProfileIsDisplayP3,
+  type ImageFileState,
   type ImageSize,
+  inspectImage,
   MAX_IMAGE_METADATA_BYTES,
   readImageColorSpace,
   renderThumbnail,
@@ -406,7 +409,7 @@ async function reencodeWithinBudget(
   let colorSpace: PredefinedColorSpace;
   try {
     colorSpace = await readImageColorSpace(file);
-    bitmap = await createImageBitmap(file);
+    bitmap = await decodeImage(file);
   } catch {
     return { ok: false, reason: "unreadable" };
   }
@@ -520,17 +523,10 @@ async function fitImageFileToMaxEdge(
   }
 }
 
-/** A readable header is not proof: a truncated file keeps its dimensions but fails to decode. */
-async function isDecodableImage(file: File): Promise<boolean> {
-  if (typeof createImageBitmap !== "function") return true;
-  try {
-    const inWorker = await runInImageWorker({ kind: "decode", file });
-    if (inWorker) return inWorker.value;
-    (await createImageBitmap(file)).close();
-    return true;
-  } catch {
-    return false;
-  }
+async function inspectImageFile(file: File): Promise<ImageFileState> {
+  if (typeof createImageBitmap !== "function") return "complete";
+  const inWorker = await runInImageWorker({ kind: "inspect", file });
+  return inWorker ? inWorker.value : inspectImage(file);
 }
 
 export async function compressImageToByteLimit(
@@ -544,10 +540,12 @@ export async function compressImageToByteLimit(
   if (fitted && fitted.file.size <= maxBytes) {
     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
   }
+  let preferredMimeType = options?.preferredMimeType;
   if (!fitted && file.size <= maxBytes) {
-    return (await isDecodableImage(file))
-      ? { ok: true, file, recompressed: false }
-      : { ok: false, reason: "unreadable" };
+    const state = await inspectImageFile(file);
+    if (state === "complete") return { ok: true, file, recompressed: false };
+    if (state === "unreadable") return { ok: false, reason: "unreadable" };
+    preferredMimeType = "image/jpeg";
   }
   if ((options?.sourceSizeBytes ?? file.size) > MAX_COMPRESSIBLE_SOURCE_BYTES) {
     return { ok: false, reason: "too-large" };
@@ -556,7 +554,7 @@ export async function compressImageToByteLimit(
   const reencoded = await reencodeWithinBudget(
     fitted?.file ?? file,
     budgetChars,
-    options?.preferredMimeType,
+    preferredMimeType,
     resize,
   );
   if (!reencoded.ok) {
