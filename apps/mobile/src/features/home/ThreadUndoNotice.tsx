@@ -11,6 +11,7 @@ import {
   useNativeLayoutMetrics,
   useNativeColumnLayoutMetrics,
 } from "../../native/native-layout-metrics";
+import { useWorkspaceKeyboardHeight } from "../layout/workspace/useWorkspaceKeyboardHeight";
 import { workspaceSearchBottomClearance } from "../layout/workspace/workspace-tabs-state";
 import {
   useWorkspaceTabControls,
@@ -48,6 +49,7 @@ export function ThreadUndoNotice(props: {
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const deviceType = useDeviceType();
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
+  const listKeyboardHeight = useWorkspaceKeyboardHeight();
   const fabTop = use(FabTopContext);
   const horizontalInsets =
     Platform.OS === "ios"
@@ -58,7 +60,7 @@ export function ThreadUndoNotice(props: {
   // The Duo's native tab pill extends above the 48-point toolbar reservation.
   const workspacePadding =
     useDuoBottomBarInset() === undefined
-      ? deviceType === "phone" && keyboardHeight === 0
+      ? deviceType === "phone" && listKeyboardHeight === 0
         ? Math.min(32, insets.bottom)
         : 16
       : 8;
@@ -79,14 +81,14 @@ export function ThreadUndoNotice(props: {
         ? // Sit level with the rail's tab pill, which floats inside the bottom safe area.
           Math.max(
             rootMetrics.bottomBarInset ?? rootMetrics.safeArea.bottom + 8,
-            keyboardHeight + 8,
+            listKeyboardHeight + 8,
           )
         : rootMetrics?.hasHinge && rootMetrics.verticalBarEdge !== "none"
           ? // The column's safe area already includes UIKit's search toolbar in this posture.
             workspaceSearchBottomClearance({
               bottomInset: rootMetrics.safeArea.bottom,
               bottomBarInset: rootMetrics.bottomBarInset,
-              keyboardHeight,
+              keyboardHeight: listKeyboardHeight,
             }) -
             16 +
             8
