@@ -48,7 +48,7 @@ const RELATIVE_FILE_PATH_PATTERN = new RegExp(
 );
 
 // A bare dotfile (`.gitignore`, `.npmrc`) has no name before its only dot.
-const DOTFILE_NAME = String.raw`\.[\p{L}\p{N}][\p{L}\p{N}_-]*`;
+const DOTFILE_NAME = String.raw`\.[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*`;
 const DOTFILE_NAME_PATTERN = new RegExp(`^${DOTFILE_NAME}$`, "u");
 
 // No `@` here: `me@example.com` is an address, not a file.
@@ -91,7 +91,7 @@ function isSpacedAbsoluteFilePath(text: string): boolean {
   if (!spaceInFolder && root === "/" && !/^(?:Users|home)[\\/]/.test(body)) return false;
   if (PATH_SEPARATOR_PATTERN.test(body.at(-1) ?? "")) return true;
   const basename = body.split(PATH_SEPARATOR_PATTERN).at(-1) ?? "";
-  return FILE_EXTENSION_PATTERN.test(basename) || EXTENSIONLESS_FILE_NAMES.has(basename);
+  return hasExtensionOrIsDotfile(basename) || EXTENSIONLESS_FILE_NAMES.has(basename);
 }
 
 const PATH_SEPARATOR_PATTERN = /[\\/]/;
@@ -99,8 +99,13 @@ const PATH_SEPARATOR_PATTERN = /[\\/]/;
 const ELIDED_PATH_SEGMENT_PATTERN = /(?:^|[\\/])(?:\.{3,}|…)(?:[\\/]|$)/;
 
 const FILE_EXTENSION_PATTERN = /\.[A-Za-z0-9_-]+$/;
+function hasExtensionOrIsDotfile(basename: string): boolean {
+  return FILE_EXTENSION_PATTERN.test(basename) || DOTFILE_NAME_PATTERN.test(basename);
+}
 const ANY_FILE_EXTENSION_PATTERN = /\.[^./\\]+$/;
-const VERSION_SUFFIX_PATTERN = /\d\.\d[^.]*$/;
+// A relative name ending in a version (`anthropic/claude-3.5-sonnet`, `bin/python3.12`) is not a file.
+const VERSION_SUFFIX_PATTERN_SOURCE = String.raw`\d\.\d[^.\\/]*`;
+const VERSION_SUFFIX_PATTERN = new RegExp(`${VERSION_SUFFIX_PATTERN_SOURCE}$`);
 const NUMERIC_DOTTED_PATTERN = /^\d+(?:\.\d+)+$/;
 
 const POSIX_FILE_ROOT_PREFIXES = [
@@ -220,7 +225,7 @@ const INLINE_CODE_HOST_WITH_POSITION = String.raw`(?!\d+(?:\.\d+)+[:#]|[^.\s:#][
 
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(
-    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
+    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?!\S*${VERSION_SUFFIX_PATTERN_SOURCE}$)(?:(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}))$`,
     "u",
   );
 
@@ -332,7 +337,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     const path = withoutPosition.replace(/[/\\]+$/, "");
     const basename = path.slice(nameStart(path, true));
     if (VERSION_SUFFIX_PATTERN.test(basename)) return null;
-    if (!FILE_EXTENSION_PATTERN.test(basename)) {
+    if (!hasExtensionOrIsDotfile(basename)) {
       if (!hasPosition) return EXTENSIONLESS_FILE_NAMES.has(basename) ? candidate : null;
       // A `:line` suffix alone does not make `I/W217:220` a file reference.
       if (
@@ -479,6 +484,14 @@ export function classifyMarkdownImageSource(
   return { _tag: "WorkspaceFile", path: joinWorkspacePath(workspaceRoot, path), relative: true };
 }
 
+/**
+ * A tool reports the literal path it read, not a markdown destination. Escape what markdown
+ * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
+ */
+export function viewedImageMarkdownSource(path: string): string {
+  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
+}
+
 export function shouldRenderMarkdownImageAsFileLink(
   source: MarkdownImageSource,
   mediaKind: ReturnType<typeof mediaKindFromPath>,
@@ -565,7 +578,7 @@ function looksLikePosixFilesystemPath(path: string, hasLinePosition = false): bo
   if (POSITION_SUFFIX_PATTERN.test(path)) return true;
   const basename = path.slice(path.lastIndexOf("/") + 1);
   if (hasLinePosition && basename.length > 0) return true;
-  return EXTENSIONLESS_FILE_NAMES.has(basename) || FILE_EXTENSION_PATTERN.test(basename.trimEnd());
+  return EXTENSIONLESS_FILE_NAMES.has(basename) || hasExtensionOrIsDotfile(basename.trimEnd());
 }
 
 function looksLikeFilePath(path: string, authoredPath: string, hasLinePosition = false): boolean {
@@ -1327,7 +1340,7 @@ function bareFilePath(source: string): string | null {
   const basename = filePath.slice(nameStart(filePath, drive));
   if (
     basename.length === 0 ||
-    (!position && !FILE_EXTENSION_PATTERN.test(basename) && !EXTENSIONLESS_FILE_NAMES.has(basename))
+    (!position && !hasExtensionOrIsDotfile(basename) && !EXTENSIONLESS_FILE_NAMES.has(basename))
   )
     return null;
   if (/[?#]/.test(filePath)) return null;

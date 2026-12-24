@@ -93,7 +93,11 @@ describe("Spec: Delegated Completion Delivery", () => {
         // First child finishes while parent is running; provider declines live steer -> queues wake.
         Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
         Story.emit(Provider.turnCompleted(first)),
-        Story.call(Provider.steerTurn, { threadId: parent, text: taskReference }),
+        Story.call(Provider.steerTurn, {
+          threadId: parent,
+          text: taskReference,
+          delegatedCompletion: true,
+        }),
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
 
         // Second child finishes while wake is queued -> batched into the same queued wake.
@@ -268,6 +272,52 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.assistantMessage(child, "RESUMED_AUDIT_RESULT")),
         Story.emit(Provider.turnCompleted(child)),
         Story.turnStarts(parent, /RESUMED_AUDIT_RESULT/),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#63204] holds a follow-up whose awaited command a restart cut after a later follow-up",
+    () => {
+      const parent = Thread.ref("cut-wait-parent");
+      const child = Thread.ref("cut-wait-child");
+      return autoContinueStory(
+        Story.runningTurn(parent, "delegate the build"),
+        Story.when(Thread.delegate(parent, "get ready", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /get ready/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "READY")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /READY/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.send(child, "build and wait")),
+        Story.turnStarts(child, "build and wait"),
+        Story.emit(
+          Provider.backgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
+        ),
+        Story.emit(Provider.assistantMessage(child, "INTERIM")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.when(Thread.send(child, "one more note")),
+        Story.turnStarts(child, "one more note"),
+        Story.emit(Provider.assistantMessage(child, "NOTED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /NOTED/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.reconcile("startup"),
+        Story.turnStarts(child, /build/),
+        Story.projection(parent, (p) => {
+          assert.deepEqual(
+            p.subagents.map((task) => task.result),
+            ["READY", null, "NOTED"],
+          );
+        }),
+        Story.emit(Provider.assistantMessage(child, "FINAL")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /FINAL/),
         Story.emit(Provider.turnCompleted(parent)),
       );
     },
@@ -551,4 +601,53 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       );
     },
   );
+
+  it.effect("keeps a finished delegate's session until its detached command ends", () => {
+    let commandRunning = true;
+    const detachedCommandStory = Story.make({
+      name: "delegate-detached-command",
+      providers: {
+        codex: {
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          backgroundTasksEndWithProcess: true,
+          idleTimeoutMs: 30 * 60_000,
+          hasPendingBackgroundWork: Effect.succeed(false),
+          hasRunningDetachedCommand: Effect.sync(() => commandRunning),
+        },
+      },
+    });
+    const parent = Thread.ref("detached-command-parent");
+    const child = Thread.ref("detached-command-child");
+    return detachedCommandStory(
+      Story.runningTurn(parent, "delegate a build"),
+      Story.when(Thread.delegate(parent, "start build", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /start build/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(
+        Provider.turnItem(child, {
+          id: "build",
+          type: "command_execution",
+          status: "running",
+          input: "make",
+        }),
+      ),
+      Story.emit(Provider.assistantMessage(child, "BUILD_STARTED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /BUILD_STARTED/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(Thread.autoSettle(child)),
+      Story.rejected("OrchestratorDispatchError", /still has a running background command/),
+      Story.projection(child, (p) => {
+        assert.isNull(p.thread.settledAt);
+        assert.lengthOf(p.providerSessions, 1);
+        commandRunning = false;
+      }),
+      Story.when(Thread.autoSettle(child)),
+      Story.projection(child, (p) => {
+        assert.isNotNull(p.thread.settledAt);
+        assert.isEmpty(p.providerSessions);
+      }),
+    );
+  });
 });
