@@ -1,9 +1,10 @@
 import { foldSearchText } from "@t3tools/shared/path";
 import { type ReactNode, useState } from "react";
-import { TextInput, View } from "react-native";
+import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListSection } from "../../components/ui/ListSection";
 
 const SHOWN_ROWS = 6;
@@ -64,18 +65,14 @@ export function CatalogPicker<Entry extends CatalogEntry>({
   };
   return (
     <ListSection {...(title ? { title } : {})} {...(footer ? { footer } : {})}>
-      <View className="px-4 py-3">
-        <TextInput
-          accessibilityLabel={searchLabel}
-          placeholder={placeholder}
-          autoCapitalize="none"
-          autoCorrect={false}
-          editable={!disabled}
-          value={query}
-          onChangeText={setQuery}
-          className="rounded-lg bg-background px-3 py-2 text-foreground"
-        />
-      </View>
+      <ListInputRow
+        accessibilityLabel={searchLabel}
+        placeholder={placeholder}
+        keyboard="verbatim"
+        disabled={disabled}
+        value={query}
+        onChangeText={setQuery}
+      />
       {selected && !shown.some((entry) => entry.id === selected.id) ? row(selected) : null}
       {shown.map(row)}
       {matches.length === 0 ? (

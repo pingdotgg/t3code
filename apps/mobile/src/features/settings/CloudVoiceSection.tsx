@@ -1,42 +1,25 @@
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
-import { setCloudSpeechKey } from "@t3tools/client-runtime/voice-input";
-import { OpenRouterSignIn } from "./OpenRouterSignIn";
-import { VoiceStatusRow } from "./VoiceModelSection";
-import { CatalogPicker } from "./CatalogPicker";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import {
-  configuredSecretSources,
-  secretRequestReference,
-} from "@t3tools/client-runtime/secret-request";
+import { configuredSecretSources } from "@t3tools/client-runtime/secret-request";
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import {
-  isSecretReference,
-  type SettingsSecretValue,
-} from "@t3tools/contracts/settingsSecretValue";
-import {
   CLOUD_SPEECH_LABELS,
-  CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechProvider,
-  CloudSpeechApiKey,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   type CloudSpeechModelId,
   type CloudSpeechModel,
 } from "@t3tools/contracts/speech";
-import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { type ReactNode, useState } from "react";
-import { ScrollView, TextInput, View } from "react-native";
+import { useState } from "react";
 import { Sheet } from "../../components/ui/Sheet";
+import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import * as Dialog from "../../components/ui/Dialog";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
-import { Chip } from "../../components/ui/Chip";
 import { ListSection } from "../../components/ui/ListSection";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
@@ -46,12 +29,13 @@ import {
   cloudVoiceConnectionAtom,
   cloudVoiceKeysAtom,
   cloudVoiceModelsAtom,
-  runSpeech,
 } from "../voice-input/voiceDestination";
+import { CatalogPicker } from "./CatalogPicker";
+import { useSpeechKeyForm } from "./SpeechKeyForm";
+import { VoiceStatusRow } from "./VoiceModelSection";
 
 type CloudDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
 type Props = { environment: EnvironmentPresentation; active: CloudDestination | null };
-const isApiKey = Schema.is(CloudSpeechApiKey);
 
 /** The cloud method row for one environment; opens the provider sheet. */
 export function CloudVoiceChoice({
@@ -107,14 +91,12 @@ function ModelPicker({
   models,
   value,
   current,
-  disabled,
   onChange,
 }: {
   models: ReadonlyArray<CloudSpeechModel>;
   value: string;
   /** The grant's model, flagged when the catalog no longer lists it. */
   current: string | undefined;
-  disabled: boolean;
   onChange: (model: CloudSpeechModelId) => void;
 }) {
   const gt = useGT();
@@ -123,7 +105,6 @@ function ModelPicker({
     <CatalogPicker
       items={models}
       value={value}
-      disabled={disabled}
       onChange={(model) => onChange(model.id)}
       title={gt`Model`}
       footer={
@@ -141,11 +122,6 @@ function ModelPicker({
   );
 }
 
-/** A hairline above a row that has no `separated` prop of its own. */
-function Separated({ children }: { children: ReactNode }) {
-  return <View className="border-t border-border-subtle">{children}</View>;
-}
-
 /** The provider sheet: pick a provider, add or replace its key, and choose an OpenRouter model. */
 export function CloudVoiceSheet({ environment, active, onClose }: Props & { onClose: () => void }) {
   const gt = useGT();
@@ -156,32 +132,20 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
   const reload = useAtomRefresh(cloudVoiceKeysAtom(id));
   const canManage = useEnvironmentScope(id, AuthSettingsWriteScope);
   const canUseReferences = useEnvironmentScope(id, AuthProvidersManageScope);
+  const [shown, setShown] = useState(true);
+  /** The provider whose key is being edited, and whether a new key also turns it on. */
   const [editing, setEditing] = useState<{
-    provider: CloudSpeechProvider;
-    enable: boolean;
+    readonly provider: CloudSpeechProvider;
+    readonly enable: boolean;
   } | null>(null);
   const catalogAtom = cloudVoiceModelsAtom(active?.provider === "openrouter" ? id : null);
   const models = useAtomValue(catalogAtom);
   const reloadModels = useAtomRefresh(catalogAtom);
-  const [draft, setDraft] = useState("");
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const sources =
-    canUseReferences &&
-    hasFeatureFlag(environment.serverConfig, "secretProviders") &&
-    environment.serverConfig?.secretReferences
-      ? configuredSecretSources(environment.serverConfig.settings.secretProviders, messages)
-      : [];
-  const source = sources.find((candidate) => candidate.id === sourceId);
-  const credential =
-    sourceId !== null
-      ? source && secretRequestReference(source, draft)
-      : isApiKey(draft.trim())
-        ? draft.trim()
-        : undefined;
-  const [saving, setSaving] = useState(false);
   const activeModel = active?.provider === "openrouter" ? active.model : undefined;
   // The model is chosen on this page once OpenRouter is set up; it starts at the default.
   const routedModel = activeModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL;
+  const choice = (provider: CloudSpeechProvider) =>
+    pendingCloudVoiceChoice(id, provider, provider === "openrouter" ? routedModel : undefined);
   const enable = (commit: () => void) => {
     try {
       commit();
@@ -192,319 +156,146 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
       );
     }
   };
-  const edit = (provider: CloudSpeechProvider, enable: boolean) => {
-    const stored = environment.serverConfig?.settings.cloudSpeechCredentials?.[provider];
-    const ref =
-      isSecretReference(stored) && sources.some((candidate) => candidate.id === stored.provider)
-        ? stored
-        : null;
-    setSourceId(ref?.provider ?? null);
-    setDraft(ref?.reference ?? "");
-    setEditing({ provider, enable });
+  const consent = (provider: CloudSpeechProvider) => {
+    const label = CLOUD_SPEECH_LABELS[provider];
+    return {
+      title: gt`Use ${{ provider: label }} for dictation?`,
+      message: gt`${{ disclosure: cloudSpeechDisclosure(provider, environment.label, messages) }} Select This device to stop sharing.`,
+      confirmText: gt`Use ${{ provider: label }}`,
+    };
   };
-  const reset = () => {
-    setDraft("");
-    setEditing(null);
-  };
-  const changeKey = async (
-    provider: CloudSpeechProvider,
-    value: SettingsSecretValue | null,
-    chosen?: CloudSpeechModelId,
-  ) => {
-    if (!connection || !canManage || saving) return;
-    const commit =
-      value !== null && (editing?.enable || (chosen !== undefined && chosen !== activeModel))
-        ? pendingCloudVoiceChoice(id, provider, chosen)
-        : null;
-    setSaving(true);
-    try {
-      await runSpeech(setCloudSpeechKey(connection, provider, value));
-    } catch {
-      setSaving(false);
-      Dialog.alert(
-        gt`Could not update the API key`,
-        gt`Check the environment connection and your settings permissions.`,
-      );
-      return;
-    }
-    setSaving(false);
-    if (commit) enable(commit);
-    reload();
-    onClose();
+  const form = useSpeechKeyForm({
+    prepared: connection,
+    begin: (removing) => {
+      const commit = !removing && editing?.enable ? choice(editing.provider) : null;
+      return () => {
+        if (commit) enable(commit);
+        reload();
+      };
+    },
+    onDone: () => setShown(false),
+  });
+  const edit = (provider: CloudSpeechProvider, stored: boolean, turnOn: boolean) => {
+    setEditing({ provider, enable: turnOn });
+    form.open({
+      provider,
+      environment: environment.label,
+      stored,
+      saved: environment.serverConfig?.settings.cloudSpeechCredentials?.[provider] ?? "",
+      sources:
+        canUseReferences &&
+        hasFeatureFlag(environment.serverConfig, "secretProviders") &&
+        environment.serverConfig?.secretReferences
+          ? configuredSecretSources(environment.serverConfig.settings.secretProviders, messages)
+          : [],
+      consent: turnOn ? consent(provider) : null,
+    });
   };
   const catalog = AsyncResult.isSuccess(models) ? (models.value?.models ?? null) : null;
-  const content = (() => {
-    if (!AsyncResult.isSuccess(keys) || !keys.value || !connection)
-      return (
-        <ListSection>
-          <ListActionRow
-            label={
-              !connection
-                ? gt`Environment not connected`
-                : keys._tag === "Failure"
-                  ? gt`Could not load keys · Retry`
-                  : gt`Checking API keys…`
-            }
-            disabled={!connection || keys._tag !== "Failure"}
-            onPress={reload}
+  const saved = AsyncResult.isSuccess(keys) && connection ? keys.value : null;
+  const choices = !saved ? (
+    <ListSection>
+      <ListActionRow
+        label={
+          !connection
+            ? gt`Environment not connected`
+            : keys._tag === "Failure"
+              ? gt`Could not load keys · Retry`
+              : gt`Checking API keys…`
+        }
+        disabled={!connection || keys._tag !== "Failure"}
+        onPress={reload}
+      />
+    </ListSection>
+  ) : (
+    <>
+      <ListSection
+        footer={gt`Audio is sent through ${{ environment: environment.label }} using its API key.`}
+      >
+        {CloudSpeechProvider.literals.map((provider, index) => {
+          const key = saved[provider];
+          const isActive = active?.provider === provider;
+          return (
+            <ListChoiceRow
+              key={provider}
+              label={CLOUD_SPEECH_LABELS[provider]}
+              leading={
+                <ProviderIcon provider={provider === "openai" ? "codex" : provider} size={20} />
+              }
+              selected={isActive}
+              separated={index > 0}
+              disabled={key === undefined || (!key && !canManage)}
+              description={
+                key === undefined
+                  ? gt`Update the environment first`
+                  : isActive && key && canManage
+                    ? gt`Tap to change the key`
+                    : key
+                      ? gt`API key saved`
+                      : canManage
+                        ? gt`Needs an API key`
+                        : gt`An administrator must add a key`
+              }
+              onPress={() => {
+                if (!key) return edit(provider, false, true);
+                if (isActive) {
+                  if (canManage) edit(provider, true, false);
+                  return;
+                }
+                void Dialog.confirm({
+                  ...consent(provider),
+                  onConfirm: () => enable(choice(provider)),
+                });
+              }}
+            />
+          );
+        })}
+      </ListSection>
+      {active?.provider === "openrouter" &&
+        (catalog ? (
+          <ModelPicker
+            models={catalog}
+            value={routedModel}
+            current={activeModel}
+            onChange={(next) => {
+              if (next !== activeModel)
+                enable(() => chooseVoiceDestination(id, "openrouter", next));
+            }}
           />
-        </ListSection>
-      );
-    const saved = keys.value;
-    if (!editing)
-      return (
-        <>
-          <ListSection
-            footer={gt`Audio is sent through ${{ environment: environment.label }} using its API key.`}
-          >
-            {CloudSpeechProvider.literals.map((provider, index) => {
-              const label = CLOUD_SPEECH_LABELS[provider];
-              const routed = provider === "openrouter";
-              const key = saved[provider];
-              const isActive = active?.provider === provider;
-              return (
-                <ListChoiceRow
-                  key={provider}
-                  label={label}
-                  leading={
-                    <ProviderIcon provider={provider === "openai" ? "codex" : provider} size={20} />
-                  }
-                  selected={isActive}
-                  separated={index > 0}
-                  disabled={key === undefined || (!key && !canManage) || saving}
-                  description={
-                    key === undefined
-                      ? gt`Update the environment first`
-                      : isActive && key && canManage
-                        ? gt`Tap to change the key`
-                        : key
-                          ? gt`API key saved`
-                          : canManage
-                            ? gt`Needs an API key`
-                            : gt`An administrator must add a key`
-                  }
-                  onPress={() => {
-                    if (!key) return edit(provider, true);
-                    if (isActive) {
-                      if (canManage) edit(provider, false);
-                      return;
-                    }
-                    Dialog.confirm({
-                      title: gt`Use ${{ provider: label }} for dictation?`,
-                      message: gt`${{ disclosure: cloudSpeechDisclosure(provider, environment.label, messages) }} Select This device to stop sharing.`,
-                      confirmText: gt`Use ${{ provider: label }}`,
-                      onConfirm: () =>
-                        enable(
-                          pendingCloudVoiceChoice(id, provider, routed ? routedModel : undefined),
-                        ),
-                    });
-                  }}
-                />
-              );
-            })}
+        ) : (
+          <ListSection title={gt`Model`}>
+            <ListActionRow
+              label={
+                AsyncResult.isFailure(models)
+                  ? gt`Could not load models · Retry`
+                  : gt`Loading transcription models…`
+              }
+              disabled={!AsyncResult.isFailure(models)}
+              onPress={reloadModels}
+            />
           </ListSection>
-          {active?.provider === "openrouter" &&
-            (catalog ? (
-              <ModelPicker
-                models={catalog}
-                value={routedModel}
-                current={activeModel}
-                disabled={saving}
-                onChange={(next) => {
-                  if (next !== activeModel)
-                    enable(() => chooseVoiceDestination(id, "openrouter", next));
-                }}
-              />
-            ) : (
-              <ListSection title={gt`Model`}>
-                <ListActionRow
-                  label={
-                    AsyncResult.isFailure(models)
-                      ? gt`Could not load models · Retry`
-                      : gt`Loading transcription models…`
-                  }
-                  disabled={!AsyncResult.isFailure(models)}
-                  onPress={reloadModels}
-                />
-              </ListSection>
-            ))}
-        </>
-      );
-
-    const provider = editing.provider;
-    const label = CLOUD_SPEECH_LABELS[provider];
-    const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
-    const routed = provider === "openrouter";
-    const disclosure = cloudSpeechDisclosure(provider, environment.label, messages);
-    const key = saved[provider];
-    const isActive = active?.provider === provider;
-    const original = environment.serverConfig?.settings.cloudSpeechCredentials?.[provider];
-    const keyChanged =
-      credential !== undefined &&
-      !(
-        isSecretReference(credential) &&
-        isSecretReference(original) &&
-        original.provider === credential.provider &&
-        original.reference === credential.reference
-      );
-    const routedReady =
-      (draft.trim() ? credential !== undefined : Boolean(key)) && (!isActive || keyChanged);
-    const saveRouted = () => {
-      if (!routedReady) return;
-      if (credential !== undefined && keyChanged)
-        return void changeKey(provider, credential, routedModel);
-      if (!isActive) enable(() => chooseVoiceDestination(id, provider, routedModel));
-      onClose();
-    };
-    const submit = () => {
-      if (routed) saveRouted();
-      else if (credential) void changeKey(provider, credential);
-    };
-    const keyFooter =
-      draft && !credential
-        ? (source?.invalidReferenceMessage ?? gt`Enter a valid API key.`)
-        : routed
-          ? key && !credential
-            ? gt`Uses the API key saved on this environment. The model choice applies only to this device.`
-            : undefined
-          : editing.enable
-            ? undefined
-            : gt`Updates the ${{ company }} key on ${{ environment: environment.label }}. Your dictation destination stays the same.`;
-    return (
-      <>
-        <Text className="px-2 text-sm text-foreground-muted">{disclosure}</Text>
-        {canManage ? (
-          <ListSection title={gt`API key`} footer={keyFooter}>
-            <View className="gap-3 px-4 py-3">
-              {routed && connection && (
-                <OpenRouterSignIn
-                  prepared={connection}
-                  onSignedIn={() => {
-                    reload();
-                    if (editing.enable)
-                      enable(pendingCloudVoiceChoice(id, "openrouter", routedModel));
-                    onClose();
-                  }}
-                />
-              )}
-              {sources.length > 0 && (
-                <View className="flex-row flex-wrap gap-2">
-                  <Chip
-                    label={gt({ context: "enter the secret value directly" })`Value`}
-                    size="small"
-                    selected={sourceId === null}
-                    disabled={saving}
-                    onPress={() => {
-                      setDraft("");
-                      setSourceId(null);
-                    }}
-                  />
-                  {sources.map((candidate) => (
-                    <Chip
-                      key={candidate.id}
-                      label={candidate.label}
-                      size="small"
-                      selected={sourceId === candidate.id}
-                      disabled={saving}
-                      onPress={() => {
-                        setDraft("");
-                        setSourceId(candidate.id);
-                      }}
-                    />
-                  ))}
-                </View>
-              )}
-              <TextInput
-                key={sourceId ?? "literal"}
-                accessibilityLabel={
-                  sourceId
-                    ? gt`${{ provider: label }} API key reference`
-                    : gt`${{ provider: label }} API key`
-                }
-                placeholder={
-                  source?.referencePlaceholder ??
-                  (key ? gt`Saved key · enter a new one to replace` : gt`API key`)
-                }
-                secureTextEntry={sourceId === null}
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="off"
-                textContentType="none"
-                importantForAutofill="no"
-                maxLength={4096}
-                editable={!saving}
-                returnKeyType="done"
-                onSubmitEditing={submit}
-                value={draft}
-                onChangeText={setDraft}
-                className="rounded-lg bg-background px-3 py-2 text-foreground"
-              />
-            </View>
-          </ListSection>
-        ) : null}
-        {canManage || routed ? (
-          <ListSection>
-            {routed && !key && !canManage ? (
-              <ListActionRow
-                label={gt`Ask an administrator to add an ${{ provider: "OpenRouter" }} key`}
-                disabled
-                onPress={() => {}}
-              />
-            ) : (
-              <ListActionRow
-                label={
-                  routed
-                    ? isActive
-                      ? gt`Save`
-                      : gt`Save and enable`
-                    : editing.enable
-                      ? gt`Save and enable`
-                      : gt`Save key`
-                }
-                loading={saving}
-                disabled={routed ? !routedReady : !credential}
-                onPress={submit}
-              />
-            )}
-            {key && canManage ? (
-              <Separated>
-                <ListActionRow
-                  tone="danger"
-                  label={gt`Remove key from environment`}
-                  disabled={saving}
-                  onPress={() =>
-                    Dialog.confirm({
-                      title: gt`Remove the ${{ provider: label }} key from ${{ environment: environment.label }}?`,
-                      message: gt`Everyone using it for dictation will lose access.`,
-                      confirmText: gt`Remove key`,
-                      destructive: true,
-                      onConfirm: () => void changeKey(provider, null),
-                    })
-                  }
-                />
-              </Separated>
-            ) : null}
-          </ListSection>
-        ) : null}
-        <ListSection>
-          <ListActionRow label={gt`Back to providers`} disabled={saving} onPress={reset} />
-        </ListSection>
-      </>
-    );
-  })();
+        ))}
+    </>
+  );
+  // One sheet for both: iOS drops a second one presented while the first is leaving.
+  const keyForm = form.active;
   return (
     <Sheet
-      title={editing ? CLOUD_SPEECH_LABELS[editing.provider] : gt`Cloud providers`}
+      open={shown}
       onClose={onClose}
-      dismissDisabled={saving}
+      title={keyForm?.sheet.title ?? gt`Cloud providers`}
+      {...(keyForm
+        ? {
+            confirm: keyForm.sheet.confirm,
+            dismissDisabled: keyForm.sheet.dismissDisabled,
+            onCloseRequest: () => keyForm.sheet.onCloseRequest(form.close),
+          }
+        : {})}
     >
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-        contentContainerClassName="gap-4 px-5 pt-2 pb-8"
-      >
-        {content}
-      </ScrollView>
+      {/* Its own scroll position for each. */}
+      <SheetFormScrollView key={keyForm ? "key" : "providers"}>
+        {keyForm?.content ?? choices}
+      </SheetFormScrollView>
     </Sheet>
   );
 }
