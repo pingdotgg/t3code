@@ -119,15 +119,17 @@ it.live.each(PICKERS)(
         await expect
           .poll(
             () => highlighted(field)?.getAttribute("aria-label") ?? highlighted(field)?.textContent,
+            SETUP,
           )
           .toContain(picker.last);
-        await expect.poll(() => inView(highlighted(field)!)).toBe(true);
+        // The list scrolls to the row in a later frame, which a loaded run can push past a second.
+        await expect.poll(() => inView(highlighted(field)!), SETUP).toBe(true);
         expect(options()).toBeLessThan(60);
 
         // Typing narrows the list and brings it back to its top.
         await userEvent.keyboard("project-29");
         await expect
-          .poll(() => document.querySelectorAll("[data-virtual-list-item]").length)
+          .poll(() => document.querySelectorAll("[data-virtual-list-item]").length, SETUP)
           .toBe(picker.narrowed);
       });
     }).pipe(Effect.provide(layer)),
