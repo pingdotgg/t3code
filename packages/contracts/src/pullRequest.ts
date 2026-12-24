@@ -401,7 +401,7 @@ export const PullRequestListEntry = Schema.Struct({
   viewerReviewRequested: Schema.Boolean,
   labels: Schema.Array(PullRequestLabel),
   reviewDecision: Schema.optional(PullRequestReviewDecision),
-  checksState: Schema.optional(PullRequestChecksState),
+  checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
   /** Absent where the host has no private pull requests or names no visibility. */
   visibility: Schema.optional(PullRequestVisibility),
 });
