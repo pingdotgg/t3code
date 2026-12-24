@@ -23549,5 +23549,7 @@
   "550ec76451c8c4da": "Force pushing rewrites remote history for the stack through this branch. Publication stops if a remote branch changes again.",
   "32196d6d3f48b672": "The lease prevents the push if it changed since this environment last fetched it.",
   "689c99cb9fbc09a1": "Run missed schedules after restart",
-  "53a85879e12645fe": "If the server was offline, run once when it starts again, even if several runs were missed."
+  "53a85879e12645fe": "If the server was offline, run once when it starts again, even if several runs were missed.",
+  "51b7a4502718bb66": "Unlimited",
+  "93ad034e16e6c584": "OpenAI credits"
 }

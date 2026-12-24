@@ -23867,5 +23867,7 @@
   "550ec76451c8c4da": "O push forçado reescreve o histórico remoto da pilha até esta branch, inclusive. A publicação para se uma branch remota mudar novamente.",
   "32196d6d3f48b672": "A proteção lease impede o push se a branch mudou desde a última busca neste ambiente.",
   "689c99cb9fbc09a1": "Executar agendamentos perdidos após reiniciar",
-  "53a85879e12645fe": "Se o servidor estava offline, executar uma vez quando ele iniciar novamente, mesmo que várias execuções tenham sido perdidas."
+  "53a85879e12645fe": "Se o servidor estava offline, executar uma vez quando ele iniciar novamente, mesmo que várias execuções tenham sido perdidas.",
+  "51b7a4502718bb66": "Ilimitado",
+  "93ad034e16e6c584": "Créditos OpenAI"
 }

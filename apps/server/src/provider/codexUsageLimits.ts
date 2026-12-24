@@ -18,6 +18,11 @@ interface CodexRateLimitWindow {
 }
 
 export interface CodexRateLimitSnapshot {
+  readonly credits?: {
+    readonly balance?: string | null;
+    readonly hasCredits: boolean;
+    readonly unlimited: boolean;
+  } | null;
   readonly limitId?: string | null;
   readonly planType?: string | null;
   readonly rateLimitReachedType?: string | null;
@@ -124,13 +129,24 @@ export function codexRateLimitsToLimits(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const snapshot = input.rateLimitsByLimitId?.codex ?? input.snapshot;
+  const windows = codexRateLimitsToWindows(snapshot);
+  const credits = snapshot.credits;
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
       windows,
     }),
     ...(resetCredits ? { resetCredits } : {}),
+    ...(credits
+      ? {
+          creditBalance: {
+            hasCredits: credits.hasCredits,
+            unlimited: credits.unlimited,
+            ...(credits.balance?.trim() ? { balance: credits.balance.trim() } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -138,6 +154,7 @@ export function codexRateLimitsToUpdate(
   snapshot: CodexRateLimitSnapshot,
   previous?: CodexRateLimitSnapshot,
 ): ProviderUsageLimitsUpdate | undefined {
+  if (snapshot.limitId && snapshot.limitId !== "codex") return undefined;
   const previousWindows = previous ? codexRateLimitsToWindows(previous) : [];
   // Token ticks repeat session-cached limits that may predate an account probe or reset.
   const windows = codexRateLimitsToWindows(snapshot).filter((window) => {
@@ -150,7 +167,29 @@ export function codexRateLimitsToUpdate(
       existing.windowDurationMins !== window.windowDurationMins
     );
   });
-  return windows.length > 0 ? { windows } : undefined;
+  const credits = snapshot.credits;
+  const creditsChanged =
+    credits !== undefined &&
+    (credits?.balance !== previous?.credits?.balance ||
+      credits?.hasCredits !== previous?.credits?.hasCredits ||
+      credits?.unlimited !== previous?.credits?.unlimited ||
+      (credits === null && previous?.credits !== null));
+  return windows.length > 0 || creditsChanged
+    ? {
+        windows,
+        ...(creditsChanged
+          ? {
+              creditBalance: credits
+                ? {
+                    hasCredits: credits.hasCredits,
+                    unlimited: credits.unlimited,
+                    ...(credits.balance?.trim() ? { balance: credits.balance.trim() } : {}),
+                  }
+                : null,
+            }
+          : {}),
+      }
+    : undefined;
 }
 
 export function codexRateLimitsFailureMessage(error: CodexErrors.CodexAppServerError): string {
@@ -184,6 +223,7 @@ export function mergeCodexRateLimits(
     ...(update.primary !== undefined ? { primary: update.primary } : {}),
     ...(update.secondary !== undefined ? { secondary: update.secondary } : {}),
     ...(update.individualLimit !== undefined ? { individualLimit: update.individualLimit } : {}),
+    ...(update.credits !== undefined ? { credits: update.credits } : {}),
   };
 }
 

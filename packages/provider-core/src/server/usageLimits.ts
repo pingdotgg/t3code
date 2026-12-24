@@ -100,12 +100,22 @@ export function applyUsageLimitsUpdate(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
-  if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
+  if (
+    (update.windows.length === 0 && update.creditBalance === undefined) ||
+    previous?.unavailable?.reason === "unsupported"
+  ) {
     return previous;
   }
   const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
-  let changed = false;
+  const creditBalance =
+    update.creditBalance === undefined
+      ? previous?.creditBalance
+      : (update.creditBalance ?? undefined);
+  let changed =
+    creditBalance?.balance !== previous?.creditBalance?.balance ||
+    creditBalance?.hasCredits !== previous?.creditBalance?.hasCredits ||
+    creditBalance?.unlimited !== previous?.creditBalance?.unlimited;
   for (const window of update.windows) {
     const existing = merged.get(window.id);
     const next: ServerProviderUsageWindow = {
@@ -135,6 +145,7 @@ export function applyUsageLimitsUpdate(input: {
   return {
     ...limits,
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
+    ...(creditBalance ? { creditBalance } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };

@@ -25551,5 +25551,7 @@
   "550ec76451c8c4da": "Wymuszony push przepisuje zdalną historię stosu do tej gałęzi włącznie. Publikacja zostanie przerwana, jeśli gałąź zdalna ponownie się zmieni.",
   "32196d6d3f48b672": "Zabezpieczenie lease blokuje push, jeśli gałąź zmieniła się od ostatniego pobrania w tym środowisku.",
   "689c99cb9fbc09a1": "Uruchom pominięte harmonogramy po restarcie",
-  "53a85879e12645fe": "Jeśli serwer był offline, uruchom raz po ponownym uruchomieniu, nawet jeśli pominięto wiele wykonań."
+  "53a85879e12645fe": "Jeśli serwer był offline, uruchom raz po ponownym uruchomieniu, nawet jeśli pominięto wiele wykonań.",
+  "51b7a4502718bb66": "Bez limitu",
+  "93ad034e16e6c584": "Kredyty OpenAI"
 }

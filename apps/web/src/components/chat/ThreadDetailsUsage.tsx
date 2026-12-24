@@ -103,6 +103,17 @@ export function ThreadDetailsUsage({
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
+  const creditBalance =
+    provider?.driver === "codex" &&
+    limits?.windows.some(
+      (window) =>
+        (window.id === "primary" || window.id === "secondary") && remainingPercent(window) === 0,
+    )
+      ? limits.creditBalance
+      : undefined;
+  const creditValue = creditBalance?.unlimited
+    ? gt`Unlimited`
+    : (creditBalance?.balance ?? (creditBalance?.hasCredits ? gt`Available` : "0"));
   const windows =
     resolved?.kind === "pool" ? resolved.windows : notice ? [] : (limits?.windows ?? []);
   const rows = [
@@ -280,6 +291,21 @@ export function ThreadDetailsUsage({
                   })}
                 </div>
               </CollapsiblePanel>
+              {driver === "codex" && accountLabel === undefined && creditBalance ? (
+                <div className="mx-px flex min-h-8 items-center justify-between gap-2 rounded-md bg-foreground/[0.035] px-2 py-1 text-xs dark:bg-foreground/[0.055]">
+                  <span className="text-muted-foreground">{gt`OpenAI credits`}</span>
+                  <span
+                    className={cn(
+                      "font-medium tabular-nums",
+                      !creditBalance.hasCredits && !creditBalance.unlimited
+                        ? "text-destructive"
+                        : "text-foreground",
+                    )}
+                  >
+                    {creditValue}
+                  </span>
+                </div>
+              ) : null}
             </Collapsible>
           );
         })}

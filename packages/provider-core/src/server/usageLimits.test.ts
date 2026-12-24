@@ -21,6 +21,28 @@ const weekly = {
 const published = { checkedAt, windows: [session, weekly] };
 
 describe("applyUsageLimitsUpdate", () => {
+  it("updates a credit balance without changing windows and preserves it on later token ticks", () => {
+    const creditBalance = { balance: "125", hasCredits: true, unlimited: false };
+    const next = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt,
+      update: { windows: [], creditBalance },
+    });
+    expect(next?.creditBalance).toEqual(creditBalance);
+    const tick = applyUsageLimitsUpdate({
+      previous: next,
+      checkedAt,
+      update: { windows: [{ ...session, usedPercent: 100 }] },
+    });
+    expect(tick?.creditBalance).toEqual(creditBalance);
+    expect(
+      applyUsageLimitsUpdate({
+        previous: tick,
+        checkedAt,
+        update: { windows: [], creditBalance: null },
+      })?.creditBalance,
+    ).toBeUndefined();
+  });
   it("returns the published object itself when no window moved", () => {
     const next = applyUsageLimitsUpdate({
       previous: published,

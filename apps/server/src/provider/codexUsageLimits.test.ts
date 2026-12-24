@@ -53,12 +53,14 @@ describe("codexRateLimitsToLimits", () => {
         checkedAt,
         snapshot: {
           planType: "plus",
+          credits: { balance: "125.50", hasCredits: true, unlimited: false },
           primary: { usedPercent: 12, resetsAt: 1_784_000_000, windowDurationMins: 300 },
           secondary: { usedPercent: 47, resetsAt: 1_784_500_000, windowDurationMins: 10080 },
         },
       }),
     ).toEqual({
       checkedAt,
+      creditBalance: { balance: "125.50", hasCredits: true, unlimited: false },
       windows: [
         {
           id: "primary",
@@ -109,6 +111,20 @@ describe("codexRateLimitsToLimits", () => {
 });
 
 describe("codexRateLimitsToUpdate", () => {
+  it("publishes credit-only changes, retains omitted balances, and clears explicit nulls", () => {
+    const credits = { balance: "25", hasCredits: true, unlimited: false };
+    const initial = { credits };
+    expect(codexRateLimitsToUpdate(initial)).toEqual({ windows: [], creditBalance: credits });
+    expect(codexRateLimitsToUpdate(initial, initial)).toBeUndefined();
+    expect(mergeCodexRateLimits(initial, { primary: { usedPercent: 100 } })?.credits).toEqual(
+      credits,
+    );
+    expect(codexRateLimitsToUpdate({ credits: null }, initial)).toEqual({
+      windows: [],
+      creditBalance: null,
+    });
+    expect(mergeCodexRateLimits(initial, { credits: null })?.credits).toBeNull();
+  });
   it("carries only the windows the notification names", () => {
     expect(
       codexRateLimitsToUpdate({

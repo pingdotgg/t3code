@@ -23858,5 +23858,7 @@
   "550ec76451c8c4da": "El push forzado reescribe el historial remoto de la pila hasta esta rama incluida. La publicación se detiene si una rama remota vuelve a cambiar.",
   "32196d6d3f48b672": "La protección lease impide el push si la rama cambió desde la última descarga en este entorno.",
   "689c99cb9fbc09a1": "Ejecutar programaciones perdidas tras reiniciar",
-  "53a85879e12645fe": "Si el servidor estaba desconectado, se ejecuta una vez al iniciarse de nuevo, aunque se hayan perdido varias ejecuciones."
+  "53a85879e12645fe": "Si el servidor estaba desconectado, se ejecuta una vez al iniciarse de nuevo, aunque se hayan perdido varias ejecuciones.",
+  "51b7a4502718bb66": "Ilimitado",
+  "93ad034e16e6c584": "Créditos de OpenAI"
 }
