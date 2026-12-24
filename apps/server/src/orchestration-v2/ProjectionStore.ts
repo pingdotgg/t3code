@@ -1242,6 +1242,8 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     planId: PlanId,
   ) => Effect.Effect<OrchestrationV2PlanArtifact | undefined, ProjectionStoreV2Error>;
+  /** The newest task list of the runs that were not rewound, also when superseded. */
+  readonly getLastTaskList: (threadId: ThreadId) => ReturnType<ProjectionStoreV2Shape["getPlan"]>;
   readonly hasUnpairedRunInterruptRequest: (
     threadId: ThreadId,
     requestId: TurnItemId,
@@ -9486,6 +9488,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const getLastTaskList: ProjectionStoreV2Shape["getLastTaskList"] = (threadId) =>
+      sql<PayloadRow>`SELECT plan.payload_json FROM orchestration_v2_projection_plans AS plan
+        CROSS JOIN orchestration_v2_projection_runs AS run USING (run_id)
+        WHERE plan.thread_id = ${threadId} AND plan.kind = 'todo_list'
+          AND run.status <> 'rolled_back' ORDER BY plan.rowid DESC LIMIT 1`.pipe(
+        Effect.flatMap(([row]) => (row ? decodePlanJson(row.payload_json) : Effect.undefined)),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const hasUnpairedRunInterruptRequest: ProjectionStoreV2Shape["hasUnpairedRunInterruptRequest"] =
       Effect.fn("ProjectionStore.hasUnpairedRunInterruptRequest")(
         function* (threadId, requestId, resultId) {
@@ -15434,6 +15445,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
+      getLastTaskList: readOnReader(getLastTaskList),
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),

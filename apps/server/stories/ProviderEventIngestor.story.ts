@@ -55,6 +55,100 @@ describe("Spec: Provider Event Ingestion", () => {
     );
   });
 
+  it.effect.each(["Claude", "Codex"] as const)(
+    "carries %s task times into the next turn without the time between the turns",
+    (agent) => {
+      const t1 = Thread.ref("task-times");
+      type Task = readonly [text: string, status: "pending" | "running" | "completed"];
+      // Claude keeps a task's id and retires the earlier turn's list; Codex numbers the positions.
+      const claudeIds = ["Read", "Fix", "Check", "Check ", "Plan", "Ship"];
+      const tasks = (id: string, steps: ReadonlyArray<Task>) =>
+        Story.emit(
+          Provider.plan(t1, {
+            id,
+            kind: "todo_list",
+            steps: steps.map(([text, status], index) => ({
+              id: agent === "Claude" ? `task-${claudeIds.indexOf(text)}` : `step-${index}`,
+              text: text.trim(),
+              status,
+            })),
+          }),
+        );
+      const times = (id: string, expected: ReadonlyArray<readonly [string, number | undefined]>) =>
+        Story.projection(t1, (p) => {
+          const plan = p.plans.find((candidate) => candidate.id === id);
+          assert(plan?.kind === "todo_list");
+          assert.deepEqual(
+            plan.steps.map((step) => [step.text, step.durationMs] as const),
+            expected,
+          );
+        });
+      return story(
+        Story.runningTurn(t1, "turn 1"),
+        tasks("list-1", [
+          ["Read", "running"],
+          ["Check", "pending"],
+          ["Fix", "pending"],
+        ]),
+        Story.advance("90 seconds"),
+        tasks("list-1", [
+          ["Read", "completed"],
+          ["Check", "running"],
+          ["Fix", "pending"],
+        ]),
+        Story.advance("20 seconds"),
+        tasks("list-1", [
+          ["Read", "completed"],
+          ["Check", "completed"],
+          ["Fix", "running"],
+        ]),
+        Story.advance("30 seconds"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.advance("1 hour"),
+
+        Story.when(Thread.send(t1, "turn 2")),
+        Story.turnStarts(t1, "turn 2"),
+        Story.advance("10 seconds"),
+        // The first update of the turn moves the tasks, finishes one and adds a namesake.
+        ...(agent === "Claude" ? [Story.emit(Provider.supersedePlan(t1, "list-1"))] : []),
+        tasks("list-2", [
+          ["Plan", "completed"],
+          ["Read", "completed"],
+          ["Fix", "completed"],
+          ["Check", "completed"],
+          ["Check ", "completed"],
+        ]),
+        times("list-2", [
+          ["Plan", undefined],
+          ["Read", 90_000],
+          ["Fix", 10_000],
+          ["Check", agent === "Claude" ? 20_000 : undefined],
+          ["Check", undefined],
+        ]),
+
+        // A task that is opened again starts over.
+        tasks("list-2", [
+          ["Read", "running"],
+          ["Fix", "completed"],
+        ]),
+        Story.advance("5 seconds"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.advance("1 hour"),
+        Story.when(Thread.send(t1, "turn 3")),
+        Story.turnStarts(t1, "turn 3"),
+        Story.advance("2 seconds"),
+        tasks("list-3", [
+          ["Fix", "completed"],
+          ["Read", "completed"],
+        ]),
+        times("list-3", [
+          ["Fix", 10_000],
+          ["Read", 2_000],
+        ]),
+      );
+    },
+  );
+
   it.effect(
     "cancels live approvals and questions at turn end and keeps message questions open",
     () => {

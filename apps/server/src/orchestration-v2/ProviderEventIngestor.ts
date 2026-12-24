@@ -100,14 +100,19 @@ function withPlanStepDurations(
   plan: TodoListPlan,
   previous: TodoListPlan | undefined,
   occurredAt: DateTime.Utc,
+  runStartedAt = "",
 ): TodoListPlan {
   const occurredAtIso = DateTime.formatIso(occurredAt);
   const occurredAtMs = DateTime.toEpochMillis(occurredAt);
-  const previousById = new Map(previous?.steps.map((step) => [step.id, step]));
-  // Provider step IDs may be positional. Changed text must not inherit another task's timing.
+  // Provider step IDs may be positional. Only tasks that share a text are told apart by ID.
   const previousStep = (step: TodoListPlan["steps"][number]) => {
-    const prior = previousById.get(step.id);
-    return prior?.text === step.text ? prior : undefined;
+    const sameText = ({ text }: typeof step) => text === step.text;
+    const isUnique = [plan, previous].every((list) => list?.steps.filter(sameText).length === 1);
+    const prior = previous?.steps.find((s) => sameText(s) && (isUnique || s.id === step.id));
+    // A list can continue an earlier turn's; the time between the turns is not work.
+    return prior?.durationAnchorAt !== undefined && prior.durationAnchorAt < runStartedAt
+      ? { ...prior, durationAnchorAt: runStartedAt }
+      : prior;
   };
   const hasNewCompletion = plan.steps.some((step) => {
     const prior = previousStep(step);
@@ -894,8 +899,11 @@ export const layer: Layer.Layer<
               const plan = input.event.plan;
               const previous =
                 plan.kind === "todo_list"
-                  ? yield* projections.getPlan(plan.threadId, plan.id)
+                  ? ((yield* projections.getPlan(plan.threadId, plan.id)) ??
+                    (yield* projections.getLastTaskList(plan.threadId)))
                   : undefined;
+              const { runId } = input;
+              const run = previous && runId && (yield* projections.getRun(plan.threadId, runId));
               const payload =
                 plan.kind === "todo_list"
                   ? {
@@ -903,6 +911,7 @@ export const layer: Layer.Layer<
                         plan,
                         previous?.kind === "todo_list" ? previous : undefined,
                         occurredAt,
+                        run && run.startedAt ? DateTime.formatIso(run.startedAt) : undefined,
                       ),
                       ...(input.runId === undefined ? {} : { reportedByRunId: input.runId }),
                     }
