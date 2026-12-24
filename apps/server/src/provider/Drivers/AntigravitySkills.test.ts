@@ -44,6 +44,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           scope: "user",
         },
         { directory: path.join(input.cwd, ".agents", "skills"), scope: "project" },
+        { directory: path.join(input.userHome, ".agents", "skills"), scope: "user" },
       ];
       const expected = [];
       for (const [index, root] of roots.entries()) {
