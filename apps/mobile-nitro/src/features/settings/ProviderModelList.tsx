@@ -268,6 +268,23 @@ export function ProviderModelList(props: {
   // around the list. On iOS the row's recognizer wins, and one around the list would not.
   const containerPan = useDragRecognizer(held, panned);
 
+  // The lifted row is the same one, so that nothing in it moves when it is picked up.
+  const modelRow = (place: Place, canMove: boolean, lifted: boolean) => (
+    <ModelRow
+      place={place}
+      height={rowHeight}
+      flagMissingReasoning={listing.flagMissingReasoning}
+      canHide={canHide}
+      canStar={props.canStar}
+      canEdit={props.canEdit}
+      canMove={canMove}
+      lifted={lifted}
+      onMove={props.onMove}
+      onEdit={props.onEdit}
+      onHide={props.onHide}
+      onStar={props.onStar}
+    />
+  );
   const node = (
     <View
       ref={page}
@@ -330,20 +347,7 @@ export function ProviderModelList(props: {
               onLift={(view, pan) => lift(place, view, IOS ? pan : containerPan)}
               onPan={panned}
             >
-              <ModelRow
-                place={place}
-                height={rowHeight}
-                flagMissingReasoning={listing.flagMissingReasoning}
-                canHide={canHide}
-                canStar={props.canStar}
-                canEdit={props.canEdit}
-                canMove={movable(place)}
-                lifted={lifted}
-                onMove={props.onMove}
-                onEdit={props.onEdit}
-                onHide={props.onHide}
-                onStar={props.onStar}
-              />
+              {modelRow(place, movable(place), lifted)}
             </DragRow>,
           ];
         })}
@@ -382,26 +386,14 @@ export function ProviderModelList(props: {
             left: insets.left + side,
             right: insets.right + side,
             height: rowHeight,
-            justifyContent: "center",
-            paddingLeft: 16,
-            paddingRight: 16,
-            borderWidth: 1,
           }}
           style={{
-            background: theme.screen,
-            borderColor: theme.border,
+            background: theme.groupedCard,
             cornerRadius: 12,
             boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 16, color: theme.composerShadow }],
           }}
         >
-          <Text
-            fontSize={size("body")}
-            fontWeight="medium"
-            color={theme.foreground}
-            numberOfLines={1}
-          >
-            {dragged.row.model.name}
-          </Text>
+          {modelRow(dragged, false, false)}
         </View>
       )}
     </View>

@@ -208,6 +208,22 @@ export function ProviderModelList(props: {
     if (!cancelled && to !== place.index) props.onMove(place.row.model.slug, to);
   };
 
+  // The lifted row is the same one, so that nothing in it moves when it is picked up.
+  const modelRow = (place: Place, canMove: boolean, lifted: boolean) => (
+    <ModelRow
+      place={place}
+      flagMissingReasoning={listing.flagMissingReasoning}
+      canHide={canHide}
+      canStar={canStar}
+      canEdit={customModels === true}
+      canMove={canMove}
+      lifted={lifted}
+      onEdit={props.onEdit}
+      onHide={props.onHide}
+      onStar={props.onStar}
+      onMove={props.onMove}
+    />
+  );
   return (
     <SettingsScreen title={gt`Models`} search={search ?? null}>
       <View ref={container} collapsable={false} className="flex-1">
@@ -286,18 +302,7 @@ export function ProviderModelList(props: {
                 onMove={(translation) => move(place, translation)}
                 onEnd={(translation, cancelled) => end(place, translation, cancelled)}
               >
-                <ModelRow
-                  place={place}
-                  flagMissingReasoning={listing.flagMissingReasoning}
-                  canHide={canHide}
-                  canStar={canStar}
-                  canEdit={customModels === true}
-                  canMove={canHide && !filtering && !row.hidden}
-                  onEdit={props.onEdit}
-                  onHide={props.onHide}
-                  onStar={props.onStar}
-                  onMove={props.onMove}
-                />
+                {modelRow(place, canHide && !filtering && !row.hidden, false)}
               </DragRow>
             );
           }}
@@ -305,12 +310,10 @@ export function ProviderModelList(props: {
         {dragged === null ? null : (
           <Animated.View
             pointerEvents="none"
-            className="absolute left-5 right-5 justify-center rounded-xl border border-border bg-screen px-4"
+            className="absolute left-5 right-5 rounded-xl bg-grouped-card shadow-md"
             style={{ top: 0, height: rowHeight, transform: [{ translateY: previewTop }] }}
           >
-            <Text textRole="body" numberOfLines={1} className="font-t3-medium text-foreground">
-              {dragged.row.model.name}
-            </Text>
+            {modelRow(dragged, false, true)}
           </Animated.View>
         )}
       </View>
@@ -364,7 +367,7 @@ function DragRow(props: {
   return (
     <GestureDetector gesture={props.enabled ? gestures.on : gestures.off}>
       <Reanimated.View ref={view} collapsable={false} style={[{ height: props.height }, style]}>
-        {props.children}
+        <View className="mx-5 flex-1">{props.children}</View>
       </Reanimated.View>
     </GestureDetector>
   );
@@ -377,6 +380,8 @@ function ModelRow(props: {
   readonly canStar: boolean;
   readonly canEdit: boolean;
   readonly canMove: boolean;
+  /** Drawn on its own, over the list. */
+  readonly lifted: boolean;
   readonly onEdit: (slug: string) => void;
   readonly onHide: (row: ListedModel) => void;
   readonly onStar: (row: ListedModel) => void;
@@ -384,12 +389,13 @@ function ModelRow(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { place, canStar, canMove } = props;
+  const { place, canStar, canMove, lifted } = props;
   const { row, index, count } = place;
   const { model, hidden, group } = row;
   const favorite = group === "favorite";
-  const first = index === 0;
   const last = index === count - 1;
+  const topRadius = lifted ? 12 : index === 0 ? LIST_SECTION_RADIUS : 0;
+  const bottomRadius = lifted ? 12 : last ? LIST_SECTION_RADIUS : 0;
   const details = [
     ...(model.name === model.slug ? [] : [model.slug]),
     ...describeModelCapabilities(model, props.flagMissingReasoning, m),
@@ -401,12 +407,12 @@ function ModelRow(props: {
   const disabled = model.isCustom ? !props.canEdit : !props.canHide;
   return (
     <View
-      className="mx-5 flex-1 flex-row items-center overflow-hidden border-continuous bg-grouped-card"
+      className="flex-1 flex-row items-center overflow-hidden border-continuous bg-grouped-card"
       style={{
-        borderTopLeftRadius: first ? LIST_SECTION_RADIUS : 0,
-        borderTopRightRadius: first ? LIST_SECTION_RADIUS : 0,
-        borderBottomLeftRadius: last ? LIST_SECTION_RADIUS : 0,
-        borderBottomRightRadius: last ? LIST_SECTION_RADIUS : 0,
+        borderTopLeftRadius: topRadius,
+        borderTopRightRadius: topRadius,
+        borderBottomLeftRadius: bottomRadius,
+        borderBottomRightRadius: bottomRadius,
       }}
     >
       <Pressable
@@ -495,7 +501,7 @@ function ModelRow(props: {
           )}
         </View>
       </Pressable>
-      {last ? null : (
+      {last || lifted ? null : (
         <View
           pointerEvents="none"
           className="absolute bottom-0 left-14 right-0 bg-border-subtle"
