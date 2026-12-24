@@ -350,10 +350,12 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         }
         confirm.isEnabled = false
         let validate = UIAction { [weak alert, weak confirm] _ in
-          confirm?.isEnabled =
-            alert?.textFields?.allSatisfy {
-              !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            } ?? false
+          // Spaces can be part of a masked value.
+          confirm?.isEnabled = zip(alert?.textFields ?? [], fields).allSatisfy { textField, field in
+            let text = textField.text ?? ""
+            return !(field.secure ? text : text.trimmingCharacters(in: .whitespacesAndNewlines))
+              .isEmpty
+          }
         }
         for field in fields {
           alert.addTextField { textField in

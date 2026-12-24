@@ -7,6 +7,7 @@ import {
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
+  secretRequestSubmittedValue,
   configuredSecretSources,
   secretRequestValue,
   type SecretRequestItem,
@@ -137,7 +138,7 @@ function PendingSecretRequestForm(props: {
   const fill = useEffectEvent((value: string) => {
     if (inFlight.current || source !== null) return false;
     const input = inputs.find(
-      (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
+      (candidate) => candidate.secret && !secretRequestSubmittedValue(values, candidate),
     );
     if (!input) return false;
     setError(null);

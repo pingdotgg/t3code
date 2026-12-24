@@ -355,6 +355,15 @@ export function secretSettingDraftValue(
 export const secretRequestValue = (values: Readonly<Record<string, string>>, key: string) =>
   Object.hasOwn(values, key) ? (values[key] ?? "") : "";
 
+/** What `input` submits, "" when it counts as empty. Spaces can be part of a masked value. */
+export function secretRequestSubmittedValue(
+  values: Readonly<Record<string, string>>,
+  input: Pick<SecretRequestInput, "key" | "secret">,
+): string {
+  const value = secretRequestValue(values, input.key);
+  return input.secret ? value : value.trim();
+}
+
 export type SecretRequestReply =
   /** Keyed by `SecretRequestInput.key`. */
   | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
@@ -378,7 +387,7 @@ export function secretRequestAnswerInput(
   }
   const entries: Array<readonly [string, string]> = [];
   for (const input of secretRequestInputs(item)) {
-    const value = secretRequestValue(answer.values, input.key).trim();
+    const value = secretRequestSubmittedValue(answer.values, input);
     if (value.length > 0) entries.push([input.key, value]);
     else if (!input.optional) return null;
   }
