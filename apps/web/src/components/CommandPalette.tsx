@@ -2095,6 +2095,7 @@ function OpenCommandPaletteDialog(props: {
       "connector",
       "another app",
       "openbot",
+      "poke",
       "claude",
       "chatgpt",
       "grok",
