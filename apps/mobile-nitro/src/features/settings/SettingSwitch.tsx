@@ -59,6 +59,8 @@ type SettingSwitchProps = Pick<
   readonly page: SettingsPageWrites;
   /** The targets that have the setting, when not all of the page's do. */
   readonly targets?: ReadonlyArray<SettingTarget>;
+  /** Locked for a reason the setting itself does not tell, such as a policy on one of its parts. */
+  readonly disabled?: boolean;
 } & (
     | { readonly setting: BooleanSettingKey }
     | {
@@ -85,7 +87,7 @@ export function SettingSwitch(props: SettingSwitchProps) {
       {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
-      state={{ ...state, disabled: state.disabled || page.saving }}
+      state={{ ...state, disabled: state.disabled || page.saving || props.disabled === true }}
       pending={picked === null ? null : { on: picked, busy: page.saving }}
       onChange={(on) =>
         pick(on, "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch))

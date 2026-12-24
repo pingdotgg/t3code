@@ -45,18 +45,6 @@ interface ScopedSettingsWrite {
   readonly patch: ServerSettingsPatch;
 }
 
-export type AutoSettleSettings = Pick<
-  ServerSettings,
-  "sidebarAutoSettleAfterDays" | "sidebarAutoSettleOnMerge"
->;
-
-interface AutoSettleSyncTarget {
-  readonly environmentId: EnvironmentId;
-  readonly projectId?: ProjectId | null;
-  readonly label: string;
-  readonly settings: AutoSettleSettings | null;
-}
-
 // Only servers with thread auto-settlement store these, so other targets get the rest of a patch.
 const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "sidebarAutoSettleOnMerge",
@@ -221,27 +209,4 @@ export function uniformMobileSetting<K extends keyof ServerSettings>(
   if (!reference) return null;
   const value = reference.settings[key];
   return targets.every((target) => Equal.equals(target.settings[key], value)) ? value : null;
-}
-
-export function planAutoSettleSettingsSync(
-  reference: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId?: ProjectId | null;
-    readonly settings: AutoSettleSettings;
-  },
-  targets: readonly AutoSettleSyncTarget[],
-) {
-  const patch: AutoSettleSettings = {
-    sidebarAutoSettleAfterDays: reference.settings.sidebarAutoSettleAfterDays,
-    sidebarAutoSettleOnMerge: reference.settings.sidebarAutoSettleOnMerge,
-  };
-  const mismatches = targets.filter(
-    (target) =>
-      (target.environmentId !== reference.environmentId ||
-        target.projectId !== reference.projectId) &&
-      target.settings !== null &&
-      (target.settings.sidebarAutoSettleAfterDays !== patch.sidebarAutoSettleAfterDays ||
-        target.settings.sidebarAutoSettleOnMerge !== patch.sidebarAutoSettleOnMerge),
-  );
-  return { patch, mismatches };
 }

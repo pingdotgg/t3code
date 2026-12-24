@@ -11,6 +11,7 @@ import type {
   ServerSettingsPatch,
   WorktreeCleanupRules,
 } from "@t3tools/contracts/settings";
+import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { type Msg, msg, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 
@@ -19,7 +20,7 @@ import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
-import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { SettingSwitch, type SettingsPageWrites } from "./components/SettingSwitch";
 import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
 import type { WorktreeTexts } from "./useWorktreeTexts";
 
@@ -140,13 +141,14 @@ export function WorktreeCleanupSection(props: {
   readonly projectSelected: boolean;
   readonly disabled: boolean;
   readonly managed: (...paths: string[]) => string | undefined;
-  readonly write: (patch: ServerSettingsPatch) => void;
+  readonly page: SettingsPageWrites;
   /** Drops the project's own rules. */
   readonly onInherit: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { projectSelected, managed, write } = props;
+  const { projectSelected, managed, page } = props;
+  const { write } = page;
   const cleanup = describeWorktreeCleanup(
     props.targets.map(({ environment, projectId, settings, sources }) => ({
       projectId,
@@ -166,12 +168,11 @@ export function WorktreeCleanupSection(props: {
   }
   const { rules, isMixed, projectMode } = cleanup;
   const mixed = gt({ context: "values differ across targets" })`Mixed`;
-  const save = (patch: Partial<WorktreeCleanupRules>) =>
-    write(
-      projectSelected
-        ? { worktreeCleanup: { mode: "custom", rules: patch } }
-        : { storageCleanup: patch },
-    );
+  const patchOf = (patch: Partial<WorktreeCleanupRules>): ServerSettingsPatch =>
+    projectSelected
+      ? { worktreeCleanup: { mode: "custom", rules: patch } }
+      : { storageCleanup: patch };
+  const save = (patch: Partial<WorktreeCleanupRules>) => write(patchOf(patch));
   const lockOf = (rule: keyof WorktreeCleanupRules) =>
     projectSelected
       ? managed("worktreeCleanup")
@@ -182,11 +183,13 @@ export function WorktreeCleanupSection(props: {
     rule: "worktreeOnDelete" | "worktreeOnMerge" | "worktreeUnchanged",
     label: string,
   ) => (
-    <SettingsSwitchRow
+    <SettingSwitch
+      page={page}
+      setting={projectSelected ? "worktreeCleanup" : "storageCleanup"}
+      isOn={(settings) => resolveWorktreeCleanup(settings, null)[rule]}
+      patch={(on) => patchOf({ [rule]: on })}
       label={label}
-      value={isMixed(rule) ? null : rules[rule]}
       disabled={disabledFor(rule)}
-      onValueChange={(value) => save({ [rule]: value })}
     />
   );
   const age = (rule: WorktreeCleanupAgeRule, label: string) => {

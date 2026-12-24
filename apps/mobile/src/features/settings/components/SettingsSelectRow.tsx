@@ -30,7 +30,9 @@ export function SettingsSelectRow(props: {
   );
   const content = (
     <>
-      {props.indented ? <View className="size-6" /> : props.icon ? (
+      {props.indented ? (
+        <View className="size-6" />
+      ) : props.icon ? (
         <View className="size-6 items-center justify-center">
           <SymbolView
             name={props.icon}

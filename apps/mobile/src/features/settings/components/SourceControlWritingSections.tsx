@@ -17,7 +17,7 @@ import { type ScopedMobileSettingsTarget, uniformMobileSetting } from "../settin
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { SettingsSelectRow } from "./SettingsSelectRow";
-import { SettingsSwitchRow } from "./SettingsSwitchRow";
+import { SettingSwitch, type SettingsPageWrites } from "./SettingSwitch";
 
 export type WritingInstructions = "sourceControlWritingStyle" | "reviewGuideInstructions";
 
@@ -29,12 +29,13 @@ export function SourceControlWritingSections(props: {
   readonly projectSelected: boolean;
   readonly disabledFor: (key: string) => boolean;
   readonly managed: (...keys: string[]) => string | undefined;
-  readonly onChange: (patch: ServerSettingsPatch) => void;
+  readonly page: SettingsPageWrites;
   readonly onEditInstructions: (setting: WritingInstructions) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { targets, disabledFor, managed, onChange, onEditInstructions } = props;
+  const { targets, disabledFor, managed, page, onEditInstructions } = props;
+  const onChange = page.write;
   const mixed = gt({ context: "values differ across targets" })`Mixed`;
   const none = gt({ context: "no instructions are set" })`None`;
   const style = uniformWritingStyle(targets);
@@ -85,14 +86,15 @@ export function SourceControlWritingSections(props: {
             onPress={() => onEditInstructions("sourceControlWritingStyle")}
           />
         ) : null}
-        <SettingsSwitchRow
+        <SettingSwitch
+          page={page}
+          setting="sourceControlWritingStyle"
+          isOn={(settings) => settings.sourceControlWritingStyle.followChangeRequestTemplates}
+          patch={(followChangeRequestTemplates) => ({
+            sourceControlWritingStyle: { followChangeRequestTemplates },
+          })}
           icon="doc.text"
           label={gt`PR templates`}
-          value={targets.length === 0 ? false : style.followChangeRequestTemplates}
-          disabled={styleLocked}
-          onValueChange={(followChangeRequestTemplates) =>
-            onChange({ sourceControlWritingStyle: { followChangeRequestTemplates } })
-          }
         />
         <ModelRow
           setting="sourceControlWriterModelSelection"
@@ -114,12 +116,11 @@ export function SourceControlWritingSections(props: {
           )}
         >
           {props.projectSelected ? null : (
-            <SettingsSwitchRow
+            <SettingSwitch
+              page={page}
+              setting="reviewGuidesEnabled"
               icon="list.bullet.indent"
               label={gt`Guide tab`}
-              value={guides}
-              disabled={disabledFor("reviewGuidesEnabled")}
-              onValueChange={(reviewGuidesEnabled) => onChange({ reviewGuidesEnabled })}
             />
           )}
           {guides === false ? null : (

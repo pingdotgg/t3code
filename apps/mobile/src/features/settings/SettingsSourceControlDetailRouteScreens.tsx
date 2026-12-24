@@ -209,11 +209,7 @@ export function SettingsSourceControlHostRouteScreen({
         <SourceControlHostSections kind={kind} environments={selectedTargets} />
       )}
       {settingsId !== undefined && others.length === 0 && hasSourceControlHostSettings(kind) ? (
-        <SourceControlProviderSettings
-          key={settingsId}
-          environmentId={settingsId}
-          kind={kind}
-        />
+        <SourceControlProviderSettings key={settingsId} environmentId={settingsId} kind={kind} />
       ) : only === undefined ? (
         <Unavailable />
       ) : null}

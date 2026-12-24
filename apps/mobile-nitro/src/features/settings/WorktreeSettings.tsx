@@ -1,4 +1,4 @@
-import { mixedSettingSwitch } from "@t3tools/client-runtime/scoped-switch";
+import { SettingSwitch, type SettingsPageWrites } from "./SettingSwitch.tsx";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import {
   describeWorktreeCleanup,
@@ -20,7 +20,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { alert, prompt } from "../../ui/uikit.ts";
-import { FieldRow, StatusRow, ToggleRow, ValueRow } from "./controls.tsx";
+import { FieldRow, StatusRow, ValueRow } from "./controls.tsx";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 import type { WorktreeTexts } from "./useWorktreeTexts.ts";
 
@@ -146,12 +146,13 @@ export function WorktreeCleanupSection(props: {
   readonly projectSelected: boolean;
   readonly disabled: boolean;
   readonly managed: (...paths: string[]) => string | undefined;
-  readonly write: (patch: ServerSettingsPatch) => void;
+  readonly page: SettingsPageWrites;
   /** Drops the project's own rules. */
   readonly onInherit: () => void;
 }) {
   const m = useMessages();
-  const { projectSelected, managed, write } = props;
+  const { projectSelected, managed, page } = props;
+  const { write } = page;
   const cleanup = describeWorktreeCleanup(
     props.targets.map(({ environment, projectId, settings, sources }) => ({
       projectId,
@@ -171,12 +172,11 @@ export function WorktreeCleanupSection(props: {
   }
   const { rules, isMixed, projectMode } = cleanup;
   const mixed = m(msg({ context: "values differ across targets" })`Mixed`);
-  const save = (patch: Partial<WorktreeCleanupRules>) =>
-    write(
-      projectSelected
-        ? { worktreeCleanup: { mode: "custom", rules: patch } }
-        : { storageCleanup: patch },
-    );
+  const patchOf = (patch: Partial<WorktreeCleanupRules>): ServerSettingsPatch =>
+    projectSelected
+      ? { worktreeCleanup: { mode: "custom", rules: patch } }
+      : { storageCleanup: patch };
+  const save = (patch: Partial<WorktreeCleanupRules>) => write(patchOf(patch));
   const lockOf = (rule: keyof WorktreeCleanupRules) =>
     projectSelected
       ? managed("worktreeCleanup")
@@ -187,16 +187,13 @@ export function WorktreeCleanupSection(props: {
     rule: "worktreeOnDelete" | "worktreeOnMerge" | "worktreeUnchanged",
     label: string,
   ) => (
-    <ToggleRow
+    <SettingSwitch
+      page={page}
+      setting={projectSelected ? "worktreeCleanup" : "storageCleanup"}
+      isOn={(settings) => resolveWorktreeCleanup(settings, null)[rule]}
+      patch={(on) => patchOf({ [rule]: on })}
       title={label}
-      value={isMixed(rule) ? null : rules[rule]}
-      mixed={mixedSettingSwitch(
-        props.targets,
-        (settings) => resolveWorktreeCleanup(settings, null)[rule],
-        m,
-      )}
       disabled={disabledFor(rule)}
-      onChange={(value) => save({ [rule]: value })}
     />
   );
   const select = (

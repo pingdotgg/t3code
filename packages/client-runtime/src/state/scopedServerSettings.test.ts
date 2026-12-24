@@ -6,7 +6,6 @@ import {
   managedSettingReason,
   planMobileScopedSettingsClear,
   planMobileScopedSettingsPatch,
-  planAutoSettleSettingsSync,
   planServerSettingsWrites,
   resolveMobileSettingsTargets,
   type ScopedMobileSettingsTarget,
@@ -175,26 +174,6 @@ describe("the environments a setting is written to", () => {
       { environmentId: firstId, patch },
       { environmentId: secondId, patch: { defaultAutoPull: true } },
     ]);
-  });
-
-  it("copies only the auto-settle settings to the environments that differ", () => {
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      sidebarAutoSettleAfterDays: 7,
-      sidebarAutoSettleOnMerge: true,
-    };
-    const other = {
-      environmentId: secondId,
-      label: "Other",
-      settings: { ...settings, sidebarAutoSettleAfterDays: null },
-    };
-
-    const plan = planAutoSettleSettingsSync({ environmentId: firstId, settings }, [
-      { environmentId: firstId, label: "Reference", settings },
-      other,
-    ]);
-    expect(plan.patch).toEqual({ sidebarAutoSettleAfterDays: 7, sidebarAutoSettleOnMerge: true });
-    expect(plan.mismatches).toEqual([other]);
   });
 
   it("keeps offline environments selected from All", () => {

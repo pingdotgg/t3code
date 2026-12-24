@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
-import { mixedSettingSwitch } from "@t3tools/client-runtime/scoped-switch";
+import { SettingSwitch, type SettingsPageWrites } from "./SettingSwitch.tsx";
 import {
   CUSTOM_WRITING_PLACEHOLDER,
   environmentWithoutModel,
@@ -32,7 +32,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft } from "../modelPicker/ModelPicker.tsx";
-import { FieldRow, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
+import { FieldRow, SETTINGS_SECTION_GAP, SettingsPage, ValueRow } from "./controls.tsx";
 import { useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import {
   planServerSettingsWrites,
@@ -57,11 +57,12 @@ export function SourceControlWritingSections(props: {
   readonly projectSelected: boolean;
   readonly disabledFor: (key: keyof ServerSettings) => boolean;
   readonly managed: (...keys: ReadonlyArray<keyof ServerSettings>) => string | undefined;
-  readonly onChange: (patch: ServerSettingsPatch) => void;
+  readonly page: SettingsPageWrites;
 }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { targets, disabledFor, managed, onChange } = props;
+  const { targets, disabledFor, managed, page } = props;
+  const onChange = page.write;
   const mixed = m(msg({ context: "values differ across targets" })`Mixed`);
   const none = m(msg({ context: "no instructions are set" })`None`);
   const style = uniformWritingStyle(targets);
@@ -116,18 +117,14 @@ export function SourceControlWritingSections(props: {
             }
           />
         ) : null}
-        <ToggleRow
+        <SettingSwitch
+          page={page}
+          setting="sourceControlWritingStyle"
+          isOn={(settings) => settings.sourceControlWritingStyle.followChangeRequestTemplates}
+          patch={(followChangeRequestTemplates) => ({
+            sourceControlWritingStyle: { followChangeRequestTemplates },
+          })}
           title={m(msg("PR templates"))}
-          value={style.followChangeRequestTemplates}
-          mixed={mixedSettingSwitch(
-            targets,
-            (settings) => settings.sourceControlWritingStyle.followChangeRequestTemplates,
-            m,
-          )}
-          disabled={styleLocked}
-          onChange={(followChangeRequestTemplates) =>
-            onChange({ sourceControlWritingStyle: { followChangeRequestTemplates } })
-          }
         />
         <ModelRow
           setting="sourceControlWriterModelSelection"
@@ -147,13 +144,7 @@ export function SourceControlWritingSections(props: {
           )}
         >
           {props.projectSelected ? null : (
-            <ToggleRow
-              title={m(msg("Guide tab"))}
-              value={guides}
-              mixed={mixedSettingSwitch(targets, (settings) => settings.reviewGuidesEnabled, m)}
-              disabled={disabledFor("reviewGuidesEnabled")}
-              onChange={(reviewGuidesEnabled) => onChange({ reviewGuidesEnabled })}
-            />
+            <SettingSwitch page={page} setting="reviewGuidesEnabled" title={m(msg("Guide tab"))} />
           )}
           {guides === false ? null : (
             <ModelRow

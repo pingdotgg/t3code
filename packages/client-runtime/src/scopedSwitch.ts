@@ -5,8 +5,6 @@ export interface SwitchEnvironment {
   readonly label: string;
 }
 
-type SwitchEnvironment = Pick<MatrixEnvironment, "label">;
-
 /** A switch's value on one environment, and why this client can't change it there. */
 export interface SwitchTarget<Environment extends SwitchEnvironment> {
   readonly environment: Environment;
@@ -80,23 +78,6 @@ export function scopedSwitch<Environment extends SwitchEnvironment>(
             })
             .join("\n"),
   };
-}
-
-/** The switch of a setting that differs between `targets`, or null while they agree. */
-export function mixedSettingSwitch<Environment extends SwitchEnvironment, Settings>(
-  targets: ReadonlyArray<{ readonly environment: Environment; readonly settings: Settings }>,
-  isOn: (settings: Settings) => boolean,
-  resolve: M,
-): ScopedSwitch<Environment> | null {
-  const state = scopedSwitch(
-    targets.map(({ environment, settings }) => ({
-      environment,
-      on: isOn(settings),
-      blocked: { on: null, off: null },
-    })),
-    resolve,
-  );
-  return state.mixed ? state : null;
 }
 
 /** What a mixed switch says: the one that differs, or how many have it on. Null when all agree. */
