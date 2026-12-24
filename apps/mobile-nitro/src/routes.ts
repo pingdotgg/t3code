@@ -350,6 +350,9 @@ export type SettingsRoutes = {
   Keyboard: undefined;
   Voice: undefined;
   VoiceAdvanced: undefined;
+  /** Words dictation should know: this phone's, or those shared in the Settings filter's scope. */
+  VoiceDictionary: { readonly shared: boolean };
+  VoiceWord: { readonly shared: boolean; readonly term: string };
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Secrets: undefined;

@@ -11356,7 +11356,6 @@
   "38b344bfa7d50343": "Alias",
   "c893707203cb6aee": "Conecte um ambiente primeiro.",
   "adbdddea9a7ee3ec": "Liberar agora",
-  "a4f43ec3d6dbdef6": "Automático",
   "dc4980666a27677e": "Todos os idiomas",
   "111dbc8f88feacff": "Nenhum idioma corresponde.",
   "003aa9115365f752": "Ordenar por",
@@ -13038,5 +13037,11 @@
   "090873a9148d7a14": "Use no máximo 48 caracteres.",
   "e16b34af251301d1": "Outro tema já tem este nome.",
   "b1735c6043d3add0": ["Insira uma cor, como ", ["example"], "."],
-  "563cc9b14501eed8": "Este arquivo é grande demais para ser um tema."
+  "563cc9b14501eed8": "Este arquivo é grande demais para ser um tema.",
+  "827121b58ef03604": ["Nota e, depois, segundos para transcrever 30 s em uma ", ["hardware"], " de referência."],
+  "041d31637b4881d5": ["Nota ", ["grade"]],
+  "55f546acec9ace72": [["seconds"], " s"],
+  "601c3677eaed3bf5": ["O modelo será removido de ", ["environment"], ". Se estiver vinculado, o arquivo original permanecerá no disco."],
+  "2d3af88fb4399ee0": [["environment"], " deixará de usar ", ["path"], ". O arquivo permanecerá no disco."],
+  "17fa7b92208c0ff6": ["A exclusão liberará ", ["size"], " em ", ["environment"], ". Para usar o modelo novamente, será preciso baixá-lo de novo."]
 }

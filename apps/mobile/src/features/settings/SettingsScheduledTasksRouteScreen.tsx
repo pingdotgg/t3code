@@ -599,6 +599,9 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
   const voiceInput = useVoiceInputController({
     ownerKey,
     label: editor?.draft.title.trim() || title,
+    context: editor
+      ? { environmentId: editor.environmentId, projectId: editor.draft.projectId }
+      : undefined,
     selection,
     readDraftMessage: () => {
       const current = readEditor();

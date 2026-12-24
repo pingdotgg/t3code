@@ -319,7 +319,11 @@
     "./pull-request-routing-options": "./src/pullRequestRoutingOptions.ts",
     "./project-model-settings": "./src/projectModelSettings.ts",
     "./project-icon-settings": "./src/projectIconSettings.ts",
-    "./theme-editor": "./src/themeEditor.ts"
+    "./theme-editor": "./src/themeEditor.ts",
+    "./model-availability": "./src/modelAvailability.ts",
+    "./speech-engine": "./src/speechEngine.ts",
+    "./speech-model-browser": "./src/speechModelBrowser.ts",
+    "./speech-preferences": "./src/speechPreferences.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

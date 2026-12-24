@@ -1,0 +1,118 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import {
+  PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  type ProjectScopedServerSettingKey,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import { msg } from "gt-i18n";
+import { useRef, useState } from "react";
+
+import { useMessages } from "../../i18n/messages.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import { alert } from "../../ui/uikit.ts";
+import { type SettingsTarget, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import {
+  managedSettingReason,
+  planMobileScopedSettingsPatch,
+  resolveMobileSettingsTargets,
+  type ScopedMobileSettingsTarget,
+} from "./scopedServerSettings.ts";
+
+const targetKey = (target: ScopedMobileSettingsTarget<SettingsTarget>) =>
+  `${target.environment.environmentId}:${target.projectId ?? ""}`;
+
+/**
+ * Server settings of everything the Settings filter selects. A write goes to every target and
+ * shows at once; `write` resolves false, after saying why, when an environment didn't save it.
+ */
+export function useScopedServerSettings() {
+  const m = useMessages();
+  const { selectedTargets, projectGroups, selectedProjectKey, scopeConfigPending } =
+    useSettingsScopeFilter();
+  const [unsaved, setUnsaved] = useState<
+    ReadonlyMap<string, { readonly write: number; readonly patch: ServerSettingsPatch }>
+  >(new Map());
+  const writes = useRef(0);
+  const projectSelected = selectedProjectKey !== null;
+  const project = projectGroups.find((group) => group.key === selectedProjectKey);
+  const saved = resolveMobileSettingsTargets(
+    selectedTargets,
+    projectSelected ? (project?.members.map((member) => member.project) ?? []) : null,
+  );
+  const targets = saved.map((target) => {
+    const pending = unsaved.get(targetKey(target));
+    return pending
+      ? { ...target, settings: { ...target.settings, ...pending.patch } as ServerSettings }
+      : target;
+  });
+
+  const lockedReason = (key: keyof ServerSettings): string | undefined =>
+    managedSettingReason(targets, [key], m) ??
+    (projectSelected &&
+    !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
+      ? m(msg("Environment-wide setting. Select All projects to change it."))
+      : targets.every(({ environment }) =>
+            readEnvironmentScope(environment.environmentId, AuthSettingsWriteScope),
+          )
+        ? undefined
+        : m(msg("This connection can’t change these settings.")));
+
+  const write = async (
+    change: (settings: ServerSettings) => ServerSettingsPatch | null,
+  ): Promise<boolean> => {
+    const changes = targets.flatMap((target) => {
+      const patch = change(target.settings);
+      return patch ? [{ target, patch }] : [];
+    });
+    if (changes.length === 0) return true;
+    const id = ++writes.current;
+    setUnsaved((current) => {
+      const next = new Map(current);
+      for (const { target, patch } of changes) {
+        const key = targetKey(target);
+        next.set(key, { write: id, patch: { ...next.get(key)?.patch, ...patch } });
+      }
+      return next;
+    });
+    const failures = await Promise.all(
+      changes
+        .flatMap(({ target, patch }) =>
+          planMobileScopedSettingsPatch([target], projectSelected, patch).map((entry) => ({
+            ...entry,
+            label: target.environment.label,
+          })),
+        )
+        .map(async ({ environmentId, patch, label }) => {
+          const result = await runAtomCommand(
+            appAtomRegistry,
+            serverEnvironment.updateSettings,
+            { environmentId, input: { patch } },
+            { reportFailure: false },
+          );
+          if (result._tag === "Success") return [];
+          const cause = squashAtomCommandFailure(result);
+          const reason =
+            cause instanceof Error
+              ? (errorDisplayMessage(cause, m) ?? cause.message)
+              : String(cause);
+          return [`${label}: ${reason}`];
+        }),
+    );
+    setUnsaved((current) => new Map([...current].filter(([, pending]) => pending.write !== id)));
+    const failed = failures.flat();
+    if (failed.length > 0) alert(m(msg("Could not save settings")), failed.join("\n\n"));
+    return failed.length === 0;
+  };
+
+  return {
+    targets,
+    projectLabel: projectSelected ? (project?.label ?? m(msg("Unavailable project"))) : null,
+    pending: scopeConfigPending,
+    lockedReason,
+    write,
+  };
+}

@@ -137,6 +137,8 @@ export type SettingsLinkScreen =
         | "SourceControlProvider"
         | "WritingInstructions"
         | "VoiceModels"
+        | "VoiceDictionary"
+        | "VoiceWord"
         | "CloudVoice"
         | "ScheduledTask"
         | "ScheduledTaskBranch"

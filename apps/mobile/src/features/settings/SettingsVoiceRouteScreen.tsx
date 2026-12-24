@@ -37,9 +37,17 @@ import {
 import {
   EnvironmentVoiceStatus,
   LocalModelChoice,
-  ModelMemorySection,
+  SpeechEngineSection,
   VoiceStatusRow,
 } from "./VoiceModelSection";
+import {
+  SharedDictionarySection,
+  VoiceCleanupSection,
+  VoiceRecognitionSection,
+  VoiceTextSection,
+} from "./VoiceRecognitionSections";
+import { TestMicrophoneRow, TestModelRow } from "./VoiceTests";
+import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -212,8 +220,9 @@ function EnvironmentMethodSections({
           // The user already agreed to send audio to this environment.
           onSelect={() => saveDestination(id, m)}
         />
+        {destination?.kind === "environment" ? <TestModelRow environmentId={id} /> : null}
       </SettingsSection>
-      <ModelMemorySection environmentId={id} label={environment.label} />
+      <SpeechEngineSection environmentId={id} label={environment.label} />
       {cloudCapable ? (
         <SettingsSection title={gt`Cloud provider`}>
           <CloudVoiceChoice
@@ -367,6 +376,7 @@ export function SettingsVoiceRouteScreen() {
             />
           </SettingsSection>
         ) : null}
+        <VoiceTextSection destination={destination} />
         {hasEnvironmentVoiceCapture ? (
           <SettingsSection>
             <SettingsSwitchRow
@@ -400,6 +410,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const ready = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
+  const environmentMenu = useSettingsEnvironmentMenu();
   const entries = deviceMicrophoneOrder(
     AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value.microphones : undefined,
   );
@@ -444,9 +455,10 @@ export function SettingsVoiceAdvancedRouteScreen() {
   const dragTo = drag === null ? -1 : dragFrom + dropSteps(dragFrom, drag.translation);
 
   return (
-    <SettingsScreen title={gt`Advanced`}>
+    <SettingsScreen title={gt`Advanced`} menus={[environmentMenu]}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
@@ -460,6 +472,9 @@ export function SettingsVoiceAdvancedRouteScreen() {
             {gt`Choose an environment under Transcribe on to manage its models and cloud provider.`}
           </Text>
         ) : null}
+        <VoiceRecognitionSection destination={grant?.destination} />
+        <VoiceCleanupSection />
+        <SharedDictionarySection />
         <SettingsSection
           title={gt`Microphones`}
           footer={
@@ -500,6 +515,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
               />
             );
           })}
+          <TestMicrophoneRow />
         </SettingsSection>
         <ReadAloudSection />
       </ScrollView>

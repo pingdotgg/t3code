@@ -1,4 +1,21 @@
+import {
+  SPEECH_UNLOAD_LABELS,
+  SPEECH_UNLOAD_TIMEOUTS,
+  speechHardware,
+} from "@t3tools/client-runtime/speech-engine";
+import {
+  filterSpeechModels,
+  orderSpeechLanguages,
+  SPEECH_MODEL_SORT_LABELS,
+  SPEECH_RECOMMENDATION_LABELS,
+  type SpeechModelSort,
+} from "@t3tools/client-runtime/speech-model-browser";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
+import {
+  addSpeechAlias,
+  addSpeechTerms,
+  canAddSpeechAlias,
+} from "@t3tools/client-runtime/speech-preferences";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -125,13 +142,8 @@ import { toastManager } from "../ui/toast";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
-import {
-  ModelBenchmarks,
-  orderSpeechLanguages,
-  useSpeechModelSizeFormatter,
-} from "./SpeechModelComparison";
+import { ModelBenchmarks, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
-import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
 import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
@@ -166,23 +178,6 @@ const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: str
     hint: msg("Tap to start, tap to stop"),
   },
 };
-const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | Msg> = {
-  never: msg({ context: "unload the speech model" })`Never`,
-  immediately: msg("Immediately"),
-  min_2: msg("After 2 minutes"),
-  min_5: msg("After 5 minutes"),
-  min_10: msg("After 10 minutes"),
-  min_15: msg("After 15 minutes"),
-  hour_1: msg("After 1 hour"),
-};
-const normalizeTerm = (value: string) => value.replace(/\s+/g, " ").trim().normalize("NFC");
-const spellingsOf = (words: SpeechCustomWords) =>
-  new Set(
-    words.flatMap(({ term, aliases }) =>
-      [term, ...aliases].map((spelling) => spelling.toLocaleLowerCase()),
-    ),
-  );
-
 type ModelCardProps = {
   readonly model: EnvironmentSpeechModel;
   readonly comparisonLanguages: readonly string[];
@@ -211,6 +206,7 @@ function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) 
 
 function ModelCard(props: ModelCardProps) {
   const formatSize = useSpeechModelSizeFormatter();
+  const m = useMessages();
   const gt = useGT();
   const locale = useLocale();
   const { model } = props;
@@ -234,13 +230,7 @@ function ModelCard(props: ModelCardProps) {
             {props.recommendation ? (
               <ModelBadge
                 icon={<StarIcon className="mr-1 size-3" />}
-                label={
-                  props.recommendation === "recommended"
-                    ? gt`Recommended`
-                    : props.recommendation === "faster"
-                      ? gt({ context: "speech model badge, quicker than Recommended" })`Faster`
-                      : gt`More accurate`
-                }
+                label={m(SPEECH_RECOMMENDATION_LABELS[props.recommendation])}
                 tooltip={
                   props.recommendation === "recommended"
                     ? gt`Balanced accuracy and speed for your selected languages on Handy’s reference benchmarks.`
@@ -382,39 +372,17 @@ function DictionaryEditor(props: {
   const [termDraft, setTermDraft] = useState("");
   const termInputRef = useRef<HTMLTextAreaElement>(null);
   const [aliasDraft, setAliasDraft] = useState<{ term: string; value: string } | null>(null);
-  const spellings = spellingsOf(words);
-  const seen = new Set(spellings);
-  const newTerms = termDraft
-    .split(/[,\n]/)
-    .map(normalizeTerm)
-    .filter((term) => {
-      const key = term.toLocaleLowerCase();
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  const canAddTerm =
-    !disabled &&
-    newTerms.length > 0 &&
-    newTerms.every((term) => term.length <= 50) &&
-    words.length + newTerms.length <= 100;
+  const added = disabled ? null : addSpeechTerms(words, termDraft);
   const addTerm = () => {
-    if (!canAddTerm) return;
-    onChange([...words, ...newTerms.map((term) => ({ term, aliases: [] }))]);
+    if (!added) return;
+    onChange(added);
     setTermDraft("");
     termInputRef.current?.focus();
   };
   const addAlias = () => {
-    if (!aliasDraft) return;
-    const value = normalizeTerm(aliasDraft.value);
-    if (!value || value.length > 50 || spellings.has(value.toLocaleLowerCase())) return;
-    onChange(
-      words.map((entry) =>
-        entry.term === aliasDraft.term && entry.aliases.length < 8
-          ? { term: entry.term, aliases: [...entry.aliases, value] }
-          : entry,
-      ),
-    );
+    const next = aliasDraft && addSpeechAlias(words, aliasDraft.term, aliasDraft.value);
+    if (!next) return;
+    onChange(next);
     setAliasDraft(null);
   };
   return (
@@ -439,7 +407,7 @@ function DictionaryEditor(props: {
             }}
           />
         </div>
-        <Button type="button" variant="outline" disabled={!canAddTerm} onClick={addTerm}>
+        <Button type="button" variant="outline" disabled={!added} onClick={addTerm}>
           <PlusIcon />
           <T>Add</T>
         </Button>
@@ -449,74 +417,77 @@ function DictionaryEditor(props: {
           aria-label={gt`${{ label }} entries`}
           className="mt-2.5 flex flex-col gap-1.5 @min-[32rem]/settings-row:flex-row @min-[32rem]/settings-row:flex-wrap"
         >
-          {words.map(({ term, aliases }) => (
-            <li
-              key={term}
-              className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs"
-            >
-              <bdi dir={textDirection(term)} className="font-medium">
-                {term}
-              </bdi>
-              {aliases.length > 0 ? (
-                <span className="text-muted-foreground">
-                  ←{" "}
-                  {aliases.map((alias, index) => (
-                    <Fragment key={alias}>
-                      {index > 0 ? ", " : null}
-                      <bdi dir={textDirection(alias)}>{alias}</bdi>
-                    </Fragment>
-                  ))}
-                </span>
-              ) : null}
-              {aliasDraft?.term === term ? (
-                <Input
-                  autoFocus
-                  value={aliasDraft.value}
-                  maxLength={50}
-                  aria-label={gt`Alias for ${{ term }}`}
-                  placeholder={gt`Misspelling`}
-                  className="ms-auto w-32"
-                  onChange={(event) => setAliasDraft({ term, value: event.target.value })}
-                  onBlur={() => setAliasDraft(null)}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                    if (event.key === "Escape") {
-                      event.stopPropagation();
-                      // Unmounting the focused input lets the dialog move focus to a control whose
-                      // tooltip would swallow the next Esc; the surface keeps Esc closing Settings.
-                      event.currentTarget.closest<HTMLElement>("[data-app-modal]")?.focus();
-                      setAliasDraft(null);
-                    }
-                    if (event.key !== "Enter") return;
-                    event.preventDefault();
-                    addAlias();
-                  }}
-                />
-              ) : (
+          {words.map((entry) => {
+            const { term, aliases } = entry;
+            return (
+              <li
+                key={term}
+                className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs"
+              >
+                <bdi dir={textDirection(term)} className="font-medium">
+                  {term}
+                </bdi>
+                {aliases.length > 0 ? (
+                  <span className="text-muted-foreground">
+                    ←{" "}
+                    {aliases.map((alias, index) => (
+                      <Fragment key={alias}>
+                        {index > 0 ? ", " : null}
+                        <bdi dir={textDirection(alias)}>{alias}</bdi>
+                      </Fragment>
+                    ))}
+                  </span>
+                ) : null}
+                {aliasDraft?.term === term ? (
+                  <Input
+                    autoFocus
+                    value={aliasDraft.value}
+                    maxLength={50}
+                    aria-label={gt`Alias for ${{ term }}`}
+                    placeholder={gt`Misspelling`}
+                    className="ms-auto w-32"
+                    onChange={(event) => setAliasDraft({ term, value: event.target.value })}
+                    onBlur={() => setAliasDraft(null)}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                      if (event.key === "Escape") {
+                        event.stopPropagation();
+                        // Unmounting the focused input lets the dialog move focus to a control whose
+                        // tooltip would swallow the next Esc; the surface keeps Esc closing Settings.
+                        event.currentTarget.closest<HTMLElement>("[data-app-modal]")?.focus();
+                        setAliasDraft(null);
+                      }
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      addAlias();
+                    }}
+                  />
+                ) : (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost-muted"
+                    className="ms-auto"
+                    disabled={disabled || !canAddSpeechAlias(entry)}
+                    aria-label={gt`Add an alias for ${{ term }}`}
+                    onClick={() => setAliasDraft({ term, value: "" })}
+                  >
+                    <T>Alias</T>
+                  </Button>
+                )}
                 <Button
                   type="button"
-                  size="xs"
+                  size="icon-xs"
                   variant="ghost-muted"
-                  className="ms-auto"
-                  disabled={disabled || aliases.length >= 8}
-                  aria-label={gt`Add an alias for ${{ term }}`}
-                  onClick={() => setAliasDraft({ term, value: "" })}
+                  disabled={disabled}
+                  aria-label={gt`Remove ${{ term }}`}
+                  onClick={() => onChange(words.filter((other) => other !== entry))}
                 >
-                  <T>Alias</T>
+                  <XIcon />
                 </Button>
-              )}
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost-muted"
-                disabled={disabled}
-                aria-label={gt`Remove ${{ term }}`}
-                onClick={() => onChange(words.filter((entry) => entry.term !== term))}
-              >
-                <XIcon />
-              </Button>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </>
@@ -893,6 +864,7 @@ function SpeechEngineRows({
   const { run, controlsDisabled, status } = catalog;
   if (!status?.supported) return null;
   const supported = status;
+  const hardware = speechHardware(supported, messages);
   return (
     <>
       <SettingsRow
@@ -931,26 +903,12 @@ function SpeechEngineRows({
             }}
           >
             <SelectTrigger size="sm" aria-label={gt`Transcription hardware`} className="max-w-72">
-              <SelectValue>
-                {supported.acceleration === "auto"
-                  ? gt`Auto`
-                  : supported.acceleration === "cpu"
-                    ? gt`CPU`
-                    : (supported.gpuDevices.find(
-                        (device) => `gpu:${device.id}` === supported.acceleration,
-                      )?.name ?? gt`Selected GPU`)}
-              </SelectValue>
+              <SelectValue>{hardware.label}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              <SelectItem value="auto">
-                <T>Auto</T>
-              </SelectItem>
-              <SelectItem value="cpu">
-                <T>CPU</T>
-              </SelectItem>
-              {supported.gpuDevices.map((device) => (
-                <SelectItem key={device.id} value={`gpu:${device.id}`}>
-                  {device.name}
+              {hardware.choices.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
                 </SelectItem>
               ))}
             </SelectPopup>
@@ -977,12 +935,14 @@ function SpeechEngineRows({
             }}
           >
             <SelectTrigger size="sm" aria-label={gt`Unload model`} className="max-w-72">
-              <SelectValue>{messages(UNLOAD_LABELS[supported.modelUnloadTimeout])}</SelectValue>
+              <SelectValue>
+                {messages(SPEECH_UNLOAD_LABELS[supported.modelUnloadTimeout])}
+              </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              {(Object.keys(UNLOAD_LABELS) as SpeechModelUnloadTimeout[]).map((timeout) => (
+              {SPEECH_UNLOAD_TIMEOUTS.map((timeout) => (
                 <SelectItem key={timeout} value={timeout}>
-                  {messages(UNLOAD_LABELS[timeout])}
+                  {messages(SPEECH_UNLOAD_LABELS[timeout])}
                 </SelectItem>
               ))}
             </SelectPopup>
@@ -1125,6 +1085,7 @@ function SpeechModelBrowser(props: {
   projectName: string | null;
 }) {
   const setting = useSearchableSetting();
+  const m = useMessages();
   const gt = useGT();
   const locale = useLocale();
   const {
@@ -1144,10 +1105,10 @@ function SpeechModelBrowser(props: {
   const languages = orderSpeechLanguages(supportedLanguages, preferred, locale);
   const accuracyLanguage = selectedLanguages[0] ?? "en";
   const sortLabels: Record<SpeechModelSort, string> = {
-    recommended: gt`Recommended`,
-    size: gt`Smallest`,
-    accuracy: gt`Most accurate`,
-    speed: gt`Fastest`,
+    recommended: m(SPEECH_MODEL_SORT_LABELS.recommended),
+    size: m(SPEECH_MODEL_SORT_LABELS.size),
+    accuracy: m(SPEECH_MODEL_SORT_LABELS.accuracy),
+    speed: m(SPEECH_MODEL_SORT_LABELS.speed),
   };
   const benchmarkTier = status?.supported ? status.benchmarkTier : undefined;
   const recommendations = recommendSpeechModels(models, selectedLanguages, benchmarkTier);

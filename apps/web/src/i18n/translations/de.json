@@ -11648,7 +11648,6 @@
   "38b344bfa7d50343": "Alias",
   "c893707203cb6aee": "Verbinde zuerst eine Umgebung.",
   "adbdddea9a7ee3ec": "Jetzt entladen",
-  "a4f43ec3d6dbdef6": "Automatisch",
   "dc4980666a27677e": "Alle Sprachen",
   "111dbc8f88feacff": "Keine passenden Sprachen.",
   "003aa9115365f752": "Sortieren nach",
@@ -13332,5 +13331,11 @@
   "090873a9148d7a14": "Verwende höchstens 48 Zeichen.",
   "e16b34af251301d1": "Ein anderes Design hat diesen Namen.",
   "b1735c6043d3add0": ["Gib eine Farbe ein, zum Beispiel ", ["example"], "."],
-  "563cc9b14501eed8": "Diese Datei ist zu groß für ein Design."
+  "563cc9b14501eed8": "Diese Datei ist zu groß für ein Design.",
+  "827121b58ef03604": ["Note, dann Sekunden für 30 s Transkription auf einer Referenz-", ["hardware"], "."],
+  "041d31637b4881d5": ["Note ", ["grade"]],
+  "55f546acec9ace72": [["seconds"], " s"],
+  "601c3677eaed3bf5": ["Das Modell wird aus ", ["environment"], " entfernt. Ist es verknüpft, bleibt die Originaldatei auf dem Datenträger."],
+  "2d3af88fb4399ee0": [["environment"], " verwendet ", ["path"], " nicht mehr. Die Datei bleibt auf der Festplatte."],
+  "17fa7b92208c0ff6": ["Auf ", ["environment"], " werden ", ["size"], " frei. Um das Modell wieder zu verwenden, muss es erneut heruntergeladen werden."]
 }

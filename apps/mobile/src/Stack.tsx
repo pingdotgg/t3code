@@ -161,6 +161,11 @@ import {
   SettingsVoiceAdvancedRouteScreen,
   SettingsVoiceRouteScreen,
 } from "./features/settings/SettingsVoiceRouteScreen";
+import {
+  SettingsVoiceDictionaryRouteScreen,
+  SettingsVoiceWordRouteScreen,
+} from "./features/settings/SettingsVoiceDictionaryRouteScreens";
+import { SettingsVoiceCleanupModelRouteScreen } from "./features/settings/VoiceRecognitionSections";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
@@ -247,6 +252,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
   SettingsVoiceAdvanced: msg("Advanced"),
+  SettingsVoiceDictionary: msg({ context: "words dictation should know" })`Dictionary`,
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsTools: msg("Tools"),
@@ -498,6 +504,18 @@ const SETTINGS_SCREENS = {
     screen: SettingsVoiceAdvancedRouteScreen,
     linking: "settings/voice/advanced",
     options: settingsPage(),
+  }),
+  SettingsVoiceDictionary: createNativeStackScreen({
+    screen: SettingsVoiceDictionaryRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsVoiceWord: createNativeStackScreen({
+    screen: SettingsVoiceWordRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsVoiceCleanupModel: createNativeStackScreen({
+    screen: SettingsVoiceCleanupModelRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
   }),
   SettingsVoiceModels: createNativeStackScreen({
     screen: SettingsVoiceModelsRouteScreen,

@@ -12066,7 +12066,6 @@
   "38b344bfa7d50343": "Alias",
   "c893707203cb6aee": "Najpierw połącz środowisko.",
   "adbdddea9a7ee3ec": "Zwolnij teraz",
-  "a4f43ec3d6dbdef6": "Auto",
   "dc4980666a27677e": "Wszystkie języki",
   "111dbc8f88feacff": "Brak pasujących języków.",
   "003aa9115365f752": "Sortuj według",
@@ -13871,5 +13870,11 @@
   "090873a9148d7a14": "Użyj najwyżej 48 znaków.",
   "e16b34af251301d1": "Inny motyw ma już tę nazwę.",
   "b1735c6043d3add0": ["Wpisz kolor, na przykład ", ["example"], "."],
-  "563cc9b14501eed8": "Ten plik jest za duży na motyw."
+  "563cc9b14501eed8": "Ten plik jest za duży na motyw.",
+  "827121b58ef03604": ["Ocena, a potem sekundy potrzebne na transkrypcję 30 s na referencyjnym ", ["hardware"], "."],
+  "041d31637b4881d5": ["Ocena ", ["grade"]],
+  "55f546acec9ace72": [["seconds"], " s"],
+  "601c3677eaed3bf5": ["Model zostanie usunięty ze środowiska ", ["environment"], ". Jeśli jest połączony z plikiem, oryginalny plik pozostanie na dysku."],
+  "2d3af88fb4399ee0": ["Środowisko ", ["environment"], " przestanie używać pliku ", ["path"], ". Plik pozostanie na dysku."],
+  "17fa7b92208c0ff6": ["W środowisku ", ["environment"], " zwolni się ", ["size"], " miejsca. Ponowne użycie modelu będzie wymagało ponownego pobrania."]
 }

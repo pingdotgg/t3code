@@ -157,6 +157,15 @@ function EdgeDictationPill() {
               >
                 <SymbolView name="stop.fill" size={14} tintColorClassName="accent-icon" />
               </Pressable>
+            ) : phase === "post-processing" ? (
+              <Pressable
+                accessibilityLabel={gt`Skip cleanup`}
+                accessibilityRole="button"
+                className="size-[30px] items-center justify-center active:opacity-70"
+                onPress={voice.stop}
+              >
+                <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+              </Pressable>
             ) : (
               <View
                 accessibilityLabel={presentation.statusLabel ?? undefined}

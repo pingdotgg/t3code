@@ -11457,7 +11457,6 @@
   "38b344bfa7d50343": "Alias",
   "c893707203cb6aee": "Connectez d’abord un environnement.",
   "adbdddea9a7ee3ec": "Décharger maintenant",
-  "a4f43ec3d6dbdef6": "Auto",
   "dc4980666a27677e": "Toutes les langues",
   "111dbc8f88feacff": "Aucune langue ne correspond.",
   "003aa9115365f752": "Trier par",
@@ -13137,5 +13136,11 @@
   "090873a9148d7a14": "Utilisez 48 caractères au maximum.",
   "e16b34af251301d1": "Un autre thème porte déjà ce nom.",
   "b1735c6043d3add0": ["Saisissez une couleur, par exemple ", ["example"], "."],
-  "563cc9b14501eed8": "Ce fichier est trop volumineux pour être un thème."
+  "563cc9b14501eed8": "Ce fichier est trop volumineux pour être un thème.",
+  "827121b58ef03604": ["Note, puis secondes pour transcrire 30 s sur un ", ["hardware"], " de référence."],
+  "041d31637b4881d5": ["Note ", ["grade"]],
+  "55f546acec9ace72": [["seconds"], " s"],
+  "601c3677eaed3bf5": ["Le modèle sera retiré de ", ["environment"], ". S’il est lié, le fichier d’origine restera sur le disque."],
+  "2d3af88fb4399ee0": [["environment"], " cessera d’utiliser ", ["path"], ". Le fichier restera sur le disque."],
+  "17fa7b92208c0ff6": ["La suppression libérera ", ["size"], " sur ", ["environment"], ". Il faudra télécharger à nouveau le modèle pour le réutiliser."]
 }

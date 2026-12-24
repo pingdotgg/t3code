@@ -13,6 +13,7 @@ export {
   type VoiceRecordingHandler,
   type VoiceRecorderStatus,
 } from "./controller.ts";
+export { cleanUpTranscript, type TranscriptCleanup } from "./cleanup.ts";
 export {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
@@ -30,7 +31,6 @@ export {
   getSpeechModelDownloadOutcome,
   installEnvironmentSpeechModel,
   linkEnvironmentSpeechModels,
-  postProcessEnvironmentTranscript,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
   prewarmEnvironmentSpeech,

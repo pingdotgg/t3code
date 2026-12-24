@@ -12,6 +12,10 @@ import {
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
 import { HomeProjectSortOrder } from "@t3tools/client-runtime/state/home-project-scopes";
+import {
+  type SpeechPreferences,
+  readSpeechPreferences,
+} from "@t3tools/client-runtime/speech-preferences";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -226,6 +230,8 @@ export interface Preferences {
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
   readonly dictationEnabled?: boolean;
   readonly rawAudioEnabled?: boolean;
+  /** Unset means the defaults of SpeechPreferences. */
+  readonly speech?: SpeechPreferences;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   /** Rules of single checkouts, by `derivePhysicalProjectKey`. */
@@ -372,6 +378,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     microphones?: ReadonlyArray<MicrophoneEntry>;
     dictationEnabled?: boolean;
     rawAudioEnabled?: boolean;
+    speech?: SpeechPreferences;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
     projectGroupingOverrides?: Readonly<Record<string, SidebarProjectGroupingMode>>;
@@ -584,6 +591,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.rawAudioEnabled === "boolean") {
     preferences.rawAudioEnabled = parsed.rawAudioEnabled;
   }
+  if (parsed.speech !== undefined) preferences.speech = readSpeechPreferences(parsed.speech);
   if (Array.isArray(parsed.microphones)) {
     preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {
       if (typeof entry !== "object" || entry === null || !isMicrophoneKind(entry.kind)) return [];

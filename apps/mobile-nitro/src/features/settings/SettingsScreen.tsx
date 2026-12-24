@@ -111,6 +111,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Keyboard":
       return "keyboard";
     case "Voice":
+    case "VoiceAdvanced":
+    case "VoiceDictionary":
+    case "VoiceWord":
     case "VoiceModels":
     case "CloudVoice":
       return "voice";
@@ -440,6 +443,15 @@ function settingsSections(input: {
           title: m(msg("Voice")),
           terms: [
             msg("Raw audio"),
+            msg("Language"),
+            msg("Your dictionary"),
+            msg("Shared dictionary"),
+            msg("Clean up transcripts"),
+            msg("Translate to English"),
+            msg("Silence filtering"),
+            msg("Remove filler words"),
+            msg("Hardware"),
+            msg("Unload model"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,

@@ -11138,7 +11138,6 @@
   "38b344bfa7d50343": "Alias",
   "c893707203cb6aee": "Anslut en miljö först.",
   "adbdddea9a7ee3ec": "Frigör nu",
-  "a4f43ec3d6dbdef6": "Auto",
   "dc4980666a27677e": "Alla språk",
   "111dbc8f88feacff": "Inga språk matchar.",
   "003aa9115365f752": "Sortera efter",
@@ -12818,5 +12817,11 @@
   "090873a9148d7a14": "Använd högst 48 tecken.",
   "e16b34af251301d1": "Ett annat tema har redan det namnet.",
   "b1735c6043d3add0": ["Ange en färg, till exempel ", ["example"], "."],
-  "563cc9b14501eed8": "Filen är för stor för att vara ett tema."
+  "563cc9b14501eed8": "Filen är för stor för att vara ett tema.",
+  "827121b58ef03604": ["Betyg, sedan sekunder för att transkribera 30 s på en referens-", ["hardware"], "."],
+  "041d31637b4881d5": ["Betyg ", ["grade"]],
+  "55f546acec9ace72": [["seconds"], " s"],
+  "601c3677eaed3bf5": ["Modellen tas bort från ", ["environment"], ". Om den är länkad finns originalfilen kvar på disken."],
+  "2d3af88fb4399ee0": [["environment"], " slutar använda ", ["path"], ". Filen finns kvar på disken."],
+  "17fa7b92208c0ff6": ["Det frigörs ", ["size"], " på ", ["environment"], ". Modellen måste hämtas igen för att kunna användas."]
 }

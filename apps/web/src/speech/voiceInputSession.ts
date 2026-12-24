@@ -1,5 +1,5 @@
 import {
-  postProcessEnvironmentTranscript,
+  cleanUpTranscript,
   VoiceInputController,
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
@@ -8,6 +8,7 @@ import {
   type VoiceRecordingHandler,
   type VoiceInputFailure,
   type VoiceInputState,
+  type TranscriptCleanup,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -18,11 +19,10 @@ import type {
   CloudSpeechProvider,
   EnvironmentSpeechStatus,
   SpeechCustomWords,
-  SpeechPostProcessingOptions,
   SpeechStreamText,
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
-import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
+import { resolveSpeechOptions } from "@t3tools/client-runtime/speech-preferences";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -108,18 +108,6 @@ const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, levels: 0, previe
 const VOICE_LEVEL_HISTORY = 512;
 export const SILENT_LEVEL_HISTORY: Float32Array = new Float32Array(VOICE_LEVEL_HISTORY);
 
-function cleanupContext({ text, selection }: DraftInput): DraftInput {
-  const limit = 1_024;
-  const start = Math.max(0, Math.min(selection.start, text.length));
-  const end = Math.max(start, Math.min(selection.end, text.length));
-  const before = text.slice(Math.max(0, start - limit), start);
-  const selected = text.slice(start, Math.min(end, start + limit));
-  return {
-    text: before + selected + text.slice(end, end + limit),
-    selection: { start: before.length, end: before.length + selected.length },
-  };
-}
-
 /**
  * The browser has one microphone, so every editor shares one dictation per destination. The
  * recording belongs to the target that started it, not to whichever editor is mounted now.
@@ -154,9 +142,8 @@ export class VoiceInputSession {
     const hasAudioConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
     let recordingPreferences:
       | {
-          readonly cleanup: SpeechPostProcessingOptions | null;
+          readonly cleanup: TranscriptCleanup | null;
           readonly cleanupGrant: string | null;
-          readonly cleanupPrepared: PreparedConnection | null;
         }
       | undefined;
     const platformInput = {
@@ -169,35 +156,22 @@ export class VoiceInputSession {
       getTranscriptionOptions: (): SpeechTranscriptionOptions => {
         const context = this.target?.readContext();
         if (!context) throw translatableError(msg("Voice input has no draft to record into."));
-        const settings = context.clientSettings;
         const cleanupGrant = context.cleanup ? readCleanupGrant() : null;
-        const cleanupEnabled = cleanupGrant !== null;
-        const cue = cleanupEnabled && context.cleanupPrepared ? settings.speechCorrectionWord : "";
-        const { speechCustomWords, speechHints } = resolveSpeechVocabulary({
-          personal: settings.speechCustomWords,
-          project: context.projectWords,
-          hints: [cue, context.projectName ?? ""],
+        const options = resolveSpeechOptions({
+          preferences: context.clientSettings,
+          projectWords: context.projectWords,
+          projectName: context.projectName,
+          cleanup: cleanupGrant !== null,
+          cleanupAvailable: context.cleanupPrepared !== null,
         });
         recordingPreferences = {
           cleanupGrant,
-          cleanupPrepared: context.cleanupPrepared,
-          cleanup: cleanupEnabled
-            ? {
-                speechCustomWords,
-                speechPostProcessingPrompt: settings.speechPostProcessingPrompt,
-                ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
-              }
-            : null,
+          cleanup: options.cleanup && {
+            options: options.cleanup,
+            prepared: context.cleanupPrepared,
+          },
         };
-        return {
-          speechLanguage: settings.speechLanguage,
-          speechTranslateToEnglish: settings.speechTranslateToEnglish,
-          speechCustomWords,
-          ...(speechHints.length > 0 ? { speechHints } : {}),
-          speechRemoveFillerWords: settings.speechRemoveFillerWords,
-          ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
-          speechSilenceFiltering: settings.speechSilenceFiltering,
-        };
+        return options.transcription;
       },
       getMicrophoneId: chooseRecordingMicrophone,
       onLevel: (level: number) => {
@@ -226,27 +200,14 @@ export class VoiceInputSession {
       options,
     ) => {
       const preferences = recordingPreferences;
-      if (
-        !preferences?.cleanup ||
-        !hasAudioConsent() ||
-        preferences.cleanupGrant !== readCleanupGrant() ||
-        this.target?.ownerKey !== options.draft.ownerKey
-      )
-        return null;
-      if (!preferences.cleanupPrepared)
-        return Promise.reject(
-          translatableError(msg("The draft's environment is unavailable for transcript cleanup.")),
-        );
-      return runEnvironmentSpeech(
-        postProcessEnvironmentTranscript(
-          preferences.cleanupPrepared,
-          transcript,
-          cleanupContext(options.draft),
-          preferences.cleanup,
-          () => hasAudioConsent() && preferences.cleanupGrant === readCleanupGrant(),
-        ),
-        options,
-      ).then((result) => result.text);
+      if (this.target?.ownerKey !== options.draft.ownerKey) return null;
+      return cleanUpTranscript({
+        cleanup: preferences?.cleanup,
+        transcript,
+        draft: options.draft,
+        canSend: () => hasAudioConsent() && preferences?.cleanupGrant === readCleanupGrant(),
+        run: (effect) => runEnvironmentSpeech(effect, options),
+      });
     };
     this.controller = new VoiceInputController({
       retryFailedRecording: true,

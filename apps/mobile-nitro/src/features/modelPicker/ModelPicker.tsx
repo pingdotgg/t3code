@@ -92,6 +92,8 @@ export type DraftModelPickerTarget = {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly selection: ModelSelection | null;
+  /** Leaves models out; without it, every model a thread could use is listed. */
+  readonly accepts?: (selection: ModelSelection) => boolean;
   readonly onSelectModel: (selection: ModelSelection) => void;
   /** Left out where only a model is chosen. */
   readonly runtimeMode?: RuntimeMode;
@@ -742,7 +744,9 @@ function ModelPickerContent() {
       ? { ...draftConfig, providers: draftConfig.providers.filter(offersProvider) }
       : draftConfig;
   const draftOptions = draftTarget
-    ? buildModelOptions(offeredConfig, draftTarget.selection, draftTarget.projectId)
+    ? buildModelOptions(offeredConfig, draftTarget.selection, draftTarget.projectId).filter(
+        (option) => draftTarget.accepts?.(option.selection) !== false,
+      )
     : [];
   const draftCurrent = draftTarget
     ? findModelOption(offeredConfig, draftOptions, draftTarget.selection)
