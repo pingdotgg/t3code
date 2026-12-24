@@ -2835,15 +2835,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     (effect) => Effect.ignore(effect),
   );
 
-  const statusFetchHookDigest = yield* Effect.cached(
-    Effect.suspend(() => sha256Hex(STATUS_FETCH_HOOK)),
-  );
   // Every background fetch runs this one file. The directory is named after its contents, so another
   // T3 version on the same state directory keeps its own.
+  const statusFetchHookPath = yield* Effect.cached(
+    Effect.suspend(() => sha256Hex(STATUS_FETCH_HOOK)).pipe(
+      Effect.map((digest) =>
+        path.join(stateDir, "fetch-hooks", digest.slice(0, 16), "reference-transaction"),
+      ),
+    ),
+  );
   const statusFetchHook = Effect.gen(function* () {
-    const parent = path.join(stateDir, "fetch-hooks");
-    const hooks = path.join(parent, (yield* statusFetchHookDigest).slice(0, 16));
-    const hook = path.join(hooks, "reference-transaction");
+    const hook = yield* statusFetchHookPath;
+    const hooks = path.dirname(hook);
+    const parent = path.dirname(hooks);
     const userId = yield* HostProcess.UserId;
     // Nobody else may choose what the server runs: a real entry of its own user, no link.
     const isOurs = (entry: string, type: FileSystem.File.Type) =>
@@ -2852,23 +2856,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           (info) =>
             info.type === type &&
             (hostPlatform === "win32" ||
-              ((info.mode & 0o022) === 0 && Option.getOrUndefined(info.uid) === userId)),
+              ((info.mode & 0o522) === 0o500 && Option.getOrUndefined(info.uid) === userId)),
         ),
         Effect.orElseSucceed(() => false),
       );
-    for (const directory of [parent, hooks]) {
-      yield* fileSystem.makeDirectory(directory, { recursive: true, mode: 0o700 });
-      if (!(yield* isOurs(directory, "Directory"))) return null;
+    const folders = Effect.forEach([parent, hooks], (entry) => isOurs(entry, "Directory"));
+    if ((yield* folders).includes(false)) {
+      yield* fileSystem.makeDirectory(hooks, { recursive: true, mode: 0o700 });
+      if ((yield* folders).includes(false)) return null;
     }
-    if (
-      (yield* isOurs(hook, "File")) &&
-      (yield* fileSystem.readFileString(hook)) === STATUS_FETCH_HOOK
-    )
-      return hook;
+    const contents = fileSystem.readFileString(hook).pipe(Effect.orElseSucceed(() => null));
+    if ((yield* isOurs(hook, "File")) && (yield* contents) === STATUS_FETCH_HOOK) return hook;
     // Renamed into place ready to run: Git skips a hook it may not execute and moves the refs all
     // the same, and another fetch may be about to start this one.
-    const staging = yield* fileSystem.makeTempDirectoryScoped({ directory: parent });
-    const staged = path.join(staging, "hook");
+    const staged = yield* fileSystem.makeTempFileScoped({ directory: parent });
     yield* fileSystem.writeFileString(staged, STATUS_FETCH_HOOK);
     yield* fileSystem.chmod(staged, 0o755);
     yield* fileSystem.rename(staged, hook);
@@ -2922,12 +2923,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "-v",
             ])
           : "";
-        const options = (writableObjects: string, hookEnv: NodeJS.ProcessEnv = {}) => ({
+        // Git for Windows starts hooks with its own sh, which reads forward slashes.
+        const hookPath = (directory: string) =>
+          hostPlatform === "win32" ? directory.replaceAll("\\", "/") : directory;
+        const options = (writableObjects: string) => ({
           ...fetchOptions,
           env: {
             ...refreshEnv,
             ...sshEnv,
-            ...hookEnv,
+            T3CODE_FETCHED_OBJECTS: hookPath(writableObjects),
+            T3CODE_REPOSITORY_OBJECTS: hookPath(objectsPath),
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
           },
         });
@@ -2946,9 +2951,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // Each refs invalidation republishes status and resets idle poll backoff, so a fetch that
         // moved nothing must not cause one.
         const refsMoved = path.join(privateObjects, "refs-moved");
-        // Git for Windows starts hooks with its own sh, which reads forward slashes.
-        const hookPath = (directory: string) =>
-          hostPlatform === "win32" ? directory.replaceAll("\\", "/") : directory;
         // Git skips a hook it may not execute (a noexec mount) and moves the refs all the same,
         // so the hook has to be seen to start first. Windows has no such permission.
         const hookStarts = (hook: string) =>
@@ -2976,10 +2978,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "GitVcsDriver.fetchRemoteForStatus",
             fetchCwd,
             ["-c", `core.hooksPath=${path.dirname(hook)}`, ...fetchArgs("--quiet")],
-            options(privateObjects, {
-              T3CODE_FETCHED_OBJECTS: hookPath(privateObjects),
-              T3CODE_REPOSITORY_OBJECTS: hookPath(objectsPath),
-            }),
+            options(privateObjects),
           ).pipe(
             // Keeps what a failed fetch finished downloading, so the next poll need not again.
             Effect.ensuring(
@@ -2993,9 +2992,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.onExit((exit) =>
               Exit.isFailure(exit)
                 ? invalidateRefs
-                : Effect.all([fileSystem.exists(refsMoved), fileSystem.exists(hook)]).pipe(
+                : fileSystem.exists(refsMoved).pipe(
                     // Without its hook Git moves refs and leaves no mark.
-                    Effect.map(([moved, hookRemains]) => moved || !hookRemains),
+                    Effect.zipWith(fileSystem.exists(hook), (moved, kept) => moved || !kept),
                     Effect.orElseSucceed(() => true),
                     Effect.flatMap((moved) => (moved ? invalidateRefs : Effect.void)),
                   ),
