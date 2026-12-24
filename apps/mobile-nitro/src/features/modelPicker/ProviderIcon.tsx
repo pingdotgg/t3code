@@ -7,11 +7,15 @@ import {
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
 import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
+import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
+import { environmentPresentations } from "../../state/environments.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { providerIcons } from "./icons/index.ts";
+import { acpIconPixelSize, collectAcpIconUrls } from "./modelOptions.ts";
 
 const boxLayoutBySize = new Map<number, { readonly width: number; readonly height: number }>();
 function boxLayout(size: number) {
@@ -33,6 +37,37 @@ function isSvgIconUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+function acpIconLoaderFor(url: string, size: number): ImageLoader {
+  // Official ACP registry icons are SVGs; Android BitmapFactory and UIImage cannot decode raw SVG.
+  // Share one 72px raster loader across standard icon slots (12–24pt) and persist SVG text on disk.
+  return isSvgIconUrl(url)
+    ? svgImageLoaderFor(url, acpIconPixelSize(size), { diskCache: true })
+    : imageLoaderFor(url);
+}
+
+const prefetchedAcpIconUrls = new Set<string>();
+
+/**
+ * Prefetches and decodes official ACP registry icons into their shared ImageLoader cache as soon
+ * as environment providers load, so the model picker draws them on frame 0 like bundled icons.
+ */
+export function installAcpIconPrefetch(): () => void {
+  const warm = () => {
+    const providersByEnv = appAtomRegistry.get(environmentPresentations.providersByEnvironmentAtom);
+    for (const url of collectAcpIconUrls(providersByEnv.values())) {
+      if (prefetchedAcpIconUrls.has(url)) continue;
+      prefetchedAcpIconUrls.add(url);
+      void acpIconLoaderFor(url, 24)
+        .loadImage()
+        .catch(() => {
+          prefetchedAcpIconUrls.delete(url);
+        });
+    }
+  };
+  warm();
+  return appAtomRegistry.subscribe(environmentPresentations.providersByEnvironmentAtom, warm);
 }
 
 function acpImageStyle(tintColor: string, opacity?: number): ImageStyleProps {
@@ -69,13 +104,10 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
   const acpIconUrl =
     props.driver === "acpRegistry" ? resolveOfficialAcpRegistryIconUrl(props.iconUrl) : null;
   if (acpIconUrl !== null) {
-    // Official ACP registry icons are SVGs; Android BitmapFactory and UIImage cannot decode raw SVG.
-    const loader = isSvgIconUrl(acpIconUrl)
-      ? svgImageLoaderFor(acpIconUrl, Math.max(48, Math.round(props.size * 3)))
-      : imageLoaderFor(acpIconUrl);
     return (
       <Image
-        image={loader}
+        image={acpIconLoaderFor(acpIconUrl, props.size)}
+        decodeSize="original"
         resizeMode="contain"
         layout={sizeLayout}
         style={acpImageStyle(theme.foreground, props.opacity)}
