@@ -440,10 +440,13 @@ export function restoreDefaults(
   const settings = sources.filter(({ resettable, locked }) => resettable && locked === null);
   // The question can stay open while the settings change, so this runs again once it is answered.
   const plan = (current: ReadonlyArray<SourcesTarget>) =>
-    resetSettingsWrites(
-      current,
-      settings.map(({ key }) => key),
-    );
+    [...new Set(current.map(({ environment }) => environment.environmentId))].flatMap((id) => {
+      const there = current.filter(({ environment }) => environment.environmentId === id);
+      const policy = there[0]?.environment.serverConfig.managedPolicy;
+      // The server refuses the whole write if a policy has locked one of them by now.
+      const keys = settings.flatMap(({ key }) => (isManagedSettingPath(policy, key) ? [] : [key]));
+      return resetSettingsWrites(there, keys);
+    });
   const writes = plan(targets);
   if (writes.length === 0) return null;
   const count = settings.length;
