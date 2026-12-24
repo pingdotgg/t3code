@@ -1,6 +1,6 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
-import type { PullRequestActor } from "@t3tools/contracts";
+import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
 import { Image } from "expo-image";
 import { useGT, select } from "gt-react-native";
@@ -16,6 +16,7 @@ export function PullRequestReadStatus(props: {
   readonly pending: boolean;
   readonly error: string | null;
   readonly terminology: ChangeRequestTerminology;
+  readonly onOpenSettings?: () => void;
 }) {
   const gt = useGT();
   return props.pending ? (
@@ -31,6 +32,9 @@ export function PullRequestReadStatus(props: {
         },
       )}`}
       detail={props.error}
+      {...(props.onOpenSettings === undefined
+        ? {}
+        : { actionLabel: gt`Open settings`, onAction: props.onOpenSettings })}
       variant="plain"
     />
   ) : null;

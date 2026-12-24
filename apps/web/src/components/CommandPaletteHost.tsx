@@ -1,6 +1,6 @@
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { useGT } from "gt-react";
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   dispatchCommandPalette,
   getCommandPaletteReturnFocus,
@@ -12,6 +12,7 @@ import { ComposerHandleContext, useComposerHandleContext } from "../composerHand
 import { trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
 import { cn } from "../lib/utils";
 import { restoreWorkspaceFocusFromPalette } from "../lib/workspaceFocus";
+import { useConnectedEnvironmentIds } from "../state/environments";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import type {
@@ -35,6 +36,7 @@ export interface CommandPaletteDialogProps {
     context: CommandPaletteReturnContext,
   ) => void;
   readonly initialContext: CommandPaletteReturnContext | undefined;
+  readonly submenuEscapeRef: RefObject<(() => boolean) | null>;
 }
 
 // Keep the input available on the first shortcut, even on a slow remote connection.
@@ -43,6 +45,8 @@ function PaletteSession(props: CommandPaletteDialogProps) {
   const gt = useGT();
   const [typed, setTyped] = useState<string>();
   const [composition, setComposition] = useState<PromiseWithResolvers<void>>();
+  // Before a view opens, only a connected environment can be the default browse target.
+  const canBrowsePaths = useConnectedEnvironmentIds().length > 0 && props.mode === "command";
   const intent = props.openIntent;
   // Submenus pop on Backspace and the folder picker seeds its path in the loaded view;
   // typing there before it loads would skip both.
@@ -65,7 +69,7 @@ function PaletteSession(props: CommandPaletteDialogProps) {
       mode="none"
       value={typed ?? initial}
       onValueChange={(next) =>
-        setTyped(props.mode === "command" ? resolvePastedPath(typed ?? initial, next) : next)
+        setTyped(canBrowsePaths ? resolvePastedPath(typed ?? initial, next) : next)
       }
       inputProps={{
         disabled: !acceptsTyping,
@@ -96,6 +100,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   const openChildSearch = (mode: "files" | "content", context: CommandPaletteReturnContext) =>
     dispatchCommandPalette({ _tag: "OpenChildSearch", mode, context });
   const composerHandleRef = useRef<ChatComposerHandle | null>(null);
+  const submenuEscapeRef = useRef<(() => boolean) | null>(null);
 
   return (
     <ComposerHandleContext value={composerHandleRef}>
@@ -113,6 +118,15 @@ export function CommandPalette({ children }: { children: ReactNode }) {
             dispatchCommandPalette({ _tag: "BackToCommand" });
             return;
           }
+          if (
+            !open &&
+            eventDetails.reason === "escape-key" &&
+            state.mode === "command" &&
+            submenuEscapeRef.current?.()
+          ) {
+            eventDetails.cancel();
+            return;
+          }
           setOpen(open);
         }}
       >
@@ -126,6 +140,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           setOpen={setOpen}
           openChildSearch={openChildSearch}
           initialContext={state.restoredSearch}
+          submenuEscapeRef={submenuEscapeRef}
         />
       </CommandDialog>
     </ComposerHandleContext>

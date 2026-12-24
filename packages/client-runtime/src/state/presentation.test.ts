@@ -1,7 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
 import {
@@ -168,6 +171,27 @@ describe("presentations with providers", () => {
     } finally {
       stopPresentations();
       stopSummaries();
+      h.registry.dispose();
+    }
+  });
+});
+
+describe("connection subscriptions", () => {
+  it("does not notify connection readers when only the server config changes", () => {
+    const h = harness();
+    const atom = h.full.connectionAtom(FIRST);
+    let notifications = 0;
+    const stop = h.registry.subscribe(atom, () => {
+      notifications += 1;
+    });
+    try {
+      const connection = h.registry.get(atom);
+      h.registry.set(h.configs(FIRST), config("/elsewhere"));
+      expect(h.registry.get(h.full.presentationAtom(FIRST))?.serverConfig?.cwd).toBe("/elsewhere");
+      expect(h.registry.get(atom)).toBe(connection);
+      expect(notifications).toBe(0);
+    } finally {
+      stop();
       h.registry.dispose();
     }
   });

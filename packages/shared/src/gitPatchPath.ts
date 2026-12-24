@@ -33,24 +33,23 @@ const fromUtf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** Include the a/ or b/ prefix in the quoted token, as Git does. */
 export function quoteGitPatchPath(path: string): string {
+  if (!/["\\\x00-\x1f\x7f]/.test(path)) return path;
+
   let body = "";
-  let quoting = false;
   for (const character of path) {
     const escape = ESCAPE_BY_CHARACTER.get(character);
     if (escape !== undefined) {
       body += escape;
-      quoting = true;
       continue;
     }
     const code = character.codePointAt(0) ?? 0;
     if (code < LOWEST_PRINTABLE || code === DELETE_CHARACTER) {
       body += `\\${code.toString(8).padStart(3, "0")}`;
-      quoting = true;
       continue;
     }
     body += character;
   }
-  return quoting ? `${QUOTE}${body}${QUOTE}` : path;
+  return `${QUOTE}${body}${QUOTE}`;
 }
 
 // Octal escapes represent bytes; rejoin before UTF-8 decoding.
@@ -61,7 +60,8 @@ function unescapeBody(body: string): string {
   let literal = "";
   const flush = () => {
     if (literal.length === 0) return;
-    bytes.push(...utf8.encode(literal));
+    if (/[^\x00-\x7f]/.test(literal)) bytes.push(...utf8.encode(literal));
+    else for (let index = 0; index < literal.length; index++) bytes.push(literal.charCodeAt(index));
     literal = "";
   };
   let at = 0;

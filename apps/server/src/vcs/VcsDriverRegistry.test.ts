@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as VcsProcess from "./VcsProcess.ts";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
@@ -75,12 +75,19 @@ describe("VcsDriverRegistry", () => {
 
         yield* fs.makeDirectory(path.join(repoDir, ".git"));
 
-        assert.equal(
-          (yield* registry.detect({ cwd: repoDir, requestedKind: "git" }))?.repository.rootPath,
-          repoDir,
+        const [preparation, foreground] = yield* Effect.all(
+          [
+            registry
+              .detect({ cwd: repoDir })
+              .pipe(Effect.provideService(VcsProcess.CheckpointPreparation, true)),
+            registry.detect({ cwd: repoDir, requestedKind: "git" }),
+          ],
+          { concurrency: "unbounded" },
         );
+        assert.equal(preparation?.repository.rootPath, repoDir);
+        assert.equal(foreground?.repository.rootPath, repoDir);
         assert.equal((yield* registry.resolve({ cwd: repoDir })).repository.rootPath, repoDir);
-        assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 2);
+        assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 3);
       }).pipe(Effect.provide(makeDiskBackedLayer(repoDir, calls)));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );

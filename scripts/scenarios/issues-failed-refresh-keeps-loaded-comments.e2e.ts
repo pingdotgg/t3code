@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import type { IssueComment, IssueDetail, IssueRef } from "@t3tools/contracts";
+import type { IssueComment, IssueDetail, IssueRef } from "@t3tools/contracts/issue";
 import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
