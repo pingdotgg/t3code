@@ -16305,22 +16305,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return existing;
           }
+          const holdsBackgroundWork = Effect.fnUntraced(function* (live: ClaudeLiveQueryContext) {
+            return (
+              (yield* liveProcessRunsBackgroundWork(live)) ||
+              (yield* owedWakeTasksForNativeThread(live.nativeThreadId)).length > 0
+            );
+          });
           // A changed folder list, renewed token, MCP server or skill switch alone must not end
           // background work, including a finished task whose notification has not arrived yet; a
           // later process picks them up.
-          const keepsBackgroundWork =
+          const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !hasClaudeQueryEnded(existing) &&
+            existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
-            ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0);
-          const queryPolicyKey = keepsBackgroundWork
-            ? existing.queryPolicyKey
-            : openedQueryPolicyKey;
-          // Changing or removing a command server closes its route. Only that server stops working.
-          const needsStdioRoute = (live: ClaudeLiveQueryContext) =>
-            !keepsBackgroundWork && live.query.lostStdioRoute?.() === true;
+            (yield* holdsBackgroundWork(existing))
+              ? existing.queryPolicyKey
+              : openedQueryPolicyKey;
+          // A lost command server only stops its own tools, so background work outranks it. Read
+          // at each check: the work can end while this turn is still being prepared.
+          const needsStdioRoute = Effect.fnUntraced(function* (live: ClaudeLiveQueryContext) {
+            return live.query.lostStdioRoute?.() === true && !(yield* holdsBackgroundWork(live));
+          });
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
           const promptSuggestions = canSuggestPrompt(turnInput) && promptSuggestionsSetting;
           let replaceIdleProcess = false;
@@ -16414,7 +16421,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             canReuse &&
             existing.selection.queryIdentity !== compiledSelection.queryIdentity &&
-            !needsStdioRoute(existing)
+            !(yield* needsStdioRoute(existing))
           ) {
             // Claude Code refuses some switches, such as to a model the organization restricts.
             // The replacement process starts on the pick, and Claude Code settles the model there.
@@ -16428,7 +16435,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             canReuse &&
             !hasClaudeQueryEnded(existing) &&
-            !needsStdioRoute(existing) &&
+            !(yield* needsStdioRoute(existing)) &&
             existing.selection.queryIdentity === compiledSelection.queryIdentity
           ) {
             // A denied ExitPlanMode leaves Claude in plan mode. Restore only from plan:
@@ -16451,7 +16458,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               (yield* Ref.get(queryContext)) === existing &&
               !hasClaudeQueryEnded(existing) &&
-              !needsStdioRoute(existing)
+              !(yield* needsStdioRoute(existing))
             ) {
               return existing;
             }

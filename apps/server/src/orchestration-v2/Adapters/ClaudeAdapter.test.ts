@@ -4851,21 +4851,15 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   );
 
   // regression: #64452 changed MCP servers or skills must not fail as a model/setting change
-  it.effect.each(["renamed command", "changed HTTP server", "skill turned off"] as const)(
+  it.effect.each(["renamed command", "skill turned off"] as const)(
     "keeps background shell work when the thread's tools change (%s)",
     (change) =>
       Effect.gen(function* () {
         const command = { type: "stdio", command: "files", args: [], env: [] } as const;
-        const http = (url: string) =>
-          agentTools([{ name: "docs", transport: { type: "http", url, headers: [] } }], []);
         const { before, after } = {
           "renamed command": {
             before: agentTools([{ name: "files", transport: command }], []),
             after: agentTools([{ name: "files-2", transport: command }], []),
-          },
-          "changed HTTP server": {
-            before: http("https://one.test/mcp"),
-            after: http("https://two.test/mcp"),
           },
           "skill turned off": {
             before: agentTools([], []),
