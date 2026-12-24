@@ -159,6 +159,27 @@ describe("Spec: Run Execution", () => {
     },
   );
 
+  it.effect("[#38930] keeps a roster clear that arrives before a follow-up's turn starts", () => {
+    const t1 = Thread.ref("roster-clear-before-follow-up");
+    return story(
+      Story.runningTurn(t1, "start a build in the background"),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "running-build", kind: "command" }])),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      // The follow-up's run has claimed the provider thread; its turn has not started.
+      Story.whenBeforeEffects(
+        Thread.send(t1, "also check the migration"),
+        Provider.noWait(Provider.backgroundTasks(t1, [])),
+      ),
+      Story.turnStarts(t1, "also check the migration"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(p.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
+      }),
+    );
+  });
+
   it.effect.each([true, false] as const)(
     "records lost background work on idle session exit and wakes only when awaited (%s)",
     (awaited) => {
