@@ -32,8 +32,9 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import {
   OPENCODE_2_STILL_STOPPING,
   OPENCODE_PROVIDER,
-  openCode2McpServerNames,
   t3McpServerName,
+  t3McpSlotName,
+  userMcpServerName,
 } from "@t3tools/provider-opencode/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
@@ -121,14 +122,23 @@ const ev = (
   ...(label === undefined ? {} : { label }),
 });
 
-// A server T3 started numbers the threads of a directory; this file's thread is always the first.
-const T3_MCP = openCode2McpServerNames(0);
+// A server T3 started numbers the loaded threads of a directory; one alone is the first.
+const T3_MCP = { t3: t3McpSlotName(0) };
 const mcpRulesFor = (server: string) => [
   rule("t3-code-*", "*", "deny"),
   rule(`${server}_*`, "*", "allow"),
   rule("t3u-*", "*", "deny"),
 ];
 const externalMcpRules = mcpRulesFor("t3-code-c26f2f1fb6fbbcc2");
+const httpMcpServer = (name: string) => ({
+  name,
+  transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
+});
+/** The names OpenCode gets for user servers with these settings, whatever thread has them. */
+const userMcpNames = Effect.fnUntraced(function* (servers: ReadonlyArray<string>) {
+  const names = yield* Effect.forEach(servers, (name) => userMcpServerName(httpMcpServer(name)));
+  return (server: string) => names[servers.indexOf(server)]!;
+});
 const automationRules = [
   rule("automation_create", "*", "deny"),
   rule("automation_update", "*", "deny"),
@@ -3277,55 +3287,150 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       // OpenCode prints the names near the top of its system prompt, so a name that differs
       // per thread ends the prefix the model provider can reuse from its prompt cache.
       assert.deepEqual(second, first);
-      // OpenCode registers servers per directory, so a second thread there needs names of its own.
-      const beside = yield* namesFor(ThreadId.make("thread:beside-first"), "/work/first");
-      assert.lengthOf(beside, 2);
-      assert.isEmpty(beside.filter((name) => first.includes(name)));
     }),
   );
 
-  it.effect("takes a thread's old MCP names from its subagents before moving them", () =>
+  it.effect("numbers T3's MCP server per directory and passes a number on at unload", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      const docs = (yield* userMcpNames(["docs"]))("docs");
+      const sessions = [
+        "ses_f148ca2deffeNumberedThreadA0",
+        "ses_f148ca2deffeNumberedThreadB0",
+        "ses_f148ca2deffeNumberedThreadC0",
+      ];
+      const [A, B, C] = sessions as [string, string, string];
+      const ids = sessions.map((sid) => ThreadId.make(`thread:${sid}`));
+      for (const id of ids) {
+        yield* Effect.addFinalizer(() => mcp.clear(id));
+        yield* setMcpSession(
+          mcp,
+          { servers: [httpMcpServer("docs")], disabledSkills: [], fingerprint: "docs" },
+          id,
+        );
+      }
+      const added: Array<string> = [];
+      const rules = (number: number) => [
+        rule("*", "*", "allow"),
+        ...mcpRulesFor(t3McpSlotName(number)),
+        rule(`${docs}_*`, "*", "allow"),
+        ...automationRules,
+      ];
+      // A saved thread asks for the number in its rules; `expected` is the one it gets.
+      const resume = (sid: string, stored: number, expected: number) => [
+        ...reqData(
+          "session.get",
+          { sessionID: sid },
+          sessionInfo({ id: sid, permissions: rules(stored) }),
+        ),
+        ...openRequests([], [], sid),
+        ...activeSeq(),
+        ...(stored === expected
+          ? []
+          : [
+              ...req("session.list", { parentID: sid }, { data: [], cursor: {} }),
+              ...req("session.update", { sessionID: sid, permissions: rules(expected) }),
+            ]),
+      ];
+      const turn = (sid: string) => [
+        ...req("mcp.add", "<any>"),
+        ...req("mcp.add", "<any>"),
+        ...req("mcp.list", "<any>", { location: { directory: WORK }, data: [] }),
+        ...req("session.instructions.entry.put", "<any>"),
+        ...promptSeq("<any>", undefined, sid),
+        execOk(sid),
+      ];
+      const harness = yield* openHarness(
+        [
+          ...opening,
+          ...resume(A, 0, 0),
+          ...turn(A),
+          // B is loaded beside A, so it cannot keep the number its rules name.
+          ...resume(B, 0, 1),
+          ...turn(B),
+          ...req("mcp.remove", "<any>"),
+          // A is unloaded: C keeps the first number, and the user's server stays for B.
+          ...resume(C, 0, 0),
+          ...turn(C),
+          // Shutdown: B's and C's T3 servers, and the user's server once.
+          ...req("mcp.remove", "<any>"),
+          ...req("mcp.remove", "<any>"),
+          ...req("mcp.remove", "<any>"),
+        ],
+        {
+          beforeResponse: (path) =>
+            Effect.sync(() => {
+              const name = /\/mcp\/([^/]+)$/.exec(path)?.[1];
+              if (name !== undefined) added.push(name);
+            }),
+        },
+      );
+      const load = Effect.fnUntraced(function* (index: number) {
+        const thread = yield* harness.ensureThread({
+          threadId: ids[index]!,
+          existingProviderThread: baseProviderThread(yield* DateTime.now, {
+            id: ProviderThreadId.make(`provider-thread:opencode2-adapter:${index}`),
+            appThreadId: ids[index]!,
+            nativeThreadRef: {
+              driver: OPENCODE_PROVIDER,
+              nativeId: sessions[index]!,
+              strength: "strong",
+            },
+          }),
+        });
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+        return thread;
+      });
+      const first = yield* load(0);
+      yield* load(1);
+      yield* harness.session.unloadThread!({ providerThread: first.currentProviderThread() });
+      yield* load(2);
+      // Each turn adds T3's server and the user's; between B and C, A's T3 server is removed.
+      assert.deepEqual(added, [
+        t3McpSlotName(0),
+        docs,
+        t3McpSlotName(1),
+        docs,
+        t3McpSlotName(0),
+        t3McpSlotName(0),
+        docs,
+      ]);
+    }),
+  );
+
+  it.effect("takes a thread's old MCP number from its subagents before moving them", () =>
     Effect.gen(function* () {
       const [from, to] = ["/work/opencode2-moved-from", "/work/opencode2-moved-to"];
-      const mover = ThreadId.make("thread:mover");
-      const resume = Effect.fnUntraced(function* (
-        id: ThreadId,
-        cwd: string,
-        location: string,
-        entries: ReadonlyArray<ProviderReplayEntry>,
-      ) {
-        const adapter = yield* openCode2ReplayAdapter([
-          ...opening,
-          ...reqData(
-            "session.get",
-            { sessionID: SESSION },
-            sessionInfo({ location: { directory: location } }),
-          ),
-          ...openRequests(),
-          ...activeSeq(),
-          ...entries,
-        ]);
-        const harness = yield* AdapterHarness.open(adapter, {
-          threadId: id,
-          providerSessionId,
-          modelSelection: bigPickle,
-          runtimePolicy: policy("full-access", cwd),
-        });
-        yield* harness.ensureThread({
-          existingProviderThread: baseProviderThread(yield* DateTime.now, { appThreadId: id }),
-        });
-      }, Effect.scoped);
-      // Each is the first thread of its directory, so both have the first number.
-      yield* resume(mover, from, from, []);
-      yield* resume(ThreadId.make("thread:resident"), to, to, []);
-      const renamed = mcpRulesFor(openCode2McpServerNames(1).t3);
-      yield* resume(mover, to, from, [
+      const RESIDENT = "ses_f148ca2deffeResidentThread00";
+      const resident = ThreadId.make("thread:resident");
+      const resume = (sid: string, location: string) => [
+        ...reqData(
+          "session.get",
+          { sessionID: sid },
+          sessionInfo({ id: sid, location: { directory: location } }),
+        ),
+        ...openRequests([], [], sid),
+        ...activeSeq(),
+      ];
+      const harness = yield* openHarness([
+        ...opening,
+        ...dirModels(from),
+        ...resume(SESSION, from),
+        ...dirModels(to),
+        ...resume(RESIDENT, to),
+        // Both were the first thread of their directory. The moved one takes the second number.
+        ...reqData(
+          "session.get",
+          { sessionID: SESSION },
+          sessionInfo({ location: { directory: from } }),
+        ),
         ...req(
           "session.list",
           { parentID: SESSION },
           { data: [sessionInfo({ id: CHILD, parentID: SESSION })], cursor: {} },
         ),
-        // The subagent copied the rules that allow the number the other thread holds in `to`.
         ...req("session.update", {
           sessionID: CHILD,
           permissions: t3Rules.filter((entry) => entry.action !== `${T3_MCP.t3}_*`),
@@ -3333,10 +3438,32 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...req("session.list", { parentID: CHILD }, { data: [], cursor: {} }),
         ...req("session.update", {
           sessionID: SESSION,
-          permissions: [rule("*", "*", "allow"), ...renamed, ...automationRules],
+          permissions: [
+            rule("*", "*", "allow"),
+            ...mcpRulesFor(t3McpSlotName(1)),
+            ...automationRules,
+          ],
         }),
         ...req("session.move", { sessionID: SESSION, directory: to }),
       ]);
+      const now = yield* DateTime.now;
+      yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(now),
+        runtimePolicy: { cwd: from },
+      });
+      yield* harness.ensureThread({
+        threadId: resident,
+        runtimePolicy: { cwd: to },
+        existingProviderThread: baseProviderThread(now, {
+          id: ProviderThreadId.make("provider-thread:opencode2-adapter:resident"),
+          appThreadId: resident,
+          nativeThreadRef: { driver: OPENCODE_PROVIDER, nativeId: RESIDENT, strength: "strong" },
+        }),
+      });
+      yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(now),
+        runtimePolicy: { cwd: to },
+      });
     }),
   );
 
@@ -3344,7 +3471,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+      const uMcp = yield* userMcpNames(["docs", "docs_wiki"]);
       const setTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
         setMcpSession(mcp, {
           servers: servers.map((name) => ({
@@ -3446,7 +3573,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
-        const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+        const uMcp = yield* userMcpNames(["alpha", "beta", "gamma"]);
         const servers = ["alpha", "beta", "gamma"];
         yield* setMcpSession(mcp, {
           servers: servers.map((name) => ({
@@ -3505,7 +3632,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           {
             external: true,
             beforeResponse: (path) =>
-              path.endsWith("/t3u-c26f2f1f-alpha") ? Deferred.await(addAlpha) : Effect.void,
+              path.endsWith(`/${uMcp("alpha")}`) ? Deferred.await(addAlpha) : Effect.void,
           },
         );
         const thread = yield* harness.ensureThread({
@@ -4228,7 +4355,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             permissions: [
               rule("*", "*", "allow"),
               // The source thread holds the first number where the fork is made.
-              ...mcpRulesFor(openCode2McpServerNames(1).t3),
+              ...mcpRulesFor(t3McpSlotName(1)),
               ...automationRules,
             ],
           }),

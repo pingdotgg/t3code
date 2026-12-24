@@ -17,7 +17,7 @@ import {
 } from "@opencode/client/effect";
 import * as Shell from "@opencode/schema/shell";
 import { Mcp } from "@opencode/schema/mcp";
-import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
+import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import {
   type MessageId,
   type PlanId,
@@ -61,7 +61,6 @@ import * as Fiber from "effect/Fiber";
 import * as P from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
-import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
@@ -334,10 +333,11 @@ interface ThreadState {
   mcp:
     | { readonly name: string; readonly directory: string; readonly credential: string }
     | undefined;
-  /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
+  /** The user's MCP servers this thread uses, each shared with the directory's other threads. */
   userMcp: Array<{
     readonly name: string;
     readonly directory: string;
+    readonly owners: Set<ThreadState>;
     start?: {
       readonly fiber: Fiber.Fiber<void>;
       /** Ends with the start, or before it when that takes too long. */
@@ -384,8 +384,8 @@ interface PendingRequest {
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
 
 /** OpenCode names tools `<server>_<tool>` and models reject names over 64 chars; a short hashed
- * server name leaves room for the longest T3 tool name. Used on external servers only: see
- * `numberedMcpServerNames`. */
+ * server name leaves room for the longest T3 tool name. An external server gets no T3 server, so
+ * there the name only appears in rules; a server T3 started uses `t3McpSlotName`. */
 export const t3McpServerName = Effect.fn("t3McpServerName")(function* (threadId: string) {
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
@@ -394,70 +394,125 @@ export const t3McpServerName = Effect.fn("t3McpServerName")(function* (threadId:
   return `t3-code-${Hex.encode(digest).slice(0, 16)}`;
 });
 
+const encodeUserMcpPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const sortedEntries = (record: Record<string, string>) =>
+  Object.entries(record).toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+
 /**
- * The user's servers are registered per directory like T3's own, so each
- * thread registers its own copies under `t3u-<thread digest>-<name>` (at most
- * 61 characters, under OpenCode's 64) and its rules allow only those.
+ * OpenCode prints server names early in its system prompt, so a name must not differ per thread.
+ * Threads whose settings give them the same server share one registration in a directory, under
+ * `t3u-<config digest>-<name>` (at most 61 characters, under OpenCode's 64).
  */
-const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId: string) {
+export const userMcpServerName = Effect.fn("userMcpServerName")(function* (
+  server: ResolvedMcpServer,
+) {
   const crypto = yield* Digest.Digest;
+  const payload =
+    server.transport.type === "stdio"
+      ? [
+          server.name,
+          server.transport.command,
+          server.transport.args,
+          sortedEntries(mcpServerVariableRecord(server.transport.env)),
+        ]
+      : [
+          server.name,
+          server.transport.url,
+          sortedEntries(mcpServerVariableRecord(server.transport.headers)),
+        ];
   const digest = yield* crypto
-    .digest(Digest.sha256, new TextEncoder().encode(threadId))
+    .digest(Digest.sha256, new TextEncoder().encode(encodeUserMcpPayload(payload)))
     .pipe(Effect.orDie);
-  return `t3u-${Hex.encode(digest).slice(0, 8)}`;
+  return `t3u-${Hex.encode(digest).slice(0, 8)}-${server.name}`;
 });
 
-/**
- * OpenCode prints MCP server names early in its system prompt, so on a server T3 started a thread
- * takes the lowest number free in its directory (registrations are per directory) instead of a
- * name from its id, which no other thread's prompt cache holds. A number is never passed on:
- * saved sessions keep rules allowing it, also from earlier runs, hence the part made per process.
- */
-let mcpRun: string | undefined;
-export const mcpNameRun = Effect.gen(function* () {
-  mcpRun ??= (yield* Random.nextIntBetween(0, 0xffffff)).toString(16).padStart(6, "0");
-  return mcpRun;
-});
-interface McpNumber {
-  number: number | undefined;
-  readonly directories: Set<string>;
-  /** Subagent sessions may still allow a number this thread gave up. */
-  stale: boolean;
-}
-const mcpNumbers = new Map<string, McpNumber>();
-const mcpNumberHolders = new Map<string, Map<number, string>>();
-
-/** The thread's number, unique among threads in every directory it has been given. */
-const claimMcpNumber = (threadId: string, directories: ReadonlyArray<string>): McpNumber => {
-  let held = mcpNumbers.get(threadId);
-  if (held === undefined) {
-    held = { number: undefined, directories: new Set(), stale: false };
-    mcpNumbers.set(threadId, held);
+/** T3's server on a server T3 started: the thread's number in its directory, see `makeMcpNumbers`. */
+export const t3McpSlotName = (number: number) => `t3-code-${number}`;
+const storedMcpNumber = (rules: ReadonlyArray<Rule> | undefined) => {
+  for (const { action, effect } of rules ?? []) {
+    const number = effect === "allow" ? /^t3-code-(\d{1,4})_\*$/.exec(action)?.[1] : undefined;
+    if (number !== undefined) return Number(number);
   }
-  const fresh = directories.filter((directory) => !held.directories.has(directory));
-  if (fresh.length === 0 && held.number !== undefined) return held;
-  for (const directory of fresh) {
-    held.directories.add(directory);
-    if (!mcpNumberHolders.has(directory)) mcpNumberHolders.set(directory, new Map());
-  }
-  const holders = [...held.directories].map((directory) => mcpNumberHolders.get(directory)!);
-  const free = (number: number) =>
-    holders.every((holder) => (holder.get(number) ?? threadId) === threadId);
-  if (held.number === undefined || !free(held.number)) {
-    held.stale ||= held.number !== undefined;
-    let number = 0;
-    while (!free(number)) number++;
-    held.number = number;
-  }
-  for (const holder of holders) holder.set(held.number, threadId);
-  return held;
+  return undefined;
 };
 
-/** Short enough that a user's server name keeps the room it had under OpenCode's 64 characters. */
-export const numberedMcpServerNames = (run: string, number: number) => ({
-  t3: `t3-code-${run}-${number.toString(36)}`,
-  user: `t3u-${run}-${number.toString(36)}`,
-});
+interface McpNumber {
+  number: number;
+  /** Every number the thread has had since it was loaded: its subagents may still allow them. */
+  readonly numbers: Set<number>;
+  readonly directories: Set<string>;
+  readonly sessions: Set<string>;
+  /** Subagents may allow a number the thread's own rules no longer name. */
+  stale: boolean;
+  /** OpenCode may still hold a registration under one of its numbers. */
+  pinned: boolean;
+}
+
+/**
+ * T3's server carries the thread's credential and OpenCode registers servers per directory, so
+ * loaded threads of a directory need different names. Each takes the lowest free number and gives
+ * it back when it unloads; a thread loaded again asks for the number its saved rules name.
+ */
+const makeMcpNumbers = () => {
+  const threads = new Map<string, McpNumber>();
+  const holders = new Map<string, Map<number, string>>();
+  const holdersIn = (directory: string) => {
+    let held = holders.get(directory);
+    if (held === undefined) holders.set(directory, (held = new Map()));
+    return held;
+  };
+  return {
+    get: (threadId: string) => threads.get(threadId),
+    /** Undefined when the thread's number is taken in a new directory and it may not change. */
+    claim: (
+      threadId: string,
+      directories: ReadonlyArray<string>,
+      options: { readonly prefer?: number | undefined; readonly renumber: boolean },
+    ) => {
+      const held = threads.get(threadId);
+      const fresh = directories.filter((directory) => held?.directories.has(directory) !== true);
+      if (held !== undefined && fresh.length === 0) return held;
+      const all = [...(held?.directories ?? []), ...fresh];
+      const free = (number: number) =>
+        all.every((directory) => (holdersIn(directory).get(number) ?? threadId) === threadId);
+      const wanted = held?.number ?? options.prefer;
+      let number = wanted;
+      if (number === undefined || !free(number)) {
+        if (held !== undefined && !options.renumber) return undefined;
+        number = 0;
+        while (!free(number)) number++;
+      }
+      const next = held ?? {
+        number,
+        numbers: new Set<number>(),
+        directories: new Set<string>(),
+        sessions: new Set<string>(),
+        stale: false,
+        pinned: false,
+      };
+      next.stale ||= wanted !== undefined && wanted !== number;
+      next.number = number;
+      next.numbers.add(number);
+      for (const directory of fresh) next.directories.add(directory);
+      for (const directory of next.directories) holdersIn(directory).set(number, threadId);
+      threads.set(threadId, next);
+      return next;
+    },
+    release: (threadId: string, sessionId: string) => {
+      const held = threads.get(threadId);
+      held?.sessions.delete(sessionId);
+      if (held === undefined || held.pinned || held.sessions.size > 0) return;
+      threads.delete(threadId);
+      for (const directory of held.directories) {
+        const taken = holders.get(directory);
+        for (const number of held.numbers) {
+          if (taken?.get(number) === threadId) taken.delete(number);
+        }
+        if (taken?.size === 0) holders.delete(directory);
+      }
+    },
+  };
+};
 
 /**
  * The rules that keep T3's MCP servers to their own thread, after the mode's:
@@ -908,8 +963,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const declineNotes = new Set<string>();
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
-  const userMcpPrefixFor = (threadId: string) =>
-    userMcpServerPrefix(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
+  const userMcpNamesFor = (servers: ReadonlyArray<ResolvedMcpServer>) =>
+    Effect.forEach(servers, userMcpServerName).pipe(Effect.provideService(Digest.Digest, crypto));
+  /** Shared by this server's provider sessions, which register in the same directories. */
+  const mcpNumbers = makeMcpNumbers();
 
   const borrow = Effect.gen(function* () {
     const lent = yield* Deferred.make<
@@ -956,24 +1013,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const trimmed = normalized.replace(/\/+$/, "");
       return trimmed.length === 0 ? "/" : trimmed;
     };
-    /**
-     * Other clients of an external server can move a thread's sessions where T3 cannot see it, so
-     * there a thread keeps names nobody else can have.
-     */
-    const mcpNamesFor = Effect.fnUntraced(function* (
-      threadId: string,
-      directories: ReadonlyArray<string>,
-    ) {
-      if (connection.external) {
-        return {
-          t3: yield* mcpServerNameFor(threadId),
-          user: yield* userMcpPrefixFor(threadId),
-          stale: undefined,
-        };
-      }
-      const held = claimMcpNumber(threadId, directories.map(directoryKey));
-      return { ...numberedMcpServerNames(yield* mcpNameRun, held.number!), stale: held };
-    });
+    const t3McpNameFor = (threadId: string) =>
+      connection.external
+        ? mcpServerNameFor(threadId)
+        : Effect.sync(() => {
+            const number = mcpNumbers.get(threadId)?.number;
+            return number === undefined ? undefined : t3McpSlotName(number);
+          });
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
@@ -1713,9 +1759,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emitNode(state, turn, nativeId, "tool_call", settled, startedAt, completedAt);
       const mcpOwnerThreadId = rootOf(state).providerThread.appThreadId ?? turn.input.threadId;
       const mcpServerName =
-        status === "running"
-          ? undefined
-          : (yield* mcpNamesFor(mcpOwnerThreadId, [rootOf(state).directory])).t3;
+        status === "running" ? undefined : yield* t3McpNameFor(mcpOwnerThreadId);
       const nestedSentMessages: Array<{
         readonly index: number;
         readonly messageId: string;
@@ -4731,15 +4775,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ? undefined
           : (yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools;
       const servers = tools?.servers ?? [];
-      const names =
-        appThreadId === null ? undefined : yield* mcpNamesFor(appThreadId, [thread.directory]);
-      const mcpServers =
-        names === undefined ? [] : servers.map((server) => `${names.user}-${server.name}`);
+      // A new thread takes its number here; a loaded one has it from its resume or fork.
+      if (appThreadId !== null && !connection.external) {
+        mcpNumbers.claim(appThreadId, [directoryKey(thread.directory)], { renumber: false });
+      }
+      const mcpServers = appThreadId === null ? [] : yield* userMcpNamesFor(servers);
       return sessionRules(
         policy,
         paths,
         policy.runtimeMode === "full-access" ? [] : thread.grants,
-        names?.t3 ?? null,
+        appThreadId === null ? null : ((yield* t3McpNameFor(appThreadId)) ?? null),
         {
           // External servers never receive T3's scheduler. A temporary MCP failure on a managed
           // server must not silently send a follow-up outside the thread.
@@ -4755,6 +4800,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
       const root = rootOf(state);
+      const held =
+        root.providerThread.appThreadId === null
+          ? undefined
+          : mcpNumbers.get(root.providerThread.appThreadId);
+      // The thread's saved rules name its old number until its subagents allow none, so what a
+      // subagent allows is always the number in those rules or nothing, also after a crash.
+      if (held?.stale === true) {
+        if (root !== state) return;
+        yield* dropSubagentMcpNames(state.sessionId);
+      }
       const rules = yield* rulesFor(state, policy, root.providerThread.appThreadId, root.userMcp);
       if (!sameRules(state.rules, rules)) {
         yield* client.session.update({
@@ -4763,19 +4818,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         });
         state.rules = rules;
       }
+      if (held !== undefined) held.stale = false;
       state.policy = policy;
     });
 
     /**
-     * OpenCode moves a session's subagents with it, each with the rules it copied when it was
-     * made. After the thread changed its number those still allow the old one, which another
-     * thread may hold in the directory they are moved to, so the old names go first. T3 gives a
-     * subagent it calls again the thread's current rules.
+     * A subagent session copies the thread's rules when it is made and OpenCode moves it with the
+     * thread. Once the thread has another number, the old one may be given to another thread, so
+     * the subagents lose it first. T3 gives a subagent it calls again the thread's current rules.
      */
-    const dropStaleMcpNames = Effect.fnUntraced(function* (
-      root: string,
-      names: { readonly t3: string; readonly user: string },
-    ) {
+    const dropSubagentMcpNames = Effect.fnUntraced(function* (root: string) {
       const parents = [root];
       for (const parent of parents) {
         yield* OpenCode2Client.paginate(
@@ -4788,11 +4840,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               parents.push(child.id);
               const rules = child.permissions ?? [];
               const kept = rules.filter(
-                ({ action, effect }) =>
-                  effect !== "allow" ||
-                  !(action.startsWith("t3-code-") || action.startsWith("t3u-")) ||
-                  action.startsWith(`${names.t3}_`) ||
-                  action.startsWith(`${names.user}-`),
+                ({ action, effect }) => effect !== "allow" || !action.startsWith("t3-code-"),
               );
               if (kept.length === rules.length) return;
               yield* client.session.update({ sessionID: child.id, permissions: kept });
@@ -4804,19 +4852,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
-    /** Before T3 moves a thread's session: its number is free where the session is and where it goes. */
-    const claimMcpNamesForMove = Effect.fnUntraced(function* (
+    /** Where a session is and where T3 moves it: the thread's number must be its own in both. */
+    const claimMcpNumber = (
       state: ThreadState,
-      from: string,
-      to: string,
-    ) {
-      const appThreadId = rootOf(state).providerThread.appThreadId;
-      if (appThreadId === null) return;
-      const names = yield* mcpNamesFor(appThreadId, [from, to]);
-      if (names.stale?.stale !== true) return;
-      yield* dropStaleMcpNames(state.sessionId, names);
-      names.stale.stale = false;
-    });
+      directories: ReadonlyArray<string>,
+      prefer?: number,
+    ) => {
+      const root = rootOf(state);
+      const appThreadId = root.providerThread.appThreadId;
+      if (appThreadId === null || connection.external) return;
+      mcpNumbers
+        .claim(appThreadId, directories.map(directoryKey), { prefer, renumber: true })
+        ?.sessions.add(root.sessionId);
+    };
 
     const writeTitle = Effect.fnUntraced(function* (state: ThreadState, title: string) {
       const next = title.trim();
@@ -5122,7 +5170,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     // Gone counts as removed: OpenCode forgets runtime servers when it restarts or evicts a Location.
-    const removeMcp = (mcp: ThreadState["userMcp"][number]) =>
+    const removeMcp = (mcp: Pick<ThreadState["userMcp"][number], "name" | "directory" | "start">) =>
       Effect.suspend(() => (mcp.start ? Fiber.interrupt(mcp.start.fiber) : Effect.void)).pipe(
         Effect.andThen(() =>
           client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
@@ -5139,17 +5187,56 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
 
-    // User servers an unloaded thread failed to remove, retried at shutdown.
-    const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
+    /** The user's servers by directory and name; the threads of a directory share a registration. */
+    const sharedUserMcp = new Map<string, ThreadState["userMcp"][number]>();
+    /** Removals under way: a registration under the same name starts after them. */
+    const userMcpRemovals = new Map<string, Deferred.Deferred<void>>();
+    const userMcpKey = (mcp: { readonly name: string; readonly directory: string }) =>
+      `${directoryKey(mcp.directory)}\0${mcp.name}`;
+
+    /** Takes the thread off the servers it no longer keeps and removes those no thread holds. */
+    const detachUserMcp = Effect.fnUntraced(function* (
+      state: ThreadState,
+      keep: (mcp: ThreadState["userMcp"][number]) => boolean,
+    ) {
+      const dropped = state.userMcp.filter((mcp) => !keep(mcp));
+      state.userMcp = state.userMcp.filter(keep);
+      yield* Effect.forEach(
+        dropped,
+        (mcp) => {
+          const key = userMcpKey(mcp);
+          mcp.owners.delete(state);
+          if (mcp.owners.size > 0 || sharedUserMcp.get(key) !== mcp) return Effect.void;
+          sharedUserMcp.delete(key);
+          const done = Deferred.makeUnsafe<void>();
+          userMcpRemovals.set(key, done);
+          return removeMcp(mcp).pipe(
+            Effect.tap((removed) =>
+              Effect.sync(() => {
+                // Tracked again unless the name is in use anew: the thread's next turn, or
+                // shutdown once the thread is gone, retries the removal.
+                if (removed || sharedUserMcp.has(key)) return;
+                sharedUserMcp.set(key, mcp);
+                if (threads.get(state.sessionId) === state) state.userMcp.push(mcp);
+              }),
+            ),
+            Effect.ensuring(
+              Effect.suspend(() => {
+                if (userMcpRemovals.get(key) === done) userMcpRemovals.delete(key);
+                return Deferred.succeed(done, undefined);
+              }),
+            ),
+          );
+        },
+        { concurrency: 8, discard: true },
+      );
+    });
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
         [
-          ...[...threads.values()].flatMap((state) => [
-            ...(state.mcp === undefined ? [] : [state.mcp]),
-            ...state.userMcp,
-          ]),
-          ...strandedUserMcp,
+          ...[...threads.values()].flatMap((state) => (state.mcp === undefined ? [] : [state.mcp])),
+          ...sharedUserMcp.values(),
         ],
         removeMcp,
         { concurrency: 8, discard: true },
@@ -5163,7 +5250,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
      */
     const prepareUserMcp = Effect.fnUntraced(function* (
       state: ThreadState,
-      prefix: string,
+      names: ReadonlyMap<string, string>,
       directory: string,
       mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
     ) {
@@ -5171,33 +5258,31 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // T3, so an external OpenCode server gets them too.
       const servers = mcpSession?.tools?.servers ?? [];
       if (servers.length === 0 && state.userMcp.length === 0) return;
-      const wanted = new Set(servers.map((server) => `${prefix}-${server.name}`));
-      // One whose removal fails stays tracked, so the next turn or Stop retries it.
-      state.userMcp = yield* Effect.filter(
-        state.userMcp,
-        (mcp) =>
-          mcp.directory === directory && wanted.has(mcp.name)
-            ? Effect.succeed(true)
-            : removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
-        { concurrency: 8 },
-      );
+      const named = servers.flatMap((server) => {
+        const name = names.get(server.name);
+        return name === undefined ? [] : [{ server, name }];
+      });
+      const wanted = new Set(named.map(({ name }) => name));
+      yield* detachUserMcp(state, (mcp) => mcp.directory === directory && wanted.has(mcp.name));
       let fresh = false;
-      const toAdd = servers.map((server) => {
-        const name = `${prefix}-${server.name}`;
-        let mcp = state.userMcp.find(
-          (entry) => entry.name === name && entry.directory === directory,
-        );
+      const toAdd = named.map(({ server, name }) => {
+        const key = userMcpKey({ name, directory });
+        let mcp = sharedUserMcp.get(key);
         if (mcp === undefined) {
-          mcp = { name, directory };
+          mcp = { name, directory, owners: new Set() };
           // Tracked before the add, so Stop also removes one an interruption cut short.
-          state.userMcp.push(mcp);
+          sharedUserMcp.set(key, mcp);
           fresh = true;
         }
-        return { server, mcp };
+        if (!mcp.owners.has(state)) {
+          mcp.owners.add(state);
+          state.userMcp.push(mcp);
+        }
+        return { server, mcp, key };
       });
       yield* Effect.forEach(
         toAdd,
-        Effect.fnUntraced(function* ({ server, mcp }) {
+        Effect.fnUntraced(function* ({ server, mcp, key }) {
           // One start at a time: a second one beside it could connect the server twice.
           // Its settings stay the same meanwhile: T3 reads them only when it attaches the thread.
           if (mcp.start === undefined || mcp.start.fiber.pollUnsafe() !== undefined) {
@@ -5218,7 +5303,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     disabled: true,
                   });
             const target = { server: mcp.name, location: { directory } };
-            const fiber = yield* client.mcp.add({ ...target, config }).pipe(
+            const fiber = yield* Effect.suspend(() => {
+              const removal = userMcpRemovals.get(key);
+              return removal === undefined ? Effect.void : Deferred.await(removal);
+            }).pipe(
+              Effect.andThen(client.mcp.add({ ...target, config })),
               Effect.andThen(client.mcp.list({ location: { directory } })),
               // The answer can get lost, and asking again changes nothing.
               Effect.retry({ times: 2 }),
@@ -5269,13 +5358,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
-      const names = yield* mcpNamesFor(turnInput.threadId, [directory]);
-      const name = names.t3;
+      // A directory the thread's resume did not name, where another thread has its number.
+      const held = connection.external
+        ? undefined
+        : mcpNumbers.claim(turnInput.threadId, [directoryKey(directory)], { renumber: false });
+      held?.sessions.add(sessionId);
       // An external server may not reach T3's MCP endpoint, as with 1.x.
       const wanted =
-        mcpSession === undefined || connection.external
+        mcpSession === undefined || held === undefined
           ? undefined
-          : { name, directory, credential: mcpSession.authorizationHeader };
+          : {
+              name: t3McpSlotName(held.number),
+              directory,
+              credential: mcpSession.authorizationHeader,
+            };
       if (
         state.mcp !== undefined &&
         (wanted === undefined ||
@@ -5283,7 +5379,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.mcp.directory !== wanted.directory ||
           state.mcp.credential !== wanted.credential)
       ) {
-        yield* removeMcp(state.mcp);
+        // A registration that stays behind keeps the thread's credential under its number.
+        if (!(yield* removeMcp(state.mcp)) && held !== undefined) held.pinned = true;
         state.mcp = undefined;
       }
       // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
@@ -5293,7 +5390,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const fresh = state.mcp === undefined;
         mcpAvailable = yield* client.mcp
           .add({
-            server: name,
+            server: wanted.name,
             location: { directory },
             config: new Mcp.RemoteConfig({
               type: "remote",
@@ -5317,9 +5414,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
         }
       }
+      const userServers = mcpSession?.tools?.servers ?? [];
+      const userNames = yield* userMcpNamesFor(userServers);
       yield* prepareUserMcp(
         state,
-        names.user,
+        // Named from the settings the rules are made from, not from the wrapped commands.
+        new Map(userServers.map((server, index) => [server.name, userNames[index]!])),
         directory,
         connection.external
           ? mcpSession
@@ -5812,6 +5912,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             model,
             permissions,
           });
+          mcpNumbers.get(threadInput.threadId)?.sessions.add(created.id);
           const createdAt = yield* DateTime.now;
           const providerThread: OrchestrationV2ProviderThread = {
             ...(threadInput.existingProviderThread ?? {
@@ -5875,6 +5976,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const cwd = threadInput.runtimePolicy?.cwd;
           const loaded = threads.has(sessionId);
           const state = register(providerThread, native, cwd ?? native.location.directory);
+          claimMcpNumber(
+            state,
+            [native.location.directory, state.directory],
+            storedMcpNumber(native.permissions),
+          );
           if (!loaded) {
             state.loadedAt = providerThread.updatedAt;
             latestLoads.set(sessionId, state.loadedAt);
@@ -5893,7 +5999,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.pendingScriptDiscovery = new Set();
           }
           if (state.pendingScriptDiscovery !== undefined) yield* recoverScripts(state);
-          yield* claimMcpNamesForMove(state, native.location.directory, state.directory);
           yield* writeRules(state, threadInput.runtimePolicy ?? state.policy);
           if (cwd != null && native.location.directory !== cwd) {
             yield* client.session.move({
@@ -6360,14 +6465,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.delete(child);
           threads.delete(child);
         }
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
-        strandedUserMcp.push(
-          ...(yield* Effect.filter(
-            state.userMcp,
-            (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
-            { concurrency: 8 },
-          )),
-        );
+        // The number goes to another thread only once nothing answers to it with this credential.
+        const removed = state.mcp === undefined || (yield* removeMcp(state.mcp));
+        if (removed && providerThread.appThreadId !== null) {
+          mcpNumbers.release(providerThread.appThreadId, nativeId);
+        }
+        yield* detachUserMcp(state, () => false);
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {
@@ -6571,7 +6674,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // Forks inherit source worktrees and skip initial resume; relocate to the destination now.
           const cwd = forkInput.runtimePolicy?.cwd;
           const state = register(providerThread, forked, cwd ?? forked.location.directory);
-          yield* claimMcpNamesForMove(state, forked.location.directory, state.directory);
+          claimMcpNumber(state, [forked.location.directory, state.directory]);
           yield* writeRules(state, forkInput.runtimePolicy ?? state.policy);
           if (cwd != null && forked.location.directory !== cwd) {
             yield* client.session.move({
