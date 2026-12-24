@@ -3045,13 +3045,16 @@ export const make = Effect.gen(function* () {
           threadId: input.threadId,
           after: input.cursor,
         };
+        const target = { ...input, operation: "getReviewThreadComments" };
         const read =
           mode === "conversation"
-            ? client.ConversationThreadComments(variables)
-            : client.ReviewThreadComments(variables);
+            ? client
+                .ConversationThreadComments(variables)
+                .pipe(graphql(target), Effect.map(toReviewThreadCommentsPage))
+            : client
+                .ReviewThreadComments(variables)
+                .pipe(graphql(target), Effect.map(toReviewThreadCommentsPage));
         return read.pipe(
-          graphql({ ...input, operation: "getReviewThreadComments" }),
-          Effect.map(toReviewThreadCommentsPage),
           Effect.flatMap(({ belongsToPullRequest, ...page }) =>
             belongsToPullRequest
               ? Effect.succeed(page)
