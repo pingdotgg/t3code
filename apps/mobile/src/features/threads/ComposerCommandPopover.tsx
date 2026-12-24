@@ -37,6 +37,7 @@ export type ComposerCommandItem =
       readonly type: "path";
       readonly path: string;
       readonly kind: "file" | "directory";
+      readonly isProject?: true;
       readonly label: string;
       readonly description: string;
     }
@@ -190,7 +191,12 @@ const CommandRow = memo(function CommandRow(props: {
 }) {
   const m = useMessages();
   const iconName = itemIcon(props.item, m);
-  const shownText = props.item.type === "path" ? leftToRightPath : (text: string) => text;
+  const label =
+    props.item.type === "path" && !props.item.isProject
+      ? leftToRightPath(props.item.label)
+      : props.item.label;
+  const description =
+    props.item.type === "path" ? leftToRightPath(props.item.description) : props.item.description;
 
   return (
     <Pressable
@@ -232,12 +238,12 @@ const CommandRow = memo(function CommandRow(props: {
             {formatProviderSkillDisplayName(props.item.skill)}
           </>
         ) : (
-          shownText(props.item.label)
+          label
         )}
       </Text>
       {props.item.description ? (
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-          {shownText(props.item.description)}
+          {description}
         </Text>
       ) : null}
     </Pressable>

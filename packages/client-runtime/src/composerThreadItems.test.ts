@@ -30,6 +30,7 @@ it("references projects by their host folder, leaving out other machines, archiv
       id: "project:env-composer:common",
       type: "path",
       path: "/work/Shared code",
+      isProject: true,
       label: "Common library",
       description: "/work/Shared code",
     },
