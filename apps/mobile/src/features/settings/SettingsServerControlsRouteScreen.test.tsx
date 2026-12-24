@@ -98,6 +98,11 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
     items: [],
   }),
 }));
+vi.mock("./components/SourceControlWritingSections", () => ({
+  SourceControlWritingSections: () => null,
+}));
+vi.mock("./components/SettingsSelectRow", () => ({ SettingsSelectRow: () => null }));
+vi.mock("./InstructionsSheet", () => ({ InstructionsSheet: () => null }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
 vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));

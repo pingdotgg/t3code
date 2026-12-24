@@ -198,22 +198,36 @@ export function Switch(props: {
   );
 }
 
-/** A row with a drawn switch. `null` reads as mixed or unknown. */
+/** A row with a drawn switch. `null` reads as unknown, unless `mixed` says the targets differ. */
 export function ToggleRow(props: {
   readonly title: string;
   readonly description?: string;
   readonly value: boolean | null;
+  /** The targets differ: a tap turns the setting on for all of them. */
+  readonly mixed?: boolean;
   readonly disabled?: boolean;
   readonly onChange: (value: boolean) => void;
 }) {
+  const theme = useTheme();
+  const m = useMessages();
   const on = props.value === true;
-  const disabled = props.disabled === true || props.value === null;
+  const mixed = props.mixed === true;
+  const disabled = props.disabled === true || (props.value === null && !mixed);
   const body = (
     <RowBody
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={disabled}
-      trailing={<SwitchGlyph on={on} disabled={disabled} />}
+      trailing={
+        <>
+          {mixed ? (
+            <Text fontSize={15} color={theme.secondary}>
+              {m(msg({ context: "values differ across targets" })`Mixed`)}
+            </Text>
+          ) : null}
+          <SwitchGlyph on={on} disabled={disabled} />
+        </>
+      }
     />
   );
   return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;

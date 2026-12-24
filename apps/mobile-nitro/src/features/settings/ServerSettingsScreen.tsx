@@ -5,11 +5,13 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   type AgentFeedbackMode,
@@ -30,7 +32,7 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -41,11 +43,13 @@ import {
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
+import { ChoiceRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
@@ -61,6 +65,8 @@ import {
   type ScopedMobileSettingsTarget,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
+import { saveSettingsWrites } from "./saveSettingsWrites.ts";
+import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
@@ -79,7 +85,15 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
   ],
-  "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
+  "source-control": [
+    "sourceControlWritingStyle",
+    "sourceControlWriterModelSelection",
+    "reviewGuideModelSelection",
+    "reviewGuideInstructions",
+    "pullRequestMergeMethod",
+    "removeAgentCreditsOnMerge",
+    "defaultAutoPull",
+  ],
   worktrees: [
     "newWorktreesStartFromOrigin",
     "worktreeSubmodules",
@@ -191,6 +205,9 @@ const BRANCH_NAMING_MODES: Readonly<
 };
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+
+/** Null reuses the method last picked on the device. */
+const DEFAULT_MERGE_METHODS = [null, "merge", "squash", "rebase"] as const;
 
 type BooleanSettingKey = {
   [K in keyof ServerSettings]-?: ServerSettings[K] extends boolean ? K : never;
@@ -489,23 +506,8 @@ export function ServerSettingsScreen() {
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
     setError(null);
-    void Promise.all(
-      writes.map((entry) =>
-        runAtomCommand(
-          appAtomRegistry,
-          serverEnvironment.updateSettings,
-          { environmentId: entry.environmentId, input: { patch: entry.patch } },
-          { reportFailure: false },
-        ),
-      ),
-    )
-      .then((results) => {
-        const failed = results.find((result) => result._tag === "Failure");
-        if (failed?._tag === "Failure") {
-          const cause = squashAtomCommandFailure(failed);
-          setError(cause instanceof Error ? cause.message : mNow(msg("Could not save settings")));
-        }
-      })
+    void saveSettingsWrites(targets, writes)
+      .then(setError)
       .finally(() => {
         writeInFlight.current = false;
         setPendingTargets(null);
@@ -574,8 +576,7 @@ export function ServerSettingsScreen() {
 
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(displayTargets, key);
-  const isMixed = (key: keyof ServerSettings) =>
-    displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
+  const isMixed = (key: keyof ServerSettings) => scopedSettingsAreMixed(displayTargets, [key]);
   const managed = (...keys: ReadonlyArray<keyof ServerSettings>) =>
     managedSettingReason(displayTargets, keys, m);
   const disabledFor = (key: keyof ServerSettings) =>
@@ -595,6 +596,9 @@ export function ServerSettingsScreen() {
       }),
     ),
   ];
+
+  const mergeMethodLabel = (method: PullRequestMergeMethod | null) =>
+    method === null ? m(msg("Last selected")) : m(MERGE_METHOD_LABELS[method]);
 
   const hasProjectOverrides =
     projectSelected &&
@@ -652,8 +656,9 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description: string) => {
-    const lockedReason = managed(key);
+  const toggle = (key: BooleanSettingKey, title: string, description?: string) => {
+    // Without a description, the section's footer says why the row is locked.
+    const lockedReason = description === undefined ? undefined : managed(key);
     const envOnlyNote =
       projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
@@ -662,8 +667,9 @@ export function ServerSettingsScreen() {
     return (
       <ToggleRow
         title={title}
-        description={lockedReason ?? envOnlyNote}
+        {...descriptionOf(lockedReason ?? envOnlyNote)}
         value={uniform(key)}
+        mixed={isMixed(key)}
         disabled={disabledFor(key)}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
       />
@@ -890,32 +896,75 @@ export function ServerSettingsScreen() {
             {!projectSelected && firstTarget !== null ? (
               <SourceControlSections target={firstTarget} canWrite={canWrite} />
             ) : null}
-            <GroupedSection title={m(msg("Pull requests"))}>
-              {toggle(
-                "removeAgentCreditsOnMerge",
-                m(msg("Remove agent credits when merging")),
-                m(
-                  msg(
-                    "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
-                  ),
-                ),
-              )}
+            <SourceControlWritingSections
+              targets={displayTargets}
+              projectSelected={projectSelected}
+              disabledFor={disabledFor}
+              managed={managed}
+              onChange={write}
+            />
+            <GroupedSection
+              title={m(msg("Merging"))}
+              footer={[
+                m(msg("Human co-authors keep their credit.")),
+                managed("pullRequestMergeMethod", "removeAgentCreditsOnMerge"),
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              <ValueRow
+                label={m(msg({ context: "how a pull request is merged" })`Method`)}
+                value={
+                  isMixed("pullRequestMergeMethod")
+                    ? m(msg({ context: "values differ across targets" })`Mixed`)
+                    : mergeMethodLabel(uniform("pullRequestMergeMethod"))
+                }
+                chevron="down"
+                disabled={disabledFor("pullRequestMergeMethod")}
+                menu={
+                  <MenuOverlay
+                    items={DEFAULT_MERGE_METHODS.map((method) => ({
+                      id: method ?? "last",
+                      title: mergeMethodLabel(method),
+                      group: "",
+                      on:
+                        !isMixed("pullRequestMergeMethod") &&
+                        uniform("pullRequestMergeMethod") === method,
+                    }))}
+                    onSelect={(id) => {
+                      const method = DEFAULT_MERGE_METHODS.find(
+                        (entry) => (entry ?? "last") === id,
+                      );
+                      if (method !== undefined) write({ pullRequestMergeMethod: method });
+                    }}
+                  />
+                }
+              />
+              {toggle("removeAgentCreditsOnMerge", m(msg("Remove agent credits")))}
             </GroupedSection>
-            <GroupedSection title={m(msg("Default branch"))}>
-              {toggle(
-                "defaultAutoPull",
-                m(msg("Automatically pull")),
+            <GroupedSection
+              title={m(msg("Default branch"))}
+              footer={[
                 m(msg("Keep the default branch current when there are no local changes.")),
-              )}
+                managed("defaultAutoPull"),
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              {toggle("defaultAutoPull", m(msg("Automatically pull")))}
             </GroupedSection>
-            <GroupedSection title={m(msg("Clones"))}>
-              {toggle(
-                "ghqCloneLayout",
-                m(msg("Clone into host folders")),
+            <GroupedSection
+              title={m(msg("Clones"))}
+              footer={[
                 m(
                   msg`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
                 ),
-              )}
+                managed("ghqCloneLayout"),
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              {toggle("ghqCloneLayout", m(msg("Clone into host folders")))}
             </GroupedSection>
           </>
         ) : null}
@@ -966,6 +1015,9 @@ export function ServerSettingsScreen() {
     </View>
   );
 }
+
+const descriptionOf = (description: string | undefined) =>
+  description === undefined ? {} : { description };
 
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
 
