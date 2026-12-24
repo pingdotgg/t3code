@@ -824,7 +824,7 @@ function serializeNode(
 
   switch (element.tagName) {
     case "BR":
-      return "\n";
+      return inTableCell ? "<br>" : "\n";
     case "HR":
       return `${BLOCK_GUARD}---\n\n`;
     case "P":
