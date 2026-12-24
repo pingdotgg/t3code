@@ -780,6 +780,15 @@ const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
   ).pipe(Atom.withLabel(`web-thread-has-subagents:${key}`));
 });
 
+function structureHasArtifacts(structure: ThreadStructure | null): boolean {
+  return (structure?.thread.artifacts?.length ?? 0) > 0;
+}
+
+/** False until the thread's own data has loaded: shells carry no artifacts. */
+export function useThreadHasArtifacts(ref: ScopedThreadRef | null): boolean {
+  return useThreadStructureValue(ref, structureHasArtifacts);
+}
+
 /** Whether the thread's projection or child shells show a subagent; holds while that answer does. */
 export function useThreadHasSubagents(ref: ScopedThreadRef | null): boolean {
   useSubagentChildShellsComplete(ref);

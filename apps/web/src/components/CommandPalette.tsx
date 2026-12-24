@@ -71,6 +71,7 @@ import {
   ChevronRightIcon,
   CornerLeftUpIcon,
   FileSearchIcon,
+  FileTextIcon,
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
@@ -90,7 +91,10 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
-import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
+import {
+  preloadThreadArtifactsPanel,
+  preloadThreadPullRequestsPanel,
+} from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -161,6 +165,7 @@ import {
   useEnvironmentThreadRefs,
   useProjects,
   useServerConfigs,
+  useThreadHasArtifacts,
   useThreadHasSubagents,
   waitForProject,
 } from "../state/entities";
@@ -493,6 +498,7 @@ function OpenCommandPaletteDialog(props: {
   function highlightItem(value: string | null): void {
     setHighlightedItemValue(value);
     if (value === "action:open-thread-pull-requests") preloadThreadPullRequestsPanel();
+    if (value === "action:open-thread-artifacts") preloadThreadArtifactsPanel();
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
@@ -603,6 +609,9 @@ function OpenCommandPaletteDialog(props: {
     : null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const activeThreadHasSubagents = useThreadHasSubagents(
+    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
+  );
+  const activeThreadHasArtifacts = useThreadHasArtifacts(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
@@ -1790,6 +1799,17 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread != null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:open-thread-artifacts",
+      searchTerms: ["artifacts", "claude", "pages", "published", "panel"],
+      title: gt`Show artifacts`,
+      disabled: !activeThreadHasArtifacts,
+      icon: <FileTextIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "artifacts");
+      },
+    });
     const hasSubagents =
       activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
       (activeThread.runningSubagentCount ?? 0) > 0 ||
