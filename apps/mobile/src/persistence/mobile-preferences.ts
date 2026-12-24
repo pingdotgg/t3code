@@ -28,12 +28,7 @@ import {
   type HostPressureDismissals,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
-import {
-  resolveMobilePromptFontId,
-  type MobileFontId,
-  type MobileMonoFontId,
-  type MobilePromptFontId,
-} from "../lib/fontFamilies";
+import type { MobileFontId, MobileMonoFontId, MobilePromptFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import type { ReviewDefaultSection } from "../features/review/reviewModel";
@@ -443,7 +438,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (parsed.monoFontId === "system" || parsed.monoFontId === "meslo") {
     preferences.monoFontId = parsed.monoFontId;
   }
-  if (parsed.promptFontId === null || resolveMobilePromptFontId(parsed.promptFontId)) {
+  if (
+    parsed.promptFontId === null ||
+    parsed.promptFontId === "system" ||
+    parsed.promptFontId === "dm-sans" ||
+    parsed.promptFontId === "meslo"
+  ) {
     preferences.promptFontId = parsed.promptFontId;
   }
   if (
