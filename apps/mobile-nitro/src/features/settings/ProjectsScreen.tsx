@@ -437,14 +437,14 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       >
         <ToggleRow
           title={m(msg({ context: "verb, keep the project at the top" })`Pin`)}
-          description={m(msg("Pinned projects come first in project pickers."))}
+          description={m(msg("First in project pickers."))}
           value={props.group.pinned}
           disabled={!canOrganize || pending}
           onChange={(pinned) => void update({ pinned })}
         />
         <ToggleRow
           title={m(msg("Archive project"))}
-          description={m(msg("Hidden from project pickers. Threads and files are kept."))}
+          description={m(msg("Hidden from pickers. Nothing is deleted."))}
           value={props.group.archived}
           disabled={!canOrganize || pending}
           onChange={(archived) => void update({ archived })}
