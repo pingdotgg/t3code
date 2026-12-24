@@ -10832,10 +10832,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       .filter((owner) => !activeTurnContexts.includes(owner))
                   : [],
               );
+              const outlivedItsRoot = (context: ActiveCodexTurnContext) =>
+                isSubagentOfProviderThread(context, requestedInput.providerThread.id) &&
+                outlivedRoots.has(rootCodexTurn(context).owner);
               // These have no active root turn to confirm Stop for them.
-              const outlivingSubagents = activeTurnContexts.filter((context) =>
-                outlivedRoots.has(rootCodexTurn(context).owner),
-              );
+              const outlivingSubagents = activeTurnContexts.filter(outlivedItsRoot);
               const lineageRoots = Array.from(
                 new Set([
                   ...(activeTurn === undefined ? [] : [activeTurn]),
@@ -10849,7 +10850,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   (root) => context === root || isDescendantCodexTurn(context, root),
                 ) ||
                 // Not the whole thread: late cleanup must spare subagents of turns started after Stop.
-                outlivedRoots.has(rootCodexTurn(context).owner);
+                outlivedItsRoot(context);
               const interruptTargetContexts = [
                 ...(activeTurn === undefined ? [] : [activeTurn]),
                 ...activeTurnContexts.filter(
