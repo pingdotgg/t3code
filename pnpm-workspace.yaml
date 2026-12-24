@@ -76,7 +76,6 @@ catalog:
   "@tailwindcss/vite": 4.3.3
   "@types/culori": ^4.0.1
   "@types/node": 24.12.4
-  "@types/plist": 3.0.5
   "@types/react": ~19.3.0
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
