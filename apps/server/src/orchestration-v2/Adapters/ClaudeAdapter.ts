@@ -6994,6 +6994,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     },
   );
 
+  const resolveEndpointHost = Effect.fn("ClaudeAdapter.resolveEndpointHost")(
+    function* (cwd: string | null, query?: ClaudeLiveQueryContext) {
+      const environment = query?.options.env ?? adapterOptions.environment;
+      const settings = yield* readClaudeSettingsEnv(
+        adapterOptions.settings,
+        cwd ?? undefined,
+        environment,
+        query && {
+          localDirectory: cwd === null ? undefined : yield* claudeLocalSettingsDirectory(cwd),
+          launchBaseUrl: query.launchArgSettings?.env?.ANTHROPIC_BASE_URL,
+        },
+      );
+      return customClaudeApiEndpointHost(
+        settings.ANTHROPIC_BASE_URL ?? environment.ANTHROPIC_BASE_URL,
+      );
+    },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+  );
+
   const settingsFilesByPrecedence = Effect.fn("ClaudeAdapter.settingsFilesByPrecedence")(function* (
     cwd: string | null,
   ) {
@@ -14978,18 +14998,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const endpointHost =
               rewrittenVersion === undefined && !genericRateLimit
                 ? undefined
-                : customClaudeApiEndpointHost(
-                    (yield* readClaudeSettingsEnv(
-                      adapterOptions.settings,
-                      context.input.runtimePolicy.cwd ?? undefined,
-                      adapterOptions.environment,
-                      genericRateLimit
-                        ? liveQuery.launchArgSettings?.env?.ANTHROPIC_BASE_URL
-                        : undefined,
-                    ).pipe(
-                      Effect.provideService(FileSystem.FileSystem, fileSystem),
-                      Effect.provideService(Path.Path, path),
-                    )).ANTHROPIC_BASE_URL ?? adapterOptions.environment.ANTHROPIC_BASE_URL,
+                : yield* resolveEndpointHost(
+                    liveQuery.settingsCwd,
+                    genericRateLimit ? liveQuery : undefined,
                   );
             const rewrittenVersionError =
               rewrittenVersion === undefined || endpointHost === undefined

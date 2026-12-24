@@ -902,12 +902,15 @@ const decodeSettingsEnv = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Struct({ env: Schema.optional(SettingsEnv) })),
 );
 
-/** The endpoint supplied at launch overrides user settings and yields to managed settings. */
+/** Only a running query uses project and local settings. Probes read user and managed settings. */
 export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
-  launchBaseUrl?: string,
+  query?: {
+    readonly localDirectory: string | undefined;
+    readonly launchBaseUrl: string | undefined;
+  },
 ): Effect.fn.Return<typeof SettingsEnv.Type, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -917,13 +920,14 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   for (const settingsPath of claudeSettingsSources(
     path,
     configDirPath,
-    undefined,
+    query ? cwd : undefined,
     platform,
     environment,
+    query?.localDirectory,
   )) {
     if (settingsPath === "--settings") {
-      if (typeof launchBaseUrl === "string") {
-        Object.assign(settingsEnv, { ANTHROPIC_BASE_URL: launchBaseUrl });
+      if (typeof query?.launchBaseUrl === "string") {
+        Object.assign(settingsEnv, { ANTHROPIC_BASE_URL: query.launchBaseUrl });
       }
       continue;
     }

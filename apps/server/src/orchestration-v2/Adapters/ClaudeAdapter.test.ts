@@ -6867,13 +6867,30 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       sdkResetSeconds: 60,
     },
     {
-      name: "a gateway's generic 429 outlasts the account window for just one model",
+      name: "a local gateway's generic 429 outlasts the account window for just one model",
       status: 429,
       cooldown: "30m0s",
       seconds: 1800,
       proxy: true,
       sdkResetSeconds: 60,
-      baseUrl: "https://gateway.example.test/v1",
+      endpoints: {
+        ".claude/settings.json": "https://api.anthropic.com",
+        ".claude/settings.local.json": "https://gateway.example.test/v1",
+      },
+      result:
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (reset after 30m0s)",
+    },
+    {
+      name: "a project using Anthropic keeps the 429 account-wide despite a user gateway",
+      status: 429,
+      cooldown: "30m0s",
+      seconds: 1800,
+      proxy: true,
+      modelScoped: false,
+      endpoints: {
+        "settings.json": "https://gateway.example.test/v1",
+        ".claude/settings.json": "https://api.anthropic.com",
+      },
       result:
         "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (reset after 30m0s)",
     },
@@ -6955,10 +6972,22 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     },
   ])("recovers wrapped & direct gateway limits: $name", (row) =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      if (row.endpoints) {
+        yield* fs.makeDirectory(NodePath.join(cwd, ".claude"));
+        for (const [file, baseUrl] of Object.entries(row.endpoints)) {
+          yield* fs.writeFileString(
+            NodePath.join(cwd, file),
+            encodeJsonString({ env: { ANTHROPIC_BASE_URL: baseUrl } }),
+          );
+        }
+      }
       const h = yield* makeClaudeHarness({
+        runtimePolicy: { cwd },
         settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: row.launchArgs ?? "" },
         environment: {
-          CLAUDE_CONFIG_DIR: "/synthetic/no-claude-config",
+          CLAUDE_CONFIG_DIR: cwd,
           ...("baseUrl" in row ? { ANTHROPIC_BASE_URL: row.baseUrl } : {}),
         },
       });
