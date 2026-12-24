@@ -1376,6 +1376,58 @@ describe("AntigravityAdapter silent prompts", () => {
   );
 });
 
+describe("AntigravityAdapter discarded response attempts", () => {
+  // regression: #65086 step types, statuses and message ids recorded from agy 1.6.4
+  it.effect("drops the text of an attempt agy discarded once the retry replies", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-discarded-");
+      yield* profile.appendStep(14, 3, "Link the thread.");
+      const discarded = `t3-thread://v2/${"8f3a91c7d2e4b605".repeat(64)}`;
+      const retried = "The link is too long to repeat in one reply.";
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: Effect.fn("discarded.onPrompt")(function* (_p, _o, ctrl) {
+            const say = (messageId: string, text: string) =>
+              ctrl.emitSessionUpdate(
+                normalizeAntigravitySessionUpdate({
+                  sessionId: SESSION_ID,
+                  update: {
+                    sessionUpdate: "agent_message_chunk",
+                    messageId,
+                    content: { type: "text", text },
+                  },
+                }).update,
+              );
+            yield* say("step-1", discarded);
+            yield* profile.appendStep(15, 7, discarded);
+            yield* profile.appendStep(
+              17,
+              3,
+              "A response attempt was discarded because its combined reasoning and output exceeded the output token limit\nPlease keep your reasoning and response shorter\nRetries remaining: 3",
+            );
+            yield* say("step-3", retried);
+            yield* profile.appendStep(15, 3, retried);
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("Link the thread.");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed", terminal.failure?.message);
+
+      const shown = new Map<string, string>();
+      for (const event of agy.harness.events()) {
+        if (event.type === "turn_item.updated" && event.turnItem.type === "assistant_message") {
+          shown.set(String(event.turnItem.id), event.turnItem.text);
+        }
+      }
+      const texts = [...shown.values()].filter((text) => text.length > 0);
+      assert.deepEqual(texts, [retried]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapter html_render pages", () => {
   it.effect("shows the page html_render published when the agent reports only a summary", () =>
     Effect.gen(function* () {
