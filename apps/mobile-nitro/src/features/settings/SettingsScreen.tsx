@@ -113,6 +113,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Provider":
     case "ProviderSecret":
     case "ProviderVariable":
+    case "UsageSource":
+    case "AddUsageSource":
     case "AddProvider":
     case "AddProviderEnvironments":
     case "AddProviderAgent":
