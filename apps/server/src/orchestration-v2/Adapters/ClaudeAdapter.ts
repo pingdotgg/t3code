@@ -1068,6 +1068,7 @@ const ClaudePermissionRules = Schema.Struct({
       Schema.Struct({
         behavior: Schema.Literals(["allow", "deny", "ask"]),
         rule: Schema.String,
+        source: Schema.optional(Schema.String),
         notInEffect: Schema.optional(Schema.Boolean),
       }),
     ),
@@ -5439,9 +5440,56 @@ const CLAUDE_NO_STANDING_GRANT_OPTIONS = [
   { decision: "accept", label: "Approve" },
 ] satisfies ReadonlyArray<ProviderApprovalOption>;
 
+/** The SDK forwards these from the CLI without declaring them. */
+type ClaudePermissionPromptOptions = Parameters<CanUseTool>[2] & {
+  readonly decisionReasonType?: string;
+  readonly serverPolicyAskOnly?: boolean;
+  readonly requiresUserInteraction?: boolean;
+};
+
+/**
+ * Claude ranks a permissions.ask rule above the session allow rule an approval returns, so T3 Code
+ * must keep that approval itself. The prompt does not name its rule, so one approval could answer
+ * for another rule: it is kept only for an MCP tool, and only while no ask rule that may cover it is
+ * an administrator's or limited to some inputs, such as `mcp__tracker__create(env:prod)`.
+ */
+const claudeAskRuleSessionGrant = Effect.fnUntraced(function* (
+  toolName: string,
+  options: ClaudePermissionPromptOptions,
+  query: Pick<ClaudeAgentSdkQuerySession, "listPermissionRules"> | undefined,
+) {
+  if (
+    options.serverPolicyAskOnly === true ||
+    (options.decisionReasonType !== "rule" && options.matchedAskRule === undefined)
+  ) {
+    return undefined;
+  }
+  if (
+    query === undefined ||
+    !toolName.startsWith("mcp__") ||
+    options.suppressAlwaysAllowRule === true ||
+    options.requiresUserInteraction === true
+  ) {
+    return "unsupported" as const;
+  }
+  return yield* query.listPermissionRules.pipe(
+    Effect.map((rules) =>
+      claudeRulesMayCoverMcpTools(
+        rules.filter(({ rule, source }) => rule.includes("(") || source === "policySettings"),
+        ["ask"],
+      )
+        ? ("unsupported" as const)
+        : ("kept" as const),
+    ),
+    Effect.timeout("5 seconds"),
+    Effect.orElseSucceed(() => "unsupported" as const),
+  );
+});
+
 export function claudeApprovalPresentation(input: {
   readonly permissionMode: PermissionMode;
   readonly prompt: string;
+  readonly askRuleSessionGrant?: Effect.Success<ReturnType<typeof claudeAskRuleSessionGrant>>;
   readonly callbackOptions: Pick<
     Parameters<CanUseTool>[2],
     "decisionReason" | "matchedAskRule" | "suppressAlwaysAllowRule"
@@ -5467,7 +5515,8 @@ export function claudeApprovalPresentation(input: {
   return {
     ...(reason === "" || reason === input.prompt ? {} : { reason }),
     ...(fullAccessOverride === undefined ? {} : { fullAccessOverride }),
-    ...(input.callbackOptions.suppressAlwaysAllowRule === true
+    ...(input.callbackOptions.suppressAlwaysAllowRule === true ||
+    input.askRuleSessionGrant === "unsupported"
       ? { options: CLAUDE_NO_STANDING_GRANT_OPTIONS }
       : {}),
   };
@@ -7450,6 +7499,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           new Map<string, PendingClaudeRuntimeRequest>(),
         );
         const mcpElicitationSessionGrants = yield* Ref.make(new Set<string>());
+        const askRuleSessionGrants = yield* Ref.make(new Set<string>());
         // Background local_bash tasks can trigger wake turns on the query stream with no active provider turn.
         const lastTurnRouteByNativeThread = yield* Ref.make(
           new Map<
@@ -15664,12 +15714,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             } satisfies PermissionResult;
           }
 
-          if (!requiresClaudeApproval(context)) {
-            return {
-              behavior: "allow",
-              updatedInput: toolInput,
-              toolUseID: callbackOptions.toolUseID,
-            } satisfies PermissionResult;
+          const allow = {
+            behavior: "allow",
+            updatedInput: toolInput,
+            toolUseID: callbackOptions.toolUseID,
+          } satisfies PermissionResult;
+          if (!requiresClaudeApproval(context)) return allow;
+          const askRuleSessionGrant = yield* claudeAskRuleSessionGrant(
+            toolName,
+            callbackOptions,
+            (yield* Ref.get(queryContext))?.query,
+          );
+          if (
+            askRuleSessionGrant === "kept" &&
+            (yield* Ref.get(askRuleSessionGrants)).has(toolName)
+          ) {
+            return allow;
           }
 
           const activePermissionMode =
@@ -15714,6 +15774,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             presentation: claudeApprovalPresentation({
               permissionMode: context.queryPolicy.permissionMode,
               prompt,
+              askRuleSessionGrant,
               callbackOptions,
             }),
           });
@@ -15757,6 +15818,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
           );
           if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
+          if (askRuleSessionGrant === "kept" && resolvedDecision.decision === "acceptForSession") {
+            yield* Ref.update(askRuleSessionGrants, (current) => new Set(current).add(toolName));
+          }
 
           return permissionResultFromDecision({
             toolName,
