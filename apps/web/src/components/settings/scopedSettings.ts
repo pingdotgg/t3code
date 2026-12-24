@@ -154,6 +154,14 @@ export function selectScopedSettingsEnvironments<T extends ScopedSettingsEnviron
   return { environments, connectedEnvironments, environment, configPending };
 }
 
+export function getSettingsConnectionState(
+  configPending: boolean,
+  hasConnectedEnvironment: boolean,
+): "loading" | "connect" | "available" {
+  if (configPending) return "loading";
+  return hasConnectedEnvironment ? "available" : "connect";
+}
+
 export interface ScopedSettingsTarget {
   readonly environmentId: EnvironmentId;
   readonly label: string;

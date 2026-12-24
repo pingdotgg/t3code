@@ -147,6 +147,7 @@ import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { getSettingsConnectionState } from "./scopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const OFF = "off";
@@ -571,7 +572,11 @@ function ProjectDictionaryRow() {
 function CleanupModelRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { environment, connectedEnvironments } = useSettingsScope();
+  const { environment, connectedEnvironments, configPending } = useSettingsScope();
+  const connectionState = getSettingsConnectionState(
+    configPending,
+    connectedEnvironments.length > 0,
+  );
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
@@ -635,7 +640,11 @@ function CleanupModelRow() {
       title={gt`Cleanup model`}
       description={gt`Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.`}
       control={
-        connectedEnvironments.length === 0 ? (
+        connectionState === "loading" ? (
+          <span className="text-sm text-muted-foreground">
+            <T>Loading…</T>
+          </span>
+        ) : connectionState === "connect" ? (
           <span className="text-sm text-muted-foreground">
             <T>Connect an environment first.</T>
           </span>

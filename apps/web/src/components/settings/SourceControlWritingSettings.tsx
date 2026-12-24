@@ -19,6 +19,7 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
+import { getSettingsConnectionState } from "./scopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -76,9 +77,10 @@ export function SourceControlWritingSettingsSection() {
   const updateSettings = useUpdateScopedSettings();
   const mixedReviewGuidesEnabled = useScopedSettingsMixed(["reviewGuidesEnabled"]);
   const navigate = useNavigate();
-  const { environment, connectedEnvironments, targets, target } = useSettingsScope();
+  const { environment, connectedEnvironments, targets, target, configPending } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
+  const writerModelConnectionState = getSettingsConnectionState(configPending, hasServerTargets);
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const serverProviders =
     (environment?.serverConfig
@@ -557,7 +559,11 @@ export function SourceControlWritingSettingsSection() {
           {...setting("source-control-writer-model")}
           description={gt`Model for commit messages, pull request text, and branch or bookmark names. When disabled, use the text generation model configured for this environment.`}
           control={
-            !hasServerTargets ? (
+            writerModelConnectionState === "loading" ? (
+              <span className="text-sm text-muted-foreground">
+                <T>Loading…</T>
+              </span>
+            ) : writerModelConnectionState === "connect" ? (
               <span className="text-sm text-muted-foreground">
                 <T>Connect an environment to choose its source control writer model.</T>
               </span>
