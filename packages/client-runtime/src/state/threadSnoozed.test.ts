@@ -163,14 +163,18 @@ describe("effectiveSnoozed", () => {
         updatedAt: "2026-04-10T11:00:00.000Z",
       },
       latestRun: { runId: RunId.make("run-limited"), status: "failed", completedAt: failedAt },
-      limitRecovery: { runId: RunId.make("run-limited"), autoResume: true },
+      limitRecovery: { runId: RunId.make("run-limited"), resetAt: FUTURE_WAKE, autoResume: true },
     };
     expect(effectiveSnoozed(limited, { now: NOW })).toBe(true);
     expect(threadWokeAt(limited, { now: NOW })).toBeNull();
 
     for (const shell of [
-      { ...limited, limitRecovery: { runId: RunId.make("run-limited"), autoResume: false } },
-      { ...limited, limitRecovery: { runId: RunId.make("run-older"), autoResume: true } },
+      { ...limited, limitRecovery: { ...limited.limitRecovery!, autoResume: false } },
+      { ...limited, limitRecovery: { ...limited.limitRecovery!, runId: RunId.make("run-older") } },
+      {
+        ...limited,
+        limitRecovery: { ...limited.limitRecovery!, resetAt: "2026-04-10T11:00:00.000Z" },
+      },
       { ...limited, runtime: { ...limited.runtime!, lastErrorClass: "provider_error" } },
     ]) {
       expect(effectiveSnoozed(shell, { now: NOW })).toBe(false);
