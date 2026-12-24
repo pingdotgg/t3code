@@ -132,7 +132,8 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   let firstTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
-  // The host or T3 Connect answered at all, so the link is not what keeps a route silent.
+  // The host answered in the usual time, or T3 Connect answered, so the link is not what keeps a
+  // route silent. A late answer from the host shows the opposite: other routes can follow.
   let heardBack = false;
   // The first request after a wake can hang on a pooled connection that died, so the first attempt
   // asks a silent route twice. A retry has fresh connections, and a host that is off stays cheap.
@@ -156,9 +157,11 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         relayRefused ??= result.failure;
       else blocked ??= result.failure;
       const { _tag, traceId, httpStatus } = result.failure;
-      // A timeout has neither a trace nor a status, also when it blames the tunnel.
+      // Only an answer carries a trace or a status; a timeout can blame the tunnel without one.
       heardBack ||=
-        _tag === "ConnectionBlockedError" || traceId !== undefined || httpStatus !== undefined;
+        _tag === "ConnectionBlockedError" ||
+        (route.target._tag === "RelayConnectionTarget" &&
+          (traceId !== undefined || httpStatus !== undefined));
       if (isHostCredentialRefusal(result.failure))
         refusedRouteIds.push(connectionRouteId(route.target));
     }
@@ -232,17 +235,17 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       if (result.failure.reason === "unsupported") return yield* result.failure;
       return undefined;
     }
+    const usualTime = yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_TIMEOUT_MS));
     const checks = yield* Effect.forEach(routes, (route) =>
       checkRoute(route, () => !isRetry && !heardBack).pipe(
         Effect.tap((check) =>
           Effect.sync(() => {
-            if (check === "answered") heardBack = true;
+            if (check === "answered" && usualTime.pollUnsafe() === undefined) heardBack = true;
           }),
         ),
         Effect.forkChild,
       ),
     );
-    const usualTime = yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_TIMEOUT_MS));
     const headStart =
       routeOrder === "responsive"
         ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
@@ -406,7 +409,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     const connected = yield* tryTier(tier);
     if (connected !== undefined) return connected;
   }
-  // Waits only while nothing has answered. After that it takes the answers that are already there.
+  // On a link that works, this only takes the answers that are already there.
   for (;;) {
     const late = heardBack
       ? [...listening].find(({ check }) => {
