@@ -1,6 +1,7 @@
 import {
   AuthProvidersManageScope,
   type AuthSessionState,
+  AuthSettingsWriteScope,
   sessionGrantsScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -52,6 +53,8 @@ export interface ProvidersEnvironment extends MatrixEnvironment {
   readonly config: EnvironmentServerConfig | null;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly canManage: boolean;
+  /** For settings that belong to no provider, such as how often they are checked. */
+  readonly canWriteSettings: boolean;
 }
 
 /** Reads what Settings → Providers shows about the environments whose ids are given as a JSON array. */
@@ -82,6 +85,7 @@ export function createProvidersEnvironmentsAtom(input: {
         config: online ? presentation.serverConfig : null,
         providers: (online ? get(input.providersValueAtom(environmentId)) : null) ?? [],
         canManage: grant !== null && sessionGrantsScope(grant, AuthProvidersManageScope),
+        canWriteSettings: grant !== null && sessionGrantsScope(grant, AuthSettingsWriteScope),
       };
     }).pipe(Atom.withLabel(`providers-environment:${environmentId}`)),
   );
