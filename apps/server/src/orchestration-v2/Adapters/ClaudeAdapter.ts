@@ -261,9 +261,8 @@ import {
   type ClaudeModelCatalog,
   getClaudeCatalogModelCapabilities,
   resolveClaudeModelSlug,
+  resolveClaudeReportedContextWindow,
   resolveClaudeReportedModelSlug,
-  resolveClaudeSelectionWireKey,
-  resolveClaudeWireModelKey,
   scopeClaudeModelCatalog,
 } from "../../provider/ClaudeModelCatalog.ts";
 import {
@@ -6923,31 +6922,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   );
   // Reloaded at each turn and steer so downloaded manifest updates apply without a release.
   let modelCatalog = yield* loadModelCatalog;
-  // Results report the window Claude Code enforces. User and project settings can shrink it below the
-  // catalog's, so reports are kept per folder. They outlive idle release.
-  const reportedContextWindows = new Map<string | null, Map<string, number>>();
+  // Results report the window Claude Code compacts against; outside the catalog it is the only source.
+  const reportedContextWindows = new Map<string, number>();
   // A resumed session's result totals include its earlier turns; this anchor outlives idle release.
   const modelLedgers = new Map<string, ClaudeModelLedger>();
   // Idle release closes the runtime, but the resumed Claude session retains the same context.
   const adoptedCompactions = new Map<string, { inputTokens?: number }>();
   const claudeContextWindow = (
     modelSelection: ModelSelection,
-    cwd: string | null,
     catalog = modelCatalog,
-  ): number | null => {
-    const reported = reportedContextWindows.get(cwd);
-    const catalogWindow = resolveClaudeCatalogContextWindowTokens(catalog, modelSelection);
-    if (reported === undefined) return catalogWindow ?? null;
-    return (
-      reported.get(resolveClaudeSelectionWireKey(catalog, modelSelection)) ??
-      catalogWindow ??
-      claudeReportedContextWindow(
-        reported,
-        compileClaudeModelSelection(modelSelection, catalog).apiModelId,
-      ) ??
-      null
-    );
-  };
+  ): number | null =>
+    resolveClaudeCatalogContextWindowTokens(catalog, modelSelection) ??
+    claudeReportedContextWindow(
+      reportedContextWindows,
+      compileClaudeModelSelection(modelSelection, catalog).apiModelId,
+    ) ??
+    null;
   const continuationRequests = adapterOptions.continuationRequests ?? {
     offer: () => Effect.void,
   };
@@ -7299,6 +7289,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
         // Wake buffers replay result frames, so ledger growth is measured once on arrival.
         const resultLedgerUsage = new WeakMap<SDKMessage, ClaudeLedgerUsage>();
+        // By requested model id. Settings can shrink a window below the catalog's, and another
+        // session can run with other project settings.
+        const sessionContextWindows = new Map<string, number>();
         // A worktree handoff changes the project settings even within one session.
         let bypassCache: { cwd: string | null; availability: ClaudeBypassAvailability } | null =
           null;
@@ -8101,16 +8094,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         });
 
-        // A process kept for its background work still runs with the settings of the folder it opened in.
         const turnContextWindow = (context: ActiveClaudeTurnContext) =>
           Ref.get(queryContext).pipe(
-            Effect.map((live) =>
-              claudeContextWindow(
-                context.input.modelSelection,
-                live === null ? context.input.runtimePolicy.cwd : live.settingsCwd,
-                context.modelCatalog,
-              ),
-            ),
+            Effect.map((live) => {
+              const { modelSelection } = context.input;
+              const apiModelId =
+                live?.selection.apiModelId ??
+                compileClaudeModelSelection(modelSelection, context.modelCatalog).apiModelId;
+              return (
+                sessionContextWindows.get(apiModelId) ??
+                claudeContextWindow(modelSelection, context.modelCatalog)
+              );
+            }),
           );
 
         // Usage without input is a placeholder, not a context measurement.
@@ -16874,16 +16869,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       else modelLedgers.set(context.nativeThreadId, context.modelLedger);
                     }
                     const windows = claudeReportedContextWindows(message.modelUsage);
-                    if (windows.size > 0) {
-                      const reported =
-                        reportedContextWindows.get(context.settingsCwd) ??
-                        new Map<string, number>();
-                      reportedContextWindows.set(context.settingsCwd, reported);
-                      for (const [model, window] of windows) {
-                        reported.set(resolveClaudeWireModelKey(modelCatalog, model), window);
-                        reported.set(model, window);
-                      }
-                    }
+                    for (const [model, window] of windows)
+                      reportedContextWindows.set(model, window);
+                    const window = resolveClaudeReportedContextWindow(windows, context.selection);
+                    if (window !== undefined)
+                      sessionContextWindows.set(context.selection.apiModelId, window);
                   }
                   const isInit = message.type === "system" && message.subtype === "init";
                   const reportedCwd = turnInput.runtimePolicy.cwd;
@@ -18472,8 +18462,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const phase = reportedStartupPhase ?? (nextTurnLaunches() ? "launch" : undefined);
             return phase === undefined ? session : { ...session, startupPhase: phase };
           },
-          getModelContextWindow: (selection, cwd) =>
-            claudeContextWindow(selection, cwd ?? null) ?? undefined,
+          getModelContextWindow: (selection) =>
+            sessionContextWindows.get(
+              compileClaudeModelSelection(selection, modelCatalog).apiModelId,
+            ) ??
+            claudeContextWindow(selection) ??
+            undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
           // Finished background work owes Claude a wake. From waking up to its first answer, only the

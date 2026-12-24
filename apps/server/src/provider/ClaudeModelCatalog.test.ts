@@ -12,8 +12,8 @@ import {
   normalizeClaudeCatalogEffort,
   resolveClaudeCatalogApiModelId,
   resolveClaudeCatalogContextWindowTokens,
-  resolveClaudeSelectionWireKey,
-  resolveClaudeWireModelKey,
+  resolveClaudeCatalogModel,
+  resolveClaudeReportedContextWindow,
   resolveClaudeCatalogEffort,
   resolveClaudeModelCatalog,
   resolveClaudeModelsForVersion,
@@ -373,20 +373,6 @@ describe("Claude model catalog", () => {
     assert.strictEqual(apiModel(configuredBedrock, "claude-sonnet-5-5"), "sonnet");
     assert.strictEqual(apiModel(configuredBedrock, "claude-opus-5-5"), "opus");
     assert.strictEqual(apiModel(configuredBedrock, "claude-opus-5"), "claude-opus-5");
-    const wireKey = (
-      catalog: Parameters<typeof resolveClaudeSelectionWireKey>[0],
-      model: string,
-      contextWindow?: string,
-    ) =>
-      resolveClaudeSelectionWireKey(catalog, {
-        instanceId: ProviderInstanceId.make("claudeAgent"),
-        model,
-        ...(contextWindow ? { options: [{ id: "contextWindow", value: contextWindow }] } : {}),
-      });
-    assert.strictEqual(
-      resolveClaudeWireModelKey(configuredBedrock, "global.anthropic.claude-sonnet-5-5[1m]"),
-      wireKey(configuredBedrock, "claude-sonnet-5-5"),
-    );
 
     // Bedrock with no model settings: Claude Code's `haiku` is Haiku 4.5 there.
     const defaultBedrock = withClaudeCodeModelRoutes(BUNDLED_CLAUDE_MODEL_CATALOG, [
@@ -408,19 +394,6 @@ describe("Claude model catalog", () => {
       apiModel(defaultBedrock, "claude-opus-4-6", [{ id: "contextWindow", value: "200k" }]),
       "us.anthropic.claude-opus-4-6-v1",
     );
-    for (const [reported, contextWindow] of [
-      ["us.anthropic.claude-opus-4-6-v1[1m]", "1m"],
-      ["us.anthropic.claude-opus-4-6-v1", "200k"],
-    ] as const) {
-      assert.strictEqual(
-        resolveClaudeWireModelKey(defaultBedrock, reported),
-        wireKey(defaultBedrock, "claude-opus-4-6", contextWindow),
-      );
-    }
-    assert.notStrictEqual(
-      wireKey(defaultBedrock, "claude-opus-4-6", "1m"),
-      wireKey(defaultBedrock, "claude-opus-4-6", "200k"),
-    );
     assert.strictEqual(apiModel(defaultBedrock, "claude-haiku-4-5"), "haiku");
     assert.strictEqual(apiModel(defaultBedrock, "claude-haiku-5-5"), "claude-haiku-5-5");
 
@@ -432,5 +405,21 @@ describe("Claude model catalog", () => {
       { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001" },
     ]);
     assert.strictEqual(firstParty, BUNDLED_CLAUDE_MODEL_CATALOG);
+  });
+
+  it("matches a reported window to a cloud backend's model, but not between gateway ids", () => {
+    const opus = resolveClaudeCatalogModel(BUNDLED_CLAUDE_MODEL_CATALOG, "claude-opus-4-6");
+    const sonnet = resolveClaudeCatalogModel(BUNDLED_CLAUDE_MODEL_CATALOG, "claude-sonnet-5-5");
+    const windows = new Map([
+      ["us.anthropic.claude-opus-4-6-v1", 200_000],
+      ["global.anthropic.claude-sonnet-5-5[1m]", 300_000],
+      ["acme/chat-v1", 1_000_000],
+    ]);
+    const window = (apiModelId: string, catalogModel: typeof opus) =>
+      resolveClaudeReportedContextWindow(windows, { apiModelId, catalogModel });
+    assert.strictEqual(window("opus", opus), 200_000);
+    assert.strictEqual(window("opus[1m]", opus), undefined);
+    assert.strictEqual(window("sonnet", sonnet), 300_000);
+    assert.strictEqual(window("acme/chat", undefined), undefined);
   });
 });

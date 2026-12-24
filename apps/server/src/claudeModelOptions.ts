@@ -14,6 +14,7 @@ import {
   resolveClaudeCatalogEffort,
   resolveClaudeCatalogModel,
   resolveClaudeModelSlug,
+  type ClaudeCatalogModel,
   type ClaudeModelCatalog,
 } from "./provider/ClaudeModelCatalog.ts";
 
@@ -21,6 +22,7 @@ const CLAUDE_CODE_MODEL_ALIASES = new Set(["opus", "sonnet", "haiku", "fable"]);
 
 export interface CompiledClaudeModelSelection {
   readonly apiModelId: string;
+  readonly catalogModel: ClaudeCatalogModel | undefined;
   readonly effort: string | undefined;
   readonly promptEffort: string | undefined;
   readonly settings: Readonly<Record<string, boolean>>;
@@ -46,9 +48,9 @@ export function compileClaudeModelSelection(
   const fastMode = supportsBoolean("fastMode")
     ? (getModelSelectionBooleanOptionValue(selection, "fastMode") ?? false)
     : undefined;
-  const inCatalog = resolveClaudeCatalogModel(catalog, selection.model) !== undefined;
+  const catalogModel = resolveClaudeCatalogModel(catalog, selection.model);
   const thinking =
-    !inCatalog || supportsBoolean("thinking")
+    catalogModel === undefined || supportsBoolean("thinking")
       ? getModelSelectionBooleanOptionValue(selection, "thinking")
       : undefined;
   const ultracode = descriptors.find((descriptor) => descriptor.id === "ultracode")?.currentValue;
@@ -67,6 +69,7 @@ export function compileClaudeModelSelection(
       : undefined;
   return {
     apiModelId,
+    catalogModel,
     effort,
     promptEffort,
     settings,

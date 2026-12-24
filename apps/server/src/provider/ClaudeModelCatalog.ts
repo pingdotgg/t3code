@@ -328,25 +328,31 @@ export function resolveClaudeReportedModelSlug(
 }
 
 /**
- * One key for a model id Claude Code reports on any backend: the catalog slug, keeping a `[1m]`
- * suffix where the model also runs without it in another window.
+ * The window Claude Code reported for the model it was asked to run. Cloud backends report a
+ * decorated id, which only a catalog model may match: a gateway's own ids are opaque.
  */
-export function resolveClaudeWireModelKey(catalog: ClaudeModelCatalog, wireModel: string): string {
-  const base = stripClaudeContextWindowSuffix(wireModel);
-  const slug = resolveClaudeReportedModelSlug(catalog, stripClaudeBackendDecoration(base));
-  const entry = resolveClaudeCatalogModel(catalog, slug);
-  return entry && !entry.runtime.modelSuffixes ? slug : `${slug}${wireModel.slice(base.length)}`;
-}
-
-/** The `resolveClaudeWireModelKey` that reports for this selection are stored under. */
-export function resolveClaudeSelectionWireKey(
-  catalog: ClaudeModelCatalog,
-  modelSelection: ModelSelection,
-): string {
-  const apiModelId = resolveClaudeCatalogApiModelId(catalog, modelSelection);
-  const suffix = apiModelId.slice(stripClaudeContextWindowSuffix(apiModelId).length);
-  const slug = resolveClaudeModelSlug(catalog, modelSelection.model);
-  return `${stripClaudeContextWindowSuffix(slug)}${suffix}`;
+export function resolveClaudeReportedContextWindow(
+  windows: ReadonlyMap<string, number>,
+  requested: {
+    readonly apiModelId: string;
+    readonly catalogModel: ClaudeCatalogModel | undefined;
+  },
+): number | undefined {
+  const { apiModelId, catalogModel } = requested;
+  const exact = windows.get(apiModelId);
+  if (exact !== undefined || catalogModel === undefined) return exact;
+  const suffix = (id: string) => id.slice(stripClaudeContextWindowSuffix(id).length);
+  for (const [reported, window] of windows) {
+    const model = stripClaudeBackendDecoration(stripClaudeContextWindowSuffix(reported));
+    if (
+      (model === catalogModel.model.slug ||
+        model.replace(/-\d{8}$/, "") === catalogModel.model.slug) &&
+      // Where the suffix selects the window, the other window's report does not count.
+      (!catalogModel.runtime.modelSuffixes || suffix(reported) === suffix(apiModelId))
+    )
+      return window;
+  }
+  return undefined;
 }
 
 export function getClaudeCatalogModelCapabilities(

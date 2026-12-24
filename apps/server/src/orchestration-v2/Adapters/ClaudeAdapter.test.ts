@@ -7331,10 +7331,58 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         .flatMap((e) => (e.providerTurn.tokenUsage ? [e.providerTurn.tokenUsage.maxTokens] : []));
       assert.equal(windows.at(-1), 200_000);
       const selection = { ...CLAUDE_TEST_MODEL_SELECTION, model };
-      const cwd = CLAUDE_TEST_RUNTIME_POLICY.cwd;
-      assert.equal(h.runtime.getModelContextWindow?.(selection, cwd), 200_000);
-      // Another folder can have other project settings.
-      assert.equal(h.runtime.getModelContextWindow?.(selection, "/another-project"), 1_000_000);
+      assert.equal(h.runtime.getModelContextWindow?.(selection), 200_000);
+      // Another session can run with other project settings.
+      const other = yield* AdapterHarness.open(h.adapter, {
+        threadId: h.threadId,
+        providerSessionId: ProviderSessionId.make("other-project"),
+        modelSelection: selection,
+        runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+      });
+      assert.equal(other.session.getModelContextWindow?.(selection), 1_000_000);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps the windows of gateway models with similar ids apart", () =>
+    Effect.gen(function* () {
+      const modelSelection = { ...CLAUDE_TEST_MODEL_SELECTION, model: "acme/chat" };
+      const h = yield* makeClaudeHarness({ modelSelection });
+      yield* h.startTurn("Continue.");
+      const usage = {
+        inputTokens: 159_405,
+        outputTokens: 244,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+        webSearchRequests: 0,
+        costUSD: 0,
+        maxOutputTokens: 32_000,
+      };
+      yield* h.claude.emitAll([
+        F.assistantText("Done.", {
+          messageId: "msg_gateway",
+          usage: {
+            input_tokens: 159_405,
+            output_tokens: 244,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+        }),
+        F.result({
+          result: "Done.",
+          modelUsage: {
+            "acme/chat": { ...usage, contextWindow: 200_000 },
+            "acme/chat-v1": { ...usage, contextWindow: 1_000_000 },
+          },
+        }),
+      ]);
+      yield* h.awaitTerminal(1);
+      const windows = h.harness
+        .eventsOf("provider_turn.updated")
+        .flatMap((e) => (e.providerTurn.tokenUsage ? [e.providerTurn.tokenUsage.maxTokens] : []));
+      assert.equal(windows.at(-1), 200_000);
+      const window = (model: string) =>
+        h.runtime.getModelContextWindow?.({ ...modelSelection, model });
+      assert.deepEqual([window("acme/chat"), window("acme/chat-v1")], [200_000, 1_000_000]);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
