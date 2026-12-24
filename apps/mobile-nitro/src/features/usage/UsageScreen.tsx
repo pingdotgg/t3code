@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
+import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
@@ -38,7 +39,7 @@ import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-r
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { useUsage } from "../../state/usage.ts";
+import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -49,6 +50,7 @@ import {
   useRefreshLimits,
   useUsageLimitBlocks,
 } from "./UsageLimits.tsx";
+import { UsageAccessCard } from "./UsageAccessCard.tsx";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
@@ -110,10 +112,10 @@ export function UsageScreen() {
     readonly window: ReturnType<typeof makeWindow>;
   } | null>(null);
   const showingLimits = view === "limits";
+  const accessPending = useAtomValue(usageAccessPendingAtom);
+  const loadsUsage = !showingLimits || accessPending;
   const resolvedWindowSelection =
-    !showingLimits && windowSelection === null
-      ? { days: 30, window: makeWindow(30) }
-      : windowSelection;
+    loadsUsage && windowSelection === null ? { days: 30, window: makeWindow(30) } : windowSelection;
   const windowDays = resolvedWindowSelection?.days ?? 30;
   const window = resolvedWindowSelection?.window ?? null;
   const isPast24Hours = windowDays === 1;
@@ -126,7 +128,15 @@ export function UsageScreen() {
     window,
     selectedEnvironmentIds,
     hiddenProviders,
-    !showingLimits,
+    loadsUsage,
+  );
+  const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
+    environment.accessRequests.map(({ instanceId, driver }) => ({
+      environmentId: environment.environmentId,
+      environmentLabel: environment.label,
+      instanceId,
+      driver,
+    })),
   );
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
@@ -286,7 +296,9 @@ export function UsageScreen() {
 
   add("view", viewBlock);
 
-  if (showingLimits) {
+  if (accessPrompts.length > 0) {
+    add("access", <UsageAccessCard prompts={accessPrompts} />, JSON.stringify(accessPrompts));
+  } else if (showingLimits) {
     for (const block of limitBlocks) blocks.push(block);
   } else if (window !== null) {
     add(
