@@ -832,6 +832,18 @@ describe("Antigravity tool results", () => {
       outlives: true,
     },
     {
+      name: "a workflow",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_workflow",
+        status: "in_progress",
+        kind: "other",
+        title: "Run run_workflow",
+        rawInput: {},
+      },
+      outlives: true,
+    },
+    {
       name: "another native tool",
       update: {
         sessionUpdate: "tool_call",
