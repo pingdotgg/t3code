@@ -1,3 +1,5 @@
+import type { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTaskWebhookDeliveryId } from "@t3tools/contracts/scheduledTask";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
@@ -395,8 +397,20 @@ export type SettingsRoutes = {
     /** A new task prefilled from this example. */
     readonly templateId?: ScheduledTaskTemplate["id"];
   };
+  /** Recent requests to a webhook task's URL. */
+  ScheduledTaskDeliveries: {
+    readonly environmentId: EnvironmentId;
+    readonly taskId: ScheduledTaskId;
+  };
+  ScheduledTaskDelivery: {
+    readonly environmentId: EnvironmentId;
+    readonly taskId: ScheduledTaskId;
+    readonly deliveryId: ScheduledTaskWebhookDeliveryId;
+  };
   ScheduledTaskBranch: undefined;
   ScheduledTaskThread: undefined;
+  /** The signature check of the webhook task being edited. */
+  ScheduledTaskSignature: undefined;
   Projects: undefined;
   Project: { readonly groupKey: string };
   About: undefined;

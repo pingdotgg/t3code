@@ -17,7 +17,7 @@ import {
   rebaseScheduledTaskEditorSession,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
-import { scheduleFromDraft } from "./scheduledTaskForm.ts";
+import { scheduleFromDraft } from "@t3tools/client-runtime/scheduled-task-schedule";
 
 const projectA = ProjectId.make("project-a");
 const projectB = ProjectId.make("project-b");

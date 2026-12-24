@@ -1,4 +1,13 @@
 import {
+  webhookSignatureIncomplete,
+  webhookSignatureSummary,
+  parseIntervalMinutes,
+  scheduleDraftForTask,
+  scheduleFromDraft,
+  type ScheduleDraft,
+} from "@t3tools/client-runtime/scheduled-task-schedule";
+import { plainTypedText } from "@t3tools/client-runtime/typed-text";
+import {
   scheduledTaskList,
   scheduledTaskListProblem,
   scheduledTaskScheduleLine,
@@ -38,7 +47,7 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { WEBHOOK_HOLD_NOTE, webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { ProjectId, trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -114,10 +123,6 @@ import {
   formatNextScheduledTaskRun,
   formatRunAtDate,
   formatRunAtTime,
-  parseIntervalMinutes,
-  scheduleDraftForTask,
-  scheduleFromDraft,
-  type ScheduleDraft,
   toggleWeekday,
 } from "./scheduledTaskForm.ts";
 import {
@@ -409,14 +414,16 @@ function TaskRow(props: {
             disabled: !canOperate,
           },
           ...(task.schedule.type === "webhook"
-            ? []
+            ? [{ id: "deliveries", title: m(msg("Deliveries")) }]
             : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
           { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
         ]}
         onSelect={(id) => {
           if (id === "error") alert(m(msg("Last run failed")), lastRun?.error ?? "");
           else if (id === "blocked") alert(task.title, task.blockedByPolicy ?? "");
-          else if (id === "thread" && task.threadId !== null) {
+          else if (id === "deliveries") {
+            navigation.push("ScheduledTaskDeliveries", { environmentId, taskId: task.id });
+          } else if (id === "thread" && task.threadId !== null) {
             openAppLink({
               kind: "thread",
               environmentId,
@@ -485,6 +492,8 @@ function FormField(props: {
   readonly placeholder?: string;
   readonly disabled?: boolean;
   readonly multiline?: boolean;
+  /** For header names, templates and paths: the keyboard leaves the text as typed. */
+  readonly verbatim?: boolean;
 }) {
   const theme = useTheme();
   return (
@@ -497,7 +506,14 @@ function FormField(props: {
         placeholder={props.placeholder ?? ""}
         multiline={props.multiline === true}
         onTextChanged={(change) => props.onChange(change.text)}
-        onBeforeTextChange={(edit) => (props.disabled === true ? edit.text : edit.proposedText)}
+        verbatim={props.verbatim}
+        onBeforeTextChange={(edit) =>
+          props.disabled === true
+            ? edit.text
+            : props.verbatim === true
+              ? plainTypedText(edit.text, edit.proposedText)
+              : edit.proposedText
+        }
         layout={props.multiline === true ? { minHeight: 96 } : { minHeight: 32 }}
       />
     </View>
@@ -727,12 +743,10 @@ function ScheduledTaskEditor(props: {
       (currentSession?.key === sessionKey ? currentSession.base : currentDraft).schedule.mode,
       task?.schedule.type,
     );
-    // Preserve signatures edited on other clients by sending the task's current value.
     const planned = scheduleFromDraft(
-      currentDraft.schedule.mode === "webhook" && task?.schedule.type === "webhook"
-        ? { ...currentDraft.schedule, signature: task.schedule.signature }
-        : currentDraft.schedule,
+      currentDraft.schedule,
       sendWebhookSettings,
+      task?.schedule.type === "webhook" ? task.schedule.signature : undefined,
     );
     if (
       currentDraft.schedule.mode === "webhook" &&
@@ -743,6 +757,13 @@ function ScheduledTaskEditor(props: {
         m(
           msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
         ),
+      );
+      return;
+    }
+    if (webhookSignatureIncomplete(currentDraft.schedule, task?.webhook?.hasSecret === true)) {
+      void showAlert(
+        m(msg("Signing secret is required")),
+        m(msg("Enter the signature header and secret.")),
       );
       return;
     }
@@ -1340,7 +1361,6 @@ function ScheduledTaskEditor(props: {
               key="webhook"
               environmentId={environmentId}
               task={task}
-              signatureConfigured={draft.schedule.signature !== null}
               disabled={disabled}
             />
             <Hairline key="max-age-separator" />
@@ -1369,6 +1389,7 @@ function ScheduledTaskEditor(props: {
                 key={base.schedule.replayKey}
                 label={m(msg("Duplicate request key"))}
                 placeholder="{{headers.delivery-id}}"
+                verbatim
                 defaultValue={draft.schedule.replayKey}
                 disabled={disabled}
                 onChange={(replayKey) => updateSchedule({ replayKey })}
@@ -1380,6 +1401,7 @@ function ScheduledTaskEditor(props: {
               key={`coalesce-key:${base.schedule.coalesceKey}`}
               label={m(msg("Coalesce key template"))}
               placeholder="{{body.id}}"
+              verbatim
               defaultValue={draft.schedule.coalesceKey}
               disabled={disabled}
               onChange={(coalesceKey) => updateSchedule({ coalesceKey })}
@@ -1402,6 +1424,15 @@ function ScheduledTaskEditor(props: {
                 )}
               </Caption>
             </View>
+            <Hairline key="signature-separator" />
+            <ValueRow
+              key="signature"
+              label={m(msg("Signature"))}
+              value={webhookSignatureSummary(draft.schedule, task?.webhook?.hasSecret === true, m)}
+              chevron="right"
+              disabled={disabled}
+              onPress={() => navigation.push("ScheduledTaskSignature")}
+            />
           </>
         )}
         {offersGateScripts && draft.schedule.mode !== "webhook" ? (
@@ -1412,6 +1443,7 @@ function ScheduledTaskEditor(props: {
               label={m(msg("Gate script (optional)"))}
               // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
               placeholder='test -n "$(git status --porcelain)"'
+              verbatim
               defaultValue={draft.gateScript}
               disabled={disabled}
               onChange={(gateScript) => updateDraft((current) => ({ ...current, gateScript }))}
@@ -1464,7 +1496,6 @@ function ScheduledTaskEditor(props: {
 function WebhookScheduleDetails(props: {
   readonly environmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
-  readonly signatureConfigured: boolean;
   readonly disabled: boolean;
 }) {
   const { environmentId, task } = props;
@@ -1475,6 +1506,7 @@ function WebhookScheduleDetails(props: {
   const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const webhook = task?.schedule.type === "webhook" ? task.webhook : undefined;
   const resolved = webhook ? webhookAddress(webhook, httpBaseUrl, m) : null;
+  const note = webhook?.url ? m(WEBHOOK_HOLD_NOTE) : (resolved?.note ?? null);
   const rotate = async (id: ScheduledTask["id"]) => {
     const choice = await showAlert(
       m(msg("Rotate URL?")),
@@ -1524,9 +1556,9 @@ function WebhookScheduleDetails(props: {
               {resolved.address}
             </Text>
           </Pressable>
-          {resolved.note !== null ? (
+          {note !== null ? (
             <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-              {resolved.note}
+              {note}
             </Text>
           ) : null}
           <Button
@@ -1538,11 +1570,6 @@ function WebhookScheduleDetails(props: {
           />
         </>
       )}
-      {props.signatureConfigured ? (
-        <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-          {m(msg("Signature check configured on desktop/web."))}
-        </Text>
-      ) : null}
     </View>
   );
 }
@@ -1596,6 +1623,7 @@ function WebhookFilterRows(props: {
           <FormField
             label={m(msg({ context: "webhook payload field path" })`Path`)}
             placeholder="body.action"
+            verbatim
             defaultValue={filter.path}
             disabled={props.disabled}
             onChange={(path) => update(filter.id, { path })}

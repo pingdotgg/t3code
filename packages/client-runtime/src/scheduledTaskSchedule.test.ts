@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { DEFAULT_SCHEDULE, scheduleDraftForTask, scheduleFromDraft } from "./scheduledTaskForm.ts";
+import {
+  DEFAULT_SCHEDULE,
+  scheduleDraftForTask,
+  scheduleFromDraft,
+} from "./scheduledTaskSchedule.ts";
 
 describe("scheduleDraftForTask", () => {
   it("opens legacy sub-minute schedules at the writable minimum", () => {
@@ -56,6 +60,23 @@ describe("scheduleDraftForTask", () => {
     );
     expect(saved).toEqual({ type: "webhook", signature, maxDeliveryAgeMinutes: null });
     expect(saved?.type === "webhook" && saved.signature && "secret" in saved.signature).toBe(false);
+  });
+
+  it("sends an edited signature, and otherwise the one another client saved meanwhile", () => {
+    const signature = { header: "x-old", encoding: "hex" as const, prefix: "" };
+    const stored = { header: "x-new", encoding: "base64" as const, prefix: "v1=" };
+    const draft = scheduleDraftForTask({ schedule: { type: "webhook", signature } });
+    expect(scheduleFromDraft(draft, false, stored)).toMatchObject({ signature: stored });
+    expect(
+      scheduleFromDraft({ ...draft, signatureSecret: " s3cret " }, false, stored),
+    ).toMatchObject({ signature: { ...stored, secret: "s3cret" } });
+    const edited = { ...signature, header: "x-mine" };
+    expect(scheduleFromDraft({ ...draft, signature: edited }, false, stored)).toMatchObject({
+      signature: edited,
+    });
+    expect(scheduleFromDraft({ ...draft, signature: null }, false, stored)).toMatchObject({
+      signature: null,
+    });
   });
 
   it("round-trips webhook filters and refuses an invalid one", () => {

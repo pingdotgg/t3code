@@ -1,3 +1,8 @@
+import {
+  DEFAULT_SCHEDULE,
+  scheduleDraftForTask,
+  type ScheduleDraft,
+} from "@t3tools/client-runtime/scheduled-task-schedule";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -16,7 +21,6 @@ import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { DEFAULT_SCHEDULE, scheduleDraftForTask, type ScheduleDraft } from "./scheduledTaskForm.ts";
 
 export type ScheduledTaskWorkspace = "worktree" | "root" | "existing_worktree";
 
@@ -116,6 +120,8 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.runAt,
     [...draft.schedule.weekdays].sort((a, b) => a - b),
     draft.schedule.intervalMinutes,
+    draft.schedule.signature,
+    draft.schedule.signatureSecret,
     draft.schedule.maxDeliveryAgeMinutes,
     draft.schedule.replayKey,
     draft.schedule.coalesceKey,
@@ -243,7 +249,8 @@ const SCHEDULE_FIELD_GROUPS: FieldGroups<ScheduleDraft> = [
   ["runAt"],
   ["weekdays"],
   ["intervalMinutes"],
-  ["signature"],
+  ["signature", "savedSignature"],
+  ["signatureSecret"],
   ["maxDeliveryAgeMinutes"],
   ["replayKey", "savedReplayKey"],
   ["coalesceKey", "savedCoalesceKey"],
