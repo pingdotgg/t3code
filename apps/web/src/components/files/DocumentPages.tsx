@@ -61,6 +61,7 @@ export function sanitizeDocumentHtml(source: string): string {
       "start",
       "reversed",
       "value",
+      "hidden",
       "data-odf-whitespace",
       "data-odf-normal-weight",
       "data-odf-normal-style",
