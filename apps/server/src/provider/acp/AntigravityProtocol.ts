@@ -1247,11 +1247,32 @@ export function normalizeAntigravityToolCall(
             entry.patch.format === "omitted"
           )),
     );
-    // The file still holds the old text while approval is pending, so a preview without a line
-    // is placed then; otherwise the first one is kept.
+    // The file holds the old text while approval is pending, so a preview without a line is
+    // placed then; otherwise the first one is kept.
     const keepPreview =
       Predicate.isObject(preview) &&
       !(pending && Predicate.isObject(preview.patch) && preview.patch.format === "snippet");
+    const placePreview = (announced: { path: string; oldText: string; newText: string }) => {
+      if (hasTruncatedText(announced))
+        return { type: "diff", path: announced.path, patch: { format: "omitted" } };
+      const snippet = { type: "diff", ...announced, patch: { format: "snippet", text: "" } };
+      // A hunk holds both texts, so past the text limit it could not be kept: skip the read.
+      if (announced.oldText.length + announced.newText.length > TOOL_TEXT_LIMIT) return snippet;
+      const file = readPreEditFile(announced.path);
+      // A running edit may already be applied: its line counts only while the file lacks the
+      // replacement. Otherwise the snippet is shown from its two texts, with nothing diffed.
+      if (
+        file === undefined ||
+        (!pending && (announced.newText === "" || file.includes(announced.newText)))
+      )
+        return snippet;
+      const rawInput = { TargetContent: announced.oldText, ReplacementContent: announced.newText };
+      return withAntigravityEditPatches(
+        [{ type: "diff", ...announced }],
+        { ...data, rawInput },
+        () => file,
+      )[0];
+    };
     // Full-access edits report only a path; without a hunk the checkpoint diff is the review.
     data.content = content.some((entry) => Predicate.isObject(entry) && entry.type === "diff")
       ? withAntigravityEditPatches(content, data, pending ? readPreEditFile : undefined)
@@ -1259,29 +1280,7 @@ export function normalizeAntigravityToolCall(
         ? content
         : announced === undefined
           ? [...content, { type: "diff", patch: { format: "omitted" } }]
-          : [
-              ...content,
-              ...(keepPreview
-                ? [preview]
-                : pending
-                  ? withAntigravityEditPatches(
-                      [{ type: "diff", ...announced }],
-                      {
-                        ...data,
-                        rawInput: {
-                          TargetContent: announced.oldText,
-                          ReplacementContent: announced.newText,
-                        },
-                      },
-                      readPreEditFile,
-                    )
-                  : [
-                      // A snippet is shown from its two texts alone, so nothing is diffed here.
-                      hasTruncatedText(announced)
-                        ? { type: "diff", path: announced.path, patch: { format: "omitted" } }
-                        : { type: "diff", ...announced, patch: { format: "snippet", text: "" } },
-                    ]),
-            ];
+          : [...content, keepPreview ? preview : placePreview(announced)];
   }
   if (kind === "execute") {
     data.item = {

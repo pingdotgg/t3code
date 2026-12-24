@@ -793,22 +793,9 @@ describe("Antigravity tool results", () => {
       reads.push(read);
       return text;
     };
-    // agy 1.6 asks for approval: running, pending, running again, then the whole file.
+    // agy 1.5 in default mode never asks: the first running frame has to place the hunk.
     let toolCall = normalizeAntigravityToolCall(
       frame({ status: "in_progress", locations: [{ path }], rawInput }),
-      readFile(oldText),
-    );
-    expect(reads).toEqual([]);
-    expect(toolCall.data.content).toMatchObject([
-      {
-        path,
-        oldText: rawInput.Target,
-        newText: rawInput.Replacement,
-        patch: { format: "snippet" },
-      },
-    ]);
-    toolCall = normalizeAntigravityToolCall(
-      mergeToolCallState(toolCall, frame({ status: "pending", rawInput })),
       readFile(oldText),
     );
     expect(acpToolCallDiffPatch(toolCall.data.content)).toBe(located);
@@ -818,6 +805,25 @@ describe("Antigravity tool results", () => {
     );
     expect(reads).toEqual([path]);
     expect(acpToolCallDiffPatch(toolCall.data.content)).toBe(located);
+    // A file that already holds the replacement gives no certain line: the snippet is shown
+    // until agy 1.6 asks for approval, when the file is known to hold the old text.
+    let unplaced = normalizeAntigravityToolCall(
+      frame({ status: "in_progress", locations: [{ path }], rawInput }),
+      readFile(newText),
+    );
+    expect(unplaced.data.content).toMatchObject([
+      {
+        path,
+        oldText: rawInput.Target,
+        newText: rawInput.Replacement,
+        patch: { format: "snippet" },
+      },
+    ]);
+    unplaced = normalizeAntigravityToolCall(
+      mergeToolCallState(unplaced, frame({ status: "pending", rawInput })),
+      readFile(oldText),
+    );
+    expect(acpToolCallDiffPatch(unplaced.data.content)).toBe(located);
     const failed = normalizeAntigravityToolCall(
       mergeToolCallState(toolCall, frame({ status: "failed", rawOutput: "target not found" })),
     );
