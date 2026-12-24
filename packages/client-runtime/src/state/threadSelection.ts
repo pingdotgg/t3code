@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { threadRuntimeCanArchive } from "./models.ts";
 import type { EnvironmentThreadShell } from "./shell.ts";
@@ -92,24 +92,6 @@ export function toggleSelectAllThreads(
   return { active: true, phase: "selecting", selectedKeys: new Set(visibleKeys) };
 }
 
-export function removeSelectedThreadKeys(
-  state: ThreadSelectionState,
-  removedKeys: ReadonlySet<string>,
-  availableKeys?: ReadonlySet<string>,
-): ThreadSelectionState {
-  if (!state.active || removedKeys.size === 0) return state;
-  const base = availableKeys === undefined ? state : pruneThreadSelection(state, availableKeys);
-  if (!base.active) return base;
-  let changed = base !== state;
-  const next = new Set<string>();
-  for (const key of base.selectedKeys) {
-    if (removedKeys.has(key)) changed = true;
-    else next.add(key);
-  }
-  if (next.size === 0) return IDLE_THREAD_SELECTION;
-  return changed ? { active: true, phase: base.phase, selectedKeys: next } : state;
-}
-
 export function pruneThreadSelection(
   state: ThreadSelectionState,
   availableKeys: ReadonlySet<string>,
@@ -141,6 +123,24 @@ export interface BulkThreadActionsPlan {
   readonly delete: ReadonlyArray<EnvironmentThreadShell>;
   readonly primaryAction: BulkPrimaryThreadAction;
   readonly secondaryAction: BulkSecondaryThreadAction;
+}
+
+/**
+ * Mark unread rewinds the visit to just before the latest run ended, and a stopped or cancelled
+ * run or a scheduled check that said nothing never reads as unread, so none of those can be
+ * marked unread.
+ */
+export function canMarkThreadUnread(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime" | "source">,
+): boolean {
+  const run = thread.latestRun;
+  return (
+    run?.completedAt != null &&
+    run.status !== "interrupted" &&
+    run.status !== "cancelled" &&
+    thread.source.latestRunQuiet !== true &&
+    threadRuntimeCanArchive(thread.runtime)
+  );
 }
 
 export function resolveBulkThreadActions(input: {
@@ -194,11 +194,7 @@ export function resolveBulkThreadActions(input: {
     if (canOperate && titleRegenSupported && thread.titleRegeneration == null) {
       regenerateTitle.push(thread);
     }
-    if (
-      canOperate &&
-      thread.latestRun?.completedAt != null &&
-      threadRuntimeCanArchive(thread.runtime)
-    ) {
+    if (canOperate && canMarkThreadUnread(thread)) {
       markUnread.push(thread);
     }
     if (canOperate && threadRuntimeCanArchive(thread.runtime)) {

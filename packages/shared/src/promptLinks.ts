@@ -47,13 +47,12 @@ export type NewThreadLink =
       readonly prompt: LinkedPrompt | null;
     };
 
-export type PromptLinkResult<T> =
+export type PromptLinkResult<T, E extends string = string> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: string };
+  | { readonly ok: false; readonly error: E };
 
 // Hidden characters let models read instructions invisible to the person reviewing the prompt.
 const HIDDEN_CHARACTERS =
-  // oxlint-disable-next-line no-misleading-character-class -- these are the characters it removes.
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF0-\uFFFB\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
 // Numeric emoji ranges because Hermes lacks Unicode property escapes.
 const isEmojiPart = (codePoint: number | undefined) =>
@@ -85,7 +84,7 @@ export function sanitizeLinkedPrompt(raw: string): LinkedPrompt {
 
 // `owner/name` and `owner/name/123` (or `#123`) are short for GitHub.
 const SHORT_FORM_HOST = "github.com";
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9-])?$/;
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
 
 function shortFormRepositoryUrl(owner: string, name: string): string | null {
@@ -147,18 +146,17 @@ function englishPromptLinkError(error: PromptLinkError): string {
   }
 }
 
-function readPrompt(
+export function readPrompt(
   params: URLSearchParams,
-  describe: (error: PromptLinkError) => string,
-): PromptLinkResult<LinkedPrompt | null> {
+): PromptLinkResult<LinkedPrompt | null, PromptLinkError> {
   const raw = params.get("prompt");
   if (raw === null) return { ok: true, value: null };
   if (raw.length > PROMPT_LINK_MAX_PROMPT_LENGTH) {
-    return { ok: false, error: describe("prompt-too-long") };
+    return { ok: false, error: "prompt-too-long" };
   }
   const prompt = sanitizeLinkedPrompt(raw);
   if (prompt.text.length === 0 && prompt.hiddenCharacters > 0) {
-    return { ok: false, error: describe("prompt-only-hidden") };
+    return { ok: false, error: "prompt-only-hidden" };
   }
   return { ok: true, value: prompt.text.length > 0 ? prompt : null };
 }
@@ -171,8 +169,8 @@ export function parseNewThreadLink(
   describe: (error: PromptLinkError) => string = englishPromptLinkError,
 ): PromptLinkResult<NewThreadLink> {
   const params = new URLSearchParams(search);
-  const prompt = readPrompt(params, describe);
-  if (!prompt.ok) return prompt;
+  const prompt = readPrompt(params);
+  if (!prompt.ok) return { ok: false, error: describe(prompt.error) };
   const pr = params.get("pr");
   if (pr !== null) {
     const pullRequest = readPullRequest(pr, sourceControl);
@@ -203,7 +201,8 @@ export function parseThreadLinkPrompt(
   search: string,
   describe: (error: PromptLinkError) => string = englishPromptLinkError,
 ): PromptLinkResult<LinkedPrompt | null> {
-  return readPrompt(new URLSearchParams(search), describe);
+  const prompt = readPrompt(new URLSearchParams(search));
+  return prompt.ok ? prompt : { ok: false, error: describe(prompt.error) };
 }
 
 export function withoutPromptLinkParams(search: string): string {

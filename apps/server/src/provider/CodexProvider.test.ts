@@ -1,9 +1,13 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { CodexSettings } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -13,21 +17,51 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   applyPreferredCodexDefaultModel,
+  checkCodexProviderStatus,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
+  codexSupportedRuntimeModes,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
 
-function makeFakeCodexAppServers() {
+const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
+
+function makeFakeCodexAppServers(sound = false) {
   const helpers: Array<{
     readonly codexHome: unknown;
     readonly crash: Effect.Effect<void>;
     readonly requests: Array<unknown>;
     closed: boolean;
   }> = [];
+  // `busy` stands in for `pgrep -g`: whether Codex's process group still runs its startup work.
+  const startupWork = {
+    busy: false,
+    loadSound: Deferred.makeUnsafe<Effect.Effect<void>>(),
+    polled: Deferred.makeUnsafe<void>(),
+    holdAccount: false,
+    accountRequested: Deferred.makeUnsafe<void>(),
+  };
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
+      if (command._tag === "StandardCommand" && command.command === "pgrep") {
+        yield* Deferred.succeed(startupWork.polled, undefined);
+        const code = ChildProcessSpawner.ExitCode(startupWork.busy ? 0 : 1);
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(code),
+          exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: startupWork.busy ? Stream.make(new TextEncoder().encode("1\n")) : Stream.empty,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }
       const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
       const crash = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1)).pipe(
@@ -42,6 +76,7 @@ function makeFakeCodexAppServers() {
       };
       helpers.push(helper);
       yield* Effect.addFinalizer(() => Effect.sync(() => (helper.closed = true)));
+      let soundReady = false;
       const respond = (id: unknown, result: unknown) =>
         Queue.offer(output, new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`));
       return ChildProcessSpawner.makeHandle({
@@ -71,12 +106,57 @@ function makeFakeCodexAppServers() {
                   userAgent: "codex/0.0.0",
                 });
               }
+              if (frame.method === "account/read") {
+                return startupWork.holdAccount
+                  ? Deferred.succeed(startupWork.accountRequested, undefined)
+                  : respond(frame.id, { account: null, requiresOpenaiAuth: true });
+              }
+              if (frame.method === "plugin/installed") {
+                const plugin = {
+                  id: "audiogen@openai-curated-remote",
+                  name: "audiogen",
+                  source: { type: "remote" },
+                  installed: true,
+                  enabled: true,
+                  authPolicy: "ON_USE",
+                  installPolicy: "AVAILABLE",
+                };
+                return respond(frame.id, {
+                  marketplaces: sound ? [{ name: "openai-curated-remote", plugins: [plugin] }] : [],
+                  marketplaceLoadErrors: [],
+                }).pipe(
+                  Effect.andThen(
+                    Deferred.succeed(
+                      startupWork.loadSound,
+                      Effect.gen(function* () {
+                        soundReady = true;
+                        yield* Queue.offer(
+                          output,
+                          new TextEncoder().encode('{"method":"skills/changed","params":{}}\n'),
+                        );
+                      }),
+                    ),
+                  ),
+                );
+              }
               helper.requests.push(frame.params);
               return respond(frame.id, {
                 data: (frame.params?.cwds ?? []).map((cwd) => ({
                   cwd,
                   errors: [],
                   skills: [
+                    ...(soundReady
+                      ? [
+                          {
+                            name: "audiogen:generate-audio",
+                            pluginId: "audiogen@openai-curated-remote",
+                            path: "/plugins/audiogen/skills/generate-audio/SKILL.md",
+                            enabled: true,
+                            description: "Generate audio clips",
+                            scope: "user",
+                          },
+                        ]
+                      : []),
                     {
                       name: `skill-in-${cwd}`,
                       path: `${cwd}/SKILL.md`,
@@ -99,8 +179,31 @@ function makeFakeCodexAppServers() {
       });
     }),
   );
-  return { helpers, spawner };
+  return { helpers, spawner, startupWork };
 }
+
+it.effect(
+  "the first Codex workspace scan includes Sound when remote skills load after startup",
+  () =>
+    Effect.gen(function* () {
+      const { spawner, startupWork } = makeFakeCodexAppServers(true);
+      const probe = yield* makeCodexSkillsProbe().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const scan = yield* probe({ binaryPath: "codex", cwd: "/project", environment: {} }).pipe(
+        Effect.forkChild,
+      );
+      const loadSound = yield* Deferred.await(startupWork.loadSound);
+      yield* TestClock.adjust(0);
+      yield* loadSound;
+      const skills = yield* Fiber.join(scan);
+      assert.deepStrictEqual(
+        skills.map(({ name, displayName }) => displayName ?? name),
+        ["Sound", "skill-in-/project"],
+      );
+      assert.strictEqual(skills[0]?.name, "audiogen:generate-audio");
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
+);
 
 it.effect("reuses one Codex skills helper per launch until it idles out", () =>
   Effect.gen(function* () {
@@ -144,6 +247,34 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
     yield* Scope.close(providerScope, Exit.void);
     assert.strictEqual(helpers[3]!.closed, true);
   }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+);
+
+it.effect("closing the provider stops a probed Codex during or after the probe", () =>
+  Effect.gen(function* () {
+    const { helpers, spawner, startupWork } = makeFakeCodexAppServers();
+    const check = (providerScope: Scope.Scope) =>
+      checkCodexProviderStatus(defaultCodexSettings, undefined, {}).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(Scope.Scope, providerScope),
+      );
+    startupWork.busy = true;
+
+    // The snapshot does not wait for Codex's startup work, but shutdown does not either.
+    const afterProbe = yield* Scope.make();
+    assert.strictEqual((yield* check(afterProbe)).status, "error");
+    yield* Deferred.await(startupWork.polled);
+    assert.strictEqual(helpers[0]!.closed, false);
+    yield* Scope.close(afterProbe, Exit.void);
+    assert.strictEqual(helpers[0]!.closed, true);
+
+    // Shutdown can also interrupt a probe in flight, after the provider scope started closing.
+    startupWork.holdAccount = true;
+    const duringProbe = yield* Scope.make();
+    yield* Effect.forkIn(check(duringProbe), duringProbe);
+    yield* Deferred.await(startupWork.accountRequested);
+    yield* Scope.close(duringProbe, Exit.void);
+    assert.strictEqual(helpers[1]!.closed, true);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.provideService(HostProcess.Platform, "linux")),
 );
 
 it("maps current Codex model capability fields", () => {
@@ -314,4 +445,20 @@ it("reports native quota only for an OpenAI login on a native route", () => {
   );
   assert.strictEqual(codexCustomEndpoint({ openai_base_url: "https://chatgpt.com/x" }), undefined);
   assert.strictEqual(codexCustomEndpoint({}), undefined);
+});
+
+it("offers only the modes whose sandbox Codex's managed requirements allow", () => {
+  assert.deepStrictEqual(
+    codexSupportedRuntimeModes({
+      requirements: { allowedSandboxModes: ["read-only", "workspace-write"] },
+    }),
+    ["approval-required", "auto-accept-edits", "auto"],
+  );
+  assert.deepStrictEqual(
+    codexSupportedRuntimeModes({ requirements: { allowedSandboxModes: ["workspace-write"] } }),
+    ["auto-accept-edits", "auto"],
+  );
+  assert.strictEqual(codexSupportedRuntimeModes({ requirements: null }), undefined);
+  assert.strictEqual(codexSupportedRuntimeModes({ requirements: {} }), undefined);
+  assert.strictEqual(codexSupportedRuntimeModes(undefined), undefined);
 });

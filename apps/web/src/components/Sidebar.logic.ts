@@ -1,39 +1,32 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
-import {
-  filterVisibleThreadListThreads,
-  type ThreadListSection,
-} from "@t3tools/client-runtime/state/thread-list";
+import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
   type ThreadListStatusInput,
+  waitsOnlyOnUserAction,
 } from "@t3tools/client-runtime/state/thread-status";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { type M, mSource, msg } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import {
   isAtomCommandInterrupted,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit/sortable";
-import {
-  type ContextMenuItem,
-  type EnvironmentId,
-  type ProjectId,
-  type ResolvedKeybindingsConfig,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
-import type { AsyncResult } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   effectiveSnoozed,
   hasUnseenRunFailure,
@@ -44,7 +37,6 @@ import {
   getThreadSortTimestamp,
   pinOrderKeyBetween,
   planPinnedReorder,
-  sortThreads,
   toSortableTimestamp,
   type ThreadSortInput,
 } from "@t3tools/client-runtime/state/thread-sort";
@@ -64,6 +56,10 @@ import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPic
 import { shortcutModifierStore } from "../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import {
+  isRecentThreadSwitcherOpen,
+  subscribeToRecentThreadSwitcherOpen,
+} from "./recentThreads/recentThreadVisitsStore";
 
 export function shouldNavigateAfterThreadPark(input: {
   readonly threadKey: string;
@@ -240,6 +236,7 @@ export type SidebarListItem =
       readonly key: string;
       readonly section: SidebarSection;
       readonly group: string;
+      readonly collapsed?: true;
     }
   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
 
@@ -276,15 +273,22 @@ type SidebarDropTarget = {
   readonly bounds?: { readonly before: string | null; readonly after: string | null };
   /** The member that becomes first in the dragged thread's group once the thread moves. */
   readonly heir?: string;
+  /** The members that list above the dropped thread in the group it ends in, in order. */
+  readonly above?: readonly string[];
+  /** The row keeps its place and its group, so the drop changes nothing. */
+  readonly stays?: true;
 };
 
 const inGroup = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.group === group;
+const hiddenIn = (item: SidebarListItem | undefined, group: string) =>
+  item?.kind === "thread" && item.group === group && item.hidden === true;
 
 /**
  * Where a drag over `overId` puts the dragged row. A thread dropped under a group's heading or
  * between its members joins the group; dropped anywhere else in Pinned or Active, it leaves its
  * group. A heading moves with its members, within its section and never into another group.
+ * In Active, groups list above ungrouped threads, so a drop across that line returns null.
  */
 export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
@@ -312,10 +316,12 @@ export function resolveSidebarDropTarget(
         at -= 1;
       }
     }
-  } else if (over.kind === "group" && !down && overIndex !== activeIndex) {
-    // The heading of a collapsed group has no member row to drop between.
-    const next = items[overIndex + 1];
-    if (!inGroup(next, over.group) || (next?.kind === "thread" && next.hidden)) at += 1;
+  } else if (over.kind === "group" && !down) {
+    // A collapsed heading takes the drop, whichever member the open thread leaves visible.
+    if (over.collapsed || !inGroup(items[overIndex + 1], over.group)) at += 1;
+  } else if (down && over.kind === "thread" && over.group !== undefined) {
+    // Below a collapsed group's visible row, the drop lands past the rows it hides.
+    while (hiddenIn(rest[at], over.group)) at += 1;
   }
   const moved = [...rest.slice(0, at), ...block, ...rest.slice(at)];
   const section = sectionAtSidebarSlot(moved, at);
@@ -356,6 +362,21 @@ export function resolveSidebarDropTarget(
             (inGroup(after, before.group) || before.group === own)
           ? before.group
           : null;
+  const loose = (item: SidebarListItem | undefined) =>
+    item?.kind === "thread" && item.group === undefined;
+  const below = moved
+    .slice(at + block.length)
+    .find((item, index, rest) =>
+      item.kind === "marker"
+        ? !item.marker.endsWith("-placeholder")
+        : item.kind === "thread" || inGroup(rest[index + 1], item.group),
+    );
+  // Active lists groups before ungrouped threads, so a row cannot land on the other side of that line.
+  const crosses =
+    group === null
+      ? below?.kind === "group" || (below?.kind === "thread" && !loose(below))
+      : loose(before);
+  if (section === "active" && crosses) return null;
   // The first member of a row's unit: the row itself, or the first member of its group.
   const lead = (index: number, step: 1 | -1): string | null => {
     const item = moved[index];
@@ -367,7 +388,9 @@ export function resolveSidebarDropTarget(
         ? lead(index + step, step)
         : null;
     }
-    if (item.kind === "thread" && item.group === undefined) return item.key;
+    // In Active, a unit is bounded only by units of its own kind.
+    if (section === "active" && loose(item) === (group !== null)) return lead(index + step, step);
+    if (loose(item)) return item.key;
     let first = index;
     while (inGroup(moved[first - 1], item.group!)) first -= 1;
     if (item.kind === "group") first += 1;
@@ -385,8 +408,12 @@ export function resolveSidebarDropTarget(
     !(group === active.group && before?.kind === "group")
       ? sidebarListItemId(next!)
       : undefined;
+  let top = at;
+  if (joins) while (inGroup(moved[top - 1], group)) top -= 1;
   return {
     ...(heir === undefined ? {} : { heir }),
+    ...(joins ? { above: moved.slice(top, at).map(sidebarListItemId) } : {}),
+    ...(at === activeIndex && group === own ? { stays: true as const } : {}),
     section,
     pinnedOrder,
     activeOrder,
@@ -470,7 +497,7 @@ export function sidebarThreadKeyAtY(list: HTMLElement, y: number): string | null
 
 export function resolveSidebarReorderableThreadKeys(input: {
   readonly threads: ReadonlyArray<Pick<SidebarThreadSummary, "environmentId" | "id">>;
-  readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<EnvironmentServerConfig, "environment">>;
+  readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
 }) {
   const connectedEnvironmentIds = new Set(input.connectedEnvironmentIds);
@@ -546,7 +573,7 @@ export function planSidebarThreadDrop(input: {
   readonly supportsSettlement?: boolean;
   readonly target: Pick<
     SidebarDropTarget,
-    "section" | "pinnedOrder" | "activeOrder" | "bounds" | "heir"
+    "section" | "pinnedOrder" | "activeOrder" | "bounds" | "heir" | "above" | "stays"
   >;
   readonly pinnedOrder: readonly string[];
   readonly pinnedKeysById: ReadonlyMap<string, string | null | undefined>;
@@ -566,7 +593,9 @@ export function planSidebarThreadDrop(input: {
     activeOrder,
     activeKeysById,
   } = input;
-  if (activeSection === "working") return { kind: "none" };
+  // An unpinned member of a pinned group has a section other than its row's. Without this, a
+  // drop back on its own place would pin it.
+  if (activeSection === "working" || target.stays) return { kind: "none" };
   if (input.supportsSettlement === false && (target.section === "settled" || activeSettled)) {
     return { kind: "none" };
   }
@@ -578,23 +607,67 @@ export function planSidebarThreadDrop(input: {
     if (!writable.has(activeKey)) return null;
     if (target.bounds) {
       // A group sits at its first member. The next member takes that key, so the group stays put.
+      // In Pinned the next member can be unpinned: the key pins it, and the group stays pinned.
       const own = keysById.get(activeKey);
       const heir =
         target.heir !== undefined &&
         activeSection === target.section &&
         own != null &&
-        keysById.get(target.heir) != null
+        (target.section === "pinned" || keysById.get(target.heir) != null)
           ? { id: target.heir, orderKey: own }
           : null;
       // An heir on an offline machine cannot take the key, so the group would move with the thread.
       if (heir && !writable.has(heir.id)) return null;
-      const keys = orderKeysWithin(
-        target.bounds,
-        heir ? new Map([...keysById, [heir.id, heir.orderKey]]) : keysById,
-        1,
-        target.section,
-      );
-      if (keys) return [{ id: activeKey, orderKey: keys[0]! }, ...(heir ? [heir] : [])];
+      if (heir && own != null && target.section === "pinned") {
+        // Machines choose pin keys alone, so a row next to the group can hold the same key. Equal
+        // keys order by thread identity, and the heir's differs. It takes a key on its own side.
+        const at = order.indexOf(heir.id);
+        const tied = (id: string) => id !== activeKey && id !== heir.id && keysById.get(id) === own;
+        const above = order.slice(0, at).some(tied);
+        const below = order.slice(at + 1).some(tied);
+        if (above || below) {
+          let lower: string | null = null;
+          let upper: string | null = null;
+          for (const key of keysById.values()) {
+            if (key == null) continue;
+            if (key < own && (lower === null || key > lower)) lower = key;
+            if (key > own && (upper === null || key < upper)) upper = key;
+          }
+          // Tied rows on both sides leave no key that holds the place.
+          const orderKey =
+            above && below
+              ? null
+              : above
+                ? pinOrderKeyBetween(own, upper)
+                : pinOrderKeyBetween(lower, own);
+          if (orderKey === null) return null;
+          heir.orderKey = orderKey;
+        }
+      }
+      const placed = heir ? new Map([...keysById, [heir.id, heir.orderKey]]) : keysById;
+      // A pinned group lists its members with no key last, oldest first. Each one above the
+      // drop takes a key, so the thread can list below it.
+      const above = target.section === "pinned" ? target.above : undefined;
+      const from = above?.findIndex((id) => placed.get(id) == null) ?? -1;
+      const run = above && from !== -1 ? [...above.slice(from), activeKey] : [activeKey];
+      const { before, after } = target.bounds;
+      const open = from > 0 || (above && after !== null && placed.get(after) == null);
+      const keys =
+        from === 0 || run.some((id) => !writable.has(id))
+          ? null
+          : orderKeysWithin(
+              {
+                before: above && from > 0 ? above[from - 1]! : before,
+                after: open ? null : after,
+              },
+              placed,
+              run.length,
+              target.section,
+            );
+      if (keys) {
+        const moved = run.map((id, index) => ({ id, orderKey: keys[index]! }));
+        return [moved.at(-1)!, ...(heir ? [heir] : []), ...moved.slice(0, -1)];
+      }
       // With no key to write, a thread that changes section takes that section's default place.
       return activeSection === target.section ? null : [];
     }
@@ -705,7 +778,7 @@ export function applySidebarThreadDrop<
       activeOrderKey: null,
       settledOverride: "settled",
       settledAt: wasSettled ? (thread.settledAt ?? now) : now,
-      unsettledAt: null,
+      unsettledAt: thread.activeOrderKey == null ? thread.unsettledAt : null,
     };
   }
   const resumed = wasSettled
@@ -734,14 +807,6 @@ type ScopedSidebarThread = ThreadSortInput & {
   environmentId: string;
   projectId: string;
   archivedAt: string | null;
-};
-
-type LogicalSidebarProject = SidebarProject & {
-  projectKey: string;
-  memberProjectRefs: readonly {
-    environmentId: string;
-    projectId: string;
-  }[];
 };
 
 type ThreadTraversalDirection = "previous" | "next";
@@ -773,10 +838,13 @@ export async function deleteSelectedThreadEntries<
   return { deletedThreadKeys, firstFailure };
 }
 
-export function buildBulkTitleRegenerationContextMenuItem(input: {
-  supportedCount: number;
-  actionableCount: number;
-}): ContextMenuItem<"regenerate-title"> | null {
+export function buildBulkTitleRegenerationContextMenuItem(
+  input: {
+    supportedCount: number;
+    actionableCount: number;
+  },
+  m: M,
+): ContextMenuItem<"regenerate-title"> | null {
   if (input.supportedCount === 0) return null;
   if (input.actionableCount === 0) {
     return {
@@ -791,9 +859,12 @@ export function buildBulkTitleRegenerationContextMenuItem(input: {
   };
 }
 
-export function buildBulkUnpinContextMenuItem(input: {
-  pinnedCount: number;
-}): ContextMenuItem<"unpin"> | null {
+export function buildBulkUnpinContextMenuItem(
+  input: {
+    pinnedCount: number;
+  },
+  m: M,
+): ContextMenuItem<"unpin"> | null {
   if (input.pinnedCount === 0) return null;
   return { id: "unpin", label: m(msg`Unpin (${{ count: input.pinnedCount }})`) };
 }
@@ -821,6 +892,9 @@ type ThreadStatusInput = Pick<
 > & {
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
+  source?:
+    | Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest" | "latestRunQuiet">
+    | undefined;
   blockedOnThreadWait?: boolean | undefined;
 };
 
@@ -896,6 +970,7 @@ function subscribeToThreadJumpHintInputs(listener: () => void): () => void {
   const unsubscribeTerminals = useTerminalUiStateStore.subscribe(listener);
   const unsubscribeRightPanels = useRightPanelStore.subscribe(listener);
   const unsubscribeModelPicker = subscribeToModelPickerVisibility(listener);
+  const unsubscribeSwitcher = subscribeToRecentThreadSwitcherOpen(listener);
   return () => {
     unsubscribeHold();
     unsubscribeModifiers();
@@ -903,12 +978,14 @@ function subscribeToThreadJumpHintInputs(listener: () => void): () => void {
     unsubscribeTerminals();
     unsubscribeRightPanels();
     unsubscribeModelPicker();
+    unsubscribeSwitcher();
   };
 }
 
 /**
  * Thread jump hints appear once the jump modifier has been held for a moment,
- * so a quick shortcut never flashes them, and hide as soon as it is released.
+ * so a quick shortcut never flashes them, and hide as soon as it is released or
+ * the recent threads switcher opens.
  * The snapshot is the visibility itself, so a quick shortcut never re-renders the caller.
  */
 export function useThreadJumpHintsVisible(
@@ -919,6 +996,7 @@ export function useThreadJumpHintsVisible(
     subscribeToThreadJumpHintInputs,
     () =>
       threadJumpModifierHold.getSnapshot() &&
+      !isRecentThreadSwitcherOpen() &&
       shouldShowThreadJumpHintsForModifiers(shortcutModifierStore.getSnapshot(), keybindings, {
         platform: navigator.platform,
         context: threadShortcutContext(routeThreadRef),
@@ -958,13 +1036,13 @@ export function isSidebarNestedLinkClick(target: EventTarget | null): boolean {
   return nodeClosest(parent, "a[href]") !== null;
 }
 
-/** The "New thread in" picker opens unless there is one open project or none; then the current context decides. */
+/** An environment filter restricts automatic targets to the visible groups. */
 export function shouldCreateNewThreadInCurrentProject(
-  shiftKey: boolean,
+  hasEnvironmentFilter: boolean,
   openProjectGroupCount: number,
   projectGroupCount: number,
 ): boolean {
-  return shiftKey || openProjectGroupCount === 1 || projectGroupCount === 0;
+  return !hasEnvironmentFilter && (openProjectGroupCount === 1 || projectGroupCount === 0);
 }
 
 /**
@@ -1042,30 +1120,20 @@ export function resolveAdjacentThreadId<T>(input: {
 }): T | null {
   const { currentThreadId, direction, threadIds } = input;
 
-  if (threadIds.length === 0) {
-    return null;
-  }
-
-  if (currentThreadId === null) {
+  const currentIndex = currentThreadId === null ? -1 : threadIds.indexOf(currentThreadId);
+  if (currentIndex === -1) {
     return direction === "previous" ? (threadIds.at(-1) ?? null) : (threadIds[0] ?? null);
   }
 
-  const currentIndex = threadIds.indexOf(currentThreadId);
-  if (currentIndex === -1) {
-    return null;
-  }
-
-  if (direction === "previous") {
-    return currentIndex > 0 ? (threadIds[currentIndex - 1] ?? null) : null;
-  }
-
-  return currentIndex < threadIds.length - 1 ? (threadIds[currentIndex + 1] ?? null) : null;
+  if (threadIds.length === 1) return null;
+  const step = direction === "previous" ? -1 : 1;
+  return threadIds[(currentIndex + step + threadIds.length) % threadIds.length] ?? null;
 }
 
 /** What the window title says the open thread is doing, in the words its announcer uses. */
 export function resolveWindowTitleThreadStatus(
   thread: ThreadListStatusInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   // A guest waiting doesn't hide that the agent is still working.
   switch (resolveThreadListStatus({ ...thread, pendingGuestMessageCount: 0 })) {
@@ -1136,7 +1204,7 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
-export type SidebarV2TopStatusKind =
+export type SidebarTopStatusKind =
   | "approval"
   | "done"
   | "failed"
@@ -1161,21 +1229,6 @@ export function pullRequestMatchesSearchQuery(
 }
 
 export const ADD_PROJECT_SCOPE_ITEM_VALUE = "add-project";
-
-export function filterSidebarProjectScopeItems<TItem extends { readonly value: string }>(input: {
-  items: readonly TItem[];
-  query: string;
-  matches: (item: TItem, query: string) => boolean;
-}): readonly TItem[] {
-  const query = input.query.trim();
-  if (query.length === 0) return input.items;
-  return input.items.filter(
-    (item) =>
-      item.value !== "all" &&
-      item.value !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
-      input.matches(item, query),
-  );
-}
 
 interface SidebarProjectScopeMenuState {
   readonly open: boolean;
@@ -1223,7 +1276,7 @@ export function resolveThreadStatusPill(input: {
 
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return {
-      label: msg("Awaiting Input"),
+      label: waitsOnlyOnUserAction(thread) ? msg("Needs you") : msg("Awaiting Input"),
       colorClass: "text-indigo-600 dark:text-indigo-300/90",
       dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
       pulse: false,
@@ -1350,7 +1403,7 @@ export function getFallbackThreadIdAfterDelete<
   }
 
   return (
-    sortThreads(
+    newestThread(
       threads.filter(
         (thread) =>
           thread.projectId === deletedThread.projectId &&
@@ -1365,9 +1418,26 @@ export function getFallbackThreadIdAfterDelete<
           ),
       ),
       sortOrder,
-    )[0]?.id ?? null
+    )?.id ?? null
   );
 }
+
+function newestThread<T extends ThreadSortInput & { readonly id: string }>(
+  threads: readonly T[],
+  sortOrder: SidebarThreadSortOrder,
+): T | undefined {
+  let best: T | undefined;
+  let latest = Number.NEGATIVE_INFINITY;
+  for (const thread of threads) {
+    const timestamp = getThreadSortTimestamp(thread, sortOrder);
+    if (!best || timestamp > latest || (timestamp === latest && thread.id > best.id)) {
+      best = thread;
+      latest = timestamp;
+    }
+  }
+  return best;
+}
+
 function getProjectSortTimestamp(
   project: SidebarProject,
   projectThreads: readonly ThreadSortInput[],
@@ -1388,14 +1458,10 @@ function getProjectSortTimestamp(
 
 function sortProjectsByActivity<TProject extends SidebarProject>(
   projects: readonly TProject[],
-  sortOrder: SidebarProjectSortOrder,
+  sortOrder: Exclude<SidebarProjectSortOrder, "manual">,
   getProjectThreads: (project: TProject) => readonly ThreadSortInput[],
   compareTies: (left: TProject, right: TProject) => number,
 ): TProject[] {
-  if (sortOrder === "manual") {
-    return [...projects];
-  }
-
   // Project timestamps scan all threads; compute once per project instead of per comparison.
   return projects
     .map((project) => ({
@@ -1410,61 +1476,6 @@ function sortProjectsByActivity<TProject extends SidebarProject>(
     .map(({ project }) => project);
 }
 
-export function sortLogicalProjectsForSidebar<
-  TProject extends LogicalSidebarProject,
-  TThread extends ScopedSidebarThread,
->(
-  projects: readonly TProject[],
-  threads: readonly TThread[],
-  sortOrder: SidebarProjectSortOrder,
-): TProject[] {
-  const groupKeyByProjectRef = new Map(
-    projects.flatMap((project) =>
-      project.memberProjectRefs.map(
-        (projectRef) =>
-          [`${projectRef.environmentId}\0${projectRef.projectId}`, project.projectKey] as const,
-      ),
-    ),
-  );
-  const threadsByProjectKey = new Map<string, TThread[]>();
-  for (const thread of threads) {
-    if (thread.archivedAt !== null) continue;
-    const projectKey = groupKeyByProjectRef.get(`${thread.environmentId}\0${thread.projectId}`);
-    if (!projectKey) continue;
-    const existing = threadsByProjectKey.get(projectKey);
-    if (existing) {
-      existing.push(thread);
-    } else {
-      threadsByProjectKey.set(projectKey, [thread]);
-    }
-  }
-
-  return sortProjectsByActivity(
-    projects,
-    sortOrder,
-    (project) => threadsByProjectKey.get(project.projectKey) ?? [],
-    (left, right) =>
-      left.title.localeCompare(right.title) || left.projectKey.localeCompare(right.projectKey),
-  );
-}
-
-export function sortSidebarV2ProjectGroups<
-  TProject extends LogicalSidebarProject,
-  TThread extends ScopedSidebarThread &
-    Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage">,
->(
-  projects: readonly TProject[],
-  threads: readonly TThread[],
-  sortOrder: SidebarProjectSortOrder,
-  delegatedUnderParent: ReadonlySet<string>,
-): TProject[] {
-  return sortLogicalProjectsForSidebar(
-    projects,
-    filterVisibleThreadListThreads(threads, { delegatedUnderParent }),
-    sortOrder,
-  );
-}
-
 export function sortScopedProjectsForSidebar<
   TProject extends ScopedSidebarProject,
   TThread extends ScopedSidebarThread,
@@ -1473,6 +1484,7 @@ export function sortScopedProjectsForSidebar<
   threads: readonly TThread[],
   sortOrder: SidebarProjectSortOrder,
 ): TProject[] {
+  if (projects.length < 2 || sortOrder === "manual") return [...projects];
   const scopedKey = (environmentId: string, projectId: string) =>
     `${environmentId}\u0000${projectId}`;
   const threadsByProject = new Map<string, TThread[]>();

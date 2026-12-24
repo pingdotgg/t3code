@@ -17,12 +17,13 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { useAtomValue } from "@effect/atom-react";
 import { T3Clerk } from "app-t3clerk";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import type { ViewController } from "nitro-ui-renderer";
 
 import {
@@ -35,6 +36,7 @@ import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { forgetRelayAccount, rememberRelayAccount } from "./relaySessionRestore.ts";
 
 export interface CloudAccount {
   readonly userId: string;
@@ -142,10 +144,12 @@ function activate(): void {
     deactivate();
     return;
   }
+  // The same account keeps the session restored at launch, so its connects stay authorized.
   setManagedRelaySession(appAtomRegistry, {
     accountId: user.id,
     readClerkToken: readRelayClerkToken,
   });
+  rememberRelayAccount(user.id, readRelayClerkToken);
   const managedSession = appAtomRegistry.get(managedRelaySessionAtom);
   setPushRegistrationSession(
     managedSession && {
@@ -157,6 +161,7 @@ function activate(): void {
 }
 
 function deactivate(): void {
+  forgetRelayAccount();
   setPushRegistrationSession(null);
   setManagedRelaySession(appAtomRegistry, null);
   appAtomRegistry.set(cloudAccountAtom, null);

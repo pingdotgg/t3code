@@ -11,12 +11,14 @@ function normalizeSemverVersion(version: string): string {
   const [versionWithoutBuildMetadata = ""] = version.trim().split("+", 1);
   const [main, ...prereleaseParts] = versionWithoutBuildMetadata.split("-");
   const prerelease = prereleaseParts.join("-");
+  const rawSegments = (main ?? "").split(".");
   const segments: string[] = [];
-  for (const segment of (main ?? "").split(".")) {
+  for (const segment of rawSegments) {
     const trimmed = segment.trim();
-    if (trimmed.length > 0) {
-      segments.push(trimmed);
+    if (trimmed.length === 0) {
+      return "";
     }
+    segments.push(trimmed);
   }
 
   while (segments.length > 0 && segments.length < 3) {

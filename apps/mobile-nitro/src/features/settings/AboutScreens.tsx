@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
+import { storeReviewUrl } from "@t3tools/client-runtime/app-store";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
@@ -28,6 +29,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, hitchRecorder, shareFile } from "../../ui/uikit.ts";
 import { WebView } from "../../ui/WebView.tsx";
+import { openStorePage, storePlatform, storeUpdateAtom } from "../appStore/storeUpdate.ts";
 import { ActionRow, ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts";
@@ -37,6 +39,7 @@ export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const m = useMessages();
+  const storeUpdate = useAtomValue(storeUpdateAtom);
   const isAndroid = Platform.OS === "android";
   return (
     <SettingsPage>
@@ -57,11 +60,25 @@ export function AboutScreen() {
           title={m(msg("Version"))}
           detail={t3Platform().appVersion()}
         />
+        {storeUpdate === null ? null : (
+          <GroupedRow
+            icon="arrow.down.circle"
+            title={m(msg("Update available"))}
+            chevron
+            onPress={openStorePage}
+          />
+        )}
+        <GroupedRow
+          icon="star.fill"
+          title={m(msg("Rate T3 Code"))}
+          chevron
+          onPress={() => openUrl(storeReviewUrl(storePlatform))}
+        />
         <GroupedRow
           icon="atom"
           title={m(msg("Renderer"))}
           // oxlint-disable-next-line t3code/no-untranslated-copy -- framework name and version
-          detail="Nitro UI 0.4.0"
+          detail="Nitro UI 0.6.1"
         />
         <GroupedRow
           icon="cpu"
@@ -173,11 +190,11 @@ export function ClientStorageScreen() {
         {isAndroid
           ? m(
               msg(
-                "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
+                "This device caches each environment's thread list, opened threads, their images and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
               ),
             )
           : m(
-              msg`This device caches each environment's thread list, opened threads and server config under ${{ path: "Library/Caches/t3code" }} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.`,
+              msg`This device caches each environment's thread list, opened threads, their images and server config under ${{ path: "Library/Caches/t3code" }} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.`,
             )}
       </Note>
       <GroupedSection title={m(msg("Cached environments"))}>
@@ -428,7 +445,7 @@ export function LegalScreen() {
             paddingRight: 32,
           }}
         >
-          <Icon name="exclamationmark.triangle" size={32} color={theme.iconSubtle} />
+          <Icon name="exclamationmark.triangle" size={32} color={theme.icon} />
           <View layout={{ alignItems: "center", gap: 8 }}>
             <Text fontSize={18} fontWeight="bold" color={theme.foreground} textAlign="center">
               {m(msg("Couldn't load the legal documents"))}
@@ -440,7 +457,7 @@ export function LegalScreen() {
           <View layout={{ alignItems: "center", gap: 8 }}>
             <Button
               label={m(msg("Try Again"))}
-              tone="primary"
+              tone="contrast"
               onPress={() => {
                 setError(null);
                 setLoaded(false);

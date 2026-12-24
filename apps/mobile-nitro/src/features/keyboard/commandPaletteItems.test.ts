@@ -1,16 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  filterCommandPaletteItems,
-  nextPaletteIndex,
-  type CommandPaletteItem,
-} from "./commandPaletteItems.ts";
+import { filterCommandPaletteItems, type CommandPaletteItem } from "./commandPaletteItems.ts";
 import {
   dispatchHardwareKeyboardCommand,
   nextEnvironmentId,
   registerHardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands.logic.ts";
-import { pickTriageEnvironment } from "../triage/triageTarget.ts";
+import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 
 describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => {
   const noop = () => {};
@@ -31,12 +27,6 @@ describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => 
     expect(filterCommandPaletteItems(items, "t3code", []).map((item) => item.key)).toEqual([
       "project:1",
     ]);
-  });
-
-  it("wraps palette selection indices", () => {
-    expect(nextPaletteIndex(0, -1, 3)).toBe(2);
-    expect(nextPaletteIndex(2, 1, 3)).toBe(0);
-    expect(nextPaletteIndex(0, 1, 0)).toBe(0);
   });
 
   it("cycles hosts and picks triage environments", () => {

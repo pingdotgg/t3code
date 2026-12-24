@@ -112,9 +112,9 @@ internal class LiveVoiceRecorder(
     }
   }
 
-  fun record(seconds: Double) {
+  fun record() {
     val recording = requireNotNull(capture) { "The microphone is not prepared." }
-    recording.start(scope, seconds) { error ->
+    recording.start(scope, Double.POSITIVE_INFINITY) { error ->
       emit(
         "recordingStatusUpdate",
         mapOf(

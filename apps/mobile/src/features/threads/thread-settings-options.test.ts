@@ -2,12 +2,10 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
-import {
-  ProviderInstanceId,
-  type ManagedPolicySummary,
-  type ProviderOptionDescriptor,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -18,7 +16,8 @@ import {
 import {
   RUNTIME_MODE_CHOICES,
   resolveNewThreadRuntimeMode,
-  runtimeModeChoicesForBoth,
+  compatibleRuntimeModeForChoices,
+  runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
 } from "./thread-settings-options";
 
@@ -70,19 +69,15 @@ const effortDescriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = 
   promptInjectedValues: ["ultrathink"],
 };
 
-describe("runtime choices while a model is staged", () => {
-  it("offers only modes the applied model also takes, with its reasons", () => {
-    const choice = (mode: RuntimeMode, disabledReason?: string) => ({
-      ...RUNTIME_MODE_CHOICES.find((entry) => entry.mode === mode)!,
-      ...(disabledReason === undefined ? {} : { disabledReason }),
-    });
-    const staged = [choice("approval-required"), choice("auto"), choice("full-access")];
-    const applied = [choice("approval-required"), choice("full-access", "Capped by policy")];
-
-    expect(runtimeModeChoicesForBoth(staged, applied)).toEqual([
-      choice("approval-required"),
-      choice("full-access", "Capped by policy"),
+describe("runtime choices when switching models", () => {
+  it("keeps supported modes and falls back to supervised when auto is unavailable", () => {
+    const choices = runtimeModeChoicesForSupportedModes([
+      "approval-required",
+      "auto-accept-edits",
+      "full-access",
     ]);
+    expect(compatibleRuntimeModeForChoices("auto", choices)).toBe("approval-required");
+    expect(compatibleRuntimeModeForChoices("full-access", choices)).toBe("full-access");
   });
 });
 

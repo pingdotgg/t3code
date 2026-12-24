@@ -33,6 +33,7 @@ vi.mock("./ScreenHeaderButton.android", () => ({
   }) => <button aria-label={props.accessibilityLabel} disabled={props.disabled} />,
 }));
 vi.mock("./SearchField", () => ({ SearchField: () => null }));
+vi.mock("./AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("./Button", () => ({ Button: () => null }));
 vi.mock("../../features/layout/adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),

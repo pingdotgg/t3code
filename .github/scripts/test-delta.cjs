@@ -4,7 +4,7 @@
 const MARKER = "<!-- test-delta -->";
 const NET_CASES_TO_REPORT = 8;
 const NET_LINES_TO_REPORT = 150;
-const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const TEST_FILE = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
 // `<` admits type arguments, as in `it.each<Row>(...)`, which may span lines.
 const TEST_CASE = /^\s*(?:it|test)(?:\.\w+)*\s*[(<]/;
 const isBrowserTest = (path) => path.includes(".browser.test.");

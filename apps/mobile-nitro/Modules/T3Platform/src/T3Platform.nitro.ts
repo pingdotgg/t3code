@@ -90,14 +90,32 @@ export declare class T3Platform extends HybridObject {
   /** ES256 over `signingInput`, as the raw 64-byte `r‖s` pair. */
   signDpop(privateKey: ArrayBuffer, signingInput: ArrayBuffer): ArrayBuffer;
 
-  /** The cache file at `path` (relative to the app's cache directory), or `undefined`. Off the main thread. */
+  /**
+   * The text of the cache file at `path` (relative to the app's cache directory), decompressed if
+   * needed, or `undefined`. Off the main thread.
+   */
   readCacheFile(path: string): Promise<string | undefined>;
+
+  /**
+   * The cache file at `path`, read on the calling thread. Only for a small file the launch
+   * cannot wait a turn for.
+   */
+  readCacheFileSync(path: string): string | undefined;
 
   /** Writes the cache file at `path` atomically, creating its directories. Off the main thread. */
   writeCacheFile(path: string, contents: string): Promise<void>;
+  /**
+   * Same, but compressed on disk. Only for data that can be fetched again: an app version from
+   * before this cannot read it.
+   */
+  writeCompressedCacheFile(path: string, contents: string): Promise<void>;
+  writeCacheFileBytes(path: string, contents: ArrayBuffer): Promise<void>;
 
   /** The bytes of the cache file at `path`. Off the main thread. */
   readCacheFileBytes(path: string): Promise<ArrayBuffer>;
+
+  /** Copy a cached file for preview and return its file URL. Remove the copy on dismissal. */
+  copyCacheFile(path: string, destination: string): Promise<string>;
 
   /**
    * POSTs the cache file at `path` as the body to `url` with `contentType`, reporting the sent
@@ -147,6 +165,12 @@ export declare class T3Platform extends HybridObject {
 
   /** Opens this app's page in the Settings app, e.g. after a permission was denied. */
   openAppSettings(): void;
+
+  /** Asks the store for its rating sheet, which it may decline to show without saying so. */
+  requestReview(): Promise<void>;
+
+  /** The newer version code Google Play offers. Rejects when Play did not install the app. */
+  readPlayStoreUpdate(): Promise<number | undefined>;
 
   /** Puts `text` on the clipboard, with a success haptic like apps/mobile's copyTextWithHaptic. */
   copyText(text: string): void;
@@ -277,4 +301,30 @@ export declare class T3Platform extends HybridObject {
 
   /** Calls `listener` with the `href` of each invoked quick action / shortcut, including cold start. */
   setAppShortcutListener(listener: ((href: string) => void) | undefined): void;
+
+  /** iOS: threads, projects and tasks App Intent pickers offer, plus agent status. Android: no-op. */
+  setIntentCatalog(json: string): void;
+
+  /** iOS: calls `listener` with `{ id, request }` for each App Intent run, including cold start. */
+  setIntentListener(listener: ((envelopeJson: string) => void) | undefined): void;
+
+  /** Answers an intent from `setIntentListener` with `{ ok, message? }`. */
+  resolveIntent(id: string, replyJson: string): void;
+
+  /**
+   * Taps on interactive Home Screen widgets the server has not seen yet:
+   * `{ [key]: { rev, items: { "element.item": { text, done } }, counters: { element: { label, value } } } }`.
+   */
+  readHomeWidgetEdits(): string;
+
+  /**
+   * Drops the edits of these widget keys after they synced or their widget was deleted, skipping
+   * any whose `rev` moved past the one given because a tap landed meanwhile.
+   */
+  removeHomeWidgetEdits(keys: string[], revs: number[]): void;
+  /**
+   * Asks the launcher to place a Home Screen widget already showing this widget key. False when
+   * the platform or launcher can't, as on iOS, where the user adds widgets themselves.
+   */
+  requestPinHomeWidget(key: string): boolean;
 }

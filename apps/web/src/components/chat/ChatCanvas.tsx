@@ -3,13 +3,15 @@ import { useStore } from "zustand";
 import { ChatCanvasContext, ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import type { ChatCanvasPreview } from "./chatCanvasLayout";
 import {
+  resolveCardLaneAnchor,
   resolveChatCanvasModel,
   selectCanvasMeasurements,
+  type ChatCanvasMeasurements,
   type ChatCanvasStore,
 } from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 function panelWidthTransitions(element: HTMLElement) {
   const panels = element
@@ -31,19 +33,25 @@ function panelWidthTransitions(element: HTMLElement) {
 function measureTransitionWidths(element: HTMLElement, transitions: CSSTransition[]) {
   if (transitions.length === 0) return null;
   const times = transitions.map((animation) => animation.currentTime);
-  // Opposite panel transitions can reach their widest points at different times.
-  for (const animation of transitions) {
-    const end = Number(animation.effect?.getComputedTiming().endTime ?? 0);
+  const endTimes = transitions.map((animation) =>
+    Number(animation.effect?.getComputedTiming().endTime ?? 0),
+  );
+  // Opposite panel transitions can reach their narrowest points at different times.
+  transitions.forEach((animation, index) => {
     animation.currentTime = 0;
     const startWidth = element.clientWidth;
-    animation.currentTime = end;
+    animation.currentTime = endTimes[index] ?? 0;
     if (startWidth < element.clientWidth) animation.currentTime = 0;
-  }
+  });
   const narrowestWidth = element.clientWidth;
+  transitions.forEach((animation, index) => {
+    animation.currentTime = endTimes[index] ?? 0;
+  });
+  const endWidth = element.clientWidth;
   transitions.forEach((animation, index) => {
     animation.currentTime = times[index] ?? null;
   });
-  return { transitions, narrowestWidth };
+  return { transitions, narrowestWidth, endWidth };
 }
 
 export function ChatCanvas({
@@ -84,7 +92,10 @@ export function ChatCanvas({
       detailsCardTopInset > 0 ? element.querySelector<HTMLElement>("[data-thread-find-bar]") : null;
     let disposed = false;
     // Seeking forces layout, so it runs once when a transition starts, not every frame.
-    let transitionWidths: ReturnType<typeof measureTransitionWidths> = null;
+    let transitionWidths:
+      | (NonNullable<ReturnType<typeof measureTransitionWidths>> &
+          NonNullable<ChatCanvasMeasurements["transition"]>)
+      | null = null;
     const measure = () => {
       const width = element.clientWidth;
       const transitions = panelWidthTransitions(element);
@@ -92,13 +103,20 @@ export function ChatCanvas({
         transitions.length !== (transitionWidths?.transitions.length ?? 0) ||
         transitions.some((animation, index) => animation !== transitionWidths?.transitions[index])
       ) {
-        const settling = measureTransitionWidths(element, transitions);
-        if (settling && transitionWidths) {
-          settling.narrowestWidth = Math.min(
-            settling.narrowestWidth,
-            transitionWidths.narrowestWidth,
-          );
-        }
+        const sampled = measureTransitionWidths(element, transitions);
+        // Toggling the right panel restarts this effect, so what a replaced transition was doing
+        // comes from the store. The new one starts from the frame it interrupted.
+        const previous = store.getState().measurements;
+        const settling = sampled && {
+          ...sampled,
+          narrowestWidth: previous.transition
+            ? Math.min(sampled.narrowestWidth, previous.narrowestWidth ?? previous.width)
+            : sampled.narrowestWidth,
+          // A canvas that mounts mid-transition has no earlier frame; it starts where it will end.
+          from: resolveCardLaneAnchor(
+            previous.width > 0 ? previous : { ...previous, width: sampled.endWidth },
+          ),
+        };
         transitionWidths = settling;
         // The last resize can arrive while the transitions still count as running.
         if (settling) {
@@ -125,6 +143,9 @@ export function ChatCanvas({
               : null,
           width,
           narrowestWidth: transitionWidths?.narrowestWidth ?? width,
+          ...(transitionWidths && {
+            transition: { from: transitionWidths.from, endWidth: transitionWidths.endWidth },
+          }),
           height: element.clientHeight,
           padding: Number.parseFloat(styles.paddingLeft),
           maxChatWidth: Number.parseFloat(styles.width),
@@ -142,12 +163,22 @@ export function ChatCanvas({
     measure();
     const observed: Element[] = [element, probe, htmlPreviewProbe, detailsCardProbe];
     if (findBar) observed.push(findBar);
-    if (composerOverlayElement) observed.push(composerOverlayElement);
     if (timelineElement) observed.push(timelineElement);
     const stopObserving = observeResize(observed, measure);
+    const stopObservingComposer = composerOverlayElement
+      ? observeResize([composerOverlayElement], () => {
+          store
+            .getState()
+            .setComposerHeight(
+              composerOverlayElement.getBoundingClientRect().height,
+              rightPanelOpen,
+            );
+        })
+      : null;
     return () => {
       disposed = true;
       stopObserving();
+      stopObservingComposer?.();
     };
   }, [store, composerOverlayElement, timelineElement, detailsCardTopInset, rightPanelOpen]);
   const detailsCardInlineOpen = useRightPanelStore((state) =>
@@ -198,7 +229,7 @@ export function ChatCanvas({
           {
             "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
             "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
-            "--chat-lane-inset-end": `${layout.chat.insetEnd}px`,
+            "--chat-lane-inset-end": model.chatLaneInsetEnd,
             ...htmlPreviewLane,
           } as CSSProperties
         }
