@@ -32,7 +32,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
-import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
@@ -397,6 +396,39 @@ private class BlockScrollView(context: Context) : HorizontalScrollView(context) 
     overScrollMode = View.OVER_SCROLL_NEVER
     isHorizontalScrollBarEnabled = false
     layoutDirection = View.LAYOUT_DIRECTION_LTR
+  }
+
+  /**
+   * Lays `view` over the content, to scroll with it. `addView` takes one child only, and the grid
+   * cannot hold the view: it has virtual rows for screen readers, which rules out real children.
+   */
+  fun showOverlay(view: TextView, left: Int, top: Int, width: Int) {
+    val params = LayoutParams(width, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.LEFT)
+    params.leftMargin = left
+    params.topMargin = top
+    addViewInLayout(view, -1, params, true)
+    measureOverlay(view)
+    view.layout(left, top, left + view.measuredWidth, top + view.measuredHeight)
+  }
+
+  private fun measureOverlay(view: View) = view.measure(
+    MeasureSpec.makeMeasureSpec(view.layoutParams.width, MeasureSpec.EXACTLY),
+    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+  )
+
+  // The scroller leaves a child's width open. The selection would lay out its text again each time,
+  // and scroll the table back to itself.
+  override fun measureChildWithMargins(child: View, widthSpec: Int, widthUsed: Int, heightSpec: Int, heightUsed: Int) {
+    if (child === getChildAt(0)) {
+      super.measureChildWithMargins(child, widthSpec, widthUsed, heightSpec, heightUsed)
+    } else {
+      measureOverlay(child)
+    }
+  }
+
+  fun hideOverlay(view: TextView) {
+    removeViewInLayout(view)
+    invalidate()
   }
 }
 
@@ -802,45 +834,9 @@ private class TableGridView(context: Context) : View(context) {
   }
 }
 
-/**
- * The grid, and a selection laid over one of its cells so that it scrolls sideways with the table.
- * The selection is not the grid's child: the grid has virtual rows for screen readers, and a view
- * with those cannot also have real children.
- */
-private class TableContentView(context: Context, private val gridView: TableGridView) : FrameLayout(context) {
-  private var selection: TextView? = null
-
-  init {
-    addView(gridView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-  }
-
-  fun showSelection(view: TextView, cell: TableGrid.Cell) {
-    val params = LayoutParams(cell.layout.width, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.LEFT)
-    params.leftMargin = cell.left
-    params.topMargin = cell.top
-    selection = view
-    addViewInLayout(view, -1, params, true)
-    view.measure(
-      MeasureSpec.makeMeasureSpec(cell.layout.width, MeasureSpec.EXACTLY),
-      MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
-    )
-    view.layout(cell.left, cell.top, cell.left + view.measuredWidth, cell.top + view.measuredHeight)
-    gridView.coveredCell = cell
-  }
-
-  fun hideSelection() {
-    gridView.coveredCell = null
-    gridView.touchForward = null
-    selection?.let { removeViewInLayout(it) }
-    selection = null
-    invalidate()
-  }
-}
-
 /** A table as a grid as wide as its cells need, scrolling sideways when that is wider than the message. */
 internal class TableView(context: Context) : ViewGroup(context) {
   private val gridView = TableGridView(context)
-  private val contentView = TableContentView(context, gridView)
   private val scrollView = BlockScrollView(context)
   private var segment: TableSegment? = null
   val style: MarkdownStyle? get() = gridView.tableStyle
@@ -849,7 +845,7 @@ internal class TableView(context: Context) : ViewGroup(context) {
   val selectedCell: TableGrid.Cell? get() = gridView.coveredCell
 
   init {
-    scrollView.addView(contentView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+    scrollView.addView(gridView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
     addView(scrollView)
   }
 
@@ -874,7 +870,10 @@ internal class TableView(context: Context) : ViewGroup(context) {
     gridView.onCellLongClick = null
   }
 
-  fun showSelection(view: TextView, cell: TableGrid.Cell) = contentView.showSelection(view, cell)
+  fun showSelection(view: TextView, cell: TableGrid.Cell) {
+    scrollView.showOverlay(view, cell.left, cell.top, cell.layout.width)
+    gridView.coveredCell = cell
+  }
 
   /** Passes the rest of the touch that started a selection on to it. */
   fun forwardTouch(view: TextView) {
@@ -882,7 +881,11 @@ internal class TableView(context: Context) : ViewGroup(context) {
     gridView.parent.requestDisallowInterceptTouchEvent(true)
   }
 
-  fun hideSelection() = contentView.hideSelection()
+  fun hideSelection(view: TextView) {
+    gridView.coveredCell = null
+    gridView.touchForward = null
+    scrollView.hideOverlay(view)
+  }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     val shown = segment?.grid
@@ -1060,7 +1063,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     selectionHost = null
     val table = selectionTable
     selectionTable = null
-    if (table != null) table.hideSelection() else removeViewInLayout(view)
+    if (table != null) table.hideSelection(view) else removeViewInLayout(view)
     invalidate()
   }
 
