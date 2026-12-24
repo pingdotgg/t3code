@@ -72,6 +72,11 @@ export async function testDeviceSource(
       });
     }
   };
+  const unreadableToken = (environmentId: EnvironmentId) =>
+    report(environmentId, {
+      status: "failed",
+      reason: resolve(msg("Enter a valid secret reference.")),
+    });
   switch (original.kind) {
     case "ssh": {
       const host = sshHostFromForm(original, form.fields);
@@ -96,7 +101,10 @@ export async function testDeviceSource(
         original.accessToken,
         input.sourcesOf(""),
       );
-      if (!entry) return undefined;
+      if (!entry) {
+        unreadableToken(environmentId);
+        return undefined;
+      }
       let apps: DeviceEasAccount["apps"] | undefined;
       await run(environmentId, async () => {
         const account = await probes.easAccount(environmentId, {
@@ -128,7 +136,7 @@ export async function testDeviceSource(
               saved,
               input.sourcesOf(environmentId),
             );
-            if (!entry) return undefined;
+            if (!entry) return unreadableToken(environmentId);
             return run(environmentId, async () => {
               const identity = await probes.simlockIdentity(environmentId, {
                 gatewayUrl,

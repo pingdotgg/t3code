@@ -1778,7 +1778,7 @@
   "fcfd9931dae568c4": "Connect an environment to change its settings.",
   "f75dfc48cff09ec0": "Opens simulators and emulators in a thread, on these sources.",
   "d619bbb1d51bb16b": "Use devices",
-  "13af20be1cca2a7e": "Agents can use devices",
+  "fe07417ad744e88c": "Agent access",
   "7baeba88b961ec4c": "Environment-wide setting. Select All projects to change it.",
   "5f4e3704eb9ccb53": ["This connection can view ", ["environment"], "'s settings but can't change them."],
   "139f2f9796aca470": ["Some settings are managed by ", ["organizations"], " and cannot be changed here."],

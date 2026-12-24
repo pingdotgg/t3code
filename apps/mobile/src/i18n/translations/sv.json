@@ -1778,7 +1778,7 @@
   "fcfd9931dae568c4": "Anslut en miljö för att ändra dess inställningar.",
   "f75dfc48cff09ec0": "Öppnar simulatorer och emulatorer från dessa källor i en tråd.",
   "d619bbb1d51bb16b": "Använd enheter",
-  "13af20be1cca2a7e": "Agenter kan använda enheter",
+  "fe07417ad744e88c": "Agentåtkomst",
   "7baeba88b961ec4c": "Inställning för hela miljön. Välj Alla projekt för att ändra den.",
   "5f4e3704eb9ccb53": ["Den här anslutningen kan visa inställningarna för ", ["environment"], " men inte ändra dem."],
   "139f2f9796aca470": ["Some settings are managed by ", ["organizations"], " and cannot be changed here."],

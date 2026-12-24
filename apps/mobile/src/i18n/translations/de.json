@@ -1806,7 +1806,7 @@
   "fcfd9931dae568c4": "Verbinde eine Umgebung, um ihre Einstellungen zu ändern.",
   "f75dfc48cff09ec0": "Öffnet Simulatoren und Emulatoren aus diesen Quellen in einem Thread.",
   "d619bbb1d51bb16b": "Geräte nutzen",
-  "13af20be1cca2a7e": "Agenten können Geräte nutzen",
+  "fe07417ad744e88c": "Agentenzugriff",
   "7baeba88b961ec4c": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
   "5f4e3704eb9ccb53": ["Diese Verbindung kann die Einstellungen von ", ["environment"], " ansehen, aber nicht ändern."],
   "139f2f9796aca470": ["Some settings are managed by ", ["organizations"], " and cannot be changed here."],

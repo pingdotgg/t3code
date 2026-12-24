@@ -168,7 +168,7 @@ export function SettingsDevicesRouteScreen() {
                 }
               />
               <SettingsSwitchRow
-                label={gt`Agents can use devices`}
+                label={gt`Agent access`}
                 value={agent}
                 disabled={agentLock !== undefined || busy || (!projectSelected && hub === false)}
                 onValueChange={(enabled) => {
@@ -198,7 +198,6 @@ export function SettingsDevicesRouteScreen() {
                       .map((summary) => (
                         <ListActionRow
                           key={`update:${summary.tool}`}
-                          icon="arrow.down.circle"
                           label={gt`Update ${{ tool: summary.label }}`}
                           loading={pending === summary.tool}
                           disabled={busy || starting}
@@ -207,7 +206,6 @@ export function SettingsDevicesRouteScreen() {
                       ))}
                 {canInspect.length === 0 || hubLock !== undefined ? null : (
                   <ListActionRow
-                    icon="arrow.clockwise"
                     label={gt`Check versions`}
                     loading={pending === "check"}
                     disabled={busy || starting}

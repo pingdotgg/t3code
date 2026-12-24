@@ -1774,7 +1774,7 @@
   "fcfd9931dae568c4": "설정을 변경하려면 환경을 연결하세요.",
   "f75dfc48cff09ec0": "이 소스의 시뮬레이터와 에뮬레이터를 스레드에서 엽니다.",
   "d619bbb1d51bb16b": "기기 사용",
-  "13af20be1cca2a7e": "에이전트가 기기를 사용할 수 있음",
+  "fe07417ad744e88c": "에이전트 액세스",
   "7baeba88b961ec4c": "환경 전체 설정입니다. 변경하려면 모든 프로젝트를 선택하세요.",
   "5f4e3704eb9ccb53": ["이 연결에서는 ", ["environment"], "의 설정을 볼 수 있지만 변경할 수는 없습니다."],
   "139f2f9796aca470": ["Some settings are managed by ", ["organizations"], " and cannot be changed here."],

@@ -48,6 +48,8 @@ type Tests = ReadonlyMap<EnvironmentId, DeviceSourceTest>;
 
 interface Editing {
   readonly original: DeviceHostConfig;
+  /** The environments it differs from the others on, as the page opened. */
+  readonly only: ReadonlySet<EnvironmentId> | undefined;
   readonly initialForm: DeviceSourceForm;
   readonly form: DeviceSourceForm;
 }
@@ -89,8 +91,8 @@ export function DeviceSourceScreen() {
   );
   const host = row?.host ?? fresh;
   // Kept once read, so a source removed elsewhere doesn't take what was typed with it.
-  const [opened, setOpened] = useState<DeviceHostConfig | null>(null);
-  if (opened === null && host !== null) setOpened(host);
+  const [opened, setOpened] = useState<Pick<Editing, "original" | "only"> | null>(null);
+  if (opened === null && host !== null) setOpened({ original: host, only: row?.only });
 
   if (kind === "local" || opened === null) {
     return (
@@ -105,7 +107,7 @@ export function DeviceSourceScreen() {
       </SourcePage>
     );
   }
-  return <SourceEditor devices={devices} row={row} original={opened} isNew={isNew} />;
+  return <SourceEditor devices={devices} row={row} opened={opened} isNew={isNew} />;
 }
 
 type Resolve = ReturnType<typeof useMessages>;
@@ -244,7 +246,7 @@ function TokenRows(props: {
 function SourceEditor(props: {
   readonly devices: Devices;
   readonly row: Row | undefined;
-  readonly original: DeviceHostConfig;
+  readonly opened: Pick<Editing, "original" | "only">;
   readonly isNew: boolean;
 }) {
   const m = useMessages();
@@ -255,8 +257,8 @@ function SourceEditor(props: {
     const kept = held.get(params.hostId);
     held.delete(params.hostId);
     if (kept) return kept;
-    const form = deviceSourceForm(props.original, devices.members);
-    return { original: props.original, initialForm: form, form };
+    const form = deviceSourceForm(props.opened.original, devices.members);
+    return { ...props.opened, initialForm: form, form };
   });
   const { original, form } = editing;
   // Inputs are uncontrolled: a new revision replaces one whose text was filled in for the user.
@@ -266,6 +268,8 @@ function SourceEditor(props: {
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string>();
   const leaving = useRef(false);
+  // A test that finishes after the form changed says nothing about it anymore.
+  const testRun = useRef(0);
   const changed = form !== editing.initialForm;
   const lockedReason =
     devices.lockedReason("deviceHosts") ??
@@ -316,7 +320,8 @@ function SourceEditor(props: {
   const input = {
     original,
     isNew,
-    only: row?.only,
+    // Its row can go away, which must not widen the save to environments with another source.
+    only: editing.only ?? row?.only,
     form,
     members: devices.members,
     sourcesOf,
@@ -329,23 +334,27 @@ function SourceEditor(props: {
     }));
     setProblem(undefined);
     setTests(new Map());
+    testRun.current += 1;
   };
   const setField = (key: string, value: string) =>
     edit(({ fields }) => ({ fields: { ...fields, [key]: value } }));
 
   const test = async () => {
     dismissKeyboard();
+    const run = ++testRun.current;
     const found = await testDeviceSource(
       {
         ...input,
         accountEnvironmentId,
         probes: devices.probes,
-        report: (environmentId, result) =>
-          setTests((current) => new Map(current).set(environmentId, result)),
+        report: (environmentId, result) => {
+          if (run !== testRun.current) return;
+          setTests((current) => new Map(current).set(environmentId, result));
+        },
       },
       m,
     );
-    if (found) setApps(found);
+    if (found && run === testRun.current) setApps(found);
   };
   // As the page opens: Expo answers with the account's projects, and an environment with the
   // gateway its own agent-device uses.
@@ -511,11 +520,14 @@ function SourceEditor(props: {
         <GroupedSection
           key="tokens"
           title={original.kind === "eas" ? m(msg("Expo access token")) : m(msg("Agent token"))}
-          footer={
-            original.kind === "eas"
-              ? m(msg("Left empty, the environment uses its own Expo sign-in."))
-              : m(msg("Left empty, the environment uses its own agent-device token."))
-          }
+          {...([...form.tokens.values()].some(({ stored }) => stored)
+            ? {}
+            : {
+                footer:
+                  original.kind === "eas"
+                    ? m(msg("Left empty, the environment uses its own Expo sign-in."))
+                    : m(msg("Left empty, the environment uses its own agent-device token.")),
+              })}
           separated
         >
           {[...form.tokens].map(([environmentId, token]) => {
@@ -544,7 +556,6 @@ function SourceEditor(props: {
       <GroupedSection key="states" {...statesHeading(devices, m)} separated>
         {stateRows(devices, row, tests, m)}
         <ActionRow
-          icon="arrow.clockwise"
           title={original.kind === "eas" ? m(msg("Check account")) : m(msg("Test connection"))}
           busy={testing}
           spinner

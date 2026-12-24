@@ -1778,7 +1778,7 @@
   "fcfd9931dae568c4": "Connectez un environnement pour modifier ses paramètres.",
   "f75dfc48cff09ec0": "Ouvre simulateurs et émulateurs dans un fil, depuis ces sources.",
   "d619bbb1d51bb16b": "Utiliser les appareils",
-  "13af20be1cca2a7e": "Les agents peuvent utiliser les appareils",
+  "fe07417ad744e88c": "Accès des agents",
   "7baeba88b961ec4c": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
   "5f4e3704eb9ccb53": ["Cette connexion peut afficher les paramètres de ", ["environment"], " mais pas les modifier."],
   "139f2f9796aca470": ["Some settings are managed by ", ["organizations"], " and cannot be changed here."],

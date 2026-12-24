@@ -1778,7 +1778,7 @@
   "fcfd9931dae568c4": "Conecte um ambiente para alterar as configurações dele.",
   "f75dfc48cff09ec0": "Abre simuladores e emuladores em uma conversa, a partir destas origens.",
   "d619bbb1d51bb16b": "Usar dispositivos",
-  "13af20be1cca2a7e": "Agentes podem usar dispositivos",
+  "fe07417ad744e88c": "Acesso dos agentes",
   "7baeba88b961ec4c": "Configuração do ambiente inteiro. Selecione Todos os projetos para alterá-la.",
   "5f4e3704eb9ccb53": ["Esta conexão pode ver as configurações de ", ["environment"], ", mas não pode alterá-las."],
   "139f2f9796aca470": ["Some settings are managed by ", ["organizations"], " and cannot be changed here."],

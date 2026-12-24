@@ -46,6 +46,12 @@ type Params = {
   readonly isNew?: boolean;
 };
 
+/** The source as the page opened on it, and the environments it differs from the others on. */
+type Opened = {
+  readonly host: DeviceHostConfig;
+  readonly only: ReadonlySet<EnvironmentId> | undefined;
+};
+
 type Tests = ReadonlyMap<EnvironmentId, DeviceSourceTest>;
 
 const FROM_THREAD_PROJECT = "thread-project";
@@ -89,8 +95,8 @@ export function SettingsDeviceSourceRouteScreen({ route }: StaticScreenProps<Par
   );
   const host = row?.host ?? fresh;
   // Kept once read, so a source removed elsewhere doesn't take what was typed with it.
-  const [opened, setOpened] = useState<DeviceHostConfig | null>(null);
-  if (opened === null && host !== null) setOpened(host);
+  const [opened, setOpened] = useState<Opened | null>(null);
+  if (opened === null && host !== null) setOpened({ host, only: row?.only });
 
   if (kind === "local" || opened === null) {
     return (
@@ -105,7 +111,7 @@ export function SettingsDeviceSourceRouteScreen({ route }: StaticScreenProps<Par
       </SourcePage>
     );
   }
-  return <SourceEditor devices={devices} row={row} original={opened} isNew={isNew} />;
+  return <SourceEditor devices={devices} row={row} opened={opened} isNew={isNew} />;
 }
 
 type Devices = ReturnType<typeof useDeviceSources>;
@@ -256,13 +262,14 @@ function TokenRows(props: {
 function SourceEditor(props: {
   readonly devices: Devices;
   readonly row: Row | undefined;
-  readonly original: DeviceHostConfig;
+  readonly opened: Opened;
   readonly isNew: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const { devices, row, original, isNew } = props;
+  const { devices, row, isNew } = props;
+  const original = props.opened.host;
   const [{ initialForm, form }, setForms] = useState(() => {
     const opened = deviceSourceForm(original, devices.members);
     return { initialForm: opened, form: opened };
@@ -272,6 +279,8 @@ function SourceEditor(props: {
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string>();
   const leaving = useRef(false);
+  // A test that finishes after the form changed says nothing about it anymore.
+  const testRun = useRef(0);
   const changed = form !== initialForm;
   const lockedReason =
     devices.lockedReason("deviceHosts") ??
@@ -313,7 +322,8 @@ function SourceEditor(props: {
   const input = {
     original,
     isNew,
-    only: row?.only,
+    // Its row can go away, which must not widen the save to environments with another source.
+    only: props.opened.only ?? row?.only,
     form,
     members: devices.members,
     sourcesOf,
@@ -323,23 +333,27 @@ function SourceEditor(props: {
     setForms((current) => ({ ...current, form: { ...current.form, ...next } }));
     setProblem(undefined);
     setTests(new Map());
+    testRun.current += 1;
   };
   const setField = (key: string, value: string) =>
     edit({ fields: { ...form.fields, [key]: value } });
 
   const test = async () => {
     Keyboard.dismiss();
+    const run = ++testRun.current;
     const found = await testDeviceSource(
       {
         ...input,
         accountEnvironmentId,
         probes: devices.probes,
-        report: (environmentId, result) =>
-          setTests((current) => new Map(current).set(environmentId, result)),
+        report: (environmentId, result) => {
+          if (run !== testRun.current) return;
+          setTests((current) => new Map(current).set(environmentId, result));
+        },
       },
       m,
     );
-    if (found) setApps(found);
+    if (found && run === testRun.current) setApps(found);
   };
   const started = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks Expo for the account's projects, or an environment for its gateway, once as the page opens
@@ -496,7 +510,7 @@ function SourceEditor(props: {
       {form.tokens.size === 0 ? null : (
         <SettingsSection
           title={original.kind === "eas" ? gt`Expo access token` : gt`Agent token`}
-          footer={tokenHint}
+          footer={[...form.tokens.values()].some(({ stored }) => stored) ? undefined : tokenHint}
           separated
         >
           {[...form.tokens].map(([environmentId, token]) => (
@@ -521,7 +535,6 @@ function SourceEditor(props: {
       )}
       <StatesSection devices={devices} row={row} tests={tests}>
         <ListActionRow
-          icon="arrow.clockwise"
           label={original.kind === "eas" ? gt`Check account` : gt`Test connection`}
           loading={testing}
           disabled={locked || !testable}

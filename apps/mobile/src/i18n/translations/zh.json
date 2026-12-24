@@ -1774,7 +1774,7 @@
   "fcfd9931dae568c4": "连接一个环境以更改其设置。",
   "f75dfc48cff09ec0": "在会话中打开这些来源的模拟器。",
   "d619bbb1d51bb16b": "使用设备",
-  "13af20be1cca2a7e": "允许智能体使用设备",
+  "fe07417ad744e88c": "智能体访问权限",
   "7baeba88b961ec4c": "环境级设置。选择“所有项目”以更改。",
   "5f4e3704eb9ccb53": ["此连接可以查看 ", ["environment"], " 的设置，但无法更改。"],
   "139f2f9796aca470": ["Some settings are managed by ", ["organizations"], " and cannot be changed here."],

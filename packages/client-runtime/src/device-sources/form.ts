@@ -213,8 +213,10 @@ export function deviceTokenEntry(
   saved: SettingsSecretValue,
   sources: ReadonlyArray<SecretRequestSource>,
 ): SimlockTokenEntry | undefined {
-  if (token === undefined || isBlankSecretDraft(token.secret))
-    return token?.stored && !isSecretReference(saved) ? { kind: "saved" } : { kind: "cleared" };
+  // An environment that joined after the form opened has no field, so its token isn't touched.
+  if (token === undefined) return saved === "" ? { kind: "cleared" } : { kind: "saved" };
+  if (isBlankSecretDraft(token.secret))
+    return token.stored && !isSecretReference(saved) ? { kind: "saved" } : { kind: "cleared" };
   const value = secretSettingDraftValue(token.secret, sources);
   if (value === undefined) return undefined;
   if (typeof value === "string") return { kind: "new", value: value.trim() };
@@ -271,6 +273,7 @@ export function planDeviceSourceSave(input: DeviceSourceSave, resolve: M): Settl
     (member) => !input.only || input.only.has(member.environmentId),
   );
   const gone = { problem: resolve(msg("This device host no longer exists.")) };
+  if (members.length === 0) return { problem: resolve(msg("This environment is not connected.")) };
   if (!label) return { problem: resolve(msg("Give the host a name.")) };
   switch (original.kind) {
     case "ssh": {
@@ -302,6 +305,8 @@ export function planDeviceSourceSave(input: DeviceSourceSave, resolve: M): Settl
         input.sourcesOf(""),
       );
       if (!entry) return { problem: resolve(msg("Enter a valid secret reference.")) };
+      // The one field was empty from the start, which says nothing about the other environments.
+      const untouched = entry.kind === "cleared" && original.accessToken === "";
       const { appId: _, ...rest } = original;
       const next: EasDeviceHostConfig = {
         ...rest,
@@ -333,7 +338,7 @@ export function planDeviceSourceSave(input: DeviceSourceSave, resolve: M): Settl
               member.settings?.easDeviceHosts ?? [],
               host,
               false,
-              !isNew && entry.kind === "saved",
+              !isNew && (entry.kind === "saved" || untouched),
             ),
           },
         })),

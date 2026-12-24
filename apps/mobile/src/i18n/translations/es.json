@@ -1778,7 +1778,7 @@
   "fcfd9931dae568c4": "Conecta un entorno para cambiar sus ajustes.",
   "f75dfc48cff09ec0": "Abre simuladores y emuladores en un hilo, desde estos orígenes.",
   "d619bbb1d51bb16b": "Usar dispositivos",
-  "13af20be1cca2a7e": "Los agentes pueden usar dispositivos",
+  "fe07417ad744e88c": "Acceso de los agentes",
   "7baeba88b961ec4c": "Ajuste de todo el entorno. Selecciona Todos los proyectos para cambiarlo.",
   "5f4e3704eb9ccb53": ["Esta conexión puede ver los ajustes de ", ["environment"], ", pero no cambiarlos."],
   "139f2f9796aca470": ["Algunos ajustes están gestionados por ", ["organizations"], " y no se pueden cambiar aquí."],
