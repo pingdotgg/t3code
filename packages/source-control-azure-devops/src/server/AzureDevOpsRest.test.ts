@@ -220,13 +220,26 @@ it.effect("does not ask az for a token again soon after it could not issue one",
 });
 
 it.effect("hands a response past the output budget to az", () => {
-  const { layer, signals } = setup({ respond: () => ok({ content: "x".repeat(64) }) });
+  let sent = 0;
+  const { layer, signals } = setup({
+    respond: () =>
+      new Response(
+        new ReadableStream({
+          pull: (controller) => {
+            if (++sent > 100) controller.close();
+            else controller.enqueue(new Uint8Array(12));
+          },
+        }),
+        { headers: { "content-type": "application/json" } },
+      ),
+  });
   return AzureDevOpsRest.AzureDevOpsRest.use((rest) =>
     rest.getJson({ cwd: "/w", url: ACME, maxOutputBytes: 16 }),
   ).pipe(
     Effect.map((body) => {
       assert.isTrue(Option.isNone(body));
       expect(signals[0]?.aborted).toBe(true);
+      expect(sent).toBeLessThan(10);
     }),
     Effect.provide(layer),
   );

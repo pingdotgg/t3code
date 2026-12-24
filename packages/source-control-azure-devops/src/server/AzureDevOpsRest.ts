@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- az's own config path layout, joined for the host platform.
@@ -248,8 +249,12 @@ const make = Effect.gen(function* () {
               if (response.status !== 429 && retryAt === undefined) return Option.none<string>();
               return yield* new AzureDevOpsRestRateLimitError({ status: response.status, retryAt });
             }
+            // The collector drains what it truncates; stopping here closes an oversized download.
+            let received = 0;
             const body = yield* collectUint8StreamText({
-              stream: response.stream,
+              stream: response.stream.pipe(
+                Stream.takeUntil((chunk) => (received += chunk.byteLength) > input.maxOutputBytes),
+              ),
               maxBytes: input.maxOutputBytes,
             });
             return body.truncated || body.invalidUtf8

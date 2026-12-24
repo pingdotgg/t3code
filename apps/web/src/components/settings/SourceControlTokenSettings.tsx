@@ -4,13 +4,15 @@ import {
   isSecretReference,
   type SettingsSecretValue,
 } from "@t3tools/contracts/settingsSecretValue";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import {
   readHostCredentialSettings,
+  sourceControlTokenFormText,
+  sourceControlTokenKey,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
 } from "@t3tools/client-runtime/source-control-clients";
@@ -36,16 +38,12 @@ export function SourceControlTokenSettings({
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
-  const isAzureDevOps = definition.kind === "azure-devops";
-  const tokenAccess =
-    definition.kind === "github"
-      ? gt`read and write access to pull requests and contents`
-      : isAzureDevOps
-        ? gt`the Code (Read & write) scope in that organization. Add Work Items (Read) to view work items or Work Items (Read & write) to edit them`
-        : credentials.tokenAccess;
-  const savedTokenUse = isAzureDevOps
-    ? gt`each organization signs in with its own token, in az and in direct reads`
-    : credentials.savedTokenUse;
+  const m = useMessages();
+  const { tokenAccess, savedTokenUse, keyLabel } = sourceControlTokenFormText(
+    definition,
+    credentials,
+    m,
+  );
   const { tokens } = useEnvironmentSettings(environmentId, (settings) =>
     readHostCredentialSettings(settings, definition.kind),
   );
@@ -60,15 +58,8 @@ export function SourceControlTokenSettings({
     readonly draft: string | SecretReference;
   } | null>(null);
   const [saving, setSaving] = useState(false);
-  const typedHost = host.trim();
-  // A forge keyed by something narrower than a host names the key itself; "" when it names none.
-  const normalizedHost =
-    typedHost === ""
-      ? ""
-      : credentials.tokenKey === undefined
-        ? typedHost.toLowerCase()
-        : (credentials.tokenKey.normalize(typedHost) ?? "");
-  const unrecognized = typedHost !== "" && normalizedHost === "";
+  const normalizedHost = sourceControlTokenKey(credentials, host);
+  const unrecognized = host.trim() !== "" && normalizedHost === "";
   const savedToken = tokens[normalizedHost];
   const isSaved = hasToken(savedToken);
   const savedHosts = Object.entries(tokens)
@@ -152,7 +143,7 @@ export function SourceControlTokenSettings({
         <div className="grid gap-3 sm:grid-cols-[12rem_1fr]">
           <div className="grid gap-1.5">
             <Label htmlFor={`${definition.kind}-token-host-${environmentId}`}>
-              {isAzureDevOps ? <T>Organization</T> : (credentials.tokenKey?.label ?? <T>Host</T>)}
+              {keyLabel ?? <T>Host</T>}
             </Label>
             <Input
               dir="ltr"

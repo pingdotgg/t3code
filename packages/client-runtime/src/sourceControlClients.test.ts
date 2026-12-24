@@ -1,7 +1,11 @@
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
-import { appSignInTargetForRemote, sourceControlClients } from "./sourceControlClients.ts";
+import {
+  appSignInTargetForRemote,
+  sourceControlClients,
+  sourceControlTokenKey,
+} from "./sourceControlClients.ts";
 
 const parse = (url: string) => {
   const parsed = sourceControlClients.parseChangeRequestUrl(url);
@@ -243,5 +247,26 @@ describe("appSignInTargetForRemote", () => {
         repository: "octocat/Hello-World",
       });
     }
+  });
+});
+
+describe("sourceControlTokenKey", () => {
+  const key = (kind: string, typed: string) =>
+    sourceControlTokenKey(sourceControlClients.find(kind)!.credentials!, typed);
+
+  it("saves an Azure DevOps token under its organization, however the user typed it", () => {
+    for (const typed of [
+      "dev.azure.com/Acme",
+      " https://dev.azure.com/acme/ ",
+      "acme.visualstudio.com",
+    ]) {
+      expect(key("azure-devops", typed), typed).toBe("dev.azure.com/acme");
+    }
+    expect(key("azure-devops", "dev.azure.com")).toBe("");
+  });
+
+  it("keeps other forges on the lowercased host", () => {
+    expect(key("github", " GitHub.Example.com ")).toBe("github.example.com");
+    expect(key("github", " ")).toBe("");
   });
 });

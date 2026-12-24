@@ -3,6 +3,7 @@ import {
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
+  isPullRequestViewerAuthorFilter,
   resolvePullRequestAuthorFilter,
   type PullRequestListEntry,
   type PullRequestListResult,
@@ -285,6 +286,17 @@ function pullRequestListEntryRepositoryKey(
   );
 }
 
+/** The lowercased login a row was read as, or null when the server could not name one. */
+export function pullRequestEntryViewer(
+  entry: PullRequestListEntry & { readonly environmentId?: string },
+  viewers: PullRequestListResult["viewers"],
+): string | null {
+  if (entry.viewerUnavailable) return null;
+  const viewer =
+    entry.viewer ?? viewers[`${entry.environmentId ?? ""} ${entry.host}`] ?? viewers[entry.host];
+  return viewer?.trim().toLowerCase() || null;
+}
+
 export function filterPullRequestList<
   Entry extends PullRequestListEntry & { environmentId?: string },
 >(
@@ -300,7 +312,8 @@ export function filterPullRequestList<
   const parsed = parsePullRequestQuery(query);
   const words = foldPullRequestCompletionSearch(parsed.text).split(/\s+/).filter(Boolean);
   const filters = combinePullRequestFilters(controls.filters, parsed.filters);
-  const viewerAuthorFilter = filters.author !== undefined && /^@?me$/i.test(filters.author.trim());
+  const viewerAuthorFilter =
+    filters.author !== undefined && isPullRequestViewerAuthorFilter(filters.author);
   const hasLabelFilter =
     (filters.labels !== undefined && filters.labels.length > 0) ||
     (filters.excludedLabels !== undefined && filters.excludedLabels.length > 0);
@@ -312,7 +325,7 @@ export function filterPullRequestList<
     if (controls.projectEnvironmentId && entry.environmentId !== controls.projectEnvironmentId)
       return false;
     const viewerKey = entry.environmentId ? `${entry.environmentId} ${entry.host}` : entry.host;
-    const viewer = entry.viewerUnavailable ? undefined : (entry.viewer ?? viewers[viewerKey]);
+    const viewer = pullRequestEntryViewer(entry, viewers);
     if (controls.involvement === "reviewing" && !entry.viewerReviewRequested) return false;
     if (
       controls.involvement === "authored" &&
@@ -356,12 +369,7 @@ export function filterPullRequestList<
       const coveredViewers = coveredRepositories.get(pullRequestListEntryRepositoryKey(entry));
       if (coveredViewers !== undefined) {
         if (!viewerScoped) continue;
-        const viewerKey = entry.environmentId ? `${entry.environmentId} ${entry.host}` : entry.host;
-        const entryViewer = (
-          entry.viewerUnavailable ? undefined : (entry.viewer ?? viewers[viewerKey])
-        )
-          ?.trim()
-          .toLowerCase();
+        const entryViewer = pullRequestEntryViewer(entry, viewers);
         if (entryViewer && coveredViewers.has(entryViewer)) continue;
       }
     }

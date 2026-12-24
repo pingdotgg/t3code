@@ -24,6 +24,7 @@ import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestration
 import {
   PullRequestOperationError,
   PullRequestUnavailableError,
+  isPullRequestViewerAuthorFilter,
   resolvePullRequestAuthorFilter,
   PullRequestStack,
   PullRequestSummary,
@@ -1900,7 +1901,7 @@ const make = Effect.gen(function* () {
         ? projects
         : projects.filter(({ cursorKey }) => continuation.has(cursorKey));
     const viewerRequired =
-      involvement !== "all" || /^@?me$/iu.test(input.filters?.author?.trim() ?? "");
+      involvement !== "all" || isPullRequestViewerAuthorFilter(input.filters?.author ?? "");
     const isReadable = (result: ResolvedViewer) =>
       result.error === null && (result.viewer !== null || !viewerRequired);
     const accountOf = (project: SupportedProject) =>
@@ -4955,27 +4956,6 @@ const make = Effect.gen(function* () {
     }
   });
 
-  // A saved token changes the account reads are made as. Clear viewers and provider reads, then
-  // persisted reads (keyed without epochs), and only then move the keys: a read in
-  // between was made as the old account and must land under keys nothing builds again.
-  // Acquire the nonreplaying subscription before the snapshot so an intervening write is queued.
-  const credentialChanges = yield* serverSettings.subscribeChanges;
-  const credentialsKey = (settings: ServerSettingsValue) =>
-    JSON.stringify({ hosts: settings.sourceControlHosts, providers: settings.secretProviders });
-  let heldHosts = yield* serverSettings.getSettings.pipe(
-    Effect.map(credentialsKey),
-    Effect.orElseSucceed(() => null),
-  );
-  yield* Effect.forkIn(
-    Stream.runForEach(credentialChanges, (settings) => {
-      const hosts = credentialsKey(settings);
-      if (hosts === heldHosts) return Effect.void;
-      heldHosts = hosts;
-      return invalidate({}, { notifyReaders: true });
-    }),
-    scope,
-  );
-
   // Shares the enclosing refreshAfterTurn or runAction span.
   const refreshProjectState = Effect.fnUntraced(function* (
     projectId: ProjectId,
@@ -5400,20 +5380,21 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  // Account choices decide who reads which repository, so a change to them drops everything read
-  // as the previous account at once: held logins, listings, and every pull request's reads.
-  const sourceControlHostsOf = (settings: { readonly sourceControlHosts: unknown }) =>
-    JSON.stringify(settings.sourceControlHosts);
+  // Account choices, tokens and the secret providers behind them decide who reads which repository,
+  // so a change to them drops everything read as the previous account at once: held logins,
+  // listings, and every pull request's reads.
+  const credentialSettingsOf = (settings: ServerSettingsValue) =>
+    JSON.stringify([settings.sourceControlHosts, settings.secretProviders]);
   const settingsChanges = yield* serverSettings.subscribeChanges;
-  let sourceControlHosts = yield* serverSettings.getSettings.pipe(
-    Effect.map(sourceControlHostsOf),
+  let credentialSettings = yield* serverSettings.getSettings.pipe(
+    Effect.map(credentialSettingsOf),
     Effect.orElseSucceed(() => null),
   );
   yield* settingsChanges.pipe(
-    Stream.map(sourceControlHostsOf),
+    Stream.map(credentialSettingsOf),
     Stream.filter((next) => {
-      const changed = next !== sourceControlHosts;
-      sourceControlHosts = next;
+      const changed = next !== credentialSettings;
+      credentialSettings = next;
       return changed;
     }),
     Stream.runForEach(() => invalidate({}, { notifyReaders: true })),
