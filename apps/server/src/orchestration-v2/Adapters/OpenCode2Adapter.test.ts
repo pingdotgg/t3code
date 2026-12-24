@@ -2665,22 +2665,29 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...decline("per_later"),
           execOk(),
         ]),
-        ...activeSeq({ [CHILD]: { type: "running" } }),
-        execOk(CHILD),
-        ...msgList(
-          [
-            idleMsg("msg_idle_later", "succeeded", 9),
-            idleMsg("msg_idle_first", "succeeded", 3),
-            {
-              id: "msg_answer",
-              time: { created: 2 },
-              type: "assistant",
-              agent: "build",
-              model: defaultModel,
-              content: [{ type: "text", text: "CHILD_OK" }],
-            },
-          ],
-          { sessionID: CHILD, limit: "100" },
+        ...activeSeq(),
+        ...req(
+          "message.list",
+          { sessionID: CHILD, order: "desc", limit: "100" },
+          { data: [idleMsg("msg_idle_later", "failed", 9)], cursor: { next: "older" } },
+        ),
+        ...req(
+          "message.list",
+          { sessionID: CHILD, limit: "100", cursor: "older" },
+          {
+            data: [
+              idleMsg("msg_idle_first", "succeeded", 3),
+              {
+                id: "msg_answer",
+                time: { created: 2 },
+                type: "assistant",
+                agent: "build",
+                model: defaultModel,
+                content: [{ type: "text", text: "CHILD_OK" }],
+              },
+            ],
+            cursor: {},
+          },
         ),
       ]);
       const thread = yield* harness.ensureThread({

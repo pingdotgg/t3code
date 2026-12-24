@@ -1708,6 +1708,7 @@ export const layerWithOptions = (
             const { childThreadId, startedAt } = subagent;
             if (
               subagent.origin !== "provider_native" ||
+              subagent.driver !== driver ||
               childThreadId === null ||
               startedAt === null ||
               DateTime.isGreaterThan(startedAt, loadedAt)
