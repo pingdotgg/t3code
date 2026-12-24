@@ -4277,7 +4277,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
 
   // regression: #48542 #34393 a steered skill is read mid-turn, and handoff history runs none
   it.effect(
-    "steers an installed skill as literal text and ignores skills inside inline handoff history",
+    "steers a skill Claude can load, declines a user-only one, and ignores skills inside inline handoff history",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -4292,7 +4292,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           yield* fs.makeDirectory(dir, { recursive: true });
           yield* fs.writeFileString(
             path.join(dir, "SKILL.md"),
-            `---\nname: ${name}\ndisable-model-invocation: ${userOnly}\n---\nShip it.\n`,
+            `---\nname: ${name}\ndisable-model-invocation: ${userOnly}\n---\nShip $ARGUMENTS at !\`git rev-parse HEAD\`.\n`,
           );
         }
         const h = yield* makeClaudeHarness({
@@ -4313,25 +4313,41 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.isFalse(blocks.some((b) => b.startsWith("/review")));
         assert.include(blocks.join("\n"), "$review the diff");
 
-        const declined = yield* h.steerTurn(turn, "/compact then $full-send").pipe(Effect.flip);
-        assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
-        yield* h.steerTurn(turn, "$full-send");
-        yield* h.steerTurn(turn, "$deploy");
-        yield* h.steerTurn(turn, "then fix it with $full-send . Ask it");
-        yield* h.steerTurn(turn, "also check $HOME/cache and $unknown-skill");
+        const needsOwnTurn = (prompt: string) =>
+          h.adapter.needsOwnTurn!({ text: prompt, providerThreadId: h.providerThread.id });
+        for (const prompt of [
+          "$deploy staging",
+          "$full-send then $deploy staging",
+          "/compact then $full-send",
+        ]) {
+          assert.isTrue(yield* needsOwnTurn(prompt), prompt);
+          const declined = yield* h.steerTurn(turn, prompt).pipe(Effect.flip);
+          assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError", prompt);
+        }
+        assert.lengthOf(h.claude.offers(), 1);
+        assert.isFalse(yield* needsOwnTurn("$full-send"));
+        assert.isFalse(yield* needsOwnTurn("also check $HOME/cache and $unknown-skill"));
+
+        // The declined message is requeued as its own turn, where Claude expands it natively.
+        yield* h.finishTurn();
+        const next = yield* h.startTurn("$deploy staging");
+        assert.deepEqual(h.claude.offers()[1]?.message.content, [
+          { type: "text", text: "/deploy staging" },
+        ]);
+
+        // Steers use the skills loaded at turn start instead of scanning the disk again.
+        yield* fs.remove(path.join(homePath, "skills", "full-send"), { recursive: true });
+        yield* h.steerTurn(next, "$full-send");
+        yield* h.steerTurn(next, "then fix it with $full-send . Ask it");
+        yield* h.steerTurn(next, "also check $HOME/cache and $unknown-skill");
         // Claude Code holds an opening `/name` until the turn ends unless it is client composed.
         assert.deepEqual(
           h.claude
             .offers()
-            .slice(1)
+            .slice(2)
             .map((offer) => [offer.message.content, offer.priority, offer.client_composed]),
           [
             ["/full-send", "next", true],
-            [
-              `/deploy [The user invoked this skill. Follow the instructions at: ${path.join(homePath, "skills", "deploy", "SKILL.md")}]`,
-              "next",
-              true,
-            ],
             ["then fix it with /full-send . Ask it", "next", undefined],
             ["also check $HOME/cache and $unknown-skill", "next", undefined],
           ],
