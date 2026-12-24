@@ -11,8 +11,6 @@ import android.text.format.DateFormat
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
-import com.facebook.react.modules.network.OkHttpClientProvider
-import com.facebook.react.modules.websocket.WebSocketModule
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
@@ -21,36 +19,25 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
-import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
 
-  init {
-    // Expo's fetch builds its client in OnCreate, which runs once every module is constructed.
-    pingHttp2Connections()
+  // Expo keeps its fetch client private. Found by type, because release builds rename the field.
+  private val fetchClient by lazy {
+    val fetch = appContext.registry.getModule("ExpoFetchModule")
+    fetch?.javaClass?.declaredFields.orEmpty()
+      .filter { Lazy::class.java.isAssignableFrom(it.type) }
+      .map { it.apply { isAccessible = true }.get(fetch) as Lazy<*> }
+      .firstNotNullOfOrNull { if (it.isInitialized()) it.value as? OkHttpClient else null }
   }
 
-  // React Native's HTTP clients have no timeouts, so an HTTP/2 connection the network silently
-  // dropped keeps taking new requests. An unanswered ping closes it.
-  private fun pingHttp2Connections() {
-    val current = OkHttpClientProvider.createClient()
-    OkHttpClientProvider.setOkHttpClientFactory {
-      OkHttpClientProvider.createClientBuilder()
-        .apply { interceptors().addAll(current.interceptors) }
-        .eventListenerFactory(current.eventListenerFactory)
-        .pingInterval(10, TimeUnit.SECONDS)
-        .build()
-    }
-    // WebSockets copy this client and ping on their own.
-    WebSocketModule.setCustomClientBuilder { it.pingInterval(0, TimeUnit.SECONDS) }
-  }
-
-  @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
+  @Suppress("TooGenericExceptionCaught", "LongMethod") // Clears the promise, then rethrows.
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
@@ -67,6 +54,8 @@ class T3NativeControlsModule : Module() {
       val context = appContext.reactContext ?: error("The app is not active.")
       DateFormat.is24HourFormat(context)
     }
+
+    Function("dropIdleFetchConnections") { fetchClient?.connectionPool?.evictAll() }
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
