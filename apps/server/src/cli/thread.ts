@@ -1413,6 +1413,9 @@ const threadShowCommand = Command.make("show", {
                       ? "system"
                       : "user",
                 runId: item.runId,
+                createdBy: item.createdBy,
+                creationSource: item.creationSource,
+                senderThreadId: item.senderThreadId ?? null,
                 text,
               })),
             ),
@@ -1501,6 +1504,38 @@ const threadConfigureCommand = Command.make("configure", {
   ),
 );
 
+const ThreadOrganized = Schema.Union([
+  Schema.Struct({ sequence: NonNegativeInt }),
+  Schema.Struct({ settlesWhenTurnEnds: Schema.Literal(true) }),
+]);
+
+const makeSettlementCommand = (action: "settle" | "unsettle") =>
+  Command.make(action, {
+    ...projectLocationFlags,
+    thread: threadArgument,
+    json: jsonFlag,
+  }).pipe(
+    Command.withDescription(
+      action === "settle"
+        ? "Settle a thread so it leaves the active list. A new message brings it back."
+        : "Bring a settled thread back to the active list.",
+    ),
+    Command.withHandler((flags) =>
+      Effect.gen(function* () {
+        const threadId = yield* decodeThreadId(flags.thread);
+        yield* withThreadTools(
+          flags,
+          Effect.fn("cli.thread.organize")(function* (tools) {
+            yield* tools.call("t3_thread_organize", { threadId, action }, ThreadOrganized);
+            yield* flags.json
+              ? printJson({ threadId, settled: action === "settle" })
+              : Console.log(action === "settle" ? "Settled." : "Unsettled.");
+          }),
+        );
+      }).pipe(reportThreadErrors),
+    ),
+  );
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1509,5 +1544,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadSendCommand,
     threadShowCommand,
     threadConfigureCommand,
+    makeSettlementCommand("settle"),
+    makeSettlementCommand("unsettle"),
   ]),
 );
