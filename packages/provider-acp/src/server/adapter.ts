@@ -1231,6 +1231,32 @@ function acpMcpProcessEnvironment(
   };
 }
 
+/**
+ * An agent's own HTTP client may proxy even T3's local MCP endpoint, which a proxy cannot reach
+ * and should not see the bearer of. Left alone without proxy variables: Python ignores the
+ * system proxy as soon as any `*_proxy` variable is set, `NO_PROXY` included.
+ */
+export function acpProxyBypassEnvironment(
+  environment: NodeJS.ProcessEnv,
+  endpoint: string | undefined,
+): NodeJS.ProcessEnv {
+  if (endpoint === undefined) return {};
+  if (!Object.entries(environment).some(([name, value]) => value && /_proxy$/i.test(name))) {
+    return {};
+  }
+  const host = new URL(endpoint).hostname;
+  const bypass = (existing: string | undefined) => {
+    if (!existing?.trim()) return host;
+    // Clients read `*` as "never proxy" only when it stands alone.
+    const listed = existing.split(/[\s,]+/);
+    return listed.includes("*") || listed.includes(host) ? existing : `${existing},${host}`;
+  };
+  return {
+    NO_PROXY: bypass(environment.NO_PROXY || environment.no_proxy),
+    no_proxy: bypass(environment.no_proxy || environment.NO_PROXY),
+  };
+}
+
 export function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
@@ -3937,7 +3963,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             httpMcpServers: mcpContext.httpServers,
             ...(mcpContext.processEnvironment === undefined
               ? {}
-              : { processEnvironment: mcpContext.processEnvironment }),
+              : {
+                  processEnvironment: {
+                    ...mcpContext.processEnvironment,
+                    ...acpProxyBypassEnvironment(
+                      {
+                        ...(options.environment ?? hostEnvironment),
+                        ...mcpContext.processEnvironment,
+                      },
+                      mcpContext.endpoint,
+                    ),
+                  },
+                }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: false,
             clientCapabilities: {
