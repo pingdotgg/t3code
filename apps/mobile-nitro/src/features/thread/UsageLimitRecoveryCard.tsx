@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { formatShortDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -42,6 +44,8 @@ function UsageLimitRecoveryCardContent(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
 }) {
+  // The date formatters read the setting outside React.
+  useAtomValue(preferencesAtom, (preferences) => preferences.timestampFormat);
   const theme = useTheme();
   const m = useMessages();
   const { thread, environmentId } = props;
