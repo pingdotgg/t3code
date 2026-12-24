@@ -363,6 +363,15 @@ function makeIdleCompactionRuntime(input: {
 }
 
 describe("idleCompactionWindow", () => {
+  it("compacts a thread that nearly fills a 200K window", () => {
+    const nearlyFull = records({ cacheExpiresInMs: 60 * MINUTE_MS, usedTokens: 159_649 });
+    nearlyFull.providerTurns = nearlyFull.providerTurns.map((turn) => ({
+      ...turn,
+      tokenUsage: { ...turn.tokenUsage!, maxTokens: 200_000 },
+    }));
+    expect(idleCompactionWindow(nearlyFull, NOW_MS)).not.toBeNull();
+  });
+
   it("skips small contexts, unknown expiry, other providers, switched threads or models, compactions, and side chats", () => {
     const cache = { cacheExpiresInMs: 60 * MINUTE_MS };
     expect(idleCompactionWindow(records({ ...cache, usedTokens: 199_999 }), NOW_MS)).toBeNull();

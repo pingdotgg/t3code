@@ -7292,6 +7292,47 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("measures context against the smaller window Claude reports for a catalog model", () =>
+    Effect.gen(function* () {
+      const model = "claude-opus-5-5";
+      const h = yield* makeClaudeHarness({
+        modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, model },
+      });
+      yield* h.startTurn("Continue.");
+      yield* h.claude.emitAll([
+        F.assistantText("Done.", {
+          messageId: "msg_window",
+          usage: {
+            input_tokens: 159_405,
+            output_tokens: 244,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+        }),
+        F.result({
+          result: "Done.",
+          modelUsage: {
+            [model]: {
+              inputTokens: 159_405,
+              outputTokens: 244,
+              cacheReadInputTokens: 0,
+              cacheCreationInputTokens: 0,
+              webSearchRequests: 0,
+              costUSD: 0,
+              contextWindow: 200_000,
+              maxOutputTokens: 32_000,
+            },
+          },
+        }),
+      ]);
+      yield* h.awaitTerminal(1);
+      const windows = h.harness
+        .eventsOf("provider_turn.updated")
+        .flatMap((e) => (e.providerTurn.tokenUsage ? [e.providerTurn.tokenUsage.maxTokens] : []));
+      assert.equal(windows.at(-1), 200_000);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>
