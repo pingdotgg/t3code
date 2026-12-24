@@ -14,7 +14,14 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
-import { type ReactNode, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -23,6 +30,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
+import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -179,9 +187,8 @@ function SessionList(props: {
             importedThreadId === null &&
             deletingId === null &&
             !importing;
-          return (
+          const row = (
             <MatrixListRow
-              key={sessionId}
               title={name}
               note={{ tone: "muted", text: line }}
               oneLine
@@ -203,24 +210,25 @@ function SessionList(props: {
                 if (needsImport) void importOne(session);
                 else if (importedThreadId !== null) open(importedThreadId);
               }}
-              {...(canDelete
-                ? {
-                    menu: {
-                      items: [
-                        {
-                          id: "delete",
-                          title: m(msg({ context: "verb, deletes a session" })`Delete`),
-                          systemImage: "trash",
-                          group: "",
-                          on: false,
-                          destructive: true,
-                        },
-                      ],
-                      onSelect: () => void deleteOne(session),
-                    },
-                  }
-                : {})}
             />
+          );
+          return canDelete ? (
+            <ContextMenu
+              key={sessionId}
+              items={[
+                {
+                  id: "delete",
+                  title: m(msg({ context: "verb, deletes a session" })`Delete`),
+                  systemImage: "trash",
+                  destructive: true,
+                },
+              ]}
+              onSelect={() => void deleteOne(session)}
+            >
+              {row}
+            </ContextMenu>
+          ) : (
+            <Fragment key={sessionId}>{row}</Fragment>
           );
         })}
         {nextCursor === null ? null : (

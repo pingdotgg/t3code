@@ -18,7 +18,6 @@ import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -234,62 +233,52 @@ function SessionRow(props: {
     ? gt({ context: "verb" })`Import`
     : gt({ context: "verb, opens a link" })`Open`;
   const disabled = busy || (needsImport && !props.canImport);
-  return (
+  const row = (
     <MatrixListRow
       title={name}
       note={{ tone: "muted", text: line }}
       oneLine
       trailing={
-        <View className="flex-row items-center">
-          {busy ? (
-            <View className="size-11 items-center justify-center">
-              <AppActivityIndicator colorClassName="accent-icon" />
-            </View>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${label}, ${name}`}
-              accessibilityState={{ disabled }}
-              disabled={disabled}
-              className="min-h-11 justify-center px-2 active:opacity-60 disabled:opacity-45"
-              onPress={() => {
-                if (needsImport) props.onImport();
-                else if (threadId !== null) props.onOpen(threadId);
-              }}
-            >
-              <Text textRole="body" className="text-primary-text">
-                {label}
-              </Text>
-            </Pressable>
-          )}
-          {props.canDelete && !busy ? (
-            <Menu
-              actions={[
-                {
-                  id: "delete",
-                  title: gt({ context: "verb, deletes a session" })`Delete`,
-                  image: "trash",
-                  attributes: { destructive: true },
-                },
-              ]}
-              onPressAction={props.onDelete}
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Actions for ${{ title: name }}`}
-                className="size-11 items-center justify-center active:opacity-60"
-              >
-                <SymbolView
-                  name="ellipsis"
-                  size={18}
-                  tintColorClassName="accent-icon"
-                  type="monochrome"
-                />
-              </Pressable>
-            </Menu>
-          ) : null}
-        </View>
+        busy ? (
+          <View className="size-11 items-center justify-center">
+            <AppActivityIndicator colorClassName="accent-icon" />
+          </View>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${label}, ${name}`}
+            accessibilityState={{ disabled }}
+            disabled={disabled}
+            className="min-h-11 justify-center px-3 active:opacity-60 disabled:opacity-45"
+            onPress={() => {
+              if (needsImport) props.onImport();
+              else if (threadId !== null) props.onOpen(threadId);
+            }}
+          >
+            <Text textRole="body" className="text-primary-text">
+              {label}
+            </Text>
+          </Pressable>
+        )
       }
     />
+  );
+  return props.canDelete && !busy ? (
+    <Menu
+      shouldOpenOnLongPress
+      actions={[
+        {
+          id: "delete",
+          title: gt({ context: "verb, deletes a session" })`Delete`,
+          image: "trash",
+          attributes: { destructive: true },
+        },
+      ]}
+      onPressAction={props.onDelete}
+    >
+      {row}
+    </Menu>
+  ) : (
+    row
   );
 }

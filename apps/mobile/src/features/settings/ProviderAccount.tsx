@@ -435,6 +435,7 @@ export function ProviderAccount({
     pending ||
     active ||
     signedIn ||
+    signOutOfAgent ||
     removeActions.length === 0 ||
     (canSignIn && methodActions.length > 1) ? null : (
       <Menu

@@ -580,6 +580,7 @@ export function ProviderAccount(props: {
     pending ||
     active ||
     signedIn ||
+    signOutOfAgent ||
     removeItems.length === 0 ||
     (canSignIn && methods.length > 1) ? null : (
       <EllipsisMenu
