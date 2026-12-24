@@ -29,6 +29,9 @@ struct SubscriptionUsageConfigurationIntent: WidgetConfigurationIntent {
 
   @Parameter(title: "Claude Period", default: .auto)
   var claudePeriod: UsagePeriodOption
+
+  @Parameter(title: "Antigravity Period", default: .auto)
+  var antigravityPeriod: UsagePeriodOption
 }
 
 struct SubscriptionUsageEntry: TimelineEntry {
@@ -111,7 +114,7 @@ struct SubscriptionUsageWidget: Widget {
       SubscriptionUsageWidgetView(entry: entry)
     }
     .configurationDisplayName("Subscription Usage")
-    .description("Track remaining Codex and Claude subscription limits.")
+    .description("Track remaining Codex, Claude, and Antigravity subscription limits.")
     .supportedFamilies([
       .systemSmall,
       .systemMedium,
@@ -295,9 +298,16 @@ private struct SubscriptionUsageWidgetView: View {
     moreInApp: [String: String]
   ) -> some View {
     let stale = !provider.windows.isEmpty && provider.expiresAt > 0 && nowMs >= provider.expiresAt
-    let period = provider.name == "Claude"
-      ? entry.configuration.claudePeriod
-      : entry.configuration.codexPeriod
+    let period: UsagePeriodOption = {
+      switch provider.name {
+      case "Claude":
+        return entry.configuration.claudePeriod
+      case "Antigravity":
+        return entry.configuration.antigravityPeriod
+      default:
+        return entry.configuration.codexPeriod
+      }
+    }()
     let filtered = stale
       ? []
       : provider.windows.filter { period == .auto || $0.kind == period.rawValue }
@@ -331,7 +341,16 @@ private struct SubscriptionUsageWidgetView: View {
 
     let total = period == .auto ? (provider.totalWindows ?? filtered.count) : filtered.count
     let hiddenCount = total - limit
-    let barTint: Color = provider.name == "Claude" ? Color(hex: "#d97757") : Color(hex: "#8e8e93")
+    let barTint: Color = {
+      switch provider.name {
+      case "Claude":
+        return Color(hex: "#d97757")
+      case "Antigravity":
+        return Color(hex: "#8c7bd1")
+      default:
+        return Color(hex: "#8e8e93")
+      }
+    }()
 
     if accessory {
       VStack(alignment: .leading, spacing: 2) {

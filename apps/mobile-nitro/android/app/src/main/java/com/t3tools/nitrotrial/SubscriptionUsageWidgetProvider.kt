@@ -102,7 +102,11 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
               remaining = w.optInt("remaining", 0).coerceIn(0, 100),
               tintColor = parseColorOr(
                 provider.optJSONObject("colors")?.optString(appearance),
-                if (name == "Claude") "#D97757" else if (isDark) "#E6E6E6" else "#3C3C43",
+                when (name) {
+                  "Claude" -> "#D97757"
+                  "Antigravity" -> "#8C7BD1"
+                  else -> if (isDark) "#E6E6E6" else "#3C3C43"
+                },
               ),
             ),
           )

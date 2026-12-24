@@ -211,6 +211,22 @@ function subscriptionUsageText(
   };
 }
 
+const WIDGET_DRIVERS = ["codex", "claudeAgent", "antigravity"] as const;
+type WidgetDriver = (typeof WIDGET_DRIVERS)[number];
+
+const WIDGET_PROVIDER_META: Record<
+  WidgetDriver,
+  { name: string; kind: "codex" | "claude" | "antigravity" }
+> = {
+  codex: { name: "Codex", kind: "codex" },
+  claudeAgent: { name: "Claude", kind: "claude" },
+  antigravity: { name: "Antigravity", kind: "antigravity" },
+};
+
+function isWidgetDriver(driver: string): driver is WidgetDriver {
+  return driver === "codex" || driver === "claudeAgent" || driver === "antigravity";
+}
+
 function subscriptionUsageProps(
   accounts: readonly LimitAccount[],
   now: number,
@@ -220,19 +236,18 @@ function subscriptionUsageProps(
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
-    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
+    .filter((account) => isWidgetDriver(account.driver))
     .map((account) => Date.parse(account.limits.checkedAt));
   return {
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
-    providers: (["codex", "claudeAgent"] as const)
+    providers: WIDGET_DRIVERS
       .filter(
         (driver) =>
           configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver),
       )
       .map((driver) => {
         const pool = pools.find((candidate) => candidate.driver === driver);
-        const name = driver === "codex" ? "Codex" : "Claude";
-        const kind = driver === "codex" ? "codex" : "claude";
+        const { name, kind } = WIDGET_PROVIDER_META[driver];
         const colors = { light: providerColors("light")[kind], dark: providerColors("dark")[kind] };
         if (!pool)
           return {

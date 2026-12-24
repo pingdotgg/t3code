@@ -21,6 +21,7 @@ import type { SubscriptionUsageSnapshot as SubscriptionUsageProps } from "./subs
 type UsageConfiguration = {
   codexPeriod?: "auto" | "session" | "weekly";
   claudePeriod?: "auto" | "session" | "weekly";
+  antigravityPeriod?: "auto" | "session" | "weekly";
 };
 
 function SubscriptionUsage(
@@ -82,7 +83,11 @@ function SubscriptionUsage(
     const stale = provider.windows.length > 0 && now >= provider.expiresAt;
     const period =
       widgetEnvironment.configuration?.[
-        provider.name === "Claude" ? "claudePeriod" : "codexPeriod"
+        provider.name === "Claude"
+          ? "claudePeriod"
+          : provider.name === "Antigravity"
+            ? "antigravityPeriod"
+            : "codexPeriod"
       ] ?? "auto";
     const windows = stale
       ? []
@@ -120,7 +125,17 @@ function SubscriptionUsage(
     const barModifiers = [
       progressViewStyle("linear"),
       frame({ height: 4 }),
-      ...(monochrome ? [] : [tint(provider.name === "Claude" ? "#d97757" : "#8e8e93")]),
+      ...(monochrome
+        ? []
+        : [
+            tint(
+              provider.name === "Claude"
+                ? "#d97757"
+                : provider.name === "Antigravity"
+                  ? "#8c7bd1"
+                  : "#8e8e93",
+            ),
+          ]),
     ];
     if (accessory) {
       return (

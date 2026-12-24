@@ -10,7 +10,7 @@ import {
 } from "./subscriptionUsageWidgetGate.ts";
 
 function presentation(overrides: {
-  driver: "codex" | "claudeAgent";
+  driver: "codex" | "claudeAgent" | "antigravity";
   checkedAt: string;
   remainingUsedPercent: number;
   resetsAt?: string;
@@ -71,6 +71,31 @@ describe("subscriptionUsageSnapshot", () => {
     expect(claude.windows[0]?.remaining).toBe(70);
     expect(claude.windows[0]?.accounts?.[0]?.name).toBe("AE");
     expect(JSON.stringify(snapshot)).not.toContain("alice@example.com");
+  });
+
+  it("includes antigravity usage limits in the widget snapshot", () => {
+    const checkedAt = "2026-12-01T10:00:00.000Z";
+    const resetsAt = "2026-12-01T15:00:00.000Z";
+    const snapshot = buildSubscriptionUsageSnapshot(
+      new Map([
+        [
+          "env-1",
+          presentation({
+            driver: "antigravity",
+            checkedAt,
+            remainingUsedPercent: 25,
+            resetsAt,
+          }),
+        ],
+      ]) as never,
+      "t3nitro://settings/usage?tab=limits",
+    );
+
+    expect(snapshot.providers).toHaveLength(1);
+    const antigravity = snapshot.providers[0]!;
+    expect(antigravity.name).toBe("Antigravity");
+    expect(antigravity.colors).toEqual({ light: "#8c7bd1", dark: "#8c7bd1" });
+    expect(antigravity.windows[0]?.remaining).toBe(75);
   });
 
   it("throttles refreshes per environment by WIDGET_REFRESH_INTERVAL", async () => {

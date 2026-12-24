@@ -67,7 +67,24 @@ export const WIDGET_REFRESH_INTERVAL = 5 * 60_000;
 const PROVIDER_WIDGET_COLORS = {
   claude: { light: "#d97757", dark: "#d97757" },
   codex: { light: "#3c3c43", dark: "#e6e6e6" },
+  antigravity: { light: "#8c7bd1", dark: "#8c7bd1" },
 } as const;
+
+const WIDGET_DRIVERS = ["codex", "claudeAgent", "antigravity"] as const;
+type WidgetDriver = (typeof WIDGET_DRIVERS)[number];
+
+const WIDGET_PROVIDER_META: Record<
+  WidgetDriver,
+  { name: string; colors: { readonly light: string; readonly dark: string } }
+> = {
+  codex: { name: "Codex", colors: PROVIDER_WIDGET_COLORS.codex },
+  claudeAgent: { name: "Claude", colors: PROVIDER_WIDGET_COLORS.claude },
+  antigravity: { name: "Antigravity", colors: PROVIDER_WIDGET_COLORS.antigravity },
+};
+
+function isWidgetDriver(driver: string): driver is WidgetDriver {
+  return driver === "codex" || driver === "claudeAgent" || driver === "antigravity";
+}
 
 export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>) {
   const attempted = new Map<Id, number>();
@@ -237,20 +254,18 @@ function subscriptionUsageProps(
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
-    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
+    .filter((account) => isWidgetDriver(account.driver))
     .map((account) => Date.parse(account.limits.checkedAt));
   return {
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
-    providers: (["codex", "claudeAgent"] as const)
+    providers: WIDGET_DRIVERS
       .filter(
         (driver) =>
           configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver),
       )
       .map((driver) => {
         const pool = pools.find((candidate) => candidate.driver === driver);
-        const name = driver === "codex" ? "Codex" : "Claude";
-        const colors =
-          driver === "codex" ? PROVIDER_WIDGET_COLORS.codex : PROVIDER_WIDGET_COLORS.claude;
+        const { name, colors } = WIDGET_PROVIDER_META[driver];
         if (!pool) {
           return {
             name,
