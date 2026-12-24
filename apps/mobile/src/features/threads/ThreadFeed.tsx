@@ -1,3 +1,4 @@
+import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { useAtomValue } from "@effect/atom-react";
 import {
   linkPastedSecretReferences,
@@ -549,6 +550,7 @@ export interface ThreadFeedProps {
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
+  readonly canCiteInThread?: boolean;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
 }
@@ -2338,6 +2340,7 @@ function renderFeedEntry(
     | "environmentId"
     | "onOpenAgents"
     | "onUseArtifactTemplate"
+    | "canCiteInThread"
     | "onCiteAssistantText"
     | "skills"
     | "dispatchingMessageId"
@@ -2511,6 +2514,11 @@ function renderFeedEntry(
   if (entry.type === "html-render") {
     return (
       <ThreadHtmlRender
+        citeItemId={props.canCiteInThread ? entry.itemId : undefined}
+        onCite={
+          props.onCiteAssistantText &&
+          ((text) => props.onCiteAssistantText?.(htmlRenderCitation(props, entry.itemId, text)))
+        }
         environmentId={props.environmentId}
         threadId={props.threadId}
         render={entry.render}
@@ -4554,6 +4562,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     syncing: props.syncing,
     setupDetailsOpen,
     disclosureLayout,
+    canCiteInThread: props.canCiteInThread,
     onCiteAssistantText: props.onCiteAssistantText,
     formatMessageTime,
     worktreeSetup: props.worktreeSetup,
@@ -5441,6 +5450,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onEditPendingMessage: props.onEditPendingMessage,
             onOpenAgents: props.onOpenAgents,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
+            canCiteInThread: props.canCiteInThread === true,
             onCiteAssistantText: props.onCiteAssistantText,
             threadId: props.threadId,
             copiedRowId,

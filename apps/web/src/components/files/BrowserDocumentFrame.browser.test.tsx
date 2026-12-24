@@ -1,6 +1,7 @@
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_SELECTION_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
@@ -47,6 +48,27 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
+  it("offers the selected preview text for citation only after a reader clicks Cite", async () => {
+    const html = injectHtmlRenderBootstrap(
+      "<!doctype html><html><body><span>Revenue</span></body></html>",
+    );
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onCite = vi.fn(() => true);
+    await using screen = await render(
+      <HtmlRenderDocument src={src} title="Chart" onCite={onCite} />,
+    );
+    await page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue").dblClick();
+    const cite = screen.getByRole("button", { name: "Cite selection in composer" });
+    await expect.element(cite).toBeVisible();
+    expect(onCite).not.toHaveBeenCalled();
+    await cite.click();
+    expect(onCite).toHaveBeenCalledWith("Revenue");
+    await expect.element(cite).not.toBeInTheDocument();
+  });
+
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
     const reported = vi.fn();
     const listener = new AbortController();

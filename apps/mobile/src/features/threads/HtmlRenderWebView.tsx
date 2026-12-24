@@ -1,8 +1,11 @@
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
+  HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  readHtmlRenderSelection,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
@@ -98,10 +101,13 @@ const withoutFragment = (url: string) => url.split("#", 1)[0];
 export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
+  readonly onCite?: ((text: string) => void) | undefined;
   readonly nested: boolean;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
+  const gt = useGT();
+  const [selected, setSelected] = useState("");
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
   const [initialTheme] = useState(theme);
@@ -125,6 +131,7 @@ export function HtmlRenderWebView(props: {
       props.onLoadError?.();
       return;
     }
+    setSelected("");
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
@@ -185,9 +192,9 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
-          props.nested
-            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-            : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+          (props.nested ? OVERFLOW_SCRIPT : "") +
+          HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
+          HTML_RENDER_NATIVE_SELECTION_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
@@ -196,11 +203,27 @@ export function HtmlRenderWebView(props: {
             setPreview(image);
             return;
           }
+          const selection = readHtmlRenderSelection(message);
+          if (selection !== undefined) setSelected(selection?.text ?? "");
           const next = props.nested ? readOverflowMessage(message) : null;
           if (next !== null) setOverflow(next);
         }}
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
+      {props.onCite && selected && selected.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH ? (
+        <Pressable
+          accessibilityRole="button"
+          className="absolute right-3 top-2 rounded-lg bg-card px-4 py-2"
+          onPress={() => {
+            props.onCite?.(selected);
+            setSelected("");
+          }}
+        >
+          <Text className="text-foreground">{gt({
+            context: "verb, quote selected text",
+          })`Cite`}</Text>
+        </Pressable>
+      ) : null}
       {loaded ? null : (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
           <AppActivityIndicator />
@@ -220,6 +243,8 @@ function NewSessionListener(props: {
 }
 
 export function ThreadHtmlRender(props: {
+  readonly onCite?: ((text: string) => void) | undefined;
+  readonly citeItemId: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
@@ -283,6 +308,7 @@ export function ThreadHtmlRender(props: {
                 mimeType: "text/html",
                 sizeBytes: "0",
                 htmlRender: "1",
+                ...(props.citeItemId ? { citeItemId: props.citeItemId } : {}),
               })
             }
           >
@@ -301,6 +327,7 @@ export function ThreadHtmlRender(props: {
             key={`${uri}:${attempt}`}
             uri={uri}
             title={title}
+            onCite={props.onCite}
             nested
             onLoadError={handleLoadError}
           />

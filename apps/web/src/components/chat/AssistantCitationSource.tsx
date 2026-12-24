@@ -229,7 +229,7 @@ function observeAssistantCitationSource(
       ) {
         root.focus({ preventScroll: true });
       }
-      if (!range) {
+      if (!range && !root.querySelector("iframe")) {
         toastManager.add({
           type: "warning",
           title: m(msg("The quoted text has changed")),

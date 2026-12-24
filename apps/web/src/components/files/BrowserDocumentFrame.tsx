@@ -1,3 +1,7 @@
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import { useGT } from "gt-react";
+import { QuoteIcon } from "lucide-react";
+import { Button } from "../ui/button";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -21,6 +25,7 @@ import {
   htmlRenderResult,
   readHtmlRenderContentSize,
   readHtmlRenderImageRequest,
+  readHtmlRenderSelection,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
@@ -359,6 +364,7 @@ function FileDocument(props: {
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly src: string;
   readonly title: string;
   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
@@ -379,6 +385,9 @@ export function HtmlRenderDocument(props: {
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
 }) {
   const theme = useHtmlRenderTheme();
+  const gt = useGT();
+  const [selection, setSelection] = useState<ReturnType<typeof readHtmlRenderSelection>>(null);
+  const tooLong = selection && selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
   const frameRef = props.frameRef ?? internalFrameRef;
   const [src] = useState(
@@ -498,6 +507,13 @@ export function HtmlRenderDocument(props: {
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
+    if (props.onCite) {
+      const selected = readHtmlRenderSelection(event.data);
+      if (selected !== undefined) {
+        setSelection(selected);
+        return;
+      }
+    }
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
     if (key?.key === "Escape") {
@@ -548,9 +564,11 @@ export function HtmlRenderDocument(props: {
         sandbox="allow-scripts allow-forms"
         // Lets a page's video or image viewer take the screen.
         allow="fullscreen"
+        onBlur={() => setSelection(null)}
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);
+          setSelection(null);
           report("hasLoaded");
           const frame = event.currentTarget;
           // A navigation can leave the frame element focused while keys still go to the old document.
@@ -568,6 +586,27 @@ export function HtmlRenderDocument(props: {
         className={cn("border-0 scheme-light", reveal, props.className)}
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
+      {props.onCite && selection ? (
+        <Button
+          className="absolute z-10"
+          style={{
+            left: `clamp(0px, ${selection.x}px, 100% - 6rem)`,
+            top: `clamp(0px, ${selection.y + 4}px, 100% - 2rem)`,
+          }}
+          size="sm"
+          disabled={!!tooLong}
+          aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => {
+            if (props.onCite?.(selection.text)) setSelection(null);
+          }}
+        >
+          <QuoteIcon />
+          {tooLong
+            ? gt`Shorten selection`
+            : gt({ context: "verb, button that quotes the selected text" })`Cite`}
+        </Button>
+      ) : null}
       {expandedImage !== null ? (
         <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />
       ) : null}

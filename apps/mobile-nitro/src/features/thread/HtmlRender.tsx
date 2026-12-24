@@ -1,6 +1,11 @@
+import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
+import { insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
+  HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  readHtmlRenderSelection,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
@@ -39,13 +44,17 @@ type Overflow = { readonly x: boolean; readonly y: boolean };
 
 const NO_OVERFLOW: Overflow = { x: false, y: false };
 
-function readOverflowMessage(data: string): Overflow | null {
+function parseMessage(data: string): unknown {
   let message: unknown;
   try {
     message = JSON.parse(data);
   } catch {
     return null;
   }
+  return message;
+}
+
+function readOverflowMessage(message: unknown): Overflow | null {
   return typeof message === "object" &&
     message !== null &&
     "type" in message &&
@@ -74,10 +83,14 @@ function htmlRenderResource(attachmentId: string, title: string) {
  */
 function HtmlRenderFrame(props: {
   readonly uri: string;
+  readonly onCite?: ((text: string) => void) | undefined;
   readonly nested: boolean;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
 }) {
+  const m = useMessages();
+  const colors = useTheme();
+  const [selected, setSelected] = useState("");
   const theme = useHtmlRenderTheme();
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
@@ -97,6 +110,7 @@ function HtmlRenderFrame(props: {
       props.onLoadError?.();
       return;
     }
+    setSelected("");
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
@@ -118,7 +132,7 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT } : {})}
+        injectedScript={(props.nested ? OVERFLOW_SCRIPT : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT}
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -134,10 +148,27 @@ function HtmlRenderFrame(props: {
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
-          const next = props.nested ? readOverflowMessage(data) : null;
+          const message = parseMessage(data);
+          const selection = readHtmlRenderSelection(message);
+          if (selection !== undefined) setSelected(selection?.text ?? "");
+          const next = props.nested ? readOverflowMessage(message) : null;
           if (next !== null) setOverflow(next);
         }}
       />
+      {props.onCite && selected && selected.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH ? (
+        <Pressable
+          layout={{ position: "absolute", top: 8, right: 12, padding: 10 }}
+          style={{ background: colors.card, cornerRadius: 10 }}
+          onPress={() => {
+            props.onCite?.(selected);
+            setSelected("");
+          }}
+        >
+          <Text color={colors.foreground}>
+            {m(msg({ context: "verb, quote selected text" })`Cite`)}
+          </Text>
+        </Pressable>
+      ) : null}
       {loaded ? null : (
         <View
           layout={{
@@ -232,6 +263,8 @@ function PageUnavailable(props: { readonly onReload: () => void }) {
 
 /** apps/mobile's ThreadHtmlRender: the page at its measured height, with a full-screen button. */
 export function TimelineHtmlRender(props: {
+  readonly citeItemId: TurnItemId | undefined;
+  readonly canQuote: boolean;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
@@ -260,6 +293,7 @@ export function TimelineHtmlRender(props: {
               navigation.navigate("HtmlRender", {
                 environmentId: props.environmentId,
                 threadId: props.threadId,
+                ...(props.citeItemId ? { citeItemId: props.citeItemId } : {}),
                 attachmentId,
                 title,
               })
@@ -287,6 +321,15 @@ export function TimelineHtmlRender(props: {
           <HtmlRenderFrame
             key={page.key}
             uri={page.uri}
+            onCite={
+              props.citeItemId && props.canQuote
+                ? (text) =>
+                    insertComposerCitation(
+                      props,
+                      htmlRenderCitation(props, props.citeItemId!, text),
+                    )
+                : undefined
+            }
             nested
             onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}
@@ -311,8 +354,10 @@ export function TimelineHtmlRender(props: {
 
 /** A render full screen, as apps/mobile's attachment screen shows one. */
 export function HtmlRenderScreen() {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const theme = useTheme();
   const params = useRoute().params as DetailRoutes["HtmlRender"];
+  const locked = useComposerQuoteLocked(params);
   const resource = htmlRenderResource(params.attachmentId, params.title);
   const page = useHtmlRenderPage(params.environmentId, resource);
   // Android sets no time limit, so a load over a connection that went silent never fails.
@@ -323,6 +368,17 @@ export function HtmlRenderScreen() {
         <HtmlRenderFrame
           key={page.key}
           uri={page.uri}
+          onCite={
+            params.citeItemId && !locked
+              ? (text) => {
+                  insertComposerCitation(
+                    params,
+                    htmlRenderCitation(params, params.citeItemId!, text),
+                  );
+                  navigation.goBack();
+                }
+              : undefined
+          }
           nested={false}
           onLoad={page.handleLoad}
           onLoadError={page.handleLoadError}
