@@ -217,6 +217,15 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
     )
   }
 
+  /// Servers also label real documents text/html, so the bytes have to look like markup too.
+  nonisolated private static func startsLikeMarkup(_ file: URL) throws -> Bool {
+    let handle = try FileHandle(forReadingFrom: file)
+    defer { try? handle.close() }
+    let start = String(decoding: try handle.read(upToCount: 1024) ?? Data(), as: UTF8.self)
+    let first = start.unicodeScalars.first { !$0.properties.isWhitespace && $0 != "\u{FEFF}" }
+    return first == nil || first == "<"
+  }
+
   /// Writes the bytes behind a file, data or http(s) URL to `destination`, returning the MIME type it declares.
   nonisolated private static func copyOriginal(_ url: URL, to destination: URL, webLink: Bool) async throws -> String? {
     if url.isFileURL {
@@ -258,7 +267,8 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
       } else if originalExtension.lowercased() == "svg" || mimeType == "image/svg+xml" {
         // ImageIO cannot read SVG, and served images such as QR codes often have no extension.
         type = .svg
-      } else if webLink, ["text/html", "application/xhtml+xml"].contains(mimeType?.lowercased() ?? "") {
+      } else if webLink, ["text/html", "application/xhtml+xml"].contains(mimeType?.lowercased() ?? ""),
+        try startsLikeMarkup(download) {
         throw webLinkMismatch
       }
       let fileExtension: String

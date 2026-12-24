@@ -220,12 +220,24 @@ async function downloadWebLink(uri: string, file: ExpoFile, signal: AbortSignal)
   const { fetch } = await import("expo/fetch");
   const response = await fetch(uri, { signal });
   const mimeType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-  if (!response.ok || mimeType === "text/html" || mimeType === "application/xhtml+xml") {
+  if (!response.ok) {
     await response.body?.cancel();
     throw new FileResponseMismatchError({ message: "The link did not serve the file." });
   }
   if (!response.body) throw new Error("The link returned no content.");
   await response.body.pipeTo(file.writableStream(), { signal });
+  if (mimeType !== "text/html" && mimeType !== "application/xhtml+xml") return;
+  // Servers also label real documents text/html, so the bytes have to look like markup too.
+  const { FileMode } = await import("expo-file-system");
+  const handle = file.open(FileMode.ReadOnly);
+  try {
+    const start = String.fromCharCode(...(await handle.readBytes(1024)));
+    if (/^(?:\u00ef\u00bb\u00bf)?\s*(?:<|$)/.test(start)) {
+      throw new FileResponseMismatchError({ message: "The link did not serve the file." });
+    }
+  } finally {
+    handle.close();
+  }
 }
 
 export async function openAttachmentInViewer(input: {
