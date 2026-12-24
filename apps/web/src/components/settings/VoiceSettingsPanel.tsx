@@ -1563,7 +1563,7 @@ export function VoiceSettingsPanel() {
             ? undefined
             : "voice-transcription-destination",
         "speech-translate-to-english":
-          prepared && model?.supportsTranslation !== false
+          prepared && (catalog.loading || model?.supportsTranslation)
             ? undefined
             : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
