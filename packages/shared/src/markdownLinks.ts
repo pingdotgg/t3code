@@ -3,8 +3,10 @@
 // parser inside our own Markdown plugins.
 
 import type { ElementContent } from "hast";
-import type { PhrasingContent } from "mdast";
+import type { Nodes, PhrasingContent } from "mdast";
 import { decodeString } from "micromark-util-decode-string";
+import remarkParse from "remark-parse";
+import { type Processor, unified } from "unified";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isHostPath,
@@ -1250,17 +1252,68 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
-/** `text` with `[a](C:\dir\)` as `[a](C:/dir/)`, which every parser closes. Offsets do not move. */
+const HTML_BLOCK_LINE = /^\uFEFF?[ \t>*+\-\d.)]*<[a-z!?/]/im;
+
+// HTML blocks need no inline syntax, and leaving it out halves the parse.
+const htmlBlockParser = unified()
+  .use(remarkParse)
+  .use(function (this: Processor) {
+    (this.data().micromarkExtensions ??= []).push({
+      disable: {
+        null: [
+          "attention",
+          "autolink",
+          "characterEscape",
+          "characterReference",
+          "codeText",
+          "hardBreakEscape",
+          "htmlText",
+          "labelEnd",
+          "labelStartImage",
+          "labelStartLink",
+        ],
+      },
+    });
+  })
+  .freeze();
+
+function markdownHtmlBlocks(text: string): Array<readonly [start: number, end: number]> {
+  const blocks: Array<readonly [number, number]> = [];
+  const collect = (node: Nodes) => {
+    if (node.type === "html") {
+      blocks.push([node.position!.start.offset!, node.position!.end.offset!]);
+    } else if ("children" in node) node.children.forEach(collect);
+  };
+  collect(htmlBlockParser.parse(text));
+  return blocks;
+}
+
+/**
+ * `text` with `[a](C:\dir\)` as `[a](C:/dir/)`, which every parser closes. Offsets do not move.
+ * An HTML block shows its text as written, so a link in one stays.
+ */
 export function markdownWithClosedFolderLinks(text: string): string {
-  if (!/\\>?\)/.test(text) || !/\]\(\s*<?[A-Za-z]:[\\/]/.test(text)) return text;
+  // Every parse of a streaming reply comes here, so the check most messages fail goes first.
+  if (!text.includes("\\") || !/\]\(\s*<?[A-Za-z]:[\\/]/.test(text) || !/\\>?\)/.test(text)) {
+    return text;
+  }
+  const links: Array<readonly [from: number, to: number]> = [];
+  visitLinkTails(normalizeLoneCarriageReturns(text), (_href, from, to, _start, _image, folder) => {
+    if (folder) links.push([from, to]);
+  });
+  if (links.length === 0) return text;
+  const beforeLastLink = text.slice(0, links.at(-1)![1]);
+  const html = HTML_BLOCK_LINE.test(beforeLastLink) ? markdownHtmlBlocks(beforeLastLink) : [];
   let closed = "";
   let cursor = 0;
-  visitLinkTails(normalizeLoneCarriageReturns(text), (_href, from, to, _start, _image, folder) => {
-    if (!folder) return;
+  let block = 0;
+  for (const [from, to] of links) {
+    while (block < html.length && html[block]![1] <= from) block++;
+    if (block < html.length && html[block]![0] < from) continue;
     closed += text.slice(cursor, from) + text.slice(from, to).replaceAll("\\", "/");
     cursor = to;
-  });
-  return cursor === 0 ? text : closed + text.slice(cursor);
+  }
+  return closed + text.slice(cursor);
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {

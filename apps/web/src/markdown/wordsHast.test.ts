@@ -82,6 +82,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr"><a href="file:///C:/work/">a</a> and (<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="file:///C:/work/">b</a>)</span> and <a href="file:///C:/my%20work/">c</a> and <a href="file:///C:/work/)d.ts">d</a></p>',
   ],
   [
+    "<pre><code>[a](C:\\work\\)</code></pre>\n\n[a](C:\\work\\)",
+    '<pre><code>[a](C:\\work\\)</code></pre>\n<p dir="ltr"><a href="file:///C:/work/">a</a></p>',
+  ],
+  [
     '```ts title="a.ts"\nconst a = 1;\n```',
     '<pre><code class="language-ts" data-code-meta="title=&#x22;a.ts&#x22;">const a = 1;\n</code></pre>',
   ],
