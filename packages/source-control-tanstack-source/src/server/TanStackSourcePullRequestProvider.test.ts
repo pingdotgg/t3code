@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as Credentials from "./TanStackSourceCredentials.ts";
@@ -93,11 +95,13 @@ const api = TanStackSourceApi.TanStackSourceApi.of({
 });
 
 const provider = TanStackSourcePullRequestProvider.make.pipe(
+  Effect.provide(Digest.layerWebCrypto),
   Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
   Effect.provideService(
     Credentials.TanStackSourceCredentials,
     Credentials.TanStackSourceCredentials.of({
-      get: () => Effect.die("unexpected credential read"),
+      get: (host) =>
+        Effect.succeed({ host, token: Redacted.make("token"), source: "src" as const }),
       invalidate: () => Effect.void,
     }),
   ),

@@ -19,15 +19,14 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
-import {
-  HttpBody,
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import {
   injectMcpAppCsp,
@@ -36,7 +35,8 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
-import { AuthOrchestrationOperateScope, ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
   DESKTOP_READINESS_PROOF_PATH,
@@ -193,6 +193,7 @@ describe("browser API CORS", () => {
       expect(allowedHeaders.has("dpop")).toBe(true);
       expect(allowedHeaders.has("if-none-match")).toBe(true);
       expect(allowedHeaders.has("if-modified-since")).toBe(true);
+      expect(allowedHeaders.has("range")).toBe(true);
 
       const getResponse = await handler(
         new Request("https://backend.example/api/environment", {
@@ -200,9 +201,12 @@ describe("browser API CORS", () => {
           headers: { origin: "https://app.t3.codes" },
         }),
       );
-      expect(getResponse.headers.get("access-control-expose-headers")?.toLowerCase()).toContain(
-        "etag",
-      );
+      const exposedHeaders = getResponse.headers
+        .get("access-control-expose-headers")
+        ?.toLowerCase();
+      expect(exposedHeaders).toContain("etag");
+      expect(exposedHeaders).toContain("content-range");
+      expect(exposedHeaders).toContain("content-encoding");
     } finally {
       await dispose();
     }
@@ -466,13 +470,16 @@ const layerFileResponse = Layer.mergeAll(
   NodeCrypto.layerDigest,
 );
 
-const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (staticDir: string) {
+const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (
+  staticDir: string,
+  layerPlatform: typeof NodeHttpPlatform.layer = NodeHttpPlatform.layer,
+) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const layerApp = Layer.merge(
     ServerHttp.layerStaticAndDevRoute,
     ServerHttp.layerHttpCompression,
-  ).pipe(Layer.provideMerge(NodeHttpPlatform.layer));
+  ).pipe(Layer.provideMerge(layerPlatform));
   // HttpRouter.serve prefers outer services; inject the test FileSystem between it and NodeHttpServer.layerTest.
   const services = yield* Layer.build(
     HttpRouter.serve(layerApp, { disableListenLog: true }).pipe(
@@ -491,6 +498,20 @@ it.layer(
     Layer.provideMerge(NodeServices.layer),
   ),
 )("static HTTP responses", (it) => {
+  it.effect("serves favicon.ico as an icon", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-favicon-" });
+      yield* fs.writeFile(path.join(staticDir, "favicon.ico"), new Uint8Array([0, 0, 1, 0]));
+      const request = yield* makeStaticRequest(staticDir);
+
+      const response = yield* request("/favicon.ico");
+      expect(response.status).toBe(200);
+      expect(response.headers["content-type"]).toMatch(/^image\/(x-icon|vnd\.microsoft\.icon)$/);
+    }),
+  );
+
   it.effect("revalidates non-HTML files and returns changed contents", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -521,7 +542,7 @@ it.layer(
         expect(yield* response.text).toBe("");
       }
       const mismatched = yield* request("/app.js", {
-        headers: { "if-none-match": '"another-build"', "if-modified-since": lastModified },
+        headers: { "if-none-match": '"another,*,build"', "if-modified-since": lastModified },
       });
       expect(mismatched.status).toBe(200);
       expect(yield* mismatched.text).toContain("first");
@@ -582,6 +603,89 @@ it.layer(
       expect(unchanged.status).toBe(304);
       expect(yield* unchanged.text).toBe("");
       expect(reads).toBe(readsAfterGet);
+    }),
+  );
+
+  it.effect("compresses a hashed build asset once per encoding and file version", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      let compressions = 0;
+      const layerCountingPlatform = Layer.effect(
+        HttpPlatform.HttpPlatform,
+        Effect.gen(function* () {
+          const platform = yield* HttpPlatform.HttpPlatform;
+          return {
+            ...platform,
+            compression: {
+              algorithms: platform.compression.algorithms,
+              compressResponse: (
+                ...args: Parameters<HttpPlatform.Compression["compressResponse"]>
+              ) => {
+                compressions += 1;
+                return platform.compression.compressResponse(...args);
+              },
+            },
+          };
+        }),
+      ).pipe(Layer.provide(NodeHttpPlatform.layer));
+
+      // Bodies above the sync compression limit reach the platform, which is what gets counted.
+      const firstBuild = "export const value = 1;\n".repeat(3000);
+      const nextBuild = "export const value = 2;\n".repeat(3000);
+      for (const withHandle of [true, false]) {
+        const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-immutable-" });
+        const assetPath = path.join(staticDir, "assets", "app-12345678.js");
+        yield* fs.makeDirectory(path.join(staticDir, ".vite"));
+        yield* fs.makeDirectory(path.join(staticDir, "assets"));
+        yield* fs.writeFileString(
+          path.join(staticDir, ".vite", "manifest.json"),
+          JSON.stringify({ "index.html": { file: "assets/app-12345678.js" } }),
+        );
+        yield* fs.writeFileString(assetPath, firstBuild);
+        // Electron asar files can be statted and read even when opening a handle fails.
+        const fileSystem = FileSystem.FileSystem.of({
+          ...fs,
+          open: (candidate, options) =>
+            withHandle || candidate !== assetPath
+              ? fs.open(candidate, options)
+              : Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "open",
+                    pathOrDescriptor: candidate,
+                  }),
+                ),
+        });
+        const request = yield* makeStaticRequest(staticDir, layerCountingPlatform).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        );
+        const get = Effect.fn(function* (encoding: string, expected: string) {
+          const response = yield* request("/assets/app-12345678.js", {
+            headers: { "accept-encoding": encoding },
+          });
+          expect(response.status).toBe(200);
+          expect(response.headers["content-encoding"]).toBe(encoding);
+          expect(response.headers["cache-control"]).toContain("immutable");
+          expect(yield* response.text).toBe(expected);
+        });
+
+        compressions = 0;
+        yield* get("gzip", firstBuild);
+        yield* get("gzip", firstBuild);
+        expect(compressions).toBe(1);
+        yield* get("br", firstBuild);
+        yield* get("br", firstBuild);
+        expect(compressions).toBe(2);
+
+        yield* fs.writeFileString(assetPath, nextBuild);
+        const replacedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2001-01-01T00:00:00.000Z"));
+        yield* fs.utimes(assetPath, replacedAt, replacedAt);
+        yield* get("gzip", nextBuild);
+        yield* get("gzip", nextBuild);
+        expect(compressions).toBe(3);
+      }
     }),
   );
 
@@ -1583,6 +1687,15 @@ describe("assetResponseHeaders", () => {
 });
 
 describe("downloadContentDisposition", () => {
+  it("keeps percent escapes out of the legacy filename and literal in filename*", () => {
+    expect(downloadContentDisposition("build%20notes.txt")).toBe(
+      "attachment; filename=\"build_20notes.txt\"; filename*=UTF-8''build%2520notes.txt",
+    );
+    expect(downloadContentDisposition("50% complete.txt")).toBe(
+      'attachment; filename="50% complete.txt"',
+    );
+  });
+
   it("quotes plain names and strips quotes and control characters", () => {
     expect(downloadContentDisposition("report.pdf")).toBe('attachment; filename="report.pdf"');
     expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');

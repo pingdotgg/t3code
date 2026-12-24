@@ -11,7 +11,8 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
@@ -109,7 +110,7 @@ const setup = Effect.gen(function* () {
     create,
     checkedOutWithGit,
     cacheDir: worktreeCheckoutCacheDir,
-    build: (worktreePath: string) => provide(cache.build(worktreePath, 0)),
+    build: (worktreePath: string) => provide(cache.build(worktreePath, 0, "0")),
   };
 });
 
@@ -163,22 +164,26 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("moves an older cached checkout to the requested commit", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setup;
-      yield* fixture.build(yield* fixture.create("base", "main", false));
-      NodeFS.writeFileSync(NodePath.join(fixture.repo, "README.md"), "# newer\n");
-      NodeFS.writeFileSync(NodePath.join(fixture.repo, "added.txt"), "new file\n");
-      NodeFS.rmSync(NodePath.join(fixture.repo, "run.bat"));
-      sh(fixture.repo, ["add", "-A"]);
-      sh(fixture.repo, ["commit", "-qm", "newer"]);
+  it.effect.each(["with", "without"])(
+    "moves an older cached checkout to a commit %s added files",
+    (additions) =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        yield* fixture.build(yield* fixture.create("base", "main", false));
+        NodeFS.writeFileSync(NodePath.join(fixture.repo, "README.md"), "# newer\n");
+        if (additions === "with") {
+          NodeFS.writeFileSync(NodePath.join(fixture.repo, "added.txt"), "new file\n");
+        }
+        NodeFS.rmSync(NodePath.join(fixture.repo, "run.bat"));
+        sh(fixture.repo, ["add", "-A"]);
+        sh(fixture.repo, ["commit", "-qm", "newer"]);
 
-      const fast = yield* fixture.create("fast");
-      assert.isFalse(fixture.checkedOutWithGit("fast"));
-      const stock = yield* fixture.create("stock", "main", false);
-      assert.deepStrictEqual(snapshot(fast), snapshot(stock));
-      assert.equal(sh(fast, ["status", "--porcelain"]), "");
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+        const fast = yield* fixture.create("fast");
+        assert.isFalse(fixture.checkedOutWithGit("fast"));
+        const stock = yield* fixture.create("stock", "main", false);
+        assert.deepStrictEqual(snapshot(fast), snapshot(stock));
+        assert.equal(sh(fast, ["status", "--porcelain"]), "");
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("caches a far newer commit by moving the older cached checkout", () =>

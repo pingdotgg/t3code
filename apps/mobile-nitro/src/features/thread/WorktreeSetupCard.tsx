@@ -4,21 +4,21 @@ import {
   resolveVisibleWorktreeSetup,
   worktreeSetupAgentStarted,
 } from "@t3tools/client-runtime/worktree-setup";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
-  type ThreadId,
   WORKTREE_SETUP_STAGE_ORDER,
   type WorktreeSetupSnapshot,
   type WorktreeSetupStage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeSetup";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T3UIKit } from "app-t3uikit";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
@@ -95,6 +95,7 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const theme = useTheme();
   const start = Date.parse(startedAt ?? "");
   const running = live && !endedAt;
@@ -103,7 +104,7 @@ function Elapsed({
   if (!Number.isFinite(duration)) return null;
   return (
     <Text fontSize={11} color={theme.secondary}>
-      {running ? formatLiveDuration(duration, m) : formatDuration(Math.max(0, duration), m)}
+      {running ? formatLiveDuration(duration, m, locale) : formatDuration(Math.max(0, duration), m)}
     </Text>
   );
 }

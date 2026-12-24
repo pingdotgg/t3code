@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
@@ -807,6 +807,28 @@ describe("rightPanelStore", () => {
         },
       ],
     });
+  });
+
+  it("settles a file's line reveal only for the request that made it", () => {
+    const fileSurface = () => {
+      const surface = selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        refA,
+      );
+      if (surface?.kind !== "file") return expect.unreachable();
+      return surface;
+    };
+    useRightPanelStore.getState().openFile(refA, "README.md", 12);
+    const stale = fileSurface().revealRequestId;
+    useRightPanelStore.getState().openFile(refA, "README.md", 30);
+
+    useRightPanelStore.getState().settleFileReveal(refA, "README.md", stale);
+    expect(fileSurface().revealLine).toBe(30);
+
+    useRightPanelStore
+      .getState()
+      .settleFileReveal(refA, "README.md", fileSurface().revealRequestId);
+    expect(fileSurface()).toMatchObject({ relativePath: "README.md", revealLine: null });
   });
 
   it("tracks one surface per pull request", () => {

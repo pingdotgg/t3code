@@ -344,7 +344,8 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped();
         const linuxHome = yield* fs.makeTempDirectoryScoped();
-        const distroPath = `${linuxHome}/.local/bin:/usr/bin:/bin`;
+        const aliasDir = `${linuxHome}/alias`;
+        const distroPath = `${aliasDir}:${linuxHome}/.local/bin:/usr/bin:/bin`;
         const distroEnv = { HOME: linuxHome, PATH: distroPath, WSL_DISTRO_NAME: "Ubuntu" };
         for (const profile of [".profile", ".zprofile"]) {
           yield* fs.writeFileString(path.join(linuxHome, profile), "echo 'Welcome to Ubuntu'\n");
@@ -378,6 +379,13 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* command.install).toMatchObject({ installedPath: installed, onPath: true });
         expect(wslArgs[0]).toEqual(["-d", "Ubuntu", "--exec", "sh", "-s"]);
         expect(runT3()).toMatchObject({ status: 127 });
+
+        // A link to the launcher earlier on PATH is the launcher, not another t3.
+        yield* fs.makeDirectory(aliasDir);
+        yield* fs.symlink(installed, `${aliasDir}/t3`);
+        expect(yield* command.state).toMatchObject({ installedPath: installed, onPath: true });
+        expect(yield* command.install).toMatchObject({ installedPath: installed, onPath: true });
+        yield* fs.remove(aliasDir, { recursive: true });
 
         // Each app version stages a new runtime and prunes old ones; the backend moves `current`.
         const runtimes = path.join(linuxHome, ".t3", "wsl-runtime");
