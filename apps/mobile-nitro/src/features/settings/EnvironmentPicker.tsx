@@ -160,9 +160,12 @@ export function useSettingsScopeFilter() {
 
 /**
  * The Settings header filter menu: chooses which connected environments and optional project scope
- * server-backed pages edit.
+ * server-backed pages edit. A page without project settings passes `projects: false`, which leaves
+ * a picked project alone and doesn't show it.
  */
-export function useSettingsEnvironmentMenu(): {
+export function useSettingsEnvironmentMenu({
+  projects = true,
+}: { readonly projects?: boolean } = {}): {
   readonly filters: {
     readonly items: ReadonlyArray<NavigationFilter>;
     readonly onSelect: (id: string) => void;
@@ -210,7 +213,7 @@ export function useSettingsEnvironmentMenu(): {
     }
   }
 
-  if (selectableProjectGroups.length > 0) {
+  if (projects && selectableProjectGroups.length > 0) {
     items.push({
       id: "project:all",
       title: m(msg("All projects")),
@@ -227,7 +230,9 @@ export function useSettingsEnvironmentMenu(): {
     }
   }
 
-  const project = projectGroups.find((group) => group.key === selectedProjectKey);
+  const project = projects
+    ? projectGroups.find((group) => group.key === selectedProjectKey)
+    : undefined;
   // With every connected environment picked, one that is offline still isn't "all".
   const narrowed = selectedIds !== null && selectedTargets.length < availableTargets.length;
   const scope = [
@@ -284,8 +289,8 @@ export function useSettingsEnvironmentMenu(): {
 }
 
 /** The header of a settings page the filter narrows: its button, and what it is narrowed to. */
-export function SettingsFilterBar(props: { readonly title: string }) {
-  const { filters, scope } = useSettingsEnvironmentMenu();
+export function SettingsFilterBar(props: { readonly title: string; readonly projects?: boolean }) {
+  const { filters, scope } = useSettingsEnvironmentMenu(props);
   return (
     <NavigationBar
       itemStyle="standard"

@@ -7551,5 +7551,6 @@
   "0aba2562528266bd": ["This device loses its connection to ", ["environments"], "."],
   "7a51c7bdce99ab47": ["You can't turn it back on from here for ", ["environments"], "."],
   "a9698336bd4db2c3": ["Fix: ", ["fix"]],
-  "5bc460c4c96a778f": "Wait until the current T3 Connect settings can be read."
+  "5bc460c4c96a778f": "Wait until the current T3 Connect settings can be read.",
+  "5517dfe58a4742e8": "Filter settings environments"
 }

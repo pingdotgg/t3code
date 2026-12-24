@@ -8063,5 +8063,6 @@
   "0aba2562528266bd": ["Cet appareil perd sa connexion à ", ["environments"], "."],
   "7a51c7bdce99ab47": ["Vous ne pourrez pas le réactiver d’ici pour ", ["environments"], "."],
   "a9698336bd4db2c3": ["Correctif : ", ["fix"]],
-  "5bc460c4c96a778f": "Attendez que les paramètres T3 Connect actuels puissent être lus."
+  "5bc460c4c96a778f": "Attendez que les paramètres T3 Connect actuels puissent être lus.",
+  "5517dfe58a4742e8": "Filtrer les environnements des paramètres"
 }

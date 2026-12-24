@@ -8655,5 +8655,6 @@
   "0aba2562528266bd": ["To urządzenie utraci połączenie z: ", ["environments"], "."],
   "7a51c7bdce99ab47": ["Nie włączysz go stąd ponownie dla: ", ["environments"], "."],
   "a9698336bd4db2c3": ["Poprawka: ", ["fix"]],
-  "5bc460c4c96a778f": "Poczekaj, aż będzie można odczytać bieżące ustawienia T3 Connect."
+  "5bc460c4c96a778f": "Poczekaj, aż będzie można odczytać bieżące ustawienia T3 Connect.",
+  "5517dfe58a4742e8": "Filtruj środowiska ustawień"
 }

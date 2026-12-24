@@ -8203,5 +8203,6 @@
   "0aba2562528266bd": ["Dieses Gerät verliert die Verbindung zu ", ["environments"], "."],
   "7a51c7bdce99ab47": ["Von hier aus kannst du ihn für ", ["environments"], " nicht wieder einschalten."],
   "a9698336bd4db2c3": ["Lösung: ", ["fix"]],
-  "5bc460c4c96a778f": "Warte, bis die aktuellen T3-Connect-Einstellungen gelesen werden können."
+  "5bc460c4c96a778f": "Warte, bis die aktuellen T3-Connect-Einstellungen gelesen werden können.",
+  "5517dfe58a4742e8": "Umgebungen der Einstellungen filtern"
 }

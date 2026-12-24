@@ -7803,5 +7803,6 @@
   "0aba2562528266bd": ["Den här enheten förlorar anslutningen till ", ["environments"], "."],
   "7a51c7bdce99ab47": ["Du kan inte slå på den igen härifrån för ", ["environments"], "."],
   "a9698336bd4db2c3": ["Åtgärd: ", ["fix"]],
-  "5bc460c4c96a778f": "Vänta tills de aktuella T3 Connect-inställningarna kan läsas."
+  "5bc460c4c96a778f": "Vänta tills de aktuella T3 Connect-inställningarna kan läsas.",
+  "5517dfe58a4742e8": "Filtrera miljöer för inställningar"
 }

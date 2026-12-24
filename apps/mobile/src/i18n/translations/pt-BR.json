@@ -8007,5 +8007,6 @@
   "0aba2562528266bd": ["Este dispositivo perde a conexão com ", ["environments"], "."],
   "7a51c7bdce99ab47": ["Você não pode reativá-lo daqui para ", ["environments"], "."],
   "a9698336bd4db2c3": ["Correção: ", ["fix"]],
-  "5bc460c4c96a778f": "Aguarde até que as configurações atuais do T3 Connect possam ser lidas."
+  "5bc460c4c96a778f": "Aguarde até que as configurações atuais do T3 Connect possam ser lidas.",
+  "5517dfe58a4742e8": "Filtrar ambientes das configurações"
 }

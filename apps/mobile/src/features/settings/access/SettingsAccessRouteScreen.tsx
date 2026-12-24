@@ -54,7 +54,7 @@ export function SettingsAccessRouteScreen({
   const gt = useGT();
   const messages = useMessages();
   const navigation = useNavigation();
-  const menu = useSettingsEnvironmentMenu();
+  const menu = useSettingsEnvironmentMenu({ projects: false });
   const { availableTargets, selectedTargets, selectAll, selectOnly } =
     useSettingsEnvironmentFilter();
   const access = useAccessClients();
@@ -114,7 +114,7 @@ export function SettingsAccessRouteScreen({
 export function SettingsAccessPermissionsRouteScreen() {
   const gt = useGT();
   const messages = useMessages();
-  const menu = useSettingsEnvironmentMenu();
+  const menu = useSettingsEnvironmentMenu({ projects: false });
   const { availableTargets } = useSettingsEnvironmentFilter();
   const online = useAccessClients().environments.filter((environment) => environment.online);
   return (
