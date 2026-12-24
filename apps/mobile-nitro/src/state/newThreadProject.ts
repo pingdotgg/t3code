@@ -1,3 +1,4 @@
+import { newThreadPlacementAtom } from "@t3tools/client-runtime/load-balancing";
 import {
   projectHasReadyProvider,
   resolveNewThreadProject,
@@ -8,6 +9,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { environmentCatalog } from "./environments.ts";
 import { projectGroupingAtom, readPreferences } from "./preferences.ts";
@@ -19,23 +21,40 @@ import {
 } from "./threadList.ts";
 import { environmentProjects, environmentThreadShells } from "./threads.ts";
 
+/** Whether the project's machine can start a thread, with that provider if one is named. */
+export function readProjectReady(
+  { environmentId, id }: EnvironmentProject,
+  provider?: ProviderInstanceId,
+): boolean | null {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  return projectHasReadyProvider(
+    appAtomRegistry.get(connectedEnvironmentIdsAtom).includes(environmentId) &&
+      appAtomRegistry.get(environmentOperateScopesAtom).get(environmentId)?.canOperate === true,
+    config === undefined || provider === undefined
+      ? config
+      : {
+          ...config,
+          providers: config.providers.filter((entry) => entry.instanceId === provider),
+        },
+    id,
+  );
+}
+
 /** Where a new thread opens when the user named `project` but not a machine. */
 export function readNewThreadProject(project: EnvironmentProject): EnvironmentProject {
-  const configs = appAtomRegistry.get(environmentServerConfigsAtom);
-  const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
-  const operateScopes = appAtomRegistry.get(environmentOperateScopesAtom);
-  return resolveNewThreadProject({
+  const target = resolveNewThreadProject({
     project,
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
     settings: appAtomRegistry.get(projectGroupingAtom),
-    hasReadyProvider: ({ environmentId, id }) =>
-      projectHasReadyProvider(
-        connectedIds.includes(environmentId) &&
-          operateScopes.get(environmentId)?.canOperate === true,
-        configs.get(environmentId),
-        id,
-      ),
+    hasReadyProvider: readProjectReady,
   });
+  if (readPreferences().loadBalancingEnabled) {
+    appAtomRegistry.set(newThreadPlacementAtom, {
+      environmentId: target.environmentId,
+      projectId: target.id,
+    });
+  }
+  return target;
 }
 
 /**

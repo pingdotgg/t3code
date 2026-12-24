@@ -1,3 +1,4 @@
+import { newThreadPlacementAtom } from "@t3tools/client-runtime/load-balancing";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -33,6 +34,7 @@ import {
 } from "../../state/composerDrafts.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
+  balanceNewChat,
   type NewChatDraft,
   newChatDraftAtom,
   newChatReadyAtom,
@@ -192,6 +194,21 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       });
     }
   }, [draft.projectId, fallbackProject, screenFocused, openingScratch]);
+
+  const placement = useAtomValue(newThreadPlacementAtom);
+  const placed =
+    screenFocused &&
+    placement !== null &&
+    placement.checking !== true &&
+    placement.environmentId === draft.environmentId &&
+    placement.projectId === draft.projectId;
+  const balance = useEffectEvent(() => {
+    if (project !== null && !isScratchDraft) void balanceNewChat(draft.threadId, project);
+  });
+  // Asks the project's machines how busy they are once a draft the app placed is open.
+  useEffect(() => {
+    if (placed) balance();
+  }, [placed]);
 
   const projectId = project?.id;
   const draftKey = `${environmentId}:${draft.threadId}`;

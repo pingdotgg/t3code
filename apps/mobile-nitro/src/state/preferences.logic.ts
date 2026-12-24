@@ -13,7 +13,11 @@ import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-his
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
-import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  LoadBalancingWeights,
+  SidebarProjectGroupingMode,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
@@ -257,6 +261,10 @@ const Preferences = Schema.Struct({
   projectGroupingMode: SidebarProjectGroupingMode,
   /** Rules of single checkouts, by `derivePhysicalProjectKey`. */
   projectGroupingOverrides: Schema.Record(Schema.String, SidebarProjectGroupingMode),
+  /** A new thread starts on the project's least busy machine. */
+  loadBalancingEnabled: Schema.Boolean,
+  /** How much a machine is preferred, by environment id; 0 leaves it to manual picks. */
+  loadBalancingWeights: LoadBalancingWeights,
   threadListFilters: ThreadListFilters,
   /** Recent Chats searches, newest first, as apps/mobile saves them. */
   threadSearchHistory: Schema.Array(Schema.String),
@@ -333,6 +341,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
   projectGroupingOverrides: {},
+  loadBalancingEnabled: false,
+  loadBalancingWeights: {},
   threadListFilters: { environmentId: null, projectKey: null },
   threadSearchHistory: [],
   pullRequestListFilters: { environmentId: null, controls: {} },
@@ -492,6 +502,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Record(Schema.String, SidebarProjectGroupingMode),
       record.projectGroupingOverrides,
       DEFAULT_PREFERENCES.projectGroupingOverrides,
+    ),
+    loadBalancingEnabled: fieldOr(
+      Schema.Boolean,
+      record.loadBalancingEnabled,
+      DEFAULT_PREFERENCES.loadBalancingEnabled,
+    ),
+    loadBalancingWeights: fieldOr(
+      LoadBalancingWeights,
+      record.loadBalancingWeights,
+      DEFAULT_PREFERENCES.loadBalancingWeights,
     ),
     threadListFilters: fieldOr(
       ThreadListFilters,

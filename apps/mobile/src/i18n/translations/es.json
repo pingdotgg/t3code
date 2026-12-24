@@ -8023,5 +8023,13 @@
   "8d8e2265dc1a2795": "Mantener separados",
   "078a838cc1bfe7d2": ["Predeterminado (", ["mode"], ")"],
   "0aed6e958d5fffcd": "No se pudo guardar la regla de agrupación",
-  "343ad973a83f137b": "Regla de agrupación"
+  "343ad973a83f137b": "Regla de agrupación",
+  "4bfcc5874edbfbc4": "Equilibrio de carga",
+  "f0c9f014a895f63b": "Los nuevos hilos de los proyectos compartidos empiezan en la máquina con más CPU y memoria libres, ponderado por la preferencia de cada máquina.",
+  "7cbf6648fc51999c": "Equilibrar la carga automáticamente",
+  "9920fdb274a59504": "Preferir",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Con menos frecuencia",
+  "830cff6cd71685a3": "Solo manual",
+  "a31fa8f2c8cf4c54": "No se pudo guardar el equilibrio de carga"
 }

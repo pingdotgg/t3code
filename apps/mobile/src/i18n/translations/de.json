@@ -8183,5 +8183,13 @@
   "8d8e2265dc1a2795": "Getrennt halten",
   "078a838cc1bfe7d2": ["Standard (", ["mode"], ")"],
   "0aed6e958d5fffcd": "Gruppierungsregel konnte nicht gespeichert werden",
-  "343ad973a83f137b": "Gruppierungsregel"
+  "343ad973a83f137b": "Gruppierungsregel",
+  "4bfcc5874edbfbc4": "Lastverteilung",
+  "f0c9f014a895f63b": "Neue Threads in gemeinsamen Projekten starten auf dem Rechner mit der meisten freien CPU und dem meisten freien Speicher, gewichtet nach der Präferenz jedes Rechners.",
+  "7cbf6648fc51999c": "Last automatisch verteilen",
+  "9920fdb274a59504": "Bevorzugen",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Seltener",
+  "830cff6cd71685a3": "Nur manuell",
+  "a31fa8f2c8cf4c54": "Lastverteilung konnte nicht gespeichert werden"
 }

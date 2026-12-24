@@ -7987,5 +7987,13 @@
   "8d8e2265dc1a2795": "Manter separados",
   "078a838cc1bfe7d2": ["Padrão (", ["mode"], ")"],
   "0aed6e958d5fffcd": "Não foi possível salvar a regra de agrupamento",
-  "343ad973a83f137b": "Regra de agrupamento"
+  "343ad973a83f137b": "Regra de agrupamento",
+  "4bfcc5874edbfbc4": "Balanceamento de carga",
+  "f0c9f014a895f63b": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina.",
+  "7cbf6648fc51999c": "Balancear carga automaticamente",
+  "9920fdb274a59504": "Preferir",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Com menos frequência",
+  "830cff6cd71685a3": "Só manualmente",
+  "a31fa8f2c8cf4c54": "Não foi possível salvar o balanceamento de carga"
 }

@@ -8635,5 +8635,13 @@
   "8d8e2265dc1a2795": "Zostaw osobno",
   "078a838cc1bfe7d2": ["Domyślnie (", ["mode"], ")"],
   "0aed6e958d5fffcd": "Nie udało się zapisać reguły grupowania",
-  "343ad973a83f137b": "Reguła grupowania"
+  "343ad973a83f137b": "Reguła grupowania",
+  "4bfcc5874edbfbc4": "Równoważenie obciążenia",
+  "f0c9f014a895f63b": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera.",
+  "7cbf6648fc51999c": "Automatycznie balansuj obciążenie",
+  "9920fdb274a59504": "Preferuj",
+  "ca272a649715dd4d": "Normalnie",
+  "796905c02c52d80b": "Rzadziej",
+  "830cff6cd71685a3": "Tylko ręcznie",
+  "a31fa8f2c8cf4c54": "Nie udało się zapisać równoważenia obciążenia"
 }

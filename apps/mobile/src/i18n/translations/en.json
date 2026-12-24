@@ -7531,5 +7531,13 @@
   "8d8e2265dc1a2795": "Keep separate",
   "078a838cc1bfe7d2": ["Default (", ["mode"], ")"],
   "0aed6e958d5fffcd": "Could not save grouping rule",
-  "343ad973a83f137b": "Grouping rule"
+  "343ad973a83f137b": "Grouping rule",
+  "4bfcc5874edbfbc4": "Load balancing",
+  "f0c9f014a895f63b": "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference.",
+  "7cbf6648fc51999c": "Automatically balance load",
+  "9920fdb274a59504": "Prefer",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Less often",
+  "830cff6cd71685a3": "Manual only",
+  "a31fa8f2c8cf4c54": "Could not save load balancing"
 }

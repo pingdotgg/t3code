@@ -1,3 +1,4 @@
+import { LOAD_PREFERENCES, loadPreferenceForWeight } from "@t3tools/client-runtime/load-balancing";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { msg, T, useGT, useMessages } from "gt-react";
 
@@ -14,26 +15,11 @@ import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useSearchableSetting } from "./settingsSearch";
 
-const preferences = [
-  { value: 100, label: msg("Prefer") },
-  { value: 50, label: msg({ context: "load balancing preference" })`Normal` },
-  { value: 25, label: msg("Less often") },
-  { value: 0, label: msg("Manual only") },
-] as const;
-
 const summaryLabels = {
   100: ({ environment }: { environment: string }) => msg`${{ environment }} prefer`,
   25: ({ environment }: { environment: string }) => msg`${{ environment }} less often`,
   0: ({ environment }: { environment: string }) => msg`${{ environment }} manual only`,
 } as const;
-
-type LoadPreference = (typeof preferences)[number]["value"];
-
-function loadPreferenceForWeight(weight: number | undefined): LoadPreference {
-  if (weight === undefined || weight === 50) return 50;
-  if (weight === 0) return 0;
-  return weight < 50 ? 25 : 100;
-}
 
 function summarizeLoadPreferences(
   environments: ReadonlyArray<Pick<EnvironmentPresentation, "environmentId" | "label">>,
@@ -62,7 +48,7 @@ export function LoadBalancingSettings({
   const settingsHydrated = useClientSettingsHydrated();
   const gt = useGT();
   const m = useMessages();
-  const items = preferences.map((entry) => ({ ...entry, label: m(entry.label) }));
+  const items = LOAD_PREFERENCES.map((entry) => ({ ...entry, label: m(entry.label) }));
 
   if (environments.length < 2) return null;
 

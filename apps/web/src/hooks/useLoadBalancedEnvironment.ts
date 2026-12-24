@@ -1,6 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import {
+  chooseLoadBalancedEnvironment,
+  DEFAULT_LOAD_WEIGHT,
+  pickLoadBalancedEnvironment,
+} from "@t3tools/client-runtime/load-balancing";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext } from "react";
@@ -52,32 +55,21 @@ export function useLoadBalancedEnvironment(
       registry.refresh(serverEnvironment.hostResources({ environmentId, input: {} }));
     }
   };
-  const refreshSelection = async (ids: readonly EnvironmentId[]) => {
-    const candidates = await Promise.all(
-      ids.map(async (environmentId) => {
-        const result = await executeAtomQuery(
-          registry,
-          serverEnvironment.hostResources({ environmentId, input: {} }),
-          { refresh: true, reportFailure: false, signal: AbortSignal.timeout(5_000) },
-        );
-        return {
-          environmentId,
-          resources: result._tag === "Success" ? result.value : null,
-          receivedAt: Date.now(),
-          weight: weights[environmentId] ?? 50,
-          alwaysOn: registry.get(serverEnvironment.configValueAtom(environmentId))?.environment
-            .alwaysOn,
-        };
-      }),
-    );
-    return chooseLoadBalancedEnvironment(candidates, Date.now()) as EnvironmentId | null;
-  };
+  const refreshSelection = (ids: readonly EnvironmentId[]) =>
+    pickLoadBalancedEnvironment({
+      registry,
+      server: serverEnvironment,
+      environmentIds: ids,
+      weights,
+      now: Date.now,
+      signal: AbortSignal.timeout(5_000),
+    });
   const { evaluatedAt, resources } = useAtomValue(hostResourcesAtom(environmentIds.join("\n")));
   const pending = resources.some((resource) => resource.pending);
   const environmentId = chooseLoadBalancedEnvironment(
     resources.map((resource) => ({
       ...resource,
-      weight: weights[resource.environmentId] ?? 50,
+      weight: weights[resource.environmentId] ?? DEFAULT_LOAD_WEIGHT,
     })),
     evaluatedAt,
   ) as EnvironmentId | null;

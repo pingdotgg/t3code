@@ -7783,5 +7783,13 @@
   "8d8e2265dc1a2795": "Håll isär",
   "078a838cc1bfe7d2": ["Standard (", ["mode"], ")"],
   "0aed6e958d5fffcd": "Kunde inte spara grupperingsregeln",
-  "343ad973a83f137b": "Grupperingsregel"
+  "343ad973a83f137b": "Grupperingsregel",
+  "4bfcc5874edbfbc4": "Lastbalansering",
+  "f0c9f014a895f63b": "Nya trådar i delade projekt startar på den dator som har mest ledig CPU och minne, viktat efter varje dators inställning.",
+  "7cbf6648fc51999c": "Balansera belastningen automatiskt",
+  "9920fdb274a59504": "Föredra",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Mer sällan",
+  "830cff6cd71685a3": "Endast manuellt",
+  "a31fa8f2c8cf4c54": "Det gick inte att spara lastbalanseringen"
 }

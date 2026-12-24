@@ -1,3 +1,4 @@
+import { newThreadPlacementAtom } from "@t3tools/client-runtime/load-balancing";
 import { useAtomValue } from "@effect/atom-react";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -164,6 +165,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
     props.draft,
   );
   const select = (chosen: EnvironmentId) => {
+    appAtomRegistry.set(newThreadPlacementAtom, null);
     if (chosen !== environmentId) {
       // The same project on the other machine, matched by title as apps/mobile falls back to.
       const match = allProjects.find(
