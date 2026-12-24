@@ -129,6 +129,7 @@ import {
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
+import { SettingsDiffsRouteScreen } from "./features/settings/SettingsDiffsRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
@@ -211,6 +212,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
   SettingsSources: msg("Defaults and overrides"),
+  SettingsDiffs: msg("Diffs"),
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsProviderEnvironments: msg("Account"),
@@ -348,6 +350,11 @@ const SETTINGS_SCREENS = {
     screen: SettingSourcesRouteScreen,
     // The list and one of its settings are the same page, one over the other.
     getId: ({ params }) => `${params.page}:${params.setting ?? ""}`,
+    options: settingsPage(),
+  }),
+  SettingsDiffs: createNativeStackScreen({
+    screen: SettingsDiffsRouteScreen,
+    linking: "settings/diffs",
     options: settingsPage(),
   }),
   SettingsLabs: createNativeStackScreen({

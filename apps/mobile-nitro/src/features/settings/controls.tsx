@@ -86,6 +86,8 @@ export function Note(props: { readonly children: string; readonly tone?: "danger
 
 function RowBody(props: {
   readonly icon?: string;
+  /** Drawn where an icon would be. */
+  readonly leading?: ReactNode;
   readonly title: string;
   readonly description?: string;
   readonly disabled?: boolean;
@@ -107,6 +109,7 @@ function RowBody(props: {
         paddingBottom: 10,
       }}
     >
+      {props.leading}
       {props.icon === undefined ? null : (
         <Icon
           name={props.icon}
@@ -136,6 +139,7 @@ function RowBody(props: {
 /** One option of a single-choice section; the selected one carries a checkmark. */
 export function ChoiceRow(props: {
   readonly icon?: string;
+  readonly leading?: ReactNode;
   readonly title: string;
   readonly description?: string;
   readonly selected: boolean;
@@ -148,6 +152,7 @@ export function ChoiceRow(props: {
   const body = (
     <RowBody
       {...(props.icon === undefined ? {} : { icon: props.icon })}
+      leading={props.leading}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={props.disabled === true || props.dimmed === true}

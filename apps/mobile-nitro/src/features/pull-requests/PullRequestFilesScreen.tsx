@@ -18,6 +18,7 @@ import { pullRequests } from "../../state/forge.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useDiffCountColors } from "../review/useDiffColors.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import type { ReviewRenderableFile } from "../review/reviewModel.ts";
@@ -60,6 +61,7 @@ function fileDirectory(path: string) {
 
 function FileRow(props: Rows["file"]) {
   const theme = useTheme();
+  const diffColors = useDiffCountColors();
   const m = useMessages();
   const actions = useContext(ActionsContext);
   const { file } = props;
@@ -95,8 +97,16 @@ function FileRow(props: Rows["file"]) {
           </Text>
         ) : null}
       </View>
-      <Text fontSize={13} fontWeight="semibold" color={theme.online}>{`+${file.additions}`}</Text>
-      <Text fontSize={13} fontWeight="semibold" color={theme.danger}>{`−${file.deletions}`}</Text>
+      <Text
+        fontSize={13}
+        fontWeight="semibold"
+        color={diffColors.added}
+      >{`+${file.additions}`}</Text>
+      <Text
+        fontSize={13}
+        fontWeight="semibold"
+        color={diffColors.removed}
+      >{`−${file.deletions}`}</Text>
       {props.viewed ? <Icon name="checkmark.circle.fill" size={17} color={theme.online} /> : null}
       <Icon name="chevron.right" size={12} color={theme.tertiary} />
     </Pressable>

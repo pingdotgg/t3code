@@ -8991,5 +8991,15 @@
   "51c201901ebc6d67": ["Zresetować: ", ["setting"], "?"],
   "8af7292c0cdec1f0": ["Wróci wartość domyślna na: ", ["environments"], "."],
   "08a065b1363cc866": [["project"], " znów użyje wartości środowiska."],
-  "afec369c618169ef": [["count", "plural", { "other": ["Projekty, które znów użyją wartości środowiska: ", ["count"], "."] }]]
+  "afec369c618169ef": [["count", "plural", { "other": ["Projekty, które znów użyją wartości środowiska: ", ["count"], "."] }]],
+  "aa0ab5e60ad6bd78": "Ignoruj białe znaki",
+  "2c6680d736cab92a": "Zwijaj pliki",
+  "7be755d463d8e89c": "Kolory diffów",
+  "f3a2a928169c154f": "Diffy",
+  "fe215b38cb1b07f6": "Czerwony i zielony",
+  "18b4948181700915": "Niebieski i pomarańczowy",
+  "9ccddfede1724878": "białe znaki",
+  "e3b04ad131fd5924": "zwijaj pliki",
+  "427c3fd406560dff": "daltonizm",
+  "3e97b85dbe7cd3ff": "przegląd"
 }

@@ -8122,5 +8122,15 @@
   "51c201901ebc6d67": ["Återställ ", ["setting"], "?"],
   "8af7292c0cdec1f0": ["Går tillbaka till standardvärdet på ", ["environments"], "."],
   "08a065b1363cc866": [["project"], " använder miljöns värde igen."],
-  "afec369c618169ef": [["count", "plural", { "other": [["count"], " projekt använder miljöns värde igen."] }]]
+  "afec369c618169ef": [["count", "plural", { "other": [["count"], " projekt använder miljöns värde igen."] }]],
+  "aa0ab5e60ad6bd78": "Ignorera blanksteg",
+  "2c6680d736cab92a": "Fäll ihop filer",
+  "7be755d463d8e89c": "Diff-färger",
+  "f3a2a928169c154f": "Diffar",
+  "fe215b38cb1b07f6": "Rött och grönt",
+  "18b4948181700915": "Blått och orange",
+  "9ccddfede1724878": "blanksteg",
+  "e3b04ad131fd5924": "fäll ihop filer",
+  "427c3fd406560dff": "färgblind",
+  "3e97b85dbe7cd3ff": "granskning"
 }

@@ -7870,5 +7870,15 @@
   "51c201901ebc6d67": ["Reset ", ["setting"], "?"],
   "8af7292c0cdec1f0": ["It goes back to the default on ", ["environments"], "."],
   "08a065b1363cc866": [["project"], " uses the environment's value again."],
-  "afec369c618169ef": [["count", "plural", { "other": [["count"], " projects use the environment's value again."] }]]
+  "afec369c618169ef": [["count", "plural", { "other": [["count"], " projects use the environment's value again."] }]],
+  "aa0ab5e60ad6bd78": "Ignore whitespace",
+  "2c6680d736cab92a": "Collapse files",
+  "7be755d463d8e89c": "Diff colors",
+  "f3a2a928169c154f": "Diffs",
+  "fe215b38cb1b07f6": "Red & green",
+  "18b4948181700915": "Blue & orange",
+  "9ccddfede1724878": "whitespace",
+  "e3b04ad131fd5924": "collapse files",
+  "427c3fd406560dff": "colorblind",
+  "3e97b85dbe7cd3ff": "review"
 }

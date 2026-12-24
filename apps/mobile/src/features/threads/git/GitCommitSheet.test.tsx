@@ -52,6 +52,7 @@ const state = vi.hoisted(() => ({
   waitBeforeProgress: null as Promise<void> | null,
 }));
 
+vi.mock("../../diffs/useDiffColorOverrides", () => ({ useDiffColorOverrides: () => null }));
 vi.mock("react-native", () => ({
   ActivityIndicator: () => {
     state.loading = true;

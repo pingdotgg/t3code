@@ -4,10 +4,10 @@ import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-r
 
 import { resolveCodeSurfaceMetrics } from "../../state/preferences.logic.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
+import { useNativeReviewDiffTheme } from "./useDiffColors.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
   createNativeReviewDiffStyle,
-  createNativeReviewDiffTheme,
   NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
   NATIVE_REVIEW_DIFF_ROW_HEIGHT,
   type NativeReviewDiffData,
@@ -151,10 +151,8 @@ export function ReviewDiffView(
       ),
     [props.data.rows],
   );
-  const themeJson = useMemo(
-    () => JSON.stringify(createNativeReviewDiffTheme(theme, dark)),
-    [theme, dark],
-  );
+  const diffTheme = useNativeReviewDiffTheme();
+  const themeJson = useMemo(() => JSON.stringify(diffTheme), [diffTheme]);
   const styleJson = useMemo(() => {
     const style = createNativeReviewDiffStyle(props.wordWrap, {
       codeFontSize: typography.appearance.codeFontSize,

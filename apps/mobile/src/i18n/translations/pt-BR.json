@@ -8326,5 +8326,15 @@
   "51c201901ebc6d67": ["Redefinir ", ["setting"], "?"],
   "8af7292c0cdec1f0": ["Volta ao padrão em ", ["environments"], "."],
   "08a065b1363cc866": [["project"], " volta a usar o valor do ambiente."],
-  "afec369c618169ef": [["count", "plural", { "other": [["count"], " projetos voltam a usar o valor do ambiente."] }]]
+  "afec369c618169ef": [["count", "plural", { "other": [["count"], " projetos voltam a usar o valor do ambiente."] }]],
+  "aa0ab5e60ad6bd78": "Ignorar espaços em branco",
+  "2c6680d736cab92a": "Recolher arquivos",
+  "7be755d463d8e89c": "Cores do diff",
+  "f3a2a928169c154f": "Diffs",
+  "fe215b38cb1b07f6": "Vermelho e verde",
+  "18b4948181700915": "Azul e laranja",
+  "9ccddfede1724878": "espaços em branco",
+  "e3b04ad131fd5924": "recolher arquivos",
+  "427c3fd406560dff": "daltonismo",
+  "3e97b85dbe7cd3ff": "revisão"
 }

@@ -401,6 +401,7 @@ export type SettingsRoutes = {
     readonly page: ServerSettingsPage;
     readonly setting?: keyof ServerSettings;
   };
+  Diffs: undefined;
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;
