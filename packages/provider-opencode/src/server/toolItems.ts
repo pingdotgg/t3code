@@ -222,6 +222,27 @@ function openCodeCodeModeToolCalls(
   });
 }
 
+/**
+ * Whether a tool call may have reached one of the user's MCP servers. A script can build the
+ * server's name, so one that ended without reporting its calls counts.
+ */
+export function openCodeCallsUserMcp(
+  toolName: string,
+  input: unknown,
+  ended: boolean,
+  metadata: unknown,
+): boolean {
+  if (toolName.startsWith("t3u-")) return true;
+  if (toolName !== "execute") return false;
+  const { code } = (input ?? {}) as { readonly code?: unknown };
+  if (typeof code === "string" && code.includes("t3u-")) return true;
+  const { toolCalls } = (metadata ?? {}) as { readonly toolCalls?: unknown };
+  if (!Array.isArray(toolCalls)) return ended;
+  return toolCalls.some((call: { readonly tool?: unknown } | null) =>
+    String(call?.tool).startsWith("t3u-"),
+  );
+}
+
 /** Code Mode reports nested calls with their input but no result, so pages are found by input. */
 export function openCodeCodeModeHtmlRenders(
   completedMetadata: unknown,

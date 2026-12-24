@@ -3227,13 +3227,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         },
         response,
       );
-    const addDemo = (slot: string) => [
+    const demoTarget = (slot: string) => ({
+      server: `t3u-${slot}-demo`,
+      "location[directory]": WORK,
+    });
+    const addDemo = (slot: string, previous = false) => [
       ...req("mcp.add", {
         server: `t3u-${slot}-demo`,
         "location[directory]": WORK,
         config: { type: "remote", url: "https://demo.example/mcp", disabled: true },
       }),
-      ...listMcp(`t3u-${slot}-demo`, "connected"),
+      // The unchanged config leaves the previous thread's process running, so it has to stop.
+      ...listMcp(`t3u-${slot}-demo`, previous ? "connected" : "disabled"),
+      ...(previous ? req("mcp.disconnect", demoTarget(slot)) : []),
+      ...req("mcp.connect", demoTarget(slot)),
     ];
     const remove = (server: string, response: unknown = null) =>
       req("mcp.remove", { server, "location[directory]": WORK }, response);
@@ -3294,9 +3301,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               // The first thread is idle but still loaded: the next one sends the same names.
               ...create(1, rulesOf(external, first)),
               ...t3(1, first),
-              ...addDemo(first),
+              ...addDemo(first, true),
               ...prompt(1),
               execStart(session(1)),
+              // Reopened meanwhile, the first thread keeps its old name until it can move its subagents.
+              ...reqData(
+                "session.get",
+                { sessionID: session(0) },
+                sessionInfo({ id: session(0), permissions: rulesOf(external, first) }),
+              ),
+              ...openRequests([], [], session(0)),
+              ...(external ? [] : activeSeq()),
               // OpenCode could prompt this old subagent again, so it must not reach thread 1's server.
               ...req(
                 "session.list",
@@ -3317,7 +3332,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               }),
               ...t3(0, second),
               ...addDemo(second),
-              ...promptSeq("<any>", undefined, session(0)),
+              ...prompt(0),
               execOk(session(0)),
               // Its first names belong to thread 1 now.
               ...(external ? [] : remove(`t3-code-${second}`)),
@@ -3332,10 +3347,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           yield* (yield* start(one)).awaitTerminal();
           const two = yield* harness.ensureThread({ threadId: thread(1) });
           const running = yield* start(two);
+          yield* harness.session.unloadThread!({ providerThread: one.currentProviderThread() });
+          yield* harness.session.resumeThread({
+            providerThread: one.currentProviderThread(),
+            runtimePolicy: policy(),
+          });
           yield* (yield* start(one)).awaitTerminal();
           yield* harness.session.unloadThread!({ providerThread: one.currentProviderThread() });
           yield* running.awaitTerminal();
         }),
+    );
+
+    it.effect("stay with an idle thread that called one of the user's servers", () =>
+      Effect.gen(function* () {
+        yield* connect(1);
+        const call = toolOk(
+          "call-demo",
+          "execute",
+          { code: "run()" },
+          [{ type: "text", text: "ok" }],
+          {
+            toolCalls: [{ tool: "t3u-0-demo.open", status: "completed", input: {} }],
+          },
+        ).map((entry) => JSON.parse(JSON.stringify(entry).replaceAll(SESSION, session(0))));
+        const harness = yield* openHarness([
+          ...opening,
+          ...create(0, rulesOf(false, "0")),
+          ...addT3(0, "0"),
+          ...addDemo("0"),
+          ...prompt(0),
+          execStart(session(0)),
+          ...call,
+          execOk(session(0)),
+          ...create(1, inSlot(t3Rules, "1")),
+          ...remove("t3-code-0"),
+          ...remove("t3u-0-demo"),
+          ...create(2, inSlot(t3Rules)),
+        ]);
+        const user = yield* harness.ensureThread({ threadId: thread(0) });
+        yield* (yield* start(user)).awaitTerminal();
+        yield* harness.ensureThread({ threadId: thread(1) });
+        yield* harness.session.unloadThread!({ providerThread: user.currentProviderThread() });
+        yield* harness.ensureThread({ threadId: thread(2) });
+      }),
     );
 
     it.effect("are denied while they still reach the previous thread's server", () =>
@@ -3353,7 +3407,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...create(1, rules),
           ...addT3(1, "0", failed),
           ...remove("t3-code-0", failed),
-          ...addDemo("0"),
+          ...addDemo("0", true),
           ...req("session.update", {
             sessionID: session(1),
             permissions: [

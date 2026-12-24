@@ -85,9 +85,9 @@ const operationOf = (
   if (method === "GET" && path === "/api/session/active") return { type: "session.active" };
   if (method === "GET" && path === "/api/command") return { type: "command.list", input: query };
   if (method === "GET" && path === "/api/mcp") return { type: "mcp.list", input: query };
-  const connectMcp = /^\/api\/experimental\/mcp\/([^/]+)\/connect$/.exec(path);
+  const connectMcp = /^\/api\/experimental\/mcp\/([^/]+)\/((?:dis)?connect)$/.exec(path);
   if (method === "POST" && connectMcp !== null) {
-    return { type: "mcp.connect", input: { server: connectMcp[1], ...query } };
+    return { type: `mcp.${connectMcp[2]}`, input: { server: connectMcp[1], ...query } };
   }
   const mcp = /^\/api\/experimental\/mcp\/([^/]+)$/.exec(path);
   if (mcp !== null && method === "PUT") {

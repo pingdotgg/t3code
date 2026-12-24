@@ -115,6 +115,7 @@ import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/sel
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
 import {
   openCodeCodeModeHtmlRenders,
+  openCodeCallsUserMcp,
   openCodeCodeModeSentMessages,
   openCodeCommandFailed,
   openCodeToolTurnItem,
@@ -336,6 +337,8 @@ interface ThreadState {
   mcpHeld: boolean;
   /** Every `mcpSlots` key this thread may be the last holder of. */
   readonly mcpKeys: Set<string>;
+  /** Such a server can hold state for the thread, so no other thread may replace it until unload. */
+  usedUserMcp: boolean;
   mcp: (McpRegistration & { readonly credential: string }) | undefined;
   /** The other MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
   userMcp: Array<
@@ -1142,6 +1145,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       mcpSlot: null,
       mcpHeld: false,
       mcpKeys: new Set(),
+      usedUserMcp: false,
       mcp: undefined,
       userMcp: [],
       instructions: undefined,
@@ -1269,6 +1273,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     /** Whether OpenCode could still call, or register, a server under this name for the thread. */
     const usesMcpSlot = (state: ThreadState, key: string) =>
       state.mcpHeld ||
+      state.usedUserMcp ||
       sessionsOf(state).some(
         (session) =>
           session.active !== undefined ||
@@ -1739,6 +1744,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : status;
       yield* emitNode(state, turn, nativeId, "tool_call", settled, startedAt, completedAt);
       const mcpOwnerThreadId = rootOf(state).providerThread.appThreadId ?? turn.input.threadId;
+      if (openCodeCallsUserMcp(tool.name, tool.input, status !== "running", result?.metadata)) {
+        rootOf(state).usedUserMcp = true;
+      }
       const mcpSlot = rootOf(state).mcpSlot;
       const mcpServerName =
         status === "running" || mcpSlot === null ? undefined : t3McpServerName(mcpSlot);
@@ -5168,6 +5176,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const removeThreadMcp = (state: ThreadState) =>
       Effect.suspend(() => {
         state.mcpHeld = true;
+        state.usedUserMcp = false;
         strandedMcp.add(state);
         return Effect.forEach(
           [...(state.mcp === undefined ? [] : [state.mcp]), ...state.userMcp],
@@ -5266,21 +5275,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     disabled: true,
                   });
             const target = { server: mcp.name, location: { directory } };
+            // One left from before T3 restarted may be any thread's, unless the name is per thread.
+            const foreign = mcp.inherited || (mcp.start === undefined && mcpSlot.length !== 16);
             const fiber = yield* client.mcp.add({ ...target, config }).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  mcp.added = true;
-                  mcp.inherited = false;
-                }),
-              ),
+              Effect.tap(() => Effect.sync(() => (mcp.added = true))),
               Effect.andThen(client.mcp.list({ location: { directory } })),
               // The answer can get lost, and asking again changes nothing.
               Effect.retry({ times: 2 }),
-              Effect.flatMap(({ data }) =>
-                // Re-adding an unchanged config keeps its connection. Connecting would restart it.
-                data.some(({ name, status }) => name === mcp.name && status.status === "disabled")
-                  ? client.mcp.connect(target)
-                  : Effect.void,
+              Effect.flatMap(
+                Effect.fnUntraced(function* ({ data }) {
+                  // Re-adding an unchanged config keeps its connection. Connecting would restart it.
+                  let disabled = data.some(
+                    ({ name, status }) => name === mcp.name && status.status === "disabled",
+                  );
+                  // Each thread gets a process of its own, so the previous thread's has to stop.
+                  if (foreign && !disabled) {
+                    yield* client.mcp.disconnect(target);
+                    disabled = true;
+                  }
+                  mcp.inherited = false;
+                  if (disabled) yield* client.mcp.connect(target);
+                }),
               ),
               // Longer than OpenCode tries: a connect cut short can leave the server pending.
               Effect.timeout("1 minute"),
@@ -5961,12 +5976,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             directory,
             providerThread.appThreadId === null
               ? null
-              : freeMcpSlot(
-                  providerThread.appThreadId,
-                  directory,
-                  yield* mcpSlotPrefix(providerThread.appThreadId),
-                  native.permissions,
-                ),
+              : // Only a turn may change it: that also moves the subagents, which still have this one.
+                (storedMcpSlot(native.permissions) ??
+                  freeMcpSlot(
+                    providerThread.appThreadId,
+                    directory,
+                    yield* mcpSlotPrefix(providerThread.appThreadId),
+                  )),
           );
           if (!loaded) {
             state.loadedAt = providerThread.updatedAt;
