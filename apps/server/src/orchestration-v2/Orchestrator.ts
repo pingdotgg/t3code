@@ -14989,7 +14989,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if ((yield* DispatchModeLimit) !== undefined) {
-      // The new text runs in the modes the message was sent with, which can exceed the thread's.
+      // The new text runs in the modes the message was sent with, which can exceed the thread's. A
+      // wake runs in its session's, which an earlier queued run can still raise.
       const { attempts } = yield* projectionStore
         .getThreadRecords(command.threadId, ["attempts"], {
           attemptIds: queuedRun.activeAttemptId === null ? [] : [queuedRun.activeAttemptId],
@@ -14998,7 +14999,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* refuseAboveDispatchModeLimit(
         command,
         command.threadId,
-        attemptModes(projection.thread, attempts[0], runtimeModeCeiling?.maxRuntimeMode),
+        isAutomaticWake(queuedMessage)
+          ? {
+              runtimeMode: runtimeModeCeiling?.maxRuntimeMode ?? "full-access",
+              interactionMode: "default",
+            }
+          : attemptModes(projection.thread, attempts[0], runtimeModeCeiling?.maxRuntimeMode),
       );
     }
     // The agent text and the shown text of a guest message must stay the guest's words.
