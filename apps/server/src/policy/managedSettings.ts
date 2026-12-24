@@ -302,7 +302,9 @@ const withoutProjectStartupChoices = (settings: ServerSettings) =>
 const withStoredStartupChoices = (settings: ServerSettings, stored: ServerSettings) =>
   mapProjectMcpServers(settings, (server, projectId, name) => {
     const eager = stored.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.eager;
-    return server.transport === undefined || eager === undefined ? server : { ...server, eager };
+    return server.transport?.type !== "stdio" || eager === undefined
+      ? server
+      : { ...server, eager };
   });
 
 /**
@@ -337,6 +339,22 @@ export function listManageableSettings() {
     .flatMap(([key, field]) => leaves(key, getPath(builtIn, [key]), field.ast))
     .toSorted(([left], [right]) => left.localeCompare(right));
 }
+
+const clearsMcpServerStartupChoice = (patch: unknown, before: unknown, after: unknown) => {
+  if (!isRecord(patch) || patch.setMcpServerEager !== undefined) {
+    return false;
+  }
+  const mcpServers = patch.mcpServers;
+  if (!isRecord(mcpServers)) return false;
+  const previous = getPath(before, ["eagerMcpServers"]);
+  const next = getPath(after, ["eagerMcpServers"]);
+  if (!Array.isArray(previous) || !Array.isArray(next)) return false;
+  return Object.entries(mcpServers).some(([name, server]) => {
+    const clears =
+      server === null || (isRecord(server) && getPath(server, ["transport", "type"]) === "http");
+    return clears && previous.includes(name) && !next.includes(name);
+  });
+};
 
 /** Build the overlay for a policy's settings, or describe the first entry this build cannot apply. */
 export function makeManagedSettings(
@@ -531,6 +549,9 @@ export function makeManagedSettings(
           return (
             value !== undefined &&
             !jsonEqual(value, getPath(before, target)) &&
+            !(
+              entry.path === "eagerMcpServers" && clearsMcpServerStartupChoice(patch, before, after)
+            ) &&
             !matchesLock(value, entry.value)
           );
         }),

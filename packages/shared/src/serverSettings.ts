@@ -408,7 +408,10 @@ export function setProjectMcpServer(
   if (server === null && !Object.hasOwn(entry?.mcpServers ?? {}, name)) return settings;
   const { [name]: replaced, ...others } = entry?.mcpServers ?? {};
   const kept =
-    server?.transport && server.eager === undefined && replaced?.eager !== undefined
+    server?.transport?.type === "stdio" &&
+    replaced?.transport?.type === "stdio" &&
+    server.eager === undefined &&
+    replaced.eager !== undefined
       ? { ...server, eager: replaced.eager }
       : server;
   return {
@@ -576,9 +579,18 @@ export function applyServerSettingsPatch(
           setAgentMcpServerOff.off,
         )
       : next.disabledAgentMcpServers,
-    eagerMcpServers: setMcpServerEager
-      ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
-      : next.eagerMcpServers,
+    eagerMcpServers: (() => {
+      const cleaned =
+        mcpServersPatch === undefined
+          ? next.eagerMcpServers
+          : next.eagerMcpServers.filter((name) => {
+              const server = mcpServersPatch[name];
+              return server !== null && server?.transport?.type !== "http";
+            });
+      return setMcpServerEager === undefined
+        ? cleaned
+        : setMembership(cleaned, setMcpServerEager.name, setMcpServerEager.eager);
+    })(),
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined

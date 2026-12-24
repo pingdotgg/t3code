@@ -2101,6 +2101,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           yield* fs.writeFileString(
             config.settingsPath,
             JSON.stringify({
+              mcpServers: { files },
               projectSettingsOverrides: {
                 [projectId]: { mcpServers: { files: { ...files, eager: false } } },
               },
@@ -2108,6 +2109,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           );
           const settings = yield* service.getSettings;
           assert.isTrue(mcpServerStartsEagerly(settings, projectId, "files"));
+
+          // Removing the environment server also clears its stale startup name, under the lock.
+          yield* service.updateSettings({ mcpServers: { files: null } });
 
           // A client changing another project setting sends back the whole entry as it reads it.
           yield* service.updateSettings({
@@ -2124,6 +2128,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             enabled: false,
             eager: false,
           });
+
+          // A locked startup list still permits replacing and removing a project server.
+          yield* service.updateProjectMcpServer(projectId, "files", {
+            enabled: true,
+            transport: { type: "http", url: "https://example.com/mcp", headers: [] },
+          });
+          yield* service.updateProjectMcpServer(projectId, "files", null);
         }).pipe(
           Effect.provide(
             layerServerSettings({

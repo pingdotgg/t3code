@@ -126,6 +126,20 @@ describe("mcpServers patches", () => {
     expect(next.mcpServers).toEqual({ supabase: switched });
   });
 
+  it("clears an explicit startup name when the same patch removes its server", () => {
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      eagerMcpServers: ["linear"],
+      mcpServers: { linear },
+    };
+    const next = applyServerSettingsPatch(current, {
+      eagerMcpServers: ["linear"],
+      mcpServers: { linear: null },
+    });
+
+    expect(next.eagerMcpServers).toEqual([]);
+  });
+
   it("needs provider management to define a server, not to switch one for a project", () => {
     expect(requiredScopesForServerSettingsPatch({ mcpServers: { linear } })).toEqual([
       AuthProvidersManageScope,

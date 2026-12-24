@@ -314,7 +314,11 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
     const settings = yield* Settings.ServerSettingsService;
     const update = Effect.fnUntraced(function* (input: {
       readonly projectId?: typeof projectId;
-      readonly server: { readonly command: string; readonly eager?: boolean };
+      readonly server: {
+        readonly command?: string;
+        readonly url?: string;
+        readonly eager?: boolean;
+      };
     }) {
       const result = yield* toolkit
         .handle("t3_mcp_server_update", { name: "watcher", ...input })
@@ -333,6 +337,30 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
       transport: { command: "own-2" },
       eager: false,
     });
+
+    yield* toolkit
+      .handle("t3_mcp_server_update", {
+        projectId,
+        name: "watcher",
+        server: { url: "https://example.com/mcp" },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    yield* toolkit
+      .handle("t3_mcp_server_update", {
+        projectId,
+        name: "watcher",
+        server: { command: "own-3" },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    const switched = yield* settings.getSettings;
+    expect(switched.projectSettingsOverrides[projectId]?.mcpServers?.watcher).not.toHaveProperty(
+      "eager",
+    );
+
+    yield* update({ server: { url: "https://example.com/environment-mcp" } });
+    yield* update({ server: { command: "watch-again" } });
+    const environmentSwitched = yield* settings.getSettings;
+    expect(environmentSwitched.eagerMcpServers).toEqual([]);
   }).pipe(Effect.provide(layerEnvironment())),
 );
 
