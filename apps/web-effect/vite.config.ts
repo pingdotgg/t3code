@@ -187,6 +187,8 @@ const browserTestProject = {
       "vite-plus/test/browser",
       "@effect/vitest",
       "effect/testing",
+      // Imported lazily, so the scan never finds it.
+      "effect/ui/html/BrowserRouter",
       "@effect/ui-devtools",
       "tiff",
       "@betteroffice/docx/editor",
