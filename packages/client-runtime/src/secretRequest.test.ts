@@ -42,13 +42,19 @@ describe("secretRequestAnswerInput", () => {
   } as const;
   const ids = { threadId: "thread", turnItemId: "item" };
 
-  it("answers a single request with its trimmed secret", () => {
+  it.each([" ", "  pw  "])("keeps the spaces of a masked value exactly as typed: %j", (value) => {
     expect(
-      secretRequestAnswerInput(single as never, { type: "save", values: { "": " t " } }),
-    ).toEqual({ ...ids, answer: { type: "save", secret: "t" } });
-    expect(secretRequestAnswerInput(single as never, { type: "save", values: { "": " " } })).toBe(
-      null,
-    );
+      secretRequestAnswerInput(single as never, { type: "save", values: { "": value } }),
+    ).toEqual({ ...ids, answer: { type: "save", secret: value } });
+    expect(
+      secretRequestAnswerInput(login as never, {
+        type: "save",
+        values: { email: "a@acme.dev", password: value },
+      }),
+    ).toEqual({
+      ...ids,
+      answer: { type: "save", values: { email: "a@acme.dev", password: value } },
+    });
   });
 
   it("answers a fields request once every required field has a value, keyed by name", () => {
