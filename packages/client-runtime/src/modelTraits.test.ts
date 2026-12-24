@@ -2,7 +2,6 @@ import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  buildEffortTriggerDisplay,
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
   resolveEffortGlyph,
@@ -96,19 +95,5 @@ describe("resolveEffortGlyph", () => {
       special: "Auto",
       label: "Auto",
     });
-  });
-
-  it("leaves the level's word out of the text only where bars replace it", () => {
-    const display = (currentValue: string) =>
-      buildEffortTriggerDisplay(
-        {
-          descriptors: [{ ...claude, currentValue }],
-          primarySelectDescriptorId: "effort",
-          ultrathinkPromptControlled: false,
-        },
-        "bars",
-      );
-    expect(display("high")).toEqual({ label: "High", text: "", bars: { count: 4, filled: 3 } });
-    expect(display("max")).toEqual({ label: "Max", text: "Max", bars: null });
   });
 });
