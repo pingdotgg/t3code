@@ -1597,6 +1597,75 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "widget-set": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Set a Home Screen widget ${{ count }} time`,
+                other: part`Set Home Screen widgets ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to set a Home Screen widget ${{ count }} time`,
+                other: part`Tried to set Home Screen widgets ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "widget-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Listed Home Screen widgets ${{ count }} time`,
+                other: part`Listed Home Screen widgets ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to list Home Screen widgets ${{ count }} time`,
+                other: part`Tried to list Home Screen widgets ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "widget-delete": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Deleted a Home Screen widget ${{ count }} time`,
+                other: part`Deleted Home Screen widgets ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to delete a Home Screen widget ${{ count }} time`,
+                other: part`Tried to delete Home Screen widgets ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "theme-set": {
       const count = selected.length;
       label = done

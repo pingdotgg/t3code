@@ -44,6 +44,7 @@ Keep `apps/server/` tests grouped by kind and named in `PascalCase` so duplicate
   - `rerender` needs a fresh element on every call.
   - No lifecycle hooks and no module-level mutable state. Shared mock state that `vi.mock` factories read is reset by a `setup()` call at the top of the test.
   - `router` is on by default. Pass `router: false` only with a one-line comment saying why.
+  - A test of the whole app calls `installFakeEnvironment(threads)`, then `await using app = await openApp(path)` from `apps/web/test/openApp.tsx`.
 
   ```tsx
   it("saves on Enter", async () => {

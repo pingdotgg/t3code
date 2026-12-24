@@ -1,8 +1,5 @@
-import {
-  ProviderSetupError,
-  type ProviderAuthState,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -634,6 +631,10 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
               }),
             ),
           ).pipe(Effect.exit);
+          const failure = Exit.findErrorOption(result).pipe(
+            Option.filter(isSetupError),
+            Option.getOrElse(() => setupError("logout", "Antigravity sign-out failed. Try again.")),
+          );
           yield* lock.withPermits(1)(
             Effect.gen(function* () {
               operation = "idle";
@@ -642,19 +643,12 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
                 state: {
                   ...emptyState,
                   phase: Exit.isSuccess(result) ? "idle" : "failed",
-                  message: Exit.isSuccess(result)
-                    ? "Signed out of Google."
-                    : "Antigravity sign-out failed. Try again.",
+                  message: Exit.isSuccess(result) ? "Signed out of Google." : failure.detail,
                 },
               });
             }),
           );
-          if (Exit.isFailure(result)) {
-            const failure = Cause.findErrorOption(result.cause);
-            return yield* Option.isSome(failure) && isSetupError(failure.value)
-              ? failure.value
-              : setupError("logout", "Antigravity sign-out failed. Try again.");
-          }
+          if (Exit.isFailure(result)) return yield* failure;
           return yield* currentState("");
         }),
       );

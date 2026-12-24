@@ -7,13 +7,16 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  ANTIGRAVITY_AUTH_METHODS,
-  type AntigravityAuthMethod,
-  type EnvironmentId,
-  type ProviderInstallState,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+  providerRuntimeState,
+  vendorInstallerNote,
+} from "@t3tools/client-runtime/provider-install";
+import { getProviderVersionLabel } from "@t3tools/client-runtime/provider-status";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { ANTIGRAVITY_AUTH_METHODS, type AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 import { Trash2Icon } from "lucide-react";
@@ -28,8 +31,8 @@ import { Spinner } from "../ui/spinner";
 import { SettingsRow } from "./settingsLayout";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { getProviderVersionLabel } from "./providerStatus";
 import { POP_DIRECTIONAL_ISOLATE, textDirection, textDirectionIsolate } from "~/textDirection";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 interface ProviderSetupSectionProps {
   readonly environmentId: EnvironmentId;
@@ -57,24 +60,23 @@ export function readAntigravityAuthMethod(config: unknown): AntigravityAuthMetho
   );
 }
 
-function formatMegabytes(bytes: number): string {
-  return (bytes / 1_000_000).toFixed(1);
-}
-
 function InstallProgress({
   installation,
   name,
+  percent,
+  megabytes,
 }: {
   readonly installation: ProviderInstallState;
   readonly name: string;
+  readonly percent: number | null;
+  readonly megabytes: Intl.NumberFormat;
 }) {
   const gt = useGT();
+  const downloaded = megabytes.format(installation.downloadedBytes / 1_000_000);
   const total =
     installation.phase === "downloading" && installation.totalBytes
       ? installation.totalBytes
       : null;
-  const percent =
-    total === null ? null : Math.min(100, Math.round((installation.downloadedBytes / total) * 100));
   const phaseTitle =
     installation.phase === "downloading"
       ? gt`Downloading ${{ name }}`
@@ -84,8 +86,8 @@ function InstallProgress({
   const metric =
     installation.phase === "downloading"
       ? total !== null
-        ? gt`${{ downloaded: formatMegabytes(installation.downloadedBytes) }} / ${{ total: formatMegabytes(total) }} MB`
-        : gt`${{ downloaded: formatMegabytes(installation.downloadedBytes) }} MB`
+        ? gt`${{ downloaded }} / ${{ total: megabytes.format(total / 1_000_000) }} MB`
+        : gt`${{ downloaded }} MB`
       : null;
   return (
     <div className="my-2 grid gap-2 rounded-lg border border-border/50 p-3">
@@ -194,6 +196,10 @@ function ProviderSetupActions({
 }) {
   const m = useMessages();
   const gt = useGT();
+  const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   const target = { environmentId, input: { instanceId } };
   const authQuery = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
   const installQuery = useEnvironmentQuery(
@@ -214,13 +220,16 @@ function ProviderSetupActions({
   const [error, setError] = useState<string | null>(null);
   const authActive =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
   const usesCustomBinary = Boolean(binaryPath?.trim());
-  const installed =
-    provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
+  const runtime = providerRuntimeState(
+    provider,
+    installation,
+    { name, enabled, customBinary: usesCustomBinary, managedRuntime },
+    megabytes,
+    m,
+  );
+  const installerNote =
+    runtime.install === null ? null : vendorInstallerNote(provider, installation);
   const queryError = authQuery.error ?? installQuery.error;
   const actionsDisabled = pendingLabel !== null || queryError !== null;
   const runtimeVersion = provider.installed ? provider.version : null;
@@ -235,9 +244,9 @@ function ProviderSetupActions({
   const environment = `${textDirectionIsolate(environmentLabel)}${environmentLabel}${POP_DIRECTIONAL_ISOLATE}`;
   const withEnvironment = (detail: string, version?: string | null) =>
     [enabled && environment, version, detail].filter(Boolean).join(" · ");
-  const runtimeDescription = installActive
+  const runtimeDescription = runtime.running
     ? gt`Installing on ${{ environment }}…`
-    : installed
+    : runtime.installed
       ? usesCustomBinary
         ? withEnvironment(
             gt`Uses the custom binary path below. Installation keeps that path.`,
@@ -248,16 +257,14 @@ function ProviderSetupActions({
           : managedFallback
             ? withEnvironment(gt`Managed by T3 Code.`, versionLabel)
             : gt`Installed on ${{ environment }} (${{ version: versionLabel }}).`
-      : usesCustomBinary
-        ? enabled
-          ? withEnvironment(gt`The configured ${{ name }} binary is unavailable.`)
-          : gt`The configured ${{ name }} binary has not been checked.`
+      : usesCustomBinary || isProviderCheckPending(provider)
+        ? withEnvironment(runtime.status)
         : !provider.setup?.canInstall
           ? withEnvironment(
               gt`Automatic installation unavailable. Set a binary path or use another environment.`,
             )
           : installation === null
-            ? withEnvironment(gt`Checking ${{ name }}.`)
+            ? withEnvironment(runtime.status)
             : installation.totalBytes
               ? withEnvironment(
                   gt`Not installed (${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download).`,
@@ -318,9 +325,16 @@ function ProviderSetupActions({
             {runtimeDescription}
           </span>
         }
+        status={
+          installerNote === null ? null : (
+            <p dir={textDirection(m(installerNote))} className="text-muted-foreground">
+              {m(installerNote)}
+            </p>
+          )
+        }
         control={
           <div className="flex shrink-0 items-center gap-1.5">
-            {installation?.canRemove && !installActive ? (
+            {runtime.canRemove ? (
               <SharedTooltipTrigger
                 render={
                   <Button
@@ -340,13 +354,13 @@ function ProviderSetupActions({
                 <Trash2Icon className="size-3.5" />
               </SharedTooltipTrigger>
             ) : null}
-            {installActive && installation.operationId ? (
+            {runtime.running?.operationId ? (
               <Button
                 size="sm"
                 variant="outline"
                 disabled={actionsDisabled}
                 onClick={() => {
-                  const operationId = installation.operationId;
+                  const operationId = runtime.running?.operationId;
                   if (!operationId) return;
                   void runCommand(gt`Cancelling installation`, () =>
                     cancelInstall({ environmentId, input: { instanceId, operationId } }),
@@ -355,16 +369,7 @@ function ProviderSetupActions({
               >
                 <T>Cancel installation</T>
               </Button>
-            ) : !installActive &&
-              provider.setup?.canInstall &&
-              !usesCustomBinary &&
-              (managedRuntime ||
-                !installed ||
-                // The vendor scripts (Claude Code, and Codex outside ChatGPT account mode)
-                // stop at an installed CLI, so they cannot reinstall it.
-                (installation?.installedVersion &&
-                  provider.driver !== "claudeAgent" &&
-                  provider.driver !== "codex")) ? (
+            ) : runtime.install ? (
               <Button
                 size="sm"
                 variant="outline"
@@ -373,31 +378,28 @@ function ProviderSetupActions({
                   void runCommand(gt`Starting installation`, () => startInstall(target))
                 }
               >
-                {installation?.installedVersion
-                  ? installation.version && installation.version !== installation.installedVersion
-                    ? gt`Update ${{ name }}`
-                    : gt`Reinstall ${{ name }}`
-                  : installation?.phase === "failed" || installation?.phase === "cancelled"
-                    ? gt`Retry installation`
-                    : installed
-                      ? gt`Install managed runtime`
-                      : gt`Install ${{ name }}`}
+                {runtime.install.label}
               </Button>
             ) : null}
           </div>
         }
       >
-        {installActive ? (
-          <InstallProgress installation={installation} name={name} />
-        ) : installation?.message ? (
+        {installation && runtime.running ? (
+          <InstallProgress
+            installation={installation}
+            name={name}
+            percent={runtime.running.percent}
+            megabytes={megabytes}
+          />
+        ) : runtime.message ? (
           <Alert
-            variant={installation.phase === "failed" ? "error" : "default"}
+            variant={runtime.failed ? "error" : "default"}
             // Only a failure interrupts; a cancelled install or a note is read politely.
-            role={installation.phase === "failed" ? "alert" : "status"}
+            role={runtime.failed ? "alert" : "status"}
             className="my-2"
           >
             <AlertDescription>
-              <span className="[overflow-wrap:anywhere]">{installation.message}</span>
+              <span className="[overflow-wrap:anywhere]">{runtime.message}</span>
             </AlertDescription>
           </Alert>
         ) : null}

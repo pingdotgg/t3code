@@ -1,3 +1,4 @@
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { foldSearchText } from "@t3tools/shared/path";
 import { ArrowDownUpIcon, LanguagesIcon, SearchIcon } from "lucide-react";
@@ -18,7 +19,6 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { languageLabel } from "./SpeechLanguageSelect";
 
 /**
  * Search, language filter, and sort for a list of downloadable models. Callers own the state, so
@@ -50,12 +50,12 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
     (code) =>
       !needle ||
       code.toLowerCase().includes(needle) ||
-      foldSearchText(languageLabel(code, locale)).includes(needle),
+      foldSearchText(speechLanguageLabel(code, locale)).includes(needle),
   );
   const languagesLabel =
     selectedLanguages.length === 0
       ? gt`All languages`
-      : selectedLanguages.map((code) => languageLabel(code, locale)).join(", ");
+      : selectedLanguages.map((code) => speechLanguageLabel(code, locale)).join(", ");
   return (
     <div className="mt-3 flex min-w-0 gap-2">
       <InputGroup className="min-w-0 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
@@ -128,7 +128,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
                       )
                     }
                   >
-                    {languageLabel(code, locale)}
+                    {speechLanguageLabel(code, locale)}
                   </MenuCheckboxItem>
                 ))}
                 {visibleLanguages.length === 0 && (

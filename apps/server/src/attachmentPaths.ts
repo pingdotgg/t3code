@@ -1,15 +1,48 @@
 // oxlint-disable effecttsgo/node-builtin-import -- pure synchronous path containment helpers with no Effect context to yield Path from
 import * as NodePath from "node:path";
 
+// Bump only the formats whose extracted text changed. The original .txt sidecar has no version suffix.
+const TEXT_VERSIONS = new Map([
+  [".docx", 37],
+  [".pptx", 30],
+  [".xlsx", 9],
+]);
+
+// Agents read these formats themselves. Extracts from earlier releases still go with their attachment.
+const RETIRED_TEXT_VERSIONS = new Map([
+  [".epub", 27],
+  [".ipynb", 12],
+  [".odp", 13],
+  [".ods", 8],
+  [".odt", 25],
+  [".rtf", 21],
+]);
+
+export function hasVersionedText(extension: string) {
+  return TEXT_VERSIONS.has(extension);
+}
+
+function textCache(path: string) {
+  const extension = NodePath.extname(path).toLowerCase();
+  const version = TEXT_VERSIONS.get(extension) ?? RETIRED_TEXT_VERSIONS.get(extension);
+  return version === undefined
+    ? undefined
+    : { base: path.slice(0, -extension.length) + extension, version };
+}
+
 export function extractedTextPath(path: string) {
-  // Keep the sidecar under <attachment id>.<extension>.txt for the pending-upload sweep.
-  return /\.rtf$/i.test(path) ? `${path.slice(0, -4)}.rtf-v2.txt` : `${path}.txt`;
+  const cache = textCache(path);
+  return cache ? `${cache.base}-v${cache.version}.txt` : `${path}.txt`;
 }
 
 export function attachmentStoragePaths(path: string) {
-  const legacyText = `${path}.txt`;
-  const currentText = extractedTextPath(path);
-  return legacyText === currentText ? [path, currentText] : [path, currentText, legacyText];
+  const paths = [path];
+  const cache = textCache(path);
+  if (cache) {
+    for (let v = cache.version; v >= 2; v--) paths.push(`${cache.base}-v${v}.txt`);
+  }
+  paths.push(`${path}.txt`);
+  return paths;
 }
 
 export function normalizeAttachmentRelativePath(rawRelativePath: string): string | null {
