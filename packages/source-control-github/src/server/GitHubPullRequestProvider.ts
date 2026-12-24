@@ -475,6 +475,7 @@ export const make = Effect.gen(function* () {
     readsPublicHostWithoutCheckout: true,
     batchesReads: true,
     mergeMessageRewrite: removeAgentCredits,
+    readersMayComment: true,
     // Repositories read with one credential share a viewer and batched reads.
     credentialScope: ({ host, repository }) => policy.credentialScope(host, repository),
     getRoutingIdentity: (input) =>
@@ -750,11 +751,13 @@ export const make = Effect.gen(function* () {
     admitsRead: ({ host, repository }) => policy.admitsRead(host, repository),
 
     getViewerPermissions: (input) => {
-      const lightAccess = cli
-        .getViewerAccess({ ...input, allowReserve: true })
-        .pipe(
-          Effect.map((access) => ({ ...gitHubViewerPermissions(access), headSha: access.headSha })),
-        );
+      const lightAccess = cli.getViewerAccess({ ...input, allowReserve: true }).pipe(
+        Effect.map((access) => ({
+          ...gitHubViewerPermissions(access),
+          headSha: access.headSha,
+          ...(input.threadId === undefined ? {} : { threadVerified: true }),
+        })),
+      );
       if (input.includeUpdateBranch === false) {
         return lightAccess.pipe(Effect.mapError(fail("getViewerPermissions")));
       }
@@ -896,6 +899,7 @@ export const make = Effect.gen(function* () {
           host: input.host,
           number: input.number,
           threadId: input.threadId,
+          threadVerified: input.threadVerified,
           body: input.body,
         })
         .pipe(Effect.mapError(fail("replyToThread"))),
@@ -921,6 +925,7 @@ export const make = Effect.gen(function* () {
           host: input.host,
           number: input.number,
           threadId: input.threadId,
+          threadVerified: input.threadVerified,
           resolved: input.resolved,
         })
         .pipe(Effect.mapError(fail("setThreadResolution"))),

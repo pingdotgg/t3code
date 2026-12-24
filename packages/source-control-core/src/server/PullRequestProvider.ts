@@ -412,6 +412,11 @@ export interface PullRequestProviderApi {
     readonly missing: string;
     readonly unauthenticated?: string;
   };
+  /**
+   * Anyone who can read a change request here may comment on it, so `comment` is sent without a
+   * permission read. It must still refuse a number that is not a change request.
+   */
+  readonly readersMayComment?: true;
   readonly mergeMessageRewrite?: (message: string) => string;
   /** Use matching checkout keys instead of `owner/name`. */
   readonly repositoryKey?: (input: { readonly canonicalKey: string }) => string;
@@ -581,10 +586,16 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly includeUpdateBranch?: boolean;
+      /** The review thread about to be written to, for a host that can check it in this read. */
+      readonly threadId?: string;
     },
   ) => Effect.Effect<
-    /** `headSha` is the head in this same read, from a host whose answer includes it. */
-    PullRequestViewerPermissions & { readonly headSha?: string | null | undefined },
+    PullRequestViewerPermissions & {
+      /** The head in this same read, from a host whose answer includes it. */
+      readonly headSha?: string | null | undefined;
+      /** This read found `threadId` on this change request; it fails for a thread on another. */
+      readonly threadVerified?: boolean | undefined;
+    },
     PullRequestProviderError
   >;
 
@@ -772,6 +783,8 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly threadId: string;
+      /** From `getViewerPermissions`. Without it, the host checks the thread before writing. */
+      readonly threadVerified?: boolean | undefined;
       readonly body: string;
     },
   ) => Effect.Effect<void, PullRequestProviderError>;
@@ -790,6 +803,8 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly threadId: string;
+      /** From `getViewerPermissions`. Without it, the host checks the thread before writing. */
+      readonly threadVerified?: boolean | undefined;
       readonly resolved: boolean;
     },
   ) => Effect.Effect<void, PullRequestProviderError>;

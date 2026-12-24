@@ -3433,6 +3433,32 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       assert.strictEqual(error._tag, "GitHubSubjectScopeError");
       expect(variablesOf(write.mutation)).toEqual([]);
+
+      route([
+        "SubjectPermissions",
+        {
+          data: {
+            repository: {
+              autoMergeAllowed: true,
+              viewerPermission: "WRITE",
+              pullRequest: {
+                id: "PR_thisOne",
+                headRefOid: "abc123",
+                viewerCanUpdate: true,
+                viewerDidAuthor: true,
+                headRepository: null,
+              },
+            },
+            node: {
+              __typename: "PullRequestReviewThread",
+              id: "PRRT_other",
+              threadPullRequest: { id: "PR_someOtherOne" },
+            },
+          },
+        },
+      ]);
+      const unverified = yield* Effect.flip(cli.getViewerAccess(target));
+      assert.strictEqual(unverified._tag, "GitHubSubjectScopeError");
     }),
   );
 
