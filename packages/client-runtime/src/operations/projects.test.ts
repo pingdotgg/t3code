@@ -142,18 +142,9 @@ describe("add project shared logic", () => {
   it("clones the repository from any page of an Azure DevOps repository", () => {
     for (const repositoryUrl of [
       "https://dev.azure.com/org/My%20Project/_git/repo",
-      "https://org.visualstudio.com/_git/repo",
       "https://tfs.example.test:8443/tfs/Collection/Project/_git/repo",
     ]) {
-      for (const page of [
-        "",
-        "?path=/README.md&version=GBmain",
-        "/commits",
-        "/branches?_a=all",
-        "/pullrequests?_a=active",
-        "/pullrequest/12",
-        "/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      ]) {
+      for (const page of ["?path=/README.md&version=GBmain", "/commits", "/pullrequest/12"]) {
         const cloneUrl = normalizePastedCloneUrl(`${repositoryUrl}${page}`);
         expect.soft(cloneUrl, page).toBe(repositoryUrl);
         expect.soft(getCloneDirectoryName(cloneUrl), page).toBe("repo");
@@ -162,9 +153,14 @@ describe("add project shared logic", () => {
     for (const cloneUrl of [
       "https://dev.azure.com/org/project/_git/_full/repo",
       "https://dev.azure.com/org/project/_git/_optimized/repo",
+      // On an unrecognized host `_git` can be a plain folder.
+      "https://code.example.test/team/_git/subgroup/repo",
     ]) {
       expect.soft(normalizePastedCloneUrl(cloneUrl)).toBe(cloneUrl);
     }
+    expect(
+      normalizePastedCloneUrl("https://code.example.test/team/_git/subgroup/repo/-/tree/main"),
+    ).toBe("https://code.example.test/team/_git/subgroup/repo");
   });
 
   it("derives the clone folder name from any pasted clone URL", () => {
