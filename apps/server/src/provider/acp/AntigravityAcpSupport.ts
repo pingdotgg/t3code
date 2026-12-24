@@ -437,6 +437,8 @@ const ANTIGRAVITY_MAX_TEXT_ATTACHMENT_BYTES = 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = PROVIDER_SEND_TURN_MAX_FILE_BYTES;
 // agy rejects a prompt whose decoded image and audio data exceeds 30 MiB (-32602).
 const ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES = 30 * 1024 * 1024;
+// agy's media resolver enforces a 24 MiB per-request budget; helper prompts skip past it.
+const ANTIGRAVITY_MAX_HELPER_INLINE_MEDIA_BYTES = 24 * 1024 * 1024;
 
 export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(function* (input: {
   readonly input: ProviderSendTurnInput["input"];
@@ -637,7 +639,7 @@ export const buildAntigravityInlineMediaBlocks = Effect.fn("buildAntigravityInli
       if (
         size <= 0 ||
         size > limit ||
-        inlineMediaBytes + size > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+        inlineMediaBytes + size > ANTIGRAVITY_MAX_HELPER_INLINE_MEDIA_BYTES
       ) {
         continue;
       }
@@ -651,7 +653,7 @@ export const buildAntigravityInlineMediaBlocks = Effect.fn("buildAntigravityInli
         !bytes ||
         bytes.length === 0 ||
         bytes.length > limit ||
-        inlineMediaBytes + bytes.length > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+        inlineMediaBytes + bytes.length > ANTIGRAVITY_MAX_HELPER_INLINE_MEDIA_BYTES
       ) {
         continue;
       }
