@@ -47,7 +47,9 @@ export function usePicked<Value>(page: SettingsPageWrites, reported: (value: Val
   return {
     picked: picked === null ? null : picked.value,
     pick: (value: Value, patch: ServerSettingsPatch) => {
-      if (page.write(patch)) setPicked({ value, scope: page.scope, failures: page.failures });
+      // The page holds one change back at most, and drops it when the filter changes meanwhile.
+      if (page.saving || !page.write(patch)) return;
+      setPicked({ value, scope: page.scope, failures: page.failures });
     },
   };
 }
