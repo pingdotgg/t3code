@@ -1,4 +1,5 @@
 import {
+  FILE_PREVIEW_FOCUSED_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
@@ -8,6 +9,10 @@ import { listenForShortcuts } from "./shortcuts.js";
 const host = window.parent;
 if (host !== window) {
   listenForShortcuts();
+  const reportFocus = () =>
+    host.postMessage({ jsonrpc: "2.0", method: FILE_PREVIEW_FOCUSED_METHOD }, "*");
+  window.addEventListener("focus", reportFocus);
+  if (document.hasFocus()) reportFocus();
   let frame = 0;
   window.addEventListener(
     "scroll",

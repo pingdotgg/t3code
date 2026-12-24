@@ -36,6 +36,7 @@ vi.mock(import("~/state/server"), async (original) => {
     { key: "mod+shift+]", command: "thread.next" },
     { key: "mod+alt+b", command: "rightPanel.toggle" },
     { key: "mod+alt+e", command: "rightPanel.toggleMaximized" },
+    { key: "alt+1", command: "rightPanel.toggleMaximized" },
     { key: "mod+f", command: "preview.find", when: "previewFocus" },
     { key: "mod+f", command: "chat.find", when: "!previewFocus" },
   ]);
@@ -485,6 +486,8 @@ describe("BrowserDocumentFrame", () => {
     await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("e"));
     await userEvent.keyboard("{Control>}{Alt>}b{/Alt}{/Control}");
     await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("b"));
+    await userEvent.keyboard("{Alt>}1{/Alt}");
+    await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("1"));
   });
 
   it("opens the next revision where the reader left the page", async () => {

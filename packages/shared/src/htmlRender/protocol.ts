@@ -15,3 +15,5 @@ export const INERT_LINKS_FRAGMENT_KEY = "t3-inert-links";
 export const FILE_PREVIEW_SCROLL_METHOD = "t3/notifications/file-preview-scroll";
 export const FILE_PREVIEW_RESTORE_SCROLL_METHOD = "t3/file-preview/restore-scroll";
 export const FILE_PREVIEW_SCROLL_RESTORED_METHOD = "t3/notifications/file-preview-scroll-restored";
+// Tells the host that the reader entered the page, so it sends the shortcuts only then.
+export const FILE_PREVIEW_FOCUSED_METHOD = "t3/notifications/file-preview-focused";
