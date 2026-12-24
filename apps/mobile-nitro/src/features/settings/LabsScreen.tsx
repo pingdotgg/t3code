@@ -24,7 +24,7 @@ import {
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -71,6 +71,7 @@ export function LabsScreen() {
       <SettingsPage>
         {preferencesLoaded && !noticeDismissed ? <LabsNotice key="labs-notice" /> : null}
         <GroupedSection
+          separated
           key="sidebar"
           title={m(msg("Sidebar"))}
           footer={m(
@@ -221,10 +222,10 @@ function GuestLinks({ environments }: BetaProps) {
       <GroupedSection
         footer={m(msg("Share a thread with a guest who watches it live. Needs T3 Connect."))}
       >
-        <GroupedRow
-          title={m(msg("Guest links"))}
-          detail={m(msg("Sign in"))}
-          chevron
+        <ValueRow
+          label={m(msg("Guest links"))}
+          value={m(msg("Sign in"))}
+          chevron="right"
           onPress={() => openAccount()}
         />
       </GroupedSection>
@@ -339,7 +340,7 @@ function ServerBetaSection(
     await write({ [setting]: next });
   };
   return (
-    <GroupedSection footer={managed ?? denied ?? props.description}>
+    <GroupedSection separated footer={managed ?? denied ?? props.description}>
       <ToggleRow
         title={props.label}
         oneLine
