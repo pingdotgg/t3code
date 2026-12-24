@@ -986,7 +986,8 @@ function isSelectionInInlineCode(view: EditorView): boolean {
 
 /** `isInCode` reads only the start of a selection, which at a styled span's edge is outside it. */
 function pastesIntoCode(view: EditorView): boolean {
-  return isInCode(view) || isSelectionInInlineCode(view);
+  if (isInCodeBlock(view)) return true;
+  return view.state.selection.empty ? isInCode(view) : isSelectionInInlineCode(view);
 }
 
 /** Shown source keeps its delimiters as text, so parse it to see which characters are code. */
