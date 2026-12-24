@@ -249,11 +249,15 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
 
 /**
  * The highlighted version last drawn of each file in one scope. It outlives the viewer, which
- * unmounts while the diff has no changes, so the next edit still drops the version before it.
+ * unmounts when the diff becomes empty, so the files that left can still be dropped.
  */
 function createDrawnHighlights() {
   let currentScopeKey = "";
   const cacheKeys = new Map<string, string>();
+  const evict = (cacheKey: string, pool: WorkerPoolManager | undefined) => {
+    pool?.evictDiffFromCache(cacheKey);
+    pool?.evictDiffFromCache(`${cacheKey}:hydrated`);
+  };
   return {
     replace(
       scopeKey: string,
@@ -272,9 +276,26 @@ function createDrawnHighlights() {
       const previous = cacheKeys.get(fileKey);
       if (previous === cacheKey) return;
       cacheKeys.set(fileKey, cacheKey);
-      if (previous === undefined) return;
-      pool?.evictDiffFromCache(previous);
-      pool?.evictDiffFromCache(`${previous}:hydrated`);
+      if (previous !== undefined) evict(previous, pool);
+    },
+    dropRemoved(
+      scopeKey: string,
+      files: ReadonlyArray<{ readonly fileKey: string }>,
+      pool: WorkerPoolManager | undefined,
+    ) {
+      if (currentScopeKey !== scopeKey) return;
+      // Drawn files are mostly at the top, so an unchanged list ends the search early.
+      let missing = cacheKeys.size;
+      for (let index = 0; missing > 0 && index < files.length; index += 1) {
+        if (cacheKeys.has(files[index]!.fileKey)) missing -= 1;
+      }
+      if (missing === 0) return;
+      const fileKeys = new Set(files.map((file) => file.fileKey));
+      for (const [fileKey, cacheKey] of cacheKeys) {
+        if (fileKeys.has(fileKey)) continue;
+        cacheKeys.delete(fileKey);
+        evict(cacheKey, pool);
+      }
     },
   };
 }
@@ -712,13 +733,6 @@ export default function DiffPanel({
     ) ?? 0;
   const workerPool = useDiffWorkerPool();
   const workerPoolReady = useDiffWorkerPoolReady(workerPool);
-  const highlightScopeKey = JSON.stringify([
-    codeViewMountKey,
-    gitCwd,
-    selectedBaseRef,
-    diffIgnoreWhitespace,
-  ]);
-  const [drawnHighlights] = useState(createDrawnHighlights);
   const branchDiffPreviewIsPending = useEnvironmentQueryRefresh(branchDiffPreviewAtom).isPending;
   const branchCommitsQuery = useEnvironmentQuery(
     visible && scopeMenuOpen && isGitRepo && canReadFiles && activeThread && gitCwd
@@ -1050,6 +1064,22 @@ export default function DiffPanel({
     pathOccurrences.set(pathKey, occurrence + 1);
     return { ...entry, fileKey: `${pathKey}:${occurrence}` };
   });
+  const highlightScopeKey = JSON.stringify([
+    codeViewMountKey,
+    gitCwd,
+    selectedBaseRef,
+    diffIgnoreWhitespace,
+    repositoryFilter,
+  ]);
+  const [drawnHighlights] = useState(createDrawnHighlights);
+  // An incomplete preview does not list untracked files yet.
+  const isFileListComplete =
+    hasNoNetChanges || (renderableFileEntries.length > 0 && preview?.incomplete !== true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shared highlight cache lives outside React and keeps a file that left the diff until told to drop it
+  useEffect(() => {
+    if (!isFileListComplete) return;
+    drawnHighlights.dropRemoved(highlightScopeKey, renderableFileEntries, workerPool);
+  }, [drawnHighlights, highlightScopeKey, isFileListComplete, renderableFileEntries, workerPool]);
   const diffFileKeys = renderableFileEntries.map((file) => file.fileKey);
   const testFileCount = renderableFiles.filter((file) =>
     isTestChangedFile(resolveFileDiffPath(file)),

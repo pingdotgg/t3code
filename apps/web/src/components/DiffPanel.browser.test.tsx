@@ -936,26 +936,30 @@ it("hides Latest turn in the diff scope menu until a turn completes", async () =
     .toBeVisible();
 });
 
-it("drops a file's old highlight when it changes, also after the diff was empty", async () => {
+it("drops a file's highlight when it changes or leaves the diff", async () => {
   using context = setup(null);
   const metadata = preview();
-  const edited = (line: string) =>
-    AsyncResult.success({
+  const changed = (lines: Record<string, string>) => {
+    const paths = Object.keys(lines);
+    return AsyncResult.success({
       ...metadata,
       sources: [
         {
           ...metadata.sources[0]!,
           kind: "working-tree" as const,
           patchesDeferred: false,
-          diffHash: line,
-          files: line ? [{ path: "a.ts", previousPath: null, additions: 1, deletions: 1 }] : [],
-          diff: line
-            ? `diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-before\n+${line}\n`
-            : "",
+          files: paths.map((path) => ({ path, previousPath: null, additions: 1, deletions: 1 })),
+          diff: paths
+            .map(
+              (path) =>
+                `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+${lines[path]}\n`,
+            )
+            .join(""),
         },
       ],
     });
-  const live = Atom.make(edited("first"));
+  };
+  const live = Atom.make(changed({ "a.ts": "first", "b.ts": "other" }));
   state.previews.set(null, live);
   useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
   let pool: ReturnType<typeof useDiffWorkerPool>;
@@ -966,7 +970,7 @@ it("drops a file's old highlight when it changes, also after the diff was empty"
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <Pool />
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+      <div className="flex h-[600px] flex-col">
         <DiffPanel
           threadRef={context.threadRef}
           composerDraftTarget={context.threadRef}
@@ -977,25 +981,35 @@ it("drops a file's old highlight when it changes, also after the diff was empty"
     </RegistryContext.Provider>,
   );
   const { diffCache } = pool!.inspectCaches();
-  const highlighted = async (line: string) => {
-    await expect.element(screen.getByText(line, { exact: true })).toBeVisible();
-    return vi.waitFor(() => {
-      const entry = diffCache.newest;
-      expect(JSON.stringify(entry?.value.result.code.additionLines)).toContain(line);
-      return entry!;
+  // The cache key of the highlighted file that has this line, with a hydrated copy beside it.
+  const highlighted = (line: string) =>
+    vi.waitFor(() => {
+      let found: string | undefined;
+      diffCache.forEach((value, key) => {
+        if (JSON.stringify(value.result.code.additionLines).includes(line)) found = key;
+      });
+      expect(found).toBeDefined();
+      diffCache.set(`${found}:hydrated`, diffCache.get(found!)!);
+      return found!;
     });
-  };
+  const expectDropped = (key: string) =>
+    vi.waitFor(() => {
+      expect(diffCache.has(key)).toBe(false);
+      expect(diffCache.has(`${key}:hydrated`)).toBe(false);
+    });
 
-  const { key: firstKey, value: highlight } = await highlighted("first");
-  diffCache.set(`${firstKey}:hydrated`, highlight);
-  await act(() => context.registry.set(live, edited("")));
+  const first = await highlighted("first");
+  await highlighted("other");
+  await act(() => context.registry.set(live, changed({ "a.ts": "second", "b.ts": "other" })));
+  const second = await highlighted("second");
+  await expectDropped(first);
+
+  await act(() => context.registry.set(live, changed({ "b.ts": "edited" })));
+  const edited = await highlighted("edited");
+  await expectDropped(second);
+  expect(diffCache.has(edited)).toBe(true);
+
+  await act(() => context.registry.set(live, changed({})));
   await expect.element(screen.getByText("No net changes in this selection.")).toBeVisible();
-  await act(() => context.registry.set(live, edited("second")));
-  const { key: secondKey } = await highlighted("second");
-  expect(diffCache.has(firstKey)).toBe(false);
-  expect(diffCache.has(`${firstKey}:hydrated`)).toBe(false);
-
-  await act(() => context.registry.set(live, edited("third")));
-  await highlighted("third");
-  expect(diffCache.has(secondKey)).toBe(false);
+  await expectDropped(edited);
 });
