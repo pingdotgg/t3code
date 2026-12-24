@@ -5,10 +5,11 @@ import {
   ThreadId,
   type RunId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2LinkOrigin,
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2LinkOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   threadMoveMessageId,
@@ -179,7 +180,14 @@ const make = Effect.gen(function* () {
               .workspace(threadId)
               .pipe(Effect.tapError((failure) => keepFailure(threadId, input, failure)));
       const now = yield* DateTime.now;
+      const { issues, toolOverrides, ...state } = input.state ?? {};
+      const fenced = input.linkOrigin !== undefined && linkOriginIsFenced(input.linkOrigin);
       const thread: OrchestrationV2AppThread = {
+        ...state,
+        ...(issues && {
+          issues: issues.map((issue) => ({ ...issue, projectId: input.projectId })),
+        }),
+        ...(toolOverrides && !fenced ? { toolOverrides } : {}),
         createdBy: "agent",
         creationSource: "mcp",
         id: threadId,
