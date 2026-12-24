@@ -46,10 +46,10 @@ import {
   createWorkRowCopyCoordinator,
   type ThreadFeedCache,
   deriveThreadFeedPresentation,
-  failedFeedRunIds,
   feedReplyIsInProgress,
   isContextCompactionActivityGroup,
   terminalAnswerIds,
+  threadFeedCompactionLabels,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
@@ -232,6 +232,7 @@ const ENTRY_CELL_TYPES = [
   "user-message",
   "automation-message",
   "agent-message",
+  "compaction-message",
   "assistant-message",
   "run-fold",
   "thinking",
@@ -242,7 +243,7 @@ const ENTRY_CELL_TYPES = [
   "entry",
 ] as const;
 type EntryCellType = (typeof ENTRY_CELL_TYPES)[number];
-type UserMessageCellType = `${UserMessageKind}-message`;
+type UserMessageCellType = `${Exclude<UserMessageKind, "compaction">}-message`;
 
 const isUserMessageCell = (type: string): type is UserMessageCellType =>
   type === "user-message" || type === "automation-message" || type === "agent-message";
@@ -292,6 +293,8 @@ const sameEntryRow = (
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
   left.data.continuesSteer === right.data.continuesSteer &&
   left.data.compactionActive === right.data.compactionActive &&
+  left.data.compactionLabels?.title === right.data.compactionLabels?.title &&
+  left.data.compactionLabels?.compacting === right.data.compactionLabels?.compacting &&
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
@@ -1798,8 +1801,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     );
     foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
-    const failedRunIds = failedFeedRunIds(feed, latestRun, feedCache);
     const terminalAnswers = terminalAnswerIds(feed);
+    const compactionLabels = threadFeedCompactionLabels(feed, m);
     const showSetupFoldChip =
       worktreeSetupProps !== null &&
       worktreeSetupHandedOff(worktreeSetupProps) &&
@@ -1828,14 +1831,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         message !== null &&
         message.role === "assistant" &&
         terminalAnswers.has(message.id) &&
-        !feedReplyIsInProgress(message, { unsettledRunId, runlessWorkActive }) &&
-        !(message.runId !== null && failedRunIds.has(message.runId));
+        !feedReplyIsInProgress(message, { unsettledRunId, runlessWorkActive });
       const compactionActive =
-        entry.type === "activity-group" &&
-        isContextCompactionActivityGroup(entry) &&
         unsettledRunId !== null &&
-        entry.runId === unsettledRunId &&
-        entry.activities[0]?.projectedItem.item.status === "running";
+        (entry.type === "activity-group"
+          ? isContextCompactionActivityGroup(entry) &&
+            entry.runId === unsettledRunId &&
+            entry.activities[0]?.projectedItem.item.status === "running"
+          : entry.type === "message" &&
+            entry.message.runId === unsettledRunId &&
+            userMessageKind(entry.message) === "compaction");
+      const labels = compactionLabels.get(entry.id);
       return {
         type: entryCellType(entry),
         key: entry.id,
@@ -1845,6 +1851,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           showAssistantMeta,
           ...(continuesSteer ? { continuesSteer } : {}),
           compactionActive,
+          ...(labels === undefined ? {} : { compactionLabels: labels }),
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           dimmed: syncingMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),

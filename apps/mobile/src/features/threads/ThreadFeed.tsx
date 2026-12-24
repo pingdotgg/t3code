@@ -49,7 +49,6 @@ import type {
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   idleCompactionOf,
-  isOrchestrationV2WorkActive,
   type OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadReference,
 } from "@t3tools/contracts/orchestrationV2";
@@ -155,7 +154,7 @@ import {
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { markdownImageSizeKey, viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import {
-  contextCompactionTokenCounts,
+  idleCompactionLabel,
   resolveViewedImageAsset,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
@@ -2063,31 +2062,6 @@ function ThreadAutomationMessageRow(props: {
   );
 }
 
-/** Leads with why T3 Code compacted, when it did so without being asked. */
-function compactionLabel(
-  label: string,
-  title: string | undefined,
-  item: OrchestrationV2ProjectedTurnItem["item"],
-  m: ReturnType<typeof useMessages>,
-  locale: string,
-) {
-  const compacted =
-    item.type === "compaction" &&
-    item.status !== "failed" &&
-    item.status !== "cancelled" &&
-    item.status !== "interrupted" &&
-    !isOrchestrationV2WorkActive(item.status);
-  const tokens = compacted ? contextCompactionTokenCounts(item, locale) : null;
-  const text =
-    title === undefined || !compacted
-      ? label
-      : tokens
-        ? m(msg`${{ title }} ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`)
-        : title;
-  // Non-breaking spaces keep "549K → 16.8K tokens" on one line when the label wraps.
-  return text.replace(/ (→|tokens)/g, "\u00A0$1").replace(/→ /g, "→\u00A0");
-}
-
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
   startedAt: string;
@@ -2708,7 +2682,7 @@ function renderFeedEntry(
             ? `${label} · ${failure}`
             : active && labels
               ? labels.compacting
-              : compactionLabel(label, labels?.title, item, m, props.locale)
+              : idleCompactionLabel(label, labels?.title, item, m, props.locale)
         }
         icon={
           item.status === "failed" ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"
