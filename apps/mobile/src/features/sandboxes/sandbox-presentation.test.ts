@@ -1,5 +1,6 @@
 import { RelayConnectionTarget } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type SandboxEntry } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type SandboxEntry } from "@t3tools/contracts/sandbox";
 import * as Option from "effect/Option";
 import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";

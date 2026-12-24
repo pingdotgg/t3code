@@ -1,14 +1,14 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { SECRET_REQUEST_PERSISTENCE_CHOICES } from "@t3tools/client-runtime/secret-request";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthSettingsWriteScope,
   DEFAULT_SECRET_REQUEST_PERSISTENCE,
   effectiveSecretRequestPersistence,
   SecretRequestPersistence,
-  type EnvironmentId,
-  type SavedSecretRequestSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type SavedSecretRequestSummary } from "@t3tools/contracts/secretRequest";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -17,7 +17,7 @@ import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -199,7 +199,6 @@ function SavedSecretRequestsList(props: {
             const projectTitle = projectTitleById.get(entry.projectId);
             const savedLabel = formatRelativeTimeLabel(
               new Date(entry.savedAt).toISOString(),
-              undefined,
               messages,
             );
             const detailParts = [

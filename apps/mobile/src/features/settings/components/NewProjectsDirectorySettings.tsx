@@ -1,4 +1,4 @@
-import { type ServerSettingsPatch } from "@t3tools/contracts";
+import { type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { View } from "react-native";

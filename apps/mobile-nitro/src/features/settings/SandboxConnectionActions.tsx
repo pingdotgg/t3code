@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { msg } from "gt-i18n";
 import { View } from "nitro-ui-renderer";

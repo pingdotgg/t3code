@@ -2,12 +2,12 @@
  * A trusted service (an sbxctl control plane) links environments for listed accounts: only the
  * three link requests, only for RELAY_SERVICE_LINK_USERS, with RELAY_SERVICE_LINK_SECRET.
  */
-import { createClerkClient } from "@clerk/backend";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import type { ServiceLinkSettings } from "../Config.ts";
+import { clerkBackendGet } from "./clerkBackendFetch.ts";
 
 /** What a service sends in place of a Clerk token: this prefix, then the shared secret. */
 export const SERVICE_LINK_TOKEN_PREFIX = "relaylink_";
@@ -51,12 +51,12 @@ export const resolveServiceLinkUser = Effect.fn("relay.auth.service_link.resolve
     readonly email: string | undefined;
   },
   lookup: (email: string) => Promise<ReadonlyArray<string>> = (email) =>
-    createClerkClient({
-      secretKey: Redacted.value(clerk.secretKey),
-      publishableKey: clerk.publishableKey,
-    })
-      .users.getUserList({ emailAddress: [email] })
-      .then((users) => users.data.map((user) => user.id)),
+    Effect.runPromise(
+      clerkBackendGet<ReadonlyArray<{ readonly id: string }>>(
+        clerk.secretKey,
+        `/v1/users?email_address=${encodeURIComponent(email)}`,
+      ).pipe(Effect.map((users) => users.map((user) => user.id))),
+    ),
 ) {
   if (!settings) return yield* new ServiceLinkRefused({ reason: "not_configured" });
   const secret = request.token.slice(SERVICE_LINK_TOKEN_PREFIX.length);

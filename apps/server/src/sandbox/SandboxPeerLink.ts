@@ -3,13 +3,13 @@
  * (`sbx t3-link ticket`, through the control plane when there is one). A profile without it has no
  * such command, so nothing is linked. Linking runs after opening, and never fails it.
  */
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import {
-  EnvironmentId,
-  type PeerLinkSummary,
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
   type SandboxRemoveInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 import type { SandboxLinkTicket } from "@t3tools/shared/sandbox/controlPlane";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

@@ -1,4 +1,4 @@
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -6,13 +6,12 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
-  type Project,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { type Project } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ServerProvider } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -64,6 +63,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as BuiltInDrivers from "../../sourceControl/builtInDrivers.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
@@ -223,6 +223,10 @@ const makeEnvironment = (options: {
     const layerTaskFoldersMock = Layer.mock(TaskFolders.TaskFolders)({
       find: () => Effect.succeed(null),
     });
+    const layerManagedFoldersMock = Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      isScratchProject: () => Effect.succeed(false),
+      namedProjectsRoot: "/unused/projects",
+    });
     const layerProvidersMock = Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed([fakeProvider]),
     });
@@ -286,6 +290,7 @@ const makeEnvironment = (options: {
       layerEnvironmentMock,
       layerProjectMock,
       layerTaskFoldersMock,
+      layerManagedFoldersMock,
       layerProvidersMock,
       layerPeerForwardingMock,
       layerPeerLinksMock,

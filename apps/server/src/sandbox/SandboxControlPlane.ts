@@ -3,7 +3,7 @@
  * `@t3tools/shared/sandbox/controlPlane`, shared with the mobile app, which asks the control
  * plane itself; this runs them as Effects, failing with what the control plane said.
  */
-import { SandboxOperationError } from "@t3tools/contracts";
+import { SandboxOperationError } from "@t3tools/contracts/sandbox";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

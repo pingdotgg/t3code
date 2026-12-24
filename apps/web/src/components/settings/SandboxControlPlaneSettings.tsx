@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { collectSandboxProviders } from "@t3tools/client-runtime/state/sandbox-logic";
-import type { EnvironmentId, SandboxProfileSetting, SandboxStatusResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SandboxProfileSetting, SandboxStatusResult } from "@t3tools/contracts/sandbox";
 import {
   DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS,
   type SandboxConnectionRetentionDays,
@@ -10,7 +11,7 @@ import {
   validateSandboxProviderName,
 } from "@t3tools/shared/sandbox/controlPlane";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { part, plural, T, useGT, Var } from "gt-react";
 import { useState } from "react";
 

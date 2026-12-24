@@ -1,4 +1,4 @@
-import type { SandboxEntry, SandboxProfileInfo } from "@t3tools/contracts";
+import type { SandboxEntry, SandboxProfileInfo } from "@t3tools/contracts/sandbox";
 
 import type {
   SandboxMarkInfo,

@@ -2,19 +2,20 @@ import {
   idleCompactionOf,
   latestProviderTurnForAttempt,
   liveQuestionRequestIds,
-  orchestratorMcpThreadReadOnly,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  orchestratorMcpThreadReadOnly,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListItem,
   type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadTimelineItem,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import { type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
@@ -39,10 +40,7 @@ const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
 const THREAD_READ_RESULT_MAX_BYTES = 30_000;
 
-export const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<OrchestratorMcpThreadListItem["status"]> =
-  new Set(["queued", "preparing", "starting", "running", "waiting"]);
-
-export function threadSettlement(
+function threadSettlement(
   thread: Pick<OrchestrationV2ThreadShell, "settledOverride" | "settledAt">,
 ): Pick<OrchestratorMcpThreadListItem, "settled" | "settledAt"> {
   const settled = thread.settledOverride === "settled";
@@ -117,9 +115,7 @@ function threadPullRequests(
   };
 }
 
-export function threadStatus(
-  shell: OrchestrationV2ThreadShell,
-): OrchestratorMcpThreadListItem["status"] {
+function threadStatus(shell: OrchestrationV2ThreadShell): OrchestratorMcpThreadListItem["status"] {
   if (shell.activityRunStatus != null) return shell.activityRunStatus;
   if (shell.status === "failed") return shell.status;
   return backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? [])
@@ -262,7 +258,7 @@ export function threadDetail(
   };
 }
 
-export function runExecutedModel(
+function runExecutedModel(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
   run: Pick<OrchestrationV2Run, "activeAttemptId"> | undefined,
 ): string | null {
@@ -570,25 +566,6 @@ export function budgetTimelineItems(
   return newestFirst
     ? { items: items.toReversed(), start: inputs.length - items.length }
     : { items, start: 0 };
-}
-
-export function timelineItemsWithinBudget(
-  envelope: Omit<OrchestratorMcpThreadReadResult, "items">,
-  inputs: ReadonlyArray<Parameters<typeof timelineItem>[0]>,
-  newestFirst: boolean,
-): { readonly items: Array<OrchestratorMcpThreadTimelineItem>; readonly start: number } {
-  return budgetTimelineItems(
-    envelope,
-    inputs.map((input) => ({
-      maxChars: input.maxChars,
-      initialTitle: input.row.item.title,
-      build: (maxChars, titleOverride) => {
-        const rendered = timelineItem({ ...input, maxChars });
-        return titleOverride === undefined ? rendered : { ...rendered, title: titleOverride };
-      },
-    })),
-    newestFirst,
-  );
 }
 
 export function sliceStoredTimelineItem(input: {

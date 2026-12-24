@@ -1,20 +1,10 @@
 {
   "a296e790f9a214aa": ["Mudar para ", ["requestedApp"], "?"],
-  "0ce4afa127b42905": [
-    "Ao mudar, ",
-    ["runningApp"],
-    " será fechado. Os comandos nos terminais locais vão parar, e os agentes em execução podem ser interrompidos."
-  ],
+  "0ce4afa127b42905": ["Ao mudar, ", ["runningApp"], " será fechado. Os comandos nos terminais locais vão parar, e os agentes em execução podem ser interrompidos."],
   "ca6445ddae9080f7": ["Mudar para ", ["requestedApp"]],
   "a1f25b9eb19f653d": ["Não é possível mudar para ", ["requestedApp"]],
   "e596d72661bcd5cc": "Verifique se o aplicativo ainda está instalado e se você tem permissão para abri-lo.",
-  "bc6141a0927f0417": [
-    "Depois desta mensagem, ",
-    ["runningApp"],
-    " será fechado. Abra ",
-    ["requestedApp"],
-    " manualmente para continuar."
-  ],
+  "bc6141a0927f0417": ["Depois desta mensagem, ", ["runningApp"], " será fechado. Abra ", ["requestedApp"], " manualmente para continuar."],
   "be9c862bf6362cf6": "Digite o caminho completo de uma pasta de compilação com index.html.",
   "2fcf62b16083c240": "Não foi possível salvar a preferência da interface",
   "e65bbe9fcd576a10": "OK",
@@ -28,6 +18,7 @@
   "2a1bb6d6e945a5e9": "Copiar detalhes",
   "36376190a4b2e0fa": "Sair",
   "8ac85f6f6b935f15": "O servidor não gerou saída.",
+  "7ac6c5e098aabe51": "O tempo de espera do wslpath pela resposta do WSL se esgotou.",
   "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
   "4f12f349194f1c68": "O backend do WSL continua indisponível",
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
@@ -61,10 +52,7 @@
   "68efd8afc5acda41": "Permitir",
   "b99b41c2bbd45a69": "Bloquear",
   "50f30c68d9047924": [["origin"], " quer saber sua localização"],
-  "d2531b5fc19c58b3": [
-    ["origin"],
-    " quer ver textos e imagens copiados para a área de transferência"
-  ],
+  "d2531b5fc19c58b3": [["origin"], " quer ver textos e imagens copiados para a área de transferência"],
   "3dc72d36f773ee32": "Sair",
   "21da1557b49dac2b": "Permanecer",
   "91e43e48467582a4": "Sair desta página?",
@@ -85,17 +73,7 @@
   "2a756fa33474e953": "Reiniciar",
   "ff98238d55935e08": "Falha ao verificar atualizações",
   "fd5639b545281ae6": "Não foi possível verificar atualizações.",
-  "e370358afa225f8f": [
-    "Esta build ",
-    ["build"],
-    " não consegue se atualizar sozinha pelo canal ",
-    ["saved"],
-    ". Volte o canal de atualização para ",
-    ["build"],
-    " ou use Revisar ao lado de Canal de atualização para tentar de novo a mudança para ",
-    ["saved"],
-    "."
-  ],
+  "e370358afa225f8f": ["Esta build ", ["build"], " não consegue se atualizar sozinha pelo canal ", ["saved"], ". Volte o canal de atualização para ", ["build"], " ou use Revisar ao lado de Canal de atualização para tentar de novo a mudança para ", ["saved"], "."],
   "1f5f812f6dfbddce": "Ocorreu um erro desconhecido. Tente novamente mais tarde.",
   "21f3082feec7a4a3": "Atualizações indisponíveis",
   "f50c240922fc42a6": "As atualizações automáticas não estão disponíveis no momento.",
@@ -167,12 +145,7 @@
   "789e14d052dfea44": "Este S3 home não está disponível",
   "8a2c01bd85580979": "Digite a URL raiz de um servidor de desenvolvimento do S3 Code ativo neste dispositivo, na sua rede local ou na sua tailnet.",
   "81d47be09c876107": "A política gerenciada da sua organização impediu o S3 Code de iniciar. Envie os detalhes abaixo para o administrador de TI.",
-  "e182e6c58c105da8": [
-    "Versão ",
-    ["version"],
-    ". O S3 Code tenta novamente em segundo plano. Logs: ",
-    ["logDir"]
-  ],
+  "e182e6c58c105da8": ["Versão ", ["version"], ". O S3 Code tenta novamente em segundo plano. Logs: ", ["logDir"]],
   "5c3a455d56e1920c": "O S3 Code não pôde iniciar",
   "83736eba91969537": "Esta versão do S3 Code não é compatível com o histórico de migrações do banco de dados. Use a versão que gravou dados nele pela última vez ou instale uma atualização compatível.",
   "17068ae5ce9d211b": "O S3 Code vai usar o backend do Windows nesta execução e tentar o WSL de novo na próxima vez que o app iniciar.",
@@ -183,26 +156,8 @@
     ["flag"],
     "` em cada comando. Depois, reabra o S3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
-  "4ef889a7eb486414": [
-    "O serviço em segundo plano do S3 Code está usando este S3 home (PID ",
-    ["pid"],
-    ", porta ",
-    ["port"],
-    ", versão ",
-    ["version"],
-    "). Pare-o com `",
-    ["command"],
-    "` e reabra o S3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
-  ],
-  "c00b9cb92fdb213f": [
-    "O serviço em segundo plano do S3 Code está usando este S3 home (PID ",
-    ["pid"],
-    ", porta ",
-    ["port"],
-    "). Pare-o com `",
-    ["command"],
-    "` e reabra o S3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
-  ],
+  "4ef889a7eb486414": ["O serviço em segundo plano do S3 Code está usando este S3 home (PID ", ["pid"], ", porta ", ["port"], ", versão ", ["version"], "). Pare-o com `", ["command"], "` e reabra o S3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."],
+  "c00b9cb92fdb213f": ["O serviço em segundo plano do S3 Code está usando este S3 home (PID ", ["pid"], ", porta ", ["port"], "). Pare-o com `", ["command"], "` e reabra o S3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."],
   "fa620abce03088c5": [
     "Outro servidor do S3 Code (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este S3 home (PID ",
     ["pid"],

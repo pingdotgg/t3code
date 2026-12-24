@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 

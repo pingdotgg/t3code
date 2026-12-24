@@ -2,7 +2,7 @@ import {
   managedNightlyDeniedMessage,
   managedUpdatesMessage,
   type ManagedPolicyDocument,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedPolicy";
 import {
   CLI_RELEASE_FEED_ORGANIZATION,
   CLI_RELEASE_FEED_URL,

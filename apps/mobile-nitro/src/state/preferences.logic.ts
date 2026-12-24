@@ -2,6 +2,7 @@ import {
   DEFAULT_THREAD_SWIPES,
   ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
+import { ReviewPromptHistory } from "@t3tools/client-runtime/app-store";
 import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
   PullRequestListControls,
@@ -9,19 +10,14 @@ import {
 } from "@t3tools/client-runtime/pull-request-list";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
-import {
-  EnvironmentId,
-  IssueInvolvement,
-  IssueListSort,
-  IssueListState,
-  ProjectId,
-  PullRequestMergeMethod,
-  SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
+import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import {
   DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS,
   SandboxConnectionRetentionDays,
   SandboxNameScript,
+  SidebarProjectGroupingMode,
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
 import {
@@ -275,12 +271,14 @@ const Preferences = Schema.Struct({
   threadSearchHistory: Schema.Array(Schema.String),
   pullRequestListFilters: PullRequestListPreferences,
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod),
+  pullRequestNewestFirst: Schema.Boolean,
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
+  sidebarThreadGroupTint: Schema.Boolean,
   workingShelfEnabled: Schema.Boolean,
   sortThreadsByProject: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
-  /** Set once the Labs page's unstable-features warning is accepted. */
+  /** Set once the Labs page's experimental-features notice is dismissed. */
   labsWarningAccepted: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
@@ -303,6 +301,9 @@ const Preferences = Schema.Struct({
   workflowQuestionKind: Schema.NullOr(Schema.String),
   /** Dismissed host pressure notices, per environment and pressure kind. */
   hostPressureDismissals: Schema.Array(HostPressureDismissal),
+  /** The store release whose update notice was closed. */
+  dismissedStoreUpdate: Schema.NullOr(Schema.String),
+  reviewPrompt: Schema.NullOr(ReviewPromptHistory),
   /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
   /** apps/mobile's preferred microphone priority list. */
@@ -349,8 +350,10 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadSearchHistory: [],
   pullRequestListFilters: { environmentId: null, controls: {} },
   pullRequestMergeMethod: null,
+  pullRequestNewestFirst: true,
   pullRequestSavedViews: [],
   issueSavedViews: [],
+  sidebarThreadGroupTint: false,
   workingShelfEnabled: true,
   sortThreadsByProject: false,
   boringSidebarEnabled: false,
@@ -371,6 +374,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   connectOnboardingOptOutAccounts: [],
   workflowQuestionKind: null,
   hostPressureDismissals: [],
+  dismissedStoreUpdate: null,
+  reviewPrompt: null,
   connectDevicesSeenThrough: {},
   microphones: [],
   dictationEnabled: true,
@@ -516,6 +521,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.pullRequestMergeMethod,
       DEFAULT_PREFERENCES.pullRequestMergeMethod,
     ),
+    pullRequestNewestFirst: boolOr(
+      record.pullRequestNewestFirst,
+      DEFAULT_PREFERENCES.pullRequestNewestFirst,
+    ),
     // One unreadable view drops only itself, as apps/mobile's decoder does.
     pullRequestSavedViews:
       Array.isArray(record.pullRequestSavedViews) && record.pullRequestSavedViews.length > 0
@@ -525,6 +534,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Array.isArray(record.issueSavedViews) && record.issueSavedViews.length > 0
         ? record.issueSavedViews.filter(cachedSchemaIs(IssueSavedView))
         : DEFAULT_PREFERENCES.issueSavedViews,
+    sidebarThreadGroupTint: boolOr(
+      record.sidebarThreadGroupTint,
+      DEFAULT_PREFERENCES.sidebarThreadGroupTint,
+    ),
     workingShelfEnabled: boolOr(
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,
@@ -594,6 +607,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Array.isArray(record.hostPressureDismissals) && record.hostPressureDismissals.length > 0
         ? record.hostPressureDismissals.filter(cachedSchemaIs(HostPressureDismissal))
         : DEFAULT_PREFERENCES.hostPressureDismissals,
+    dismissedStoreUpdate: nullableFieldOr(
+      Schema.String,
+      record.dismissedStoreUpdate,
+      DEFAULT_PREFERENCES.dismissedStoreUpdate,
+    ),
+    reviewPrompt: nullableFieldOr(
+      ReviewPromptHistory,
+      record.reviewPrompt,
+      DEFAULT_PREFERENCES.reviewPrompt,
+    ),
     connectDevicesSeenThrough:
       typeof record.connectDevicesSeenThrough === "object" &&
       record.connectDevicesSeenThrough !== null &&

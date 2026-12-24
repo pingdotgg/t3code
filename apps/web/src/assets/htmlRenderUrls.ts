@@ -1,7 +1,7 @@
 import { createHtmlRenderDocumentAtomFamily } from "@t3tools/client-runtime/state/assets";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { HTML_RENDER_ESCAPE_SCRIPT } from "@t3tools/shared/htmlRender";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentSession } from "~/state/session";
 

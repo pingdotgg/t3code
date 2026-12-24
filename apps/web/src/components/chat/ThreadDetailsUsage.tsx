@@ -1,11 +1,12 @@
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderUsageWindow,
-  type UsageLimitSourceSnapshots,
-} from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   type LimitPace,
   type LimitPoolMember,
@@ -17,7 +18,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { groupBy } from "effect/Array";
+import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
@@ -26,8 +27,10 @@ import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
@@ -67,7 +70,6 @@ const PACE_LABEL: Record<LimitPace, string> = {
 export interface ThreadDetailsUsageInput {
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly model: string | null;
-  readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
 }
@@ -88,11 +90,18 @@ export function ThreadDetailsUsage({
   environmentId,
   providerInstanceId,
   model,
-  providers,
   sources,
-}: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
+  cwd,
+}: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string | null;
+}) {
   const gt = useGT();
   const m = useMessages();
+  const providers = resolveProvidersForCwd(
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
+    cwd,
+  );
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
@@ -115,7 +124,7 @@ export function ThreadDetailsUsage({
     ...quotas.map((quota) => ({ ...quota, driver: provider?.driver })),
   ];
   const groups = Object.entries(
-    groupBy(rows, ({ driver, accountLabel }) => JSON.stringify([driver, accountLabel])),
+    Arr.groupBy(rows, ({ driver, accountLabel }) => JSON.stringify([driver, accountLabel])),
   ).map(([key, group]) => {
     const limits = group.map(({ key, window }) => ({
       key,

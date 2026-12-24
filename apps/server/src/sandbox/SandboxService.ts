@@ -22,7 +22,7 @@ import {
   type SandboxStatusResult,
   type SandboxTeamInput,
   type SandboxTeamResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
@@ -54,7 +54,8 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import serverPackageJson from "../../package.json" with { type: "json" };
 import { resolveSbxBinary } from "../sharedSessions/resolveSbxBinary.ts";

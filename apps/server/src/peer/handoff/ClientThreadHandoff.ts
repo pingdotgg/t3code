@@ -1,15 +1,17 @@
+import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
 import {
-  DEFAULT_RUNTIME_MODE,
   linkOriginIsFenced,
   type OrchestrationV2ThreadHandoff,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type ThreadHandoffCompleteInput,
   type ThreadHandoffCompleteResult,
-  ThreadHandoffError,
   type ThreadHandoffExportInput,
   type ThreadHandoffExportResult,
   type ThreadHandoffImportInput,
   type ThreadHandoffImportResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadHandoff";
+import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -352,18 +354,20 @@ const make = Effect.gen(function* () {
     );
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
     const threadGroupsEnabled = settings?.threadGroupsEnabled === true;
+    const bundle = input.bundle;
     const workspace =
-      input.bundle === undefined
+      bundle === undefined
         ? undefined
-        : handoffImport.applyBundle({
-            projectId: input.projectId,
-            repoRoot: project.workspaceRoot,
-            handoffId: input.source.handoffId,
-            fenced: false,
-            branchConflict: input.branchConflict ?? "fallback",
-            bundle: input.bundle,
-            subagentBranches: input.subagentBranches,
-          });
+        : () =>
+            handoffImport.applyBundle({
+              projectId: input.projectId,
+              repoRoot: project.workspaceRoot,
+              handoffId: input.source.handoffId,
+              fenced: false,
+              branchConflict: input.branchConflict ?? "fallback",
+              bundle,
+              subagentBranches: input.subagentBranches,
+            });
     const imported = yield* threadImport
       .importThread({
         source: input.source,

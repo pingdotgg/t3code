@@ -25,6 +25,8 @@ export interface ManagedEndpointAllocation {
   readonly updatedAt: string;
   readonly generation: number;
   readonly tunnelReleasedAt: string | null;
+  /** Sealed; open it with ManagedEndpointConnectorTokens. */
+  readonly connectorToken: string | null;
 }
 
 export interface ManagedEndpointTunnelAllocation extends ManagedEndpointAllocation {
@@ -58,6 +60,7 @@ export class ManagedEndpointAllocationPersistenceError extends Schema.TaggedErro
       "record-tunnel",
       "record-dns",
       "mark-ready",
+      "record-connector-token",
       "enable-recovery",
       "list-tunnels",
       "lock-tunnel",
@@ -107,6 +110,14 @@ interface MarkManagedEndpointReadyInput extends ManagedEndpointAllocationKey {
   readonly tunnelId: string;
   readonly generation: number;
   readonly origin: RelayManagedEndpointOrigin;
+  /** Sealed token of a newly provisioned tunnel; omitted keeps the cached one. */
+  readonly connectorToken?: string | null;
+}
+
+interface RecordManagedEndpointConnectorTokenInput extends ManagedEndpointAllocationKey {
+  readonly tunnelId: string;
+  readonly generation: number;
+  readonly connectorToken: string;
 }
 
 interface ClaimManagedEndpointReleaseInput extends ManagedEndpointAllocationKey {
@@ -155,6 +166,10 @@ export class ManagedEndpointAllocations extends Context.Service<
     readonly markReady: (
       input: MarkManagedEndpointReadyInput,
     ) => Effect.Effect<number | null, ManagedEndpointAllocationPersistenceError>;
+    /** Fills the cache for a ready tunnel; a claim since `generation` was read wins. */
+    readonly recordConnectorToken: (
+      input: RecordManagedEndpointConnectorTokenInput,
+    ) => Effect.Effect<void, ManagedEndpointAllocationPersistenceError>;
     readonly enableRecovery: (
       input: EnableManagedEndpointRecoveryInput,
     ) => Effect.Effect<boolean, ManagedEndpointAllocationPersistenceError>;
@@ -190,7 +205,7 @@ export class ManagedEndpointAllocations extends Context.Service<
   }
 >()("t3code-relay/environments/ManagedEndpointAllocations") {}
 
-const allocationSelection = {
+export const allocationSelection = {
   userId: relayManagedEndpointAllocations.userId,
   environmentId: relayManagedEndpointAllocations.environmentId,
   hostname: relayManagedEndpointAllocations.hostname,
@@ -202,6 +217,7 @@ const allocationSelection = {
   updatedAt: relayManagedEndpointAllocations.updatedAt,
   generation: relayManagedEndpointAllocations.generation,
   tunnelReleasedAt: relayManagedEndpointAllocations.tunnelReleasedAt,
+  connectorToken: relayManagedEndpointAllocations.connectorToken,
 };
 
 const whereAllocation = (input: ManagedEndpointAllocationKey) =>
@@ -315,6 +331,7 @@ const make = Effect.gen(function* () {
           // Replacement tunnels must re-register recovery before becoming reapable.
           recoveryEnabledAt: sql`case when ${relayManagedEndpointAllocations.tunnelId} = ${input.tunnelId} then ${relayManagedEndpointAllocations.recoveryEnabledAt} else null end`,
           recoveryEnvironmentPublicKey: sql`case when ${relayManagedEndpointAllocations.tunnelId} = ${input.tunnelId} then ${relayManagedEndpointAllocations.recoveryEnvironmentPublicKey} else null end`,
+          connectorToken: sql`case when ${relayManagedEndpointAllocations.tunnelId} = ${input.tunnelId} then ${relayManagedEndpointAllocations.connectorToken} else null end`,
           tunnelReleasedAt: null,
           updatedAt: DateTime.formatIso(yield* DateTime.now),
           generation: sql`${relayManagedEndpointAllocations.generation} + 1`,
@@ -379,6 +396,7 @@ const make = Effect.gen(function* () {
         .set({
           readyAt: now,
           origin: input.origin,
+          ...(input.connectorToken === undefined ? {} : { connectorToken: input.connectorToken }),
           updatedAt: now,
           generation: sql`${relayManagedEndpointAllocations.generation} + 1`,
         })
@@ -403,6 +421,35 @@ const make = Effect.gen(function* () {
           ),
         );
     }),
+    recordConnectorToken: Effect.fn("relay.managed_endpoint_allocations.record_connector_token")(
+      function* (input: RecordManagedEndpointConnectorTokenInput) {
+        // Leaves generation and updatedAt alone so a cache fill never invalidates a claim.
+        yield* db
+          .update(relayManagedEndpointAllocations)
+          .set({ connectorToken: input.connectorToken })
+          .where(
+            and(
+              whereAllocation(input),
+              eq(relayManagedEndpointAllocations.tunnelId, input.tunnelId),
+              eq(relayManagedEndpointAllocations.generation, input.generation),
+              isNull(relayManagedEndpointAllocations.tunnelReleasedAt),
+            ),
+          )
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ManagedEndpointAllocationPersistenceError({
+                  operation: "record-connector-token",
+                  stage: "database-request",
+                  userId: input.userId,
+                  environmentId: input.environmentId,
+                  tunnelId: input.tunnelId,
+                  cause,
+                }),
+            ),
+          );
+      },
+    ),
     enableRecovery: Effect.fn("relay.managed_endpoint_allocations.enable_recovery")(function* (
       input: EnableManagedEndpointRecoveryInput,
     ) {
@@ -529,6 +576,7 @@ const make = Effect.gen(function* () {
         .update(relayManagedEndpointAllocations)
         .set({
           generation: sql`${relayManagedEndpointAllocations.generation} + 1`,
+          connectorToken: null,
           ...(input.markReleased === true ? { tunnelReleasedAt: now, updatedAt: now } : {}),
         })
         .where(
@@ -601,8 +649,12 @@ const make = Effect.gen(function* () {
       const claimed = yield* (
         db
           .update(relayManagedEndpointAllocations)
-          // Claims move only the generation: the tunnel limit reads updatedAt as the last provisioning write.
-          .set({ generation: sql`${relayManagedEndpointAllocations.generation} + 1` })
+          // Claims leave updatedAt alone: the tunnel limit reads it as the last provisioning write.
+          // Deprovisioning can rotate the tunnel secret, which invalidates the cached token.
+          .set({
+            generation: sql`${relayManagedEndpointAllocations.generation} + 1`,
+            connectorToken: null,
+          })
           .where(
             and(
               whereAllocation(input),

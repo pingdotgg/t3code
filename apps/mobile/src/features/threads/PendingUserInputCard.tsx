@@ -1,8 +1,9 @@
 import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
-import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
 import {
+  markdownFieldsDirection,
   markdownProseDirection,
   textDirection,
   type TextDirection,
@@ -137,14 +138,12 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
   const responseDisabled = !canRespond || isResponding;
-  const setDirection = markdownProseDirection(
-    props.pendingUserInput.questions
-      .flatMap((question) => [
-        question.header,
-        question.question,
-        ...question.options.flatMap((option) => [option.label, option.description ?? ""]),
-      ])
-      .join(" "),
+  const setDirection = markdownFieldsDirection(
+    props.pendingUserInput.questions.flatMap((question) => [
+      question.header,
+      question.question,
+      ...question.options.flatMap((option) => [option.label, option.description ?? ""]),
+    ]),
   );
 
   const { cardCoverage, cardProgress, maxHeight } = props;
@@ -383,7 +382,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         />
         <View className="min-w-0 flex-1">
           <Button
-            label={gt`Submit answers`}
+            label={count === 1 ? gt`Submit answer` : gt`Submit answers`}
             fullWidth
             tone={props.answers ? "primary" : "secondary"}
             disabled={!props.canOperateThread || responseDisabled || props.answers === null}

@@ -2,9 +2,10 @@ import { canWakeDisconnectedSandbox } from "@t3tools/client-runtime/state/sandbo
 import type { MenuAction } from "@react-native-menu/menu";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { equals } from "effect/Equal";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Equal from "effect/Equal";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { getMessages, msg } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -64,7 +65,7 @@ export const threadSandboxAtom = Atom.family((environmentId: EnvironmentId | nul
       canWake,
       waking: get(wakingAtom(environmentId)),
     };
-  }).pipe(Atom.withEquality(equals)),
+  }).pipe(Atom.withEquality(Equal.equals)),
 );
 
 export function threadSandboxMenuActions(

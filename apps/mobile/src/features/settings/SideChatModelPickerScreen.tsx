@@ -1,5 +1,6 @@
 import { useNavigation } from "@react-navigation/native";
-import { AuthSettingsWriteScope, type ModelSelection } from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Equal from "effect/Equal";
 import { T, useGT, useMessages } from "gt-react-native";

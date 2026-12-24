@@ -1,10 +1,6 @@
 import { normalizeSandboxCloneBranch } from "@t3tools/client-runtime/state/sandbox-logic";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ServerProvider, type ServerProviderModel } from "@t3tools/contracts/server";
 import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 

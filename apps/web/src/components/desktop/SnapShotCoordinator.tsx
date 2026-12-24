@@ -1,13 +1,15 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
-  type DesktopBridge,
-  type DesktopPendingSnapShot,
-  type DesktopSnapShotEvent,
-  type EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  DesktopBridge,
+  DesktopPendingSnapShot,
+  DesktopSnapShotEvent,
+} from "@t3tools/contracts/ipc";
 import { getMessages, useMessages, msg } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -33,6 +35,7 @@ import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readThreadShell, useThreadWorkspace } from "../../state/entities";
 import { isSandboxEnvironmentId, recordLastUsedNonSandboxEnvironmentId } from "../../state/sandbox";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
+import { readNewThreadProjectRef } from "../../lib/newThreadProject";
 import {
   beginSnapShotAnimation,
   dismissAllSnapShotAnimations,
@@ -332,7 +335,7 @@ function Active({
       handleNewThread,
     });
     if (!projectRef) return null;
-    const created = await handleNewThread(projectRef);
+    const created = await handleNewThread(readNewThreadProjectRef(projectRef));
     if (!created) return null;
     settleTarget(routeTarget, created.draftId);
     return created.draftId;

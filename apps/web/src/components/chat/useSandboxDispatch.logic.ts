@@ -1,11 +1,8 @@
-import type {
-  ModelSelection,
-  ProviderDriverKind,
-  ServerProvider,
-  SandboxEntry,
-  ServerProviderModel,
-  VcsRef,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import type { SandboxEntry } from "@t3tools/contracts/sandbox";
+import type { VcsRef } from "@t3tools/contracts/git";
 import { matchSandboxModel } from "@t3tools/client-runtime/multiple-models";
 import { createModelSelection } from "@t3tools/shared/model";
 import { msg, mSource } from "gt-react";

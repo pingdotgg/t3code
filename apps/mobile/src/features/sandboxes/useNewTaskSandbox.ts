@@ -7,7 +7,8 @@ import {
   sandboxProfileMemoryKey,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import { matchSandboxModel } from "@t3tools/client-runtime/multiple-models";
-import type { EnvironmentId, SandboxEnsureInput, SandboxEntry } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SandboxEnsureInput, SandboxEntry } from "@t3tools/contracts/sandbox";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Haptics from "expo-haptics";
 

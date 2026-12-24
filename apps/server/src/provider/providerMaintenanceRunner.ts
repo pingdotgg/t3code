@@ -1,12 +1,14 @@
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
-  ServerProviderUpdateError,
   type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import {
+  ServerProviderUpdateError,
   type ServerProvider,
   type ServerProviderUpdatedPayload,
   type ServerProviderUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -22,8 +24,9 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeUtil from "node:util";
 
 import * as ModelManifest from "./ModelManifest.ts";
@@ -50,6 +53,9 @@ const UPDATE_PROGRESS_INTERVAL = Duration.seconds(1);
 const UPDATE_PROGRESS_MAX_LENGTH = 200;
 // An installer may write for minutes without a line ending; only its tail matters.
 const UPDATE_PARTIAL_LINE_MAX_LENGTH = 4_096;
+const UPDATE_DRAIN_TIMEOUT = Duration.seconds(5);
+const UPDATE_BUSY_MESSAGE =
+  "Active turns or a running server are using this provider. Finish or stop them, then try updating again.";
 
 export interface ProviderMaintenanceCommandResult {
   readonly stdout: string;
@@ -74,6 +80,7 @@ export interface ProviderMaintenanceRunnerShape {
           readonly canStart?:
             | ((candidateVersion: string | null) => Effect.Effect<boolean>)
             | undefined;
+          readonly dropIfBusy?: boolean | undefined;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
 }
@@ -512,6 +519,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
     const canStart = typeof target === "string" ? undefined : target.canStart;
+    const dropIfBusy = typeof target === "string" ? false : target.dropIfBusy === true;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
@@ -775,6 +783,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         return yield* runMaintenanceCommand(command, setRunningMessage);
                       }),
                       ProviderInstallationGate.installingIdentity(fresh),
+                      {
+                        drainTimeout: UPDATE_DRAIN_TIMEOUT,
+                        onTimeout: Effect.sync(() => {
+                          if (dropIfBusy) drainedOut = true;
+                          else postDrainFailure = UPDATE_BUSY_MESSAGE;
+                          return MANAGED_UPDATE_SUCCEEDED;
+                        }),
+                      },
                     ),
                   ),
                 )

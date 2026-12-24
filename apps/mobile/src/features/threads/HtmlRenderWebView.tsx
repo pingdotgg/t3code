@@ -2,7 +2,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { EMPTY_HTML_RENDER_DOCUMENT_ATOM } from "@t3tools/client-runtime/state/assets";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   applyHtmlRenderTheme,
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
@@ -23,8 +23,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
+import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { htmlRenderDocumentAtom, useRefreshAssetUrl } from "../../state/assets";
+import { htmlRenderDocumentAtom, refreshAssetUrl, useNewSession } from "../../state/assets";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 
@@ -104,6 +105,7 @@ export function HtmlRenderWebView(
   ) & {
     readonly title: string;
     readonly nested: boolean;
+    readonly onLoad?: () => void;
     readonly onLoadError?: () => void;
   },
 ) {
@@ -141,6 +143,7 @@ export function HtmlRenderWebView(
     setOverflow(NO_OVERFLOW);
     setGeneration((value) => value + 1);
   };
+  const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
   const scrollable = !props.nested || overflow.x || overflow.y;
   return (
     <View
@@ -158,7 +161,6 @@ export function HtmlRenderWebView(
         key={generation}
         ref={webView}
         source={source}
-        {...(initialHtml !== null ? { originWhitelist: ["*"] } : {})}
         accessibilityLabel={props.title}
         style={{ flex: 1, backgroundColor: "transparent" }}
         allowsInlineMediaPlayback
@@ -172,6 +174,8 @@ export function HtmlRenderWebView(
         // with vertical overflow hold vertical drags until they reach an edge.
         nestedScrollEnabled={props.nested && overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
+        // iOS asks about subframes too, and the default list cancels srcdoc iframes.
+        originWhitelist={initialHtml !== null ? ["*"] : ["http://*", "https://*", "about:srcdoc"]}
         onShouldStartLoadWithRequest={(request) =>
           request.isTopFrame === false ||
           (props.html !== undefined
@@ -182,7 +186,11 @@ export function HtmlRenderWebView(
           const url = event.nativeEvent.targetUrl;
           if (/^https?:/i.test(url)) void openLink(url);
         }}
+        onLoadStart={cutLoad.handleLoadStart}
+        onLoadProgress={cutLoad.handleLoadProgress}
+        onLoad={(event) => void (event.nativeEvent.loading || props.onLoad?.())}
         onLoadEnd={() => {
+          cutLoad.handleLoadEnd();
           setLoaded(true);
           shownTheme.current = theme;
           if (theme !== initialTheme) postTheme(webView.current, theme);
@@ -217,6 +225,15 @@ export function HtmlRenderWebView(
   );
 }
 
+/** Mounted only for a page that failed: a thread can show many that need not follow the connection. */
+function NewSessionListener(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onSession: () => void;
+}) {
+  useNewSession(props.environmentId, props.onSession);
+  return null;
+}
+
 type LockedHtmlRenderDocument =
   | { readonly kind: "html"; readonly html: string }
   | { readonly kind: "uri"; readonly uri: string };
@@ -240,7 +257,7 @@ export function ThreadHtmlRender(props: {
     mimeType: "text/html",
     disposition: "inline" as const,
   };
-  const refresh = useRefreshAssetUrl(props.environmentId, resource);
+  const refresh = () => refreshAssetUrl(props.environmentId, resource).catch(() => null);
   // Signed URLs and cached HTML stay locked once loaded so renewals or sleep do not reload the view.
   const [locked, setLocked] = useState<LockedHtmlRenderDocument | null>(null);
   const doc = useAtomValue(
@@ -262,10 +279,18 @@ export function ThreadHtmlRender(props: {
     }
     retried.current = true;
     void refresh().then((next) => {
-      if (next === null) setFailed(true);
-      else if (locked?.kind !== "uri" || next !== locked.uri) setLocked({ kind: "uri", uri: next });
+      setFailed(next === null);
+      if (next === null) return;
+      if (locked?.kind !== "uri" || next !== locked.uri) setLocked({ kind: "uri", uri: next });
       else setAttempt((value) => value + 1);
     });
+  };
+  const reload = () => {
+    retried.current = false;
+    setFailed(false);
+    if (locked === null) {
+      void refresh().then((next) => next !== null && setLocked({ kind: "uri", uri: next }));
+    }
   };
   const showing = locked !== null && !failed;
 
@@ -319,24 +344,27 @@ export function ThreadHtmlRender(props: {
             />
           )
         ) : failed || (locked === null && doc._tag === "Failure") ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Reload ${{ title }}`}
-            className="flex-1 items-center justify-center"
-            onPress={() => {
-              retried.current = false;
-              setFailed(false);
-              if (locked === null) {
-                void refresh().then(
-                  (next) => next !== null && setLocked({ kind: "uri", uri: next }),
-                );
-              }
-            }}
-          >
-            <Text className="text-sm text-foreground-muted">
-              <T>Page unavailable</T>
-            </Text>
-          </Pressable>
+          <>
+            {failed ? (
+              <NewSessionListener
+                environmentId={props.environmentId}
+                onSession={() => {
+                  retried.current = false;
+                  handleLoadError();
+                }}
+              />
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Reload ${{ title }}`}
+              className="flex-1 items-center justify-center"
+              onPress={reload}
+            >
+              <Text className="text-sm text-foreground-muted">
+                <T>Page unavailable</T>
+              </Text>
+            </Pressable>
+          </>
         ) : (
           <View className="flex-1 items-center justify-center">
             <AppActivityIndicator />

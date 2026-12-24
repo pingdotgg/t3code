@@ -1,4 +1,6 @@
-import type { ModelSelection, ProviderDriverKind, ServerProvider } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg, part, plural } from "gt-i18n";
 
 export const modelCountLabel = (count: number) =>

@@ -6,12 +6,12 @@ import {
   sandboxNameProblem,
   type SandboxOwnerIdentity,
 } from "@t3tools/client-runtime/state/sandbox-logic";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   SandboxEnsureInput,
   SandboxEntry,
   SandboxStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 import { msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";

@@ -3,7 +3,7 @@
  * it names (Settings → Sandboxes) and sends each sandbox request with that sign-in, so a request
  * from here carries only its address.
  */
-import type { SandboxControlPlane } from "@t3tools/contracts";
+import type { SandboxControlPlane } from "@t3tools/contracts/sandbox";
 
 import { getClientSettings } from "../hooks/useSettings";
 

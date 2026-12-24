@@ -1,6 +1,8 @@
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { displaySandboxName, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 
 import * as MobilePreferences from "../persistence/mobile-preferences";

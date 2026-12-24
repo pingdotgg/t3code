@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { T, useGT } from "gt-react";
 import { AlertCircleIcon } from "lucide-react";

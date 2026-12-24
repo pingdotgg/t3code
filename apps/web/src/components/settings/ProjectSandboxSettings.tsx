@@ -1,7 +1,8 @@
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
-import type { SandboxStatusInput, SandboxStatusResult } from "@t3tools/contracts";
+import type { SandboxStatusInput, SandboxStatusResult } from "@t3tools/contracts/sandbox";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react";
 import { BoxIcon } from "lucide-react";
 

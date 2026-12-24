@@ -15,7 +15,7 @@ it.effect("uses an isolated profile without consulting the installed profiles", 
       appDataDirectory: "/app-data",
       isDevelopment: false,
       platform: "win32",
-      userDataDirectory: "/control-dev/electron",
+      userDataDirectoryOverride: "/control-dev/electron",
     });
     assert.equal(userDataPath, path.resolve("/control-dev/electron"));
   }).pipe(Effect.provide(Layer.merge(NodePath.layer, FileSystem.layerNoop({})))),

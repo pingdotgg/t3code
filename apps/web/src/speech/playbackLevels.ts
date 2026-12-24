@@ -19,27 +19,60 @@ export const canCapturePlayback = (audio: HTMLAudioElement) =>
 export function playbackLevels(audio: HTMLAudioElement, listener: (level: number) => void) {
   const capture = (audio as CapturableAudio).captureStream;
   if (!capture) return () => {};
-  let context: AudioContext | null = null;
+  let stream: MediaStream | null = null;
+  let meter: { context: AudioContext; analyser: AnalyserNode } | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
-  let analyser: AnalyserNode | null = null;
+  let bound: MediaStreamTrack | null = null;
   let level = 0;
   const samples = new Float32Array(SAMPLES);
   let timer: ReturnType<typeof setInterval> | undefined;
+  const stopTimer = () => {
+    if (timer === undefined) return;
+    clearInterval(timer);
+    timer = undefined;
+  };
+  const release = () => {
+    stopTimer();
+    source?.disconnect();
+    void meter?.context.close();
+    for (const track of stream?.getTracks() ?? []) track.stop();
+    stream = meter = source = bound = null;
+  };
+  const analyserFor = (track: MediaStreamTrack) => {
+    if (!meter) {
+      const context = new AudioContext();
+      meter = { context, analyser: context.createAnalyser() };
+      meter.analyser.fftSize = SAMPLES;
+    }
+    if (track !== bound) {
+      source?.disconnect();
+      bound?.stop();
+      source = meter.context.createMediaStreamSource(new MediaStream([track]));
+      source.connect(meter.analyser);
+      bound = track;
+    }
+    return meter.analyser;
+  };
   const tick = () => {
     if (audio.paused) {
       stopTimer();
       if (level) listener((level = 0));
       return;
     }
+    let analyser: AnalyserNode | null = null;
+    try {
+      // Capturing again on every tick would leak a stream per call; replacing `audio.src` adds a
+      // new live track to this one and leaves the old track live but silent.
+      stream ??= capture.call(audio);
+      const track = stream.getAudioTracks().findLast((entry) => entry.readyState === "live");
+      if (track) analyser = analyserFor(track);
+    } catch (error) {
+      stop();
+      throw error;
+    }
     if (!analyser) {
-      // A captured stream gets its audio track once the element plays.
-      const stream = capture.call(audio);
-      if (!stream.getAudioTracks().length) return;
-      context = new AudioContext();
-      source = context.createMediaStreamSource(stream);
-      analyser = context.createAnalyser();
-      analyser.fftSize = SAMPLES;
-      source.connect(analyser);
+      if (level) listener((level = 0));
+      return;
     }
     analyser.getFloatTimeDomainData(samples);
     let energy = 0;
@@ -51,11 +84,6 @@ export function playbackLevels(audio: HTMLAudioElement, listener: (level: number
     if (timer !== undefined || audio.paused) return;
     timer = setInterval(tick, READ_ALOUD_LEVEL_INTERVAL_MS);
   };
-  const stopTimer = () => {
-    if (timer === undefined) return;
-    clearInterval(timer);
-    timer = undefined;
-  };
   const handleStop = () => {
     stopTimer();
     if (level) listener((level = 0));
@@ -65,13 +93,12 @@ export function playbackLevels(audio: HTMLAudioElement, listener: (level: number
   audio.addEventListener("pause", handleStop);
   audio.addEventListener("ended", handleStop);
   startTimer();
-  return () => {
+  const stop = () => {
     audio.removeEventListener("play", startTimer);
     audio.removeEventListener("playing", startTimer);
     audio.removeEventListener("pause", handleStop);
     audio.removeEventListener("ended", handleStop);
-    stopTimer();
-    source?.disconnect();
-    void context?.close();
+    release();
   };
+  return stop;
 }

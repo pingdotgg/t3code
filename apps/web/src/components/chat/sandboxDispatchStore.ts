@@ -1,15 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProviderDriverKind,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadContextRecord,
-  ThreadId,
-  UnknownContextRecord,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ThreadContextRecord, UnknownContextRecord } from "@t3tools/contracts/composerContext";
+import * as Atom from "effect/reactivity/Atom";
 
 import type {
   ComposerFileAttachment,

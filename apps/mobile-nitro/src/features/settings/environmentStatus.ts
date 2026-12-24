@@ -15,7 +15,7 @@ import {
   isSandboxCatalogEntry,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";

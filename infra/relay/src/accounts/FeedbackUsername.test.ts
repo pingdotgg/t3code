@@ -9,10 +9,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       using directory = vi.spyOn(globalThis, "fetch");
-      const lookup = feedbackUsername(
-        Redacted.make("sk_test_fixture"),
-        "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA",
-      );
+      const lookup = feedbackUsername(Redacted.make("sk_test_fixture"));
       const user = (username: string | null, status = "verified", id = "user_alice") =>
         Response.json({
           object: "user",

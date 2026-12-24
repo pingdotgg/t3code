@@ -8,10 +8,11 @@ import {
 } from "../../../lib/androidNavigationStyle";
 
 import { useAtomValue } from "@effect/atom-react";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { ScopedTheme, ScopedVariables, Uniwind } from "uniwind";
-import type { SandboxNameStyle } from "@t3tools/contracts";
+import type { SandboxNameStyle } from "@t3tools/contracts/sandbox";
 import type { SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 
 import {

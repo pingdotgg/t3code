@@ -1,4 +1,5 @@
-import type { EnvironmentId, SandboxStatusInput } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SandboxStatusInput } from "@t3tools/contracts/sandbox";
 
 import { useEnvironmentQuery } from "../../state/query";
 import {

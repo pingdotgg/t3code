@@ -1,5 +1,5 @@
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   type SandboxAddTeamMemberInput,
   type SandboxControlPlane,
   type SandboxCreateProfileInput,
@@ -16,10 +16,11 @@ import {
   type SandboxStatusInput,
   type SandboxStatusResult,
   type SandboxTeamInput,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";

@@ -21,7 +21,7 @@ import {
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
-  secretRequestSources,
+  configuredSecretSources,
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
@@ -32,6 +32,7 @@ import {
   selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
@@ -39,19 +40,23 @@ import {
   isSecretRequestActivityGroup,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import type { AgentFeedbackPreview } from "@t3tools/contracts/agentFeedback";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import type {
+  SavedSecretRequestListResult,
+  SavedSecretRequestSummary,
+} from "@t3tools/contracts/secretRequest";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
-  type AgentFeedbackPreview,
-  AuthProvidersManageScope,
   effectiveSecretRequestPersistence,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-  type SavedSecretRequestListResult,
-  type SavedSecretRequestSummary,
-  type SecretProviderId,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -63,7 +68,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, promptSecrets } from "../../ui/uikit.ts";
+import { alert, confirmAlert, promptSecrets } from "../../ui/uikit.ts";
 import { Switch } from "../settings/controls.tsx";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
@@ -105,7 +110,7 @@ export function AgentRequestCard(props: {
 }
 
 /** A selectable chip, like apps/mobile's small Chip. */
-function Chip(props: {
+export function Chip(props: {
   readonly label: string;
   readonly selected: boolean;
   readonly disabled: boolean;
@@ -142,11 +147,27 @@ function Chip(props: {
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 const NO_SAVED_SECRETS: ReadonlyArray<SavedSecretRequestSummary> = [];
 const NO_SAVED_SECRETS_ATOM = Atom.make<
   AsyncResult.AsyncResult<SavedSecretRequestListResult, unknown>
 >(AsyncResult.initial(true)).pipe(Atom.withLabel("nitro-secret-request-card:no-saved-secrets"));
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
+
+type FillSecret = (value: string, consume: () => void) => boolean;
+const pendingRequests = new Map<string, Set<FillSecret>>();
+
+/** apps/mobile's paste fill: the newest pending one-value request in the thread takes the key. */
+export function fillPendingSecretRequest(
+  environmentId: EnvironmentId,
+  threadId: string,
+  value: string,
+  /** Takes the key out of the draft; called only once the user confirms. */
+  consume: () => void,
+) {
+  const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
+  return requests ? [...requests].reverse().some((fill) => fill(value, consume)) : false;
+}
 
 function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -187,12 +208,27 @@ function PendingSecretRequest(props: {
   const { item } = props;
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
-  const persistence = effectiveSecretRequestPersistence({
-    settings: config?.settings,
-    override: config?.secretRequestPersistenceOverride,
-  });
-  const canReuse = persistence === "reuse" && config?.secretRequestCachedReuse === true;
+  const configAtom = serverEnvironment.configValueAtom(props.environmentId);
+  const supportsReferences = useAtomValue(
+    configAtom,
+    (config) =>
+      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
+  );
+  const secretProviders = useAtomValue(
+    configAtom,
+    (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
+  );
+  const persistence = useAtomValue(configAtom, (config) =>
+    effectiveSecretRequestPersistence({
+      settings: config?.settings,
+      override: config?.secretRequestPersistenceOverride,
+    }),
+  );
+  const cachedReuse = useAtomValue(
+    configAtom,
+    (config) => config?.secretRequestCachedReuse === true,
+  );
+  const canReuse = persistence === "reuse" && cachedReuse;
   const savedResult = useAtomValue(
     canReuse
       ? serverEnvironment.savedSecretRequests({
@@ -205,9 +241,9 @@ function PendingSecretRequest(props: {
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   // A reference answers one value, so a card with fields is always typed.
   const sources =
-    multiple || !canUseReferences
+    multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
-      : secretRequestSources(config, config?.settings.secretProviders ?? {}, m);
+      : configuredSecretSources(secretProviders, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");
@@ -260,6 +296,33 @@ function PendingSecretRequest(props: {
       inFlight.current = false;
     }
   };
+  // With no inline field to fill, a pasted key is confirmed in an alert, then answers the request.
+  const fill = useEffectEvent((value: string, consume: () => void) => {
+    const [input] = inputs;
+    if (inFlight.current || source !== null || multiple || input === undefined) return false;
+    void guarded(async () => {
+      const confirmed = await confirmAlert({
+        title: item.label,
+        message: privacyNote,
+        confirmTitle: mNow(msg("Save securely")),
+      });
+      if (!confirmed) return;
+      consume();
+      await send({ type: "save", values: { [input.key]: value } });
+    });
+    return true;
+  });
+  const requestKey = `${props.environmentId}\u0000${item.threadId}`;
+  // Registers the mounted request as a paste target for this thread.
+  useEffect(() => {
+    const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
+    const take: FillSecret = (value, consume) => fill(value, consume);
+    pendingRequests.set(requestKey, requests.add(take));
+    return () => {
+      requests.delete(take);
+      if (!requests.size) pendingRequests.delete(requestKey);
+    };
+  }, [requestKey]);
   const enterValues = () =>
     guarded(async () => {
       const typed = await promptSecrets({

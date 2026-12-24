@@ -13,16 +13,17 @@ import {
   resolveSandboxSleepState,
   type SandboxSleepState,
 } from "@t3tools/client-runtime/state/sandbox-logic";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
   type SandboxEnsureEvent,
   type SandboxEntry,
   type SandboxSleepThreadSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";

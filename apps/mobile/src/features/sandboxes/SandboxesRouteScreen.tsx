@@ -14,9 +14,10 @@ import {
   summarizeSandboxUsage,
   type SandboxOwnerIdentity,
 } from "@t3tools/client-runtime/state/sandbox-logic";
-import type { EnvironmentId, SandboxEntry, SandboxProfileInfo } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SandboxEntry, SandboxProfileInfo } from "@t3tools/contracts/sandbox";
 import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";

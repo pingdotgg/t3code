@@ -15,11 +15,9 @@ import {
   type UsagePagePreferences,
   type UsagePageWindowDays,
 } from "@t3tools/client-runtime/usage-preferences";
-import {
-  withProviderUsageAccess,
-  type EnvironmentId,
-  type UsageProviderKind,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { withProviderUsageAccess } from "@t3tools/contracts/providerInstance";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -31,7 +29,7 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import {
@@ -51,7 +49,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
@@ -75,6 +72,7 @@ import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type UsageView = UsageChartMetric | "limits";
@@ -137,11 +135,8 @@ export function UsageScreen() {
   const theme = useTheme();
   const m = useMessages();
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
-  const insets = useSafeArea(
-    ...(Platform.OS === "android"
-      ? (["left", "right", "bottom"] as const)
-      : (["left", "right"] as const)),
-  );
+  const insets = useSafeArea("left", "right");
+  const listBottomPadding = useListBottomPadding(18);
   const savedUsagePreferences = useAtomValue(
     preferencesAtom,
     (preferences) => preferences.usagePagePreferences,
@@ -581,7 +576,7 @@ export function UsageScreen() {
           left: insets.left + 20,
           right: insets.right + 20,
           top: 8,
-          bottom: Platform.OS === "android" ? insets.bottom + 88 : 18,
+          bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
         {...(showingLimits || canReadDiagnostics
@@ -905,9 +900,9 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
     },
     {
       label: m(msg("Cache savings")),
-      value: formatUsd(merged.costQuality.cacheSavingsUsd, locale),
+      value: formatCacheSavings(merged.costQuality, m, locale),
       detail:
-        merged.costUsd > 0
+        merged.costQuality.cacheSavingsStatus === "complete" && merged.costUsd > 0
           ? m(
               msg`${{
                 ratio: new Intl.NumberFormat(locale, {

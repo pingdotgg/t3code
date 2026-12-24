@@ -19,7 +19,7 @@ import {
   type SandboxProfileSettingsResult,
   type SandboxStatusResult,
   type SandboxTeamResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 
 import {
   callControlPlane,

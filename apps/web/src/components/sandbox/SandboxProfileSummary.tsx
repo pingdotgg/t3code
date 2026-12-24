@@ -2,7 +2,8 @@ import {
   partitionVisibleSandboxPlugins,
   sandboxProfileSummary,
 } from "@t3tools/client-runtime/state/sandbox-marks";
-import type { EnvironmentId, SandboxProfileInfo } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SandboxProfileInfo } from "@t3tools/contracts/sandbox";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import {

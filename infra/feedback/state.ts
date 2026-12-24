@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/crypto-random-uuid -- Durable Object transitions run synchronously in storage transactions.
 import type { FeedbackFixInput, FeedbackFixReceipt } from "@t3tools/contracts/feedbackFix";
-import { scrubFeedback } from "@t3tools/shared/scrubFeedback";
+import { scrubFeedback } from "@t3tools/shared/telemetryScrub";
 import { isSha, refused, type Run } from "./control.ts";
 
 type Submission = Extract<FeedbackFixInput, { action: "submit" }>;

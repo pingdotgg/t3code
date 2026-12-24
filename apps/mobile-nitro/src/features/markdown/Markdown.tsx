@@ -1,5 +1,7 @@
+import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
-import { memo, type ReactNode, useCallback } from "react";
+import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -10,9 +12,10 @@ import {
   joinLinksJson,
   type MarkdownImage,
   markdownLinksJson,
+  markdownCitationRange,
   markdownParts,
-  markdownWithHtmlImages,
-  markdownWithMultilineFileLinks,
+  markdownWithoutFileLinks,
+  preparedMarkdown,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -65,6 +68,20 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
+// Only the iOS renderer parses with md4c; Android's links bare URLs itself.
+function preparedForRenderer(
+  text: string,
+  theme: Theme,
+  variant: MarkdownStyleVariant | undefined,
+  windowsDrivePaths: boolean | undefined,
+) {
+  if (variant === "forge") {
+    return { preparedText: markdownWithoutFileLinks(text, Platform.OS === "ios"), fileLinks: "" };
+  }
+  const preparedText = preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+  return { preparedText, fileLinks: markdownLinksJson(preparedText, fileLinkColor(theme)) };
+}
+
 let prewarmHost: T3MarkdownView | null = null;
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
@@ -73,32 +90,34 @@ export function prewarmMarkdown(
   theme: Theme,
   m: MessageResolver,
   options?: {
+    readonly variant?: MarkdownStyleVariant;
     readonly splitImages?: boolean;
     readonly width?: number;
     readonly windowsDrivePaths?: boolean;
   },
 ): void {
   if (text.trim().length === 0) return;
-  prewarmHost ??= new T3MarkdownView();
+  const host = (prewarmHost ??= new T3MarkdownView());
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
-  const windowsDrivePaths = options?.windowsDrivePaths;
-  const styleJson = markdownStyleJson(theme, m, typography, undefined, windowsDrivePaths);
-  const fileColor = fileLinkColor(theme);
-  const width = options?.width ?? 0;
-  if (options?.splitImages) {
-    const parts = markdownParts(text);
-    for (const part of parts) {
+  const { variant, windowsDrivePaths, width = 0, splitImages } = options ?? {};
+  const styleJson = markdownStyleJson(theme, m, typography, variant, windowsDrivePaths);
+  const prewarm = (source: string) => {
+    const { preparedText, fileLinks } = preparedForRenderer(
+      source,
+      theme,
+      variant,
+      windowsDrivePaths,
+    );
+    host.prewarm(preparedText, styleJson, fileLinks, width);
+  };
+  if (splitImages) {
+    for (const part of markdownParts(text)) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = markdownWithMultilineFileLinks(
-        markdownWithHtmlImages(part.text),
-        windowsDrivePaths,
-      );
-      prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+      prewarm(part.text);
     }
     return;
   }
-  const prepared = markdownWithMultilineFileLinks(markdownWithHtmlImages(text), windowsDrivePaths);
-  prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+  prewarm(text);
 }
 
 export type { MarkdownImage };
@@ -113,6 +132,7 @@ export interface MarkdownProps {
    * other link gets Open, Copy and (on iOS) Share.
    */
   readonly linkMenusJson?: string;
+  readonly onCite?: ((text: string, start: number, end: number) => void) | undefined;
   /** An item of a link's own menu chosen, by its id. */
   readonly onLinkMenuAction?: (url: string, id: string) => void;
   /** More `linksJson` entries for this document (thread and mention chips), ahead of its file links. */
@@ -136,8 +156,26 @@ const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
 const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
 
 /** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
+/**
+ * What the text parts of one split message share for Cite. One object for the
+ * life of the message, read when the user cites, so a new delta or a new `onCite`
+ * rebinds no native listener.
+ */
+interface CitationGroup {
+  readonly views: Map<number, T3MarkdownView>;
+  parts: ReturnType<typeof markdownParts>;
+  cite: MarkdownProps["onCite"];
+}
+
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
+  const [group] = useState<CitationGroup>(() => ({ views: new Map(), parts: [], cite: undefined }));
   const parts = props.renderImage ? markdownParts(props.text) : null;
+  const cite = props.onCite;
+  // A render that never commits must not change what the committed text views cite.
+  useLayoutEffect(() => {
+    group.parts = parts ?? [];
+    group.cite = cite;
+  }, [group, parts, cite]);
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
@@ -148,6 +186,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
         linkMenusJson={props.linkMenusJson}
+        onCite={props.onCite}
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
@@ -159,6 +198,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
       />
     );
   }
+  const citationGroup = props.onCite ? group : undefined;
   let imageIndex = 0;
   return (
     <View layout={PARTS_LAYOUT}>
@@ -174,6 +214,8 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             streaming={props.streaming === true && index === parts.length - 1}
             onLinkPress={props.onLinkPress}
             linkMenusJson={props.linkMenusJson}
+            citationGroup={citationGroup}
+            citationIndex={index}
             onLinkMenuAction={props.onLinkMenuAction}
             linksJson={props.linksJson}
             variant={props.variant}
@@ -194,6 +236,10 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly streaming?: boolean | undefined;
   readonly onLinkPress?: ((url: string) => void) | undefined;
   readonly linkMenusJson?: string | undefined;
+  /** Set on the text parts of a split message, which cite across their siblings. */
+  readonly citationGroup?: CitationGroup | undefined;
+  readonly citationIndex?: number | undefined;
+  readonly onCite?: MarkdownProps["onCite"];
   readonly onLinkMenuAction?: ((url: string, id: string) => void) | undefined;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
@@ -209,20 +255,42 @@ const MarkdownText = memo(function MarkdownText(props: {
   const typography = useAppearanceTypography();
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
-  const preparedText = markdownWithMultilineFileLinks(
-    markdownWithHtmlImages(props.text),
+  const { preparedText, fileLinks } = preparedForRenderer(
+    props.text,
+    theme,
+    props.variant,
     props.windowsDrivePaths,
   );
-  const linksJson = joinLinksJson(
-    props.linksJson ?? "",
-    markdownLinksJson(preparedText, fileLinkColor(theme)),
-  );
-  const { onLinkPress, onLinkMenuAction, onImagePress, onTaskListItemPress, onBlockSlotsLayout } =
-    props;
+  const linksJson = joinLinksJson(props.linksJson ?? "", fileLinks);
+  const {
+    citationGroup,
+    citationIndex = 0,
+    onCite,
+    onLinkPress,
+    onLinkMenuAction,
+    onImagePress,
+    onTaskListItemPress,
+    onBlockSlotsLayout,
+  } = props;
   const imagePress = onImagePress ?? onLinkPress;
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
       if (view === null) return;
+      citationGroup?.views.set(citationIndex, view);
+      const cite = citationGroup
+        ? (text: string, start: number, end: number) => {
+            const range = markdownCitationRange(
+              citationGroup.parts,
+              citationIndex,
+              (i) =>
+                i === citationIndex ? text : (citationGroup.views.get(i)?.citationText() ?? ""),
+              start,
+              end,
+            );
+            citationGroup.cite?.(range.text, range.start, range.end);
+          }
+        : onCite;
+      if (cite) view.setOnCite(m(msg({ context: "verb, quote selected text" })`Cite`), cite);
       if (onLinkPress !== undefined) {
         view.setOnLinkPress(onLinkPress);
       }
@@ -239,6 +307,8 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(onBlockSlotsLayout);
       }
       return () => {
+        citationGroup?.views.delete(citationIndex);
+        if (cite) view.setOnCite("", undefined);
         view.setOnLinkPress(undefined);
         view.setOnLinkMenuAction(undefined);
         view.setOnImagePress(undefined);
@@ -246,7 +316,17 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(undefined);
       };
     },
-    [onLinkPress, onLinkMenuAction, imagePress, onTaskListItemPress, onBlockSlotsLayout],
+    [
+      citationGroup,
+      citationIndex,
+      m,
+      onCite,
+      onLinkPress,
+      onLinkMenuAction,
+      imagePress,
+      onTaskListItemPress,
+      onBlockSlotsLayout,
+    ],
   );
   return (
     <NativeMarkdown

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
@@ -33,9 +33,10 @@ export function AttachmentDocumentBody(props: {
     | "needsText"
     | "retry"
     | "revision"
-  > & {
-    readonly cachedHtml?: string | null | undefined;
-  };
+  > &
+    Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents">> & {
+      readonly cachedHtml?: string | null | undefined;
+    };
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
@@ -98,20 +99,41 @@ export function AttachmentDocumentBody(props: {
         html={document.cachedHtml}
         title={props.name}
         nested={false}
+        {...document.loadEvents}
       />
     );
   }
   if (!document.uri) return null;
   if (document.kind === "epub")
-    return <EpubFilePreview key={document.uri} uri={document.uri} name={props.name} />;
+    return (
+      <EpubFilePreview
+        key={document.uri}
+        uri={document.uri}
+        name={props.name}
+        {...document.loadEvents}
+      />
+    );
   if (document.kind === "audio") {
-    return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
+    return (
+      <AudioFilePreview
+        key={document.revision}
+        uri={document.uri}
+        environmentId={props.environmentId}
+        onRetry={document.retry}
+      />
+    );
   }
   if (document.kind === "html") {
     return props.htmlRender ? (
-      <HtmlRenderWebView key={document.uri} uri={document.uri} title={props.name} nested={false} />
+      <HtmlRenderWebView
+        key={document.uri}
+        uri={document.uri}
+        title={props.name}
+        nested={false}
+        {...document.loadEvents}
+      />
     ) : (
-      <WorkspaceFileWebPreview uri={document.uri} />
+      <WorkspaceFileWebPreview uri={document.uri} {...document.loadEvents} />
     );
   }
   return (

@@ -1,7 +1,8 @@
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import { resolveEffectiveDefaultProfile } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { AuthSettingsWriteScope, type ServerSettingsPatch } from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react-native";
 
 import { CONTROL_PLANE_SANDBOX_HOST } from "../../state/sandbox-host";

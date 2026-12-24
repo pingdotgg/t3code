@@ -12,16 +12,14 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed, hasQueuedTurnStart } from "@t3tools/client-runtime/state/thread-settled";
+import { repositoryGroupingKeyOf, type ScopedProjectRef } from "@t3tools/contracts/environment";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type SandboxEntry } from "@t3tools/contracts/sandbox";
 import {
-  repositoryGroupingKeyOf,
-  type EnvironmentId,
-  type SandboxEntry,
-  type ScopedProjectRef,
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import {
   catalogEntryLabels,
   catalogEntrySshHosts,

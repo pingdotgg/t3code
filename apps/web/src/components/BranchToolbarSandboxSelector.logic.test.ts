@@ -1,4 +1,5 @@
-import { EnvironmentId, type SandboxEntry, type SandboxProfileInfo } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type SandboxEntry, type SandboxProfileInfo } from "@t3tools/contracts/sandbox";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

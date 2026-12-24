@@ -6,9 +6,11 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { SandboxNameScript } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -21,6 +23,10 @@ import {
 } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
+import {
+  providerUpdateCandidatesByEnvironmentAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+} from "./server";
 import { usePreparedConnection } from "./session";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
@@ -49,8 +55,7 @@ function projectEnvironmentPresentation(
 }
 
 export function useEnvironments() {
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
+  const isReady = useEnvironmentCatalogReady();
   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
   const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
 
@@ -59,8 +64,7 @@ export function useEnvironments() {
   );
 
   return {
-    isReady: catalog.isReady,
-    networkStatus,
+    isReady,
     environments,
     presentationById,
   };
@@ -69,6 +73,16 @@ export function useEnvironments() {
 /** Provider statuses change on every push, so they live apart from the presentations. */
 export function useEnvironmentProviders() {
   return useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+}
+
+/** Provider statuses across environments, ignoring checkedAt-only refreshes. */
+export function useEnvironmentProvidersIgnoringCheckedAt() {
+  return useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
+}
+
+/** One-click provider update targets per environment, ignoring checkedAt-only refreshes. */
+export function useProviderUpdateCandidates() {
+  return useAtomValue(providerUpdateCandidatesByEnvironmentAtom);
 }
 
 export function readEnvironmentProviders(environmentId: EnvironmentId) {
@@ -109,6 +123,60 @@ export function useEnvironment(
     : projectEnvironmentPresentation(environmentId, presentation, sandboxNameScript);
 }
 
+const NO_ENVIRONMENT_CATALOG_ATOM = Atom.make<null>(null);
+const NO_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<null>(null);
+const NO_CONNECTION_PHASE_ATOM = Atom.make<undefined>(undefined);
+
+/** Whether `environmentId` is in this client's catalog. Unrelated environment changes do not re-render. */
+export function useEnvironmentSaved(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null ? NO_ENVIRONMENT_CATALOG_ATOM : environmentCatalog.catalogValueAtom,
+    (catalog) => environmentId !== null && catalog !== null && catalog.entries.has(environmentId),
+  );
+}
+
+/** The environment's label, or null when this client has no such environment. Connection changes do not re-render. */
+export function useEnvironmentLabel(environmentId: EnvironmentId | null): string | null {
+  return useAtomValue(
+    environmentId === null ? NO_ENVIRONMENT_CATALOG_ATOM : environmentCatalog.catalogValueAtom,
+    (catalog) =>
+      environmentId === null || catalog === null
+        ? null
+        : (catalog.entries.get(environmentId)?.target.label ?? null),
+  );
+}
+
+/** Whether `environmentId` is connected. Unrelated config updates do not re-render. */
+export function useEnvironmentConnected(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? NO_CONNECTION_PHASE_ATOM
+      : environmentPresentations.connectionPhaseAtom(environmentId),
+    (phase) => phase === "connected",
+  );
+}
+
+/** Whether `environmentId` is connected and its server config has loaded. Config updates do not re-render. */
+export function useEnvironmentConnectedWithConfig(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? NO_ENVIRONMENT_PRESENTATION_ATOM
+      : environmentPresentations.presentationAtom(environmentId),
+    (presentation) =>
+      presentation?.connection.phase === "connected" && presentation.serverConfig !== null,
+  );
+}
+
+/** The machine kind the environment reports, for its icon. Unrelated config updates do not re-render. */
+export function useEnvironmentMachineKind(environmentId: EnvironmentId | null) {
+  return useAtomValue(
+    environmentId === null
+      ? NO_ENVIRONMENT_PRESENTATION_ATOM
+      : environmentPresentations.presentationAtom(environmentId),
+    (presentation) => resolveEnvironmentMachineKind(presentation?.serverConfig ?? null),
+  );
+}
+
 export function usePrimaryEnvironment(): EnvironmentPresentation | null {
   return useEnvironment(usePrimaryEnvironmentId());
 }
@@ -132,6 +200,10 @@ export function useRetainedRelayEnvironments() {
   const emptied = discovery.refreshing && discovery.environments.size === 0;
   if (!emptied && seen !== discovery.environments) setSeen(discovery.environments);
   return emptied ? seen : discovery.environments;
+}
+
+export function useEnvironmentCatalogReady() {
+  return useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
 }
 
 export function useEnvironmentIdentities() {
@@ -163,6 +235,12 @@ export function useIssuesSupported() {
 
 export function useEnvironmentMachines() {
   return useAtomValue(environmentSummaries.machineByIdAtom);
+}
+
+export function useEnvironmentMachine(environmentId: EnvironmentId | null) {
+  return useAtomValue(environmentSummaries.machineByIdAtom, (machines) =>
+    environmentId === null ? "server" : (machines.get(environmentId) ?? "server"),
+  );
 }
 
 export function useConnectedEnvironmentIds() {

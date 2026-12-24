@@ -1,5 +1,5 @@
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
 export const feedbackTargetAtom = Atom.make(

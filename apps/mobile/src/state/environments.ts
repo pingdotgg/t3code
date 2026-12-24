@@ -7,7 +7,8 @@ import {
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 
 import { environmentCatalog } from "../connection/catalog";
 import { sandboxNameScriptAtom } from "./preferences";
@@ -39,8 +40,7 @@ export function projectEnvironmentPresentation(
 }
 
 export function useEnvironments() {
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
+  const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
   const sandboxNameScript = useAtomValue(sandboxNameScriptAtom);
 
@@ -49,8 +49,7 @@ export function useEnvironments() {
   );
 
   return {
-    isReady: catalog.isReady,
-    networkStatus,
+    isReady,
     environments,
     presentationById,
   };

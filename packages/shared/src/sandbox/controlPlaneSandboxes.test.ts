@@ -1,4 +1,4 @@
-import type { SandboxEnsureEvent } from "@t3tools/contracts";
+import type { SandboxEnsureEvent } from "@t3tools/contracts/sandbox";
 import { describe, expect, it } from "@effect/vitest";
 
 import {

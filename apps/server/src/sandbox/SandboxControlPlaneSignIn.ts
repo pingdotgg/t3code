@@ -8,7 +8,7 @@ import {
   type SandboxControlPlaneSignInStart,
   type SandboxControlPlaneSignInState,
   SandboxOperationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 import {
   type ControlPlaneSession,
   createControlPlaneSignIns,

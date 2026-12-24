@@ -1,10 +1,10 @@
 import { useIsFocused } from "@react-navigation/native";
+import { nextSnoozeWakeAfter } from "@t3tools/client-runtime/state/thread-list";
 import { useState } from "react";
 
 import { usePaneRole } from "../../components/ui/Pane";
 import { useAppActive } from "../../lib/appState";
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
-import { nextSnoozeWakeAfter } from "./threadList";
 
 /**
  * The thread list's clock as an ISO timestamp. It advances on each wall-clock

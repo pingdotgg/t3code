@@ -1,12 +1,11 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ThreadId,
   type ComposerContextRecord,
-  type OrchestrationV2ConversationMessage,
-  type ServerConfig,
   type ThreadContextRecord,
   type UnknownContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import { type OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import { type ServerConfig } from "@t3tools/contracts/server";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 
 export const SHARED_THREAD_CONTEXT_KIND = "shared-thread";

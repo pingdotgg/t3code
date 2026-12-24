@@ -1,9 +1,6 @@
-import {
-  EnvironmentId,
-  type PeerLinkCreateInput,
-  type PeerLinkSummary,
-  type SandboxEnsureEvent,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type PeerLinkCreateInput, type PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import { type SandboxEnsureEvent } from "@t3tools/contracts/sandbox";
 import type { SandboxLinkTicket } from "@t3tools/shared/sandbox/controlPlane";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";

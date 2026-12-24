@@ -1,9 +1,9 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ExecutionEnvironmentDescriptor,
   ExecutionEnvironmentPlatformOs,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 
 import { browserClientOs } from "../../connection/clientMetadata";

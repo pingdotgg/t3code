@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, type SandboxEntry, type SandboxStatusResult } from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type SandboxEntry, type SandboxStatusResult } from "@t3tools/contracts/sandbox";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";

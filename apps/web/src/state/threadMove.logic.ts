@@ -1,14 +1,12 @@
 import {
   linkOriginIsFenced,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ThreadHandoff,
-  type ProjectId,
-  type ProviderDriverKind,
-  type SandboxProfileInfo,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentMachineKind, type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { type SandboxProfileInfo } from "@t3tools/contracts/sandbox";
 import { resolveEffectiveDefaultProfile } from "@t3tools/client-runtime/state/sandbox-logic";
 import { msg, mSource } from "gt-react";
 

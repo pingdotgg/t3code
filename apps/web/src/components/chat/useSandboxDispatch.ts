@@ -15,17 +15,13 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import {
-  AuthOrchestrationOperateScope,
-  AuthProvidersManageScope,
-  PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
-  type ThreadId,
-  type ModelSelection,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural, useMessages } from "gt-react";
 import { useLayoutEffect } from "react";
 
@@ -766,6 +762,7 @@ async function dispatchSandboxModel(input: PreparedPrompt): Promise<boolean> {
     supportsAttachmentUploads: sandboxConfig !== null,
     maxFileAttachmentBytes:
       sandboxConfig?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+    indirectRoute: null,
   });
   if (fileBlockReason !== null) {
     throw new Error(fileBlockReason);
@@ -1616,6 +1613,7 @@ async function dispatchWakePromptToExistingThread(input: {
     supportsAttachmentUploads: sandboxConfig !== null,
     maxFileAttachmentBytes:
       sandboxConfig?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+    indirectRoute: null,
   });
   if (fileBlockReason !== null) {
     throw new Error(fileBlockReason);

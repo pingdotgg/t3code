@@ -4,13 +4,12 @@ import {
   selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   SandboxEntry,
   SandboxStatusInput,
   SandboxStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
@@ -19,7 +18,7 @@ import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,

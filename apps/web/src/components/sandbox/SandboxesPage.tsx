@@ -13,13 +13,13 @@ import {
   type ResolvedSandboxPluginAction,
   type ResolvedSandboxPluginTag,
 } from "@t3tools/client-runtime/state/sandbox-plugin-ui";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   SandboxControlPlaneSignInState,
   SandboxEntry,
   SandboxProfileInfo,
   SandboxStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 import {
   formatSandboxUrlDisplayHost,
   normalizeSandboxPublishedUrls,
@@ -29,7 +29,8 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { getMessages, msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   AlertCircleIcon,

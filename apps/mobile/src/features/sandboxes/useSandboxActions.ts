@@ -4,12 +4,9 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type SandboxActionResult,
-  type SandboxEntry,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type SandboxActionResult, type SandboxEntry } from "@t3tools/contracts/sandbox";
 import { useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";

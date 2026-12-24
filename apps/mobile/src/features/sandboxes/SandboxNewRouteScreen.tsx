@@ -1,7 +1,7 @@
 import { useNavigation } from "@react-navigation/native";
 import { resolveEffectiveDefaultProfile } from "@t3tools/client-runtime/state/sandbox-logic";
 import { useGT } from "gt-react-native";
-import type { SandboxEnsureInput } from "@t3tools/contracts";
+import type { SandboxEnsureInput } from "@t3tools/contracts/sandbox";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";

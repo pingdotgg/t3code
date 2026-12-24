@@ -2,6 +2,15 @@ import {
   type EnvironmentId,
   IsoDateTime,
   type MessageId,
+  EnvironmentId as EnvironmentIdSchema,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId as ThreadIdSchema,
+  type ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   OrchestratorMcpFailure,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListInput,
@@ -11,9 +20,13 @@ import {
   type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadTimelineItem,
+} from "@t3tools/contracts/orchestratorMcp";
+import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   SandboxOperationError,
   type SandboxSearchSessionsInput,
   type SandboxSearchSessionsResult,
@@ -22,15 +35,8 @@ import {
   type SandboxStoredSession,
   type SandboxSyncSessionsInput,
   type SandboxSyncSessionsResult,
-  EnvironmentId as EnvironmentIdSchema,
-  NonNegativeInt,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId as ThreadIdSchema,
-  type ThreadId,
-  TrimmedNonEmptyString,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { callControlPlane } from "@t3tools/shared/sandbox/controlPlane";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -49,7 +55,8 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";

@@ -6,7 +6,8 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
 import eas from "../../apps/mobile/eas.json" with { type: "json" };
 import { usesNonExemptEncryption } from "../../apps/mobile/ios-export-compliance.ts";

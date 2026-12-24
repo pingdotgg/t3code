@@ -4,8 +4,9 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import { extractSandboxNameFromCatalogEntry } from "@t3tools/client-runtime/state/sandbox-logic";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { getMessages, msg } from "gt-react-native";
 
 import { environmentCatalog } from "../../connection/catalog";

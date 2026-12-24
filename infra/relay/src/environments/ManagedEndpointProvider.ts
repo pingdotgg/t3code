@@ -33,6 +33,7 @@ import {
 } from "../deploymentConfig.ts";
 import * as CloudflareApiPause from "./CloudflareApiPause.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+import * as ManagedEndpointConnectorTokens from "./ManagedEndpointConnectorTokens.ts";
 import * as ManagedTunnelBinding from "./ManagedTunnelBinding.ts";
 import * as ManagedTunnelLimits from "./ManagedTunnelLimits.ts";
 
@@ -156,6 +157,18 @@ export type ManagedEndpointOriginSyncResult = "ready" | "recovery_required";
 
 export type ManagedEndpointDeprovisionTarget = ManagedEndpointAllocations.ManagedEndpointAllocation;
 
+export interface ManagedEndpointReleaseInput {
+  readonly userId: string;
+  readonly environmentId: string;
+  readonly expectedTunnelId?: string;
+  readonly expectedInactiveBefore?: string;
+  readonly expectedStatus?: "inactive" | "down";
+  readonly markReleased?: boolean;
+}
+
+/** `kept` means concurrent provisioning or a live connector kept the tunnel. */
+export type ManagedEndpointReleaseOutcome = "deleted" | "gone" | "kept";
+
 export class ManagedEndpointProvider extends Context.Service<
   ManagedEndpointProvider,
   {
@@ -192,14 +205,13 @@ export class ManagedEndpointProvider extends Context.Service<
       readonly forceDisconnect?: boolean;
     }) => Effect.Effect<boolean, ManagedEndpointDeprovisioningFailed>;
     /** True means the connector token is dead; false means concurrent provisioning kept its tunnel live. */
-    readonly release: (input: {
-      readonly userId: string;
-      readonly environmentId: string;
-      readonly expectedTunnelId?: string;
-      readonly expectedInactiveBefore?: string;
-      readonly expectedStatus?: "inactive" | "down";
-      readonly markReleased?: boolean;
-    }) => Effect.Effect<boolean, ManagedEndpointDeprovisioningFailed>;
+    readonly release: (
+      input: ManagedEndpointReleaseInput,
+    ) => Effect.Effect<boolean, ManagedEndpointDeprovisioningFailed>;
+    /** Like `release`, but tells a deletion apart from a tunnel that was already gone. */
+    readonly releaseWithOutcome: (
+      input: ManagedEndpointReleaseInput,
+    ) => Effect.Effect<ManagedEndpointReleaseOutcome, ManagedEndpointDeprovisioningFailed>;
   }
 >()("t3code-relay/environments/ManagedEndpointProvider") {}
 
@@ -657,6 +669,7 @@ const make = Effect.gen(function* () {
   const dns = yield* ManagedEndpointDnsClient;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+  const connectorTokens = yield* ManagedEndpointConnectorTokens.ManagedEndpointConnectorTokens;
 
   const updateExistingDnsRecords = Effect.fnUntraced(function* (
     records: ReadonlyArray<{ readonly id: string }>,
@@ -777,10 +790,37 @@ const make = Effect.gen(function* () {
     if (Option.isNone(recorded) || recorded.value.deletedAt) {
       return Option.none<ManagedEndpointProvisioningResult>();
     }
-    const connectorToken = yield* tunnels
-      .getToken(tunnelId)
-      .pipe(Effect.mapError((cause) => failed("get-tunnel-token", cause)));
-    yield* Effect.annotateCurrentSpan({ "relay.managed_endpoint.reused_ready_tunnel": true });
+    const cachedToken = yield* connectorTokens.open(tunnelId, allocation.connectorToken);
+    let connectorToken: string;
+    if (Option.isSome(cachedToken)) {
+      connectorToken = cachedToken.value;
+    } else {
+      connectorToken = yield* tunnels
+        .getToken(tunnelId)
+        .pipe(Effect.mapError((cause) => failed("get-tunnel-token", cause)));
+      const sealed = yield* connectorTokens.seal(tunnelId, connectorToken);
+      if (Option.isSome(sealed)) {
+        // The token is already in hand; a failed cache fill only costs a fetch next time.
+        yield* allocations
+          .recordConnectorToken({
+            userId: allocation.userId,
+            environmentId: allocation.environmentId,
+            tunnelId,
+            generation: allocation.generation,
+            connectorToken: sealed.value,
+          })
+          .pipe(
+            Effect.catchTags({
+              ManagedEndpointAllocationPersistenceError: (error) =>
+                Effect.logWarning("Could not cache connector token", error),
+            }),
+          );
+      }
+    }
+    yield* Effect.annotateCurrentSpan({
+      "relay.managed_endpoint.reused_ready_tunnel": true,
+      "relay.managed_endpoint.connector_token_cached": Option.isSome(cachedToken),
+    });
     return Option.some<ManagedEndpointProvisioningResult>({
       endpoint: managedEndpointForHostname(allocation.hostname),
       runtime: {
@@ -1014,6 +1054,7 @@ const make = Effect.gen(function* () {
     }
     const tunnelId = allocation.tunnelId;
     let tunnelDeleted = false;
+    let tunnelDisconnected = false;
     const deprovision = Effect.gen(function* () {
       const dnsRecordId = allocation.dnsRecordId;
       if (dnsRecordId !== null) {
@@ -1045,7 +1086,10 @@ const make = Effect.gen(function* () {
           Effect.catchTags({
             ManagedEndpointDeprovisioningFailed: (failure) =>
               input.forceDisconnect === true && isManagedEndpointTunnelInUse(failure.cause)
-                ? tunnels.disconnect(tunnelId).pipe(
+                ? Effect.suspend(() => {
+                    tunnelDisconnected = true;
+                    return tunnels.disconnect(tunnelId);
+                  }).pipe(
                     Effect.mapError(
                       (cause) =>
                         new ManagedEndpointDeprovisioningFailed({
@@ -1108,24 +1152,29 @@ const make = Effect.gen(function* () {
         }),
         // The rollback keeps the deleted tunnel's id; mark it released so the tunnel limit stops
         // counting it. onError also covers an interrupted unlink, which rolls back the same way.
+        // A disconnect rotated the secret, so the claim also drops any token a recovery cached
+        // after reading the claimed generation.
         Effect.onError(() =>
-          tunnelDeleted
+          tunnelDeleted || tunnelDisconnected
             ? allocations
                 .claimRelease({
                   userId: input.userId,
                   environmentId: input.environmentId,
                   tunnelId,
                   generation: claimedGeneration,
-                  markReleased: true,
+                  markReleased: tunnelDeleted,
                 })
                 .pipe(
                   Effect.catch((error) =>
-                    Effect.logWarning("Failed to mark a deleted managed tunnel released", {
-                      userId: input.userId,
-                      environmentId: input.environmentId,
-                      tunnelId,
-                      error: error.message,
-                    }),
+                    Effect.logWarning(
+                      "Failed to re-claim a managed tunnel after a failed deprovision",
+                      {
+                        userId: input.userId,
+                        environmentId: input.environmentId,
+                        tunnelId,
+                        error: error.message,
+                      },
+                    ),
                   ),
                 )
             : Effect.void,
@@ -1134,15 +1183,15 @@ const make = Effect.gen(function* () {
     return Option.getOrElse(removed, () => false);
   });
 
-  interface ReleaseOutcome {
+  interface ReleaseDnsOutcome {
     dnsRecord: "none" | "freed" | "missing" | "failed";
     dnsError?: ManagedEndpointDnsClientError;
   }
-  // `outcome` tells an eviction whether the zone actually got a DNS record back.
-  const releaseTunnel = Effect.fn("relay.managed_endpoint_provider.release")(function* (
-    input: Parameters<ManagedEndpointProvider["Service"]["release"]>[0],
-    outcome?: ReleaseOutcome,
-  ) {
+  // `dnsOutcome` tells an eviction whether the zone actually got a DNS record back.
+  const releaseWithOutcome = Effect.fn("relay.managed_endpoint_provider.release")(function* (
+    input: ManagedEndpointReleaseInput,
+    dnsOutcome?: ReleaseDnsOutcome,
+  ): Effect.fn.Return<ManagedEndpointReleaseOutcome, ManagedEndpointDeprovisioningFailed> {
     yield* Effect.annotateCurrentSpan({
       "relay.user_id": input.userId,
       "relay.environment_id": input.environmentId,
@@ -1159,14 +1208,14 @@ const make = Effect.gen(function* () {
     );
     const tunnelId = allocation?.tunnelId ?? null;
     if (allocation === null || tunnelId === null) {
-      return true;
+      return "gone";
     }
     if (input.expectedTunnelId !== undefined && input.expectedTunnelId !== tunnelId) {
-      return false;
+      return "kept";
     }
     // A sweep or eviction that lost the race to another one must not count the tunnel as its own.
     if (input.expectedStatus !== undefined && allocation.tunnelReleasedAt !== null) {
-      return false;
+      return "kept";
     }
     // Claim before deleting: concurrent provisioning can advance the generation and reuse the tunnel.
     const claimedGeneration = yield* allocations
@@ -1188,7 +1237,7 @@ const make = Effect.gen(function* () {
         ),
       );
     if (claimedGeneration === null) {
-      return false;
+      return "kept";
     }
     const confirmTunnelGone = (
       failure: ManagedEndpointDeprovisioningFailed,
@@ -1211,6 +1260,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    let tunnelAlreadyGone = false;
     if (input.expectedInactiveBefore !== undefined && input.expectedStatus !== undefined) {
       const expectedStatus = input.expectedStatus;
       const inactiveBefore = input.expectedInactiveBefore;
@@ -1231,6 +1281,7 @@ const make = Effect.gen(function* () {
         }),
       );
       // A tunnel that is already gone still owes its DNS record, so it goes through the claim below.
+      tunnelAlreadyGone = Option.isNone(currentTunnel);
       if (Option.isSome(currentTunnel)) {
         const inactiveAt =
           expectedStatus === "down"
@@ -1241,7 +1292,7 @@ const make = Effect.gen(function* () {
           currentTunnel.value.status !== expectedStatus ||
           typeof inactiveAt !== "string"
         ) {
-          return false;
+          return "kept";
         }
         const inactiveTime = DateTime.make(inactiveAt);
         const cutoff = DateTime.make(inactiveBefore);
@@ -1250,7 +1301,7 @@ const make = Effect.gen(function* () {
           Option.isNone(cutoff) ||
           inactiveTime.value.epochMilliseconds > cutoff.value.epochMilliseconds
         ) {
-          return false;
+          return "kept";
         }
       }
     }
@@ -1303,7 +1354,7 @@ const make = Effect.gen(function* () {
               Effect.catch((error) => {
                 if (isManagedEndpointNotFound(error.cause))
                   return Effect.succeed("missing" as const);
-                if (outcome !== undefined) outcome.dnsError = error;
+                if (dnsOutcome !== undefined) dnsOutcome.dnsError = error;
                 return Effect.logWarning(
                   "Failed to delete a released managed endpoint's DNS record",
                   {
@@ -1315,7 +1366,7 @@ const make = Effect.gen(function* () {
                 ).pipe(Effect.as("failed" as const));
               }),
             );
-            if (outcome !== undefined) outcome.dnsRecord = dnsRecord;
+            if (dnsOutcome !== undefined) dnsOutcome.dnsRecord = dnsRecord;
           }
           return true;
         }),
@@ -1339,9 +1390,14 @@ const make = Effect.gen(function* () {
         }),
       );
     // Keep the allocation recorded so offline environments stay authorized and report offline, not unauthorized.
-    return Option.getOrElse(released, () => false);
+    if (!Option.getOrElse(released, () => false)) return "kept";
+    return tunnelAlreadyGone ? "gone" : "deleted";
   });
-  const release: ManagedEndpointProvider["Service"]["release"] = (input) => releaseTunnel(input);
+  const release: ManagedEndpointProvider["Service"]["release"] = Effect.fnUntraced(
+    function* (input) {
+      return (yield* releaseWithOutcome(input)) !== "kept";
+    },
+  );
 
   const provisionOnce = Effect.fnUntraced(function* (
     input: Parameters<ManagedEndpointProvider["Service"]["provision"]>[0],
@@ -1633,6 +1689,7 @@ const make = Effect.gen(function* () {
       });
     }
     const { dnsRecordId, dnsGeneration, connectorToken } = provisionedTunnel.value;
+    const sealedConnectorToken = yield* connectorTokens.seal(tunnel.id, connectorToken);
     const readyGeneration = yield* allocations
       .markReady({
         userId: input.userId,
@@ -1640,6 +1697,7 @@ const make = Effect.gen(function* () {
         tunnelId: tunnel.id,
         generation: dnsGeneration,
         origin: input.origin,
+        connectorToken: Option.getOrNull(sealedConnectorToken),
       })
       .pipe(
         Effect.mapError(
@@ -1754,8 +1812,8 @@ const make = Effect.gen(function* () {
           continue;
         }
         considered += 1;
-        const outcome: ReleaseOutcome = { dnsRecord: "none" };
-        const released = yield* releaseTunnel(
+        const outcome: ReleaseDnsOutcome = { dnsRecord: "none" };
+        const released = yield* releaseWithOutcome(
           {
             userId: owner.userId,
             environmentId: owner.environmentId,
@@ -1767,6 +1825,7 @@ const make = Effect.gen(function* () {
           },
           outcome,
         ).pipe(
+          Effect.map((result) => result !== "kept"),
           // A rate limit stays an error: every further candidate would claim its row, then hit the pause.
           Effect.catchIf(
             (error) => !isCloudflareRateLimited(error),
@@ -1883,6 +1942,11 @@ const make = Effect.gen(function* () {
     reconcileOrigin,
     deprovision,
     release,
+    releaseWithOutcome: Effect.fn("ManagedEndpointProvider.releaseWithOutcome")(function* (
+      input: ManagedEndpointReleaseInput,
+    ) {
+      return yield* releaseWithOutcome(input);
+    }),
     provision,
   });
 });

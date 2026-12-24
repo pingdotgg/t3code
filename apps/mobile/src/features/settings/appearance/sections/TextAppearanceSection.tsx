@@ -1,4 +1,4 @@
-import type { SandboxNameStyle } from "@t3tools/contracts";
+import type { SandboxNameStyle } from "@t3tools/contracts/sandbox";
 import {
   generateSandboxName,
   sandboxNameInRunes,

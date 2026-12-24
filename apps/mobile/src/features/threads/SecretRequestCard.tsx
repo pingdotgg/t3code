@@ -10,7 +10,7 @@ import {
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
-  secretRequestSources,
+  configuredSecretSources,
   secretRequestValue,
   type SecretRequestItem,
   type SecretRequestReply,
@@ -21,19 +21,24 @@ import {
   selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import type {
+  SavedSecretRequestListResult,
+  SavedSecretRequestSummary,
+} from "@t3tools/contracts/secretRequest";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
-  AuthProvidersManageScope,
   effectiveSecretRequestPersistence,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-  type SavedSecretRequestListResult,
-  type SavedSecretRequestSummary,
-  type SecretProviderId,
-} from "@t3tools/contracts";
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -50,11 +55,25 @@ import { Chip } from "../../components/ui/Chip";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
+type FillSecret = (value: string) => boolean;
+const pendingRequests = new Map<string, Set<FillSecret>>();
+
+/** Web's paste fill: the newest pending card in the thread with an empty secret field takes the key. */
+export function fillPendingSecretRequest(
+  environmentId: EnvironmentId,
+  threadId: string,
+  value: string,
+) {
+  const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
+  return requests ? [...requests].reverse().some((fill) => fill(value)) : false;
+}
+
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 const NO_SAVED_SECRETS: ReadonlyArray<SavedSecretRequestSummary> = [];
 const NO_SAVED_SECRETS_ATOM = Atom.make<
   AsyncResult.AsyncResult<SavedSecretRequestListResult, unknown>
 >(AsyncResult.initial(true)).pipe(Atom.withLabel("mobile-secret-request-card:no-saved-secrets"));
+const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 
 export function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -106,12 +125,27 @@ function PendingSecretRequestForm(props: {
   });
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
-  const persistence = effectiveSecretRequestPersistence({
-    settings: config?.settings,
-    override: config?.secretRequestPersistenceOverride,
-  });
-  const canReuse = persistence === "reuse" && config?.secretRequestCachedReuse === true;
+  const configAtom = serverEnvironment.configValueAtom(props.environmentId);
+  const supportsReferences = useAtomValue(
+    configAtom,
+    (config) =>
+      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
+  );
+  const secretProviders = useAtomValue(
+    configAtom,
+    (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
+  );
+  const persistence = useAtomValue(configAtom, (config) =>
+    effectiveSecretRequestPersistence({
+      settings: config?.settings,
+      override: config?.secretRequestPersistenceOverride,
+    }),
+  );
+  const cachedReuse = useAtomValue(
+    configAtom,
+    (config) => config?.secretRequestCachedReuse === true,
+  );
+  const canReuse = persistence === "reuse" && cachedReuse;
   const savedResult = useAtomValue(
     canReuse
       ? serverEnvironment.savedSecretRequests({
@@ -124,9 +158,9 @@ function PendingSecretRequestForm(props: {
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   // A reference answers one value, so a card with fields is always typed.
   const sources =
-    multiple || !canUseReferences
+    multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
-      : secretRequestSources(config, config?.settings.secretProviders ?? {}, m);
+      : configuredSecretSources(secretProviders, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
@@ -145,6 +179,27 @@ function PendingSecretRequestForm(props: {
     item.cachedSecret === undefined
       ? compatibleSaved
       : compatibleSaved.filter((entry) => entry.id !== item.cachedSecret!.id);
+  const fill = useEffectEvent((value: string) => {
+    if (inFlight.current || source !== null) return false;
+    const input = inputs.find(
+      (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
+    );
+    if (!input) return false;
+    setError(null);
+    setValues((current) => ({ ...current, [input.key]: value }));
+    return true;
+  });
+  const requestKey = `${props.environmentId}\u0000${item.threadId}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the mounted request as a paste target for this thread
+  useEffect(() => {
+    const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
+    const take = (value: string) => fill(value);
+    pendingRequests.set(requestKey, requests.add(take));
+    return () => {
+      requests.delete(take);
+      if (!requests.size) pendingRequests.delete(requestKey);
+    };
+  }, [requestKey]);
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);

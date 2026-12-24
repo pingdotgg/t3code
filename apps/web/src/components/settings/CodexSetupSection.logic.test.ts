@@ -6,12 +6,9 @@ import {
   type ConnectionTarget,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import {
-  EnvironmentId,
-  type ExecutionEnvironmentDescriptor,
-  type ProviderAuthState,
-  type ProviderInstallState,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import { describe, expect, it } from "vite-plus/test";
 
 import { desktopLocalConnectionId } from "../../connection/desktopLocal";

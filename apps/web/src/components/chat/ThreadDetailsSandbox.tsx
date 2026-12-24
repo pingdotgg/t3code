@@ -5,7 +5,8 @@ import {
   selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, SandboxPublishedUrl, SandboxStatusInput } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SandboxPublishedUrl, SandboxStatusInput } from "@t3tools/contracts/sandbox";
 import {
   formatSandboxUrlDisplayHost,
   normalizeSandboxPublishedUrls,

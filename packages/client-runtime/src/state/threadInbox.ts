@@ -16,6 +16,7 @@ type WorkingThreadInput = Pick<
   | "hasPendingApprovals"
   | "hasPendingUserInput"
   | "pendingSubagentRequest"
+  | "pendingGuestMessageCount"
   | "interactionMode"
   | "latestRun"
   | "runtime"
@@ -26,6 +27,23 @@ type WorkingThreadInput = Pick<
 };
 
 function isThreadWorkingWithSleepState(
+  thread: WorkingThreadInput,
+  sandboxSleepState: SandboxSleepState | null | undefined,
+): boolean {
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
+  return isThreadRunWorkingWithSleepState(thread, sandboxSleepState);
+}
+
+export function isThreadWorking(thread: WorkingThreadInput): boolean {
+  return isThreadWorkingWithSleepState(thread, thread.sandboxSleepState);
+}
+
+/** Like `isThreadWorking`, but a pending guest request does not pause the run itself. */
+export function isThreadRunWorking(thread: WorkingThreadInput): boolean {
+  return isThreadRunWorkingWithSleepState(thread, thread.sandboxSleepState);
+}
+
+function isThreadRunWorkingWithSleepState(
   thread: WorkingThreadInput,
   sandboxSleepState: SandboxSleepState | null | undefined,
 ): boolean {
@@ -46,10 +64,6 @@ function isThreadWorkingWithSleepState(
     run.status !== "waiting" &&
     thread.runtime?.activeRunId !== run.runId;
   return !(thread.interactionMode === "plan" && thread.hasActionableProposedPlan && runSettled);
-}
-
-export function isThreadWorking(thread: WorkingThreadInput): boolean {
-  return isThreadWorkingWithSleepState(thread, thread.sandboxSleepState);
 }
 
 /**

@@ -1,13 +1,11 @@
+import { CommandId, type ThreadId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
-  type OrchestratorMcpImportedMessage,
-  type Project,
-  ThreadHandoffError,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type OrchestratorMcpImportedMessage } from "@t3tools/contracts/orchestratorMcp";
+import { type Project } from "@t3tools/contracts/project";
+import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

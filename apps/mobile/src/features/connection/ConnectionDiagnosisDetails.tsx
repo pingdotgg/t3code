@@ -13,9 +13,9 @@ import {
   catalogEntryDisplayLabel,
   isSandboxCatalogEntry,
 } from "@t3tools/client-runtime/state/sandbox-logic";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import Constants from "expo-constants";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 

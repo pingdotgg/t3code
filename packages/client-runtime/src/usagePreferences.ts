@@ -1,10 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ProviderDriverKind,
   ProviderUsageAccess,
-  UsageProviderKind,
   isProviderDriverKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { UsageProviderKind } from "@t3tools/contracts/usage";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

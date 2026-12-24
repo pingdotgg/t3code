@@ -1,4 +1,6 @@
-import type { EnvironmentId, EnvironmentMachineKind, SandboxEntry } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { SandboxEntry } from "@t3tools/contracts/sandbox";
 import {
   normalizeRepoIdentifier,
   rankSandboxesForProject,

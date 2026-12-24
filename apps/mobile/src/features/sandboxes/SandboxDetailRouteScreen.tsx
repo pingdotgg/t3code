@@ -15,7 +15,7 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useThreadShells } from "../../state/entities";
 import { sandboxNameScriptAtom } from "../../state/preferences";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -151,7 +151,7 @@ export function SandboxDetailRouteScreen({ route }: StaticScreenProps<{ readonly
                   <ListRow
                     key={thread.id}
                     label={thread.title}
-                    detail={relativeTime(thread.updatedAt, now, m)}
+                    detail={formatCompactRelativeTime(thread.updatedAt, m, now)}
                     onPress={() =>
                       selectDetail({
                         name: "Thread",

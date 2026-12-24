@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import { CLI_RELEASE_FEED_URL } from "@t3tools/shared/cliRelease";
 
 import { updateMirror } from "./managedUpdates.ts";

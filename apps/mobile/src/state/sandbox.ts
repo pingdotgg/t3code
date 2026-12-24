@@ -27,14 +27,12 @@ import {
   matchSandboxConnectedEnvironment,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS } from "@t3tools/contracts/settings";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  AuthOrchestrationOperateScope,
-  CommandId,
-  DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProviderDriverKind,
-  ProjectId,
   type SandboxActionResult,
   type SandboxAddTeamMemberInput,
   type SandboxConnectionInfo,
@@ -55,13 +53,15 @@ import {
   type SandboxStatusInput,
   type SandboxStatusResult,
   type SandboxTeamResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 import type { ControlPlaneFetch } from "@t3tools/shared/sandbox/controlPlane";
 import * as ControlPlaneSandboxes from "@t3tools/shared/sandbox/controlPlaneSandboxes";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useAtomValue } from "@effect/atom-react";
 import { fetch as expoFetch, type FetchRequestInit } from "expo/fetch";
 import { type M, getMessages, msg } from "gt-react-native";

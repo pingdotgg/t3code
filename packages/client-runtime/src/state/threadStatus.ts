@@ -1,4 +1,4 @@
-import type { SandboxSleepThreadSnapshot } from "@t3tools/contracts";
+import type { SandboxSleepThreadSnapshot } from "@t3tools/contracts/sandbox";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import {
   resolveThreadConnectionStatus,

@@ -17,7 +17,7 @@ import {
   type SandboxTeamMember,
   type SandboxTeamProgram,
   type SandboxTeamResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";

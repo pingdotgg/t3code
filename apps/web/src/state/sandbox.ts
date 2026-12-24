@@ -36,11 +36,11 @@ import {
   sandboxProfileMemoryKey,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProviderDriverKind,
   type SandboxAddTeamMemberInput,
   type SandboxConnectionInfo,
   type SandboxCreateProfileInput,
@@ -58,15 +58,16 @@ import {
   type SandboxStatusInput,
   type SandboxStatusResult,
   type SandboxTeamInput,
-  type ScopedThreadRef,
-  type ServerProvider,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ServerProvider } from "@t3tools/contracts/server";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";

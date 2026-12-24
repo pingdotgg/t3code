@@ -7,12 +7,12 @@ import {
   sandboxProfileSummary,
   type SandboxMarkInfo,
 } from "@t3tools/client-runtime/state/sandbox-marks";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   SandboxEnsureInput,
   SandboxEntry,
   SandboxProfileInfo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 import { generateSandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { Image } from "expo-image";
 import { useGT, useMessages } from "gt-react-native";

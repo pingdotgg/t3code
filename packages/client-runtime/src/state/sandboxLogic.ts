@@ -1,13 +1,13 @@
 import {
   SANDBOX_CREATED_BY_TAG_KEY,
-  type EnvironmentId,
   type SandboxConnectionInfo,
   type SandboxEntry,
   type SandboxProfileInfo,
   type SandboxProfileProvider,
   type SandboxStatusResult,
   sandboxNameFromLabel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   mergeSandboxProviders,
   validateSandboxProviderName,

@@ -9,17 +9,17 @@ import {
   collectSandboxProviders,
   resolveEffectiveDefaultProfile,
 } from "@t3tools/client-runtime/state/sandbox-logic";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   SandboxProfileInfo,
   SandboxProfileProvider,
   SandboxProfileSetting,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandbox";
 import {
   validateProfileName,
   validateSandboxProviderName,
 } from "@t3tools/shared/sandbox/controlPlane";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS } from "@t3tools/contracts/settings";
 import { part, plural, T, useGT } from "gt-react-native";
 import { useState } from "react";

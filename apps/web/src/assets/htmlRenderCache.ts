@@ -5,7 +5,7 @@ import {
   HTML_RENDER_CACHE_MAX_ENTRIES,
   htmlRenderCacheKey,
 } from "@t3tools/client-runtime/html-render-cache";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const DATABASE_NAME = "t3code:html-renders";
 const DATABASE_VERSION = 1;

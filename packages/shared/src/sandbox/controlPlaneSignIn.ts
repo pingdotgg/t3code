@@ -3,7 +3,7 @@
  * login` does: OIDC discovery, a device code (RFC 8628), then the refresh token. No issuer is
  * known here; the S3 server (for pages) and the mobile app both run it.
  */
-import { type SandboxControlPlane, SandboxOperationError } from "@t3tools/contracts";
+import { type SandboxControlPlane, SandboxOperationError } from "@t3tools/contracts/sandbox";
 
 import {
   controlPlaneBase,

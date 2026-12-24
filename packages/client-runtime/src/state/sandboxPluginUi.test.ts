@@ -1,4 +1,4 @@
-import { SandboxEntry, SandboxProfileInfo } from "@t3tools/contracts";
+import { SandboxEntry, SandboxProfileInfo } from "@t3tools/contracts/sandbox";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

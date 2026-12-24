@@ -5,19 +5,21 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { HttpClient } from "effect/http";
+import type * as HttpClient from "effect/http/HttpClient";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentCloudEndpointUnavailableError,
-  type EnvironmentCloudLinkStateResult,
-  type EnvironmentConnectReachability,
   EnvironmentHttpBadRequestError,
   EnvironmentHttpConflictError,
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-  EnvironmentId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentConnectHttp";
+import {
+  EnvironmentCloudEndpointUnavailableError,
+  type EnvironmentCloudLinkStateResult,
+  type EnvironmentConnectReachability,
+} from "@t3tools/contracts/environmentHttp";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   type RelayEnvironmentLinkResponse,
   type RelayManagedEndpointProviderKind,
@@ -132,7 +134,7 @@ function decodedRelayClientError(message: string, m: M) {
   return (cause: ManagedRelay.ManagedRelayClientError) => {
     const failed = cause._tag === "ManagedRelayRequestFailedError" ? cause : undefined;
     const traceId = "traceId" in cause ? cause.traceId : undefined;
-    const detail = (failed && relayRequestFailureDetail(failed)) ?? cause.message;
+    const detail = (failed && relayRequestFailureDetail(failed, m)) ?? cause.message;
     return new CloudEnvironmentLinkError({
       message: detail ? m(msg`${{ message }}: ${{ detail }}`) : message,
       cause,
