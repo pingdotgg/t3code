@@ -5411,6 +5411,159 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
 
       assert.lengthOf(continuationRequests, 1);
       assert.equal(continuationRequests[0]?.threadId, harness.defaultThreadId);
+
+      const { turn, terminal } = yield* thread.turn("Background task completed.", {
+        messageId: continuationRequests[0]!.messageId!,
+        createdBy: "agent",
+        creationSource: "provider",
+      });
+      assert.equal(terminal.status, "completed");
+      assert.equal(harness.assistantText(turn), "QUEUED");
+      assert.deepEqual(
+        harness
+          .eventsOf("message.updated")
+          .flatMap(({ message }) =>
+            message.role === "user" && message.runId === turn.runId ? [message.text] : [],
+          ),
+        ["Reply with the word QUEUED."],
+      );
+      assert.lengthOf(
+        controller.requests().filter(({ method }) => method === "turn/start"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("records back-to-back queued turns, their subagents and their approvals", () =>
+    Effect.gen(function* () {
+      const {
+        harness,
+        thread,
+        controller,
+        continuationRequests,
+        hasPendingBackgroundWork,
+        nativeThreadId,
+      } = yield* openCodexHarness({
+        scenario: "codex-external-queue-children",
+        runtimePolicy: { runtimeMode: "approval-required" },
+      });
+      yield* thread.turn("Start.");
+      const first = { threadId: nativeThreadId(), turnId: "queued-turn-1" };
+      const second = { threadId: nativeThreadId(), turnId: "queued-turn-2" };
+      const child = { threadId: "queued-child-thread", turnId: "queued-child-turn" };
+      yield* controller.emitTurnStarted(first);
+      yield* controller.emitSubagentStarted({
+        parentThreadId: first.threadId,
+        parentTurnId: first.turnId,
+        childThreadId: child.threadId,
+        childTurnId: child.turnId,
+      });
+      yield* controller.emitTextTurn({ ...child, text: "CHILD" });
+      yield* controller.emitTextTurn({ ...first, text: "FIRST" });
+      yield* controller.emitTurnStarted(second);
+      const approval = yield* controller
+        .sendServerRequest("item/commandExecution/requestApproval", {
+          ...second,
+          itemId: "queued-command",
+          command: "touch file",
+          cwd: "/workspace",
+          startedAtMs: 1_782_622_440_000,
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      assert.lengthOf(continuationRequests, 2);
+      assert.isTrue(yield* hasPendingBackgroundWork);
+
+      const continuation = (index: number) =>
+        thread.startTurn("Background task completed.", {
+          messageId: continuationRequests[index]!.messageId!,
+          createdBy: "agent",
+          creationSource: "provider",
+        });
+      const firstRun = yield* continuation(0);
+      yield* firstRun.awaitTerminal();
+      assert.equal(harness.assistantText(firstRun), "FIRST");
+      const [subagent] = harness.subagents().slice(-1);
+      assert.equal(subagent?.status, "completed");
+      assert.equal(subagent?.result, "CHILD");
+
+      const secondRun = yield* continuation(1);
+      const request = yield* secondRun.awaitRequest();
+      yield* secondRun.respond({ requestId: request.id, decision: "accept" });
+      assert.deepEqual(yield* Fiber.join(approval), { decision: "accept" });
+      yield* controller.emitTextTurn({ ...second, text: "SECOND" });
+      yield* secondRun.awaitTerminal();
+      assert.equal(harness.assistantText(secondRun), "SECOND");
+      assert.isFalse(yield* hasPendingBackgroundWork);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "stops a queued turn and its subagents when its run is cancelled before it starts",
+    () =>
+      Effect.gen(function* () {
+        const interrupts = yield* Queue.unbounded<string>();
+        const {
+          thread,
+          controller,
+          continuationRequests,
+          hasPendingBackgroundWork,
+          nativeThreadId,
+        } = yield* openCodexHarness({
+          scenario: "codex-external-queue-cancelled",
+          client: {
+            onTurnInterrupt: ({ turnId }) => Queue.offer(interrupts, turnId).pipe(Effect.asVoid),
+          },
+        });
+        yield* thread.turn("Start.");
+        const queued = { threadId: nativeThreadId(), turnId: "queued-turn" };
+        yield* controller.emitTurnStarted(queued);
+        yield* controller.emitSubagentStarted({
+          parentThreadId: queued.threadId,
+          parentTurnId: queued.turnId,
+          childThreadId: "queued-child-thread",
+          childTurnId: "queued-child-turn",
+        });
+        yield* continuationRequests[0]!.onRunEndedWithoutStarting!();
+        assert.sameMembers(
+          [yield* Queue.take(interrupts), yield* Queue.take(interrupts)],
+          ["queued-turn", "queued-child-turn"],
+        );
+        assert.isFalse(yield* hasPendingBackgroundWork);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("gives a queued turn to a message Codex adds to it", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller, continuationRequests, nativeThreadId } =
+        yield* openCodexHarness({
+          scenario: "codex-external-queue-joined",
+          client: {
+            onRequest: (method, params, _controller, fallback) =>
+              method === "turn/start" && JSON.stringify(params).includes("Join.")
+                ? Effect.succeed({
+                    turn: {
+                      id: "queued-turn",
+                      items: [],
+                      itemsView: "notLoaded",
+                      status: "inProgress",
+                      error: null,
+                      startedAt: null,
+                      completedAt: null,
+                      durationMs: null,
+                    },
+                  })
+                : fallback(),
+          },
+        });
+      yield* thread.turn("Start.");
+      const queued = { threadId: nativeThreadId(), turnId: "queued-turn" };
+      yield* controller.emitTurnStarted(queued);
+      const joined = yield* thread.startTurn("Join.");
+      yield* controller.emitTextTurn({ ...queued, text: "BOTH" });
+      yield* joined.awaitTerminal();
+      assert.equal(harness.assistantText(joined), "BOTH");
+      const dispatched = yield* continuationRequests[0]!.dispatchIfCurrent!(Effect.void);
+      assert.isTrue(Option.isNone(dispatched));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
