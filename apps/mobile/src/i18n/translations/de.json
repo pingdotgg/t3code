@@ -7352,7 +7352,7 @@
   "2bc57a197d6e6d26": "Anweisungen an den Prompt für die Namensgebung anhängen.",
   "e476c7992bc7bd3e": "Datenbankspeicher zurückgewinnen",
   "28a7fc63df8afd24": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde.",
-  "60edca873aeab5aa": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde. Führe den Befehl auf jedem Rechner aus, um ihn zurückzugewinnen. Dabei wird der Hintergrunddienst neu gestartet. Beende zuerst die Desktop-App, falls sie die Umgebung hostet.",
+  "627edeaa6c3ac7d9": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde. Zeigt ein Rechner einen Befehl, führe ihn dort aus. Dabei wird der Hintergrunddienst neu gestartet. Beende zuerst die Desktop-App, falls sie die Umgebung hostet.",
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Issue-Tracker · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",

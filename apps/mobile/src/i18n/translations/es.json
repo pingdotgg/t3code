@@ -7192,7 +7192,7 @@
   "2bc57a197d6e6d26": "Añade instrucciones al prompt de nombres.",
   "e476c7992bc7bd3e": "Recuperar espacio de la base de datos",
   "28a7fc63df8afd24": "Estas bases de datos aún ocupan el espacio liberado al limpiar el historial.",
-  "60edca873aeab5aa": "Estas bases de datos aún ocupan el espacio liberado al limpiar el historial. Ejecuta el comando en cada máquina para recuperarlo. Reinicia el servicio en segundo plano. Si la app de escritorio aloja el entorno, ciérrala primero.",
+  "627edeaa6c3ac7d9": "Estas bases de datos aún ocupan el espacio liberado al limpiar el historial. Si una máquina muestra un comando, ejecútalo allí. Reinicia el servicio en segundo plano. Si la app de escritorio aloja el entorno, ciérrala primero.",
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Gestores de issues · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",

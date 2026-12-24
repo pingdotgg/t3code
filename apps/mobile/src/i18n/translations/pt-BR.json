@@ -7158,7 +7158,7 @@
   "2bc57a197d6e6d26": "Acrescenta instruções ao prompt de nomenclatura.",
   "e476c7992bc7bd3e": "Recuperar espaço do banco de dados",
   "28a7fc63df8afd24": "Estes bancos de dados ainda retêm o espaço liberado pela limpeza do histórico.",
-  "60edca873aeab5aa": "Estes bancos de dados ainda retêm o espaço liberado pela limpeza do histórico. Execute o comando em cada máquina para recuperá-lo. Isso reinicia o serviço em segundo plano. Feche o app desktop antes se ele hospedar o ambiente.",
+  "627edeaa6c3ac7d9": "Estes bancos de dados ainda retêm o espaço liberado pela limpeza do histórico. Se uma máquina mostrar um comando, execute-o nela. Isso reinicia o serviço em segundo plano. Feche o app desktop antes se ele hospedar o ambiente.",
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Rastreadores de issues · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",

@@ -8240,7 +8240,7 @@
   "eb7bc66b7b9b37bf": "Databas",
   "42753134eeeb6c33": "Återta frigjort databasutrymme",
   "28a7fc63df8afd24": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning.",
-  "60edca873aeab5aa": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning. Kör kommandot på varje dator för att återta det. Det startar om bakgrundstjänsten. Avsluta skrivbordsappen först om den är värd för miljön.",
+  "627edeaa6c3ac7d9": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning. Om en dator visar ett kommando kör du det där. Det startar om bakgrundstjänsten. Avsluta skrivbordsappen först om den är värd för miljön.",
   "63e94f9165c2d8be": [["amount"], " på ", ["environment"]],
   "5e566004b35a229c": ["Återtar ", ["amount"], " på ", ["environment"]],
   "b1212aaa86cd9e37": ["T3 Code där startar om och är tillbaka om cirka ", ["minutes"], " min."],

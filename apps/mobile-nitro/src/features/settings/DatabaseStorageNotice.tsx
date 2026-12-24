@@ -11,7 +11,6 @@ import { msg } from "gt-i18n";
 import { useState } from "react";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -31,26 +30,19 @@ export function DatabaseStorageNotice(props: { readonly targets: ReadonlyArray<S
       JSON.stringify(props.targets.map((target) => target.environmentId)),
     ),
   );
-  const dismissed = useAtomValue(
-    preferencesAtom,
-    (preferences) => preferences.dismissedDatabaseStorageNotices,
-  );
-  const visible = recommendations.filter(
-    (recommendation) => !dismissed.includes(recommendation.environmentId),
-  );
-  if (visible.length === 0) return null;
+  if (recommendations.length === 0) return null;
   return (
     <GroupedSection
       title={m(msg("Reclaim database space"))}
       footer={m(
-        visible.every((recommendation) => recommendation.reclaimable)
+        recommendations.every((recommendation) => recommendation.reclaimable)
           ? msg("These databases still hold space freed by history cleanup.")
           : msg(
-              "These databases still hold space freed by history cleanup. Run the command on each machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.",
+              "These databases still hold space freed by history cleanup. If a machine shows a command, run it there. It restarts the background service. Quit the desktop app first if it hosts the environment.",
             ),
       )}
     >
-      {visible.map(({ environmentId, status, reclaimable }) => {
+      {recommendations.map(({ environmentId, status, reclaimable }) => {
         const label =
           props.targets.find((target) => target.environmentId === environmentId)?.label ?? "";
         const amount = m(msg`${{ size: gib.format(status.reclaimableBytes / 1024 ** 3) }} GiB`);
@@ -74,20 +66,6 @@ export function DatabaseStorageNotice(props: { readonly targets: ReadonlyArray<S
           />
         );
       })}
-      <GroupedRow
-        icon="xmark"
-        title={m(msg("Dismiss"))}
-        onPress={() =>
-          void savePreferences({
-            dismissedDatabaseStorageNotices: [
-              ...new Set([
-                ...readPreferences().dismissedDatabaseStorageNotices,
-                ...visible.map((recommendation) => recommendation.environmentId),
-              ]),
-            ],
-          })
-        }
-      />
     </GroupedSection>
   );
 }

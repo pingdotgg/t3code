@@ -6956,7 +6956,7 @@
   "2bc57a197d6e6d26": "Lägg till instruktioner i namngivningsprompten.",
   "e476c7992bc7bd3e": "Återta databasutrymme",
   "28a7fc63df8afd24": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning.",
-  "60edca873aeab5aa": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning. Kör kommandot på varje dator för att återta det. Det startar om bakgrundstjänsten. Avsluta skrivbordsappen först om den är värd för miljön.",
+  "627edeaa6c3ac7d9": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning. Om en dator visar ett kommando kör du det där. Det startar om bakgrundstjänsten. Avsluta skrivbordsappen först om den är värd för miljön.",
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Ärendehanterare · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
