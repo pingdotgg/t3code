@@ -846,6 +846,7 @@ it.effect.each<{
         })
         .pipe(Effect.exit, Effect.forkScoped);
       const request = yield* Queue.take(received);
+      const fails = tabId === null && operation !== "status";
       const reply = {
         clientId: "client-1",
         connectionId: request.connectionId,
@@ -853,7 +854,7 @@ it.effect.each<{
       };
       const answer = broker
         .respond(
-          tabId === null && operation !== "status"
+          fails
             ? {
                 ...reply,
                 ok: false,
@@ -861,7 +862,10 @@ it.effect.each<{
               }
             : { ...reply, ok: true, result: { tabId } },
         )
-        .pipe(Effect.andThen(Fiber.join(fiber)));
+        .pipe(
+          Effect.andThen(Fiber.join(fiber)),
+          Effect.map((exit) => expect(exit._tag).toBe(fails ? "Failure" : "Success")),
+        );
       return { request, answer };
     });
     if (!row.fresh) yield* (yield* ask(openReused)).answer;
