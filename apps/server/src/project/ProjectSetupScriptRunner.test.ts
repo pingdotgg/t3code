@@ -728,6 +728,21 @@ describe.skipIf(!fishAvailable)("fish setup completion", () => {
     }).pipe(Effect.provide(NodePtyAdapter.layer.pipe(Layer.provide(NodeServices.layer)))),
   );
 
+  it.live("runs no part of a script fish cannot parse", () =>
+    Effect.gen(function* () {
+      const ptyAdapter = yield* PtyAdapter.PtyAdapter;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const ran = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "t3-fish-" }), "ran");
+      // The stray `end` and `begin` pair up with a wrapper's own block keywords.
+      const command = `echo before\nend\necho ran >> '${ran}'\nbegin`;
+      const { completion } = yield* setup({ command, shell: "fish", ptyAdapter });
+      const result = yield* completion.pipe(Effect.timeoutOption("8 seconds"));
+      assert.isTrue(Option.isSome(result) && result.value.exitCode !== 0);
+      assert.isFalse(yield* fs.exists(ran));
+    }).pipe(Effect.provide(NodePtyAdapter.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+  );
+
   it.live("expands an abbreviation the way a typed command does", () =>
     Effect.gen(function* () {
       const ptyAdapter = yield* PtyAdapter.PtyAdapter;

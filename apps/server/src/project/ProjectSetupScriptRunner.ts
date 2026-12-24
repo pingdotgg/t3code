@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -264,7 +265,7 @@ function wrapCommandForCompletion(
       ].join("; ");
     }
     case "fish":
-      return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status; functions -e ${FISH_REJECTED}`;
+      return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
         char === '"' || char === "\\" ? `\\${char}` : `\\u{${char.charCodeAt(0).toString(16)}}`,
@@ -284,16 +285,12 @@ function wrapCommandForCompletion(
   }
 }
 
-const FISH_PARSED = "parsed";
-const FISH_REJECTED = "__t3_setup_rejected";
-
-// Fish's editor keeps a line it rejects, or waits for more of one it finds unfinished, and the
-// sentinel typed after it never runs. `eval` refuses an unfinished script before running any of it
-// (the `if false` body is parsed, never run); `fish_posterror` reports what only the editor rejects.
-function fishParseCheck(command: string, sentinel: string): string {
-  const script = command.replace(/\r\n/g, "\n").replace(/[\\']/g, "\\$&");
-  const report = `printf '\\n${sentinel}%s\\n'`;
-  return `eval 'if false\n${script}\nend'; and function ${FISH_REJECTED} --on-event fish_posterror; functions -e ${FISH_REJECTED}; ${report} 1; end; and ${report} ${FISH_PARSED}; or ${report} $status`;
+// Fish's editor keeps a script it cannot parse, or waits for more of one it finds unfinished, and
+// the sentinel typed after it never runs. Such a script is not typed: this line shows the error
+// fish's own parser gives for it and reports that through the sentinel.
+function fishRejectionLine(shell: string, command: string, sentinel: string): string {
+  const quote = (text: string) => `'${text.replace(/[\\']/g, "\\$&")}'`;
+  return `${quote(shell)} --no-execute -c ${quote(command.replace(/\r\n/g, "\n"))}; and false; or printf '\\n${sentinel}%s\\n' $status`;
 }
 
 /** @public */
@@ -303,6 +300,7 @@ export const make = Effect.gen(function* () {
   const terminalManager = yield* TerminalManager.TerminalManager;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
   const serviceScope = yield* Effect.scope;
 
   const observeTerminalCompletion = Effect.fn("ProjectSetupScriptRunner.observeTerminalCompletion")(
@@ -311,7 +309,6 @@ export const make = Effect.gen(function* () {
       readonly terminalId: string;
       readonly sentinel: string;
       readonly sentinelPattern: RegExp;
-      readonly parsedMarker: string;
       /**
        * The shell echoes typed input after its prompt or indent; a line ending with one of these
        * there is the wrapper. Output that only ends like a script line (`}`, `end`) is not.
@@ -325,7 +322,6 @@ export const make = Effect.gen(function* () {
       // A line editor's redraw also needs bracketed paste back on: zsh enables it after drawing the
       // prompt, bash before it, often in a separate write.
       const promptReturned = yield* Deferred.make<void>();
-      const scriptParsed = yield* Deferred.make<boolean>();
       let lineBuffer = "";
       let settled = false;
       let lineEditor = false;
@@ -336,8 +332,7 @@ export const make = Effect.gen(function* () {
         Effect.suspend(() => {
           if (settled) return Effect.void;
           settled = true;
-          return Deferred.succeed(scriptParsed, false).pipe(
-            Effect.andThen(Clock.currentTimeMillis),
+          return Clock.currentTimeMillis.pipe(
             Effect.flatMap((nowMs) =>
               Deferred.succeed(done, {
                 exitCode,
@@ -351,7 +346,6 @@ export const make = Effect.gen(function* () {
 
       const handleLine = (rawLine: string) =>
         Effect.suspend(() => {
-          if (rawLine.includes(input.parsedMarker)) return Deferred.succeed(scriptParsed, true);
           const sentinel = input.sentinelPattern.exec(rawLine);
           if (sentinel) {
             const parsed = Number(sentinel[1]);
@@ -424,14 +418,7 @@ export const make = Effect.gen(function* () {
       const expectLineEditor = Effect.sync(() => {
         lineEditor = true;
       });
-      return {
-        completion,
-        unsubscribe,
-        flushPartialLine,
-        abandon,
-        expectLineEditor,
-        scriptParsed: Deferred.await(scriptParsed),
-      };
+      return { completion, unsubscribe, flushPartialLine, abandon, expectLineEditor };
     },
   );
 
@@ -605,7 +592,6 @@ export const make = Effect.gen(function* () {
             terminalId,
             sentinel: completionSentinel(completionToken),
             sentinelPattern: completionSentinelPattern(completionToken),
-            parsedMarker: completionSentinel(completionToken) + FISH_PARSED,
             echoedWrapperLines,
             onOutputLine: observe.onOutputLine,
           })
@@ -615,7 +601,7 @@ export const make = Effect.gen(function* () {
       terminalId,
       onStartupPrompt: observed?.flushPartialLine ?? Effect.void,
     });
-    const { completionShell, commandLine, parseCheck, shellPid } = yield* Effect.gen(function* () {
+    const { completionShell, commandLine, rejection, shellPid } = yield* Effect.gen(function* () {
       const opened = yield* terminalManager
         .open(
           {
@@ -647,7 +633,7 @@ export const make = Effect.gen(function* () {
       const { shell } = opened;
       if (shell === null) {
         yield* observed?.abandon() ?? Effect.void;
-        return { completionShell: null, commandLine: null, parseCheck: null, shellPid: null };
+        return { completionShell: null, commandLine: null, rejection: null, shellPid: null };
       }
       const completionShell = resolveCompletionShell(shell);
       let commandLine = script.command;
@@ -662,16 +648,30 @@ export const make = Effect.gen(function* () {
           completionSentinel(completionToken),
         );
       }
-      const parseCheck =
-        completionShell === "fish" && completionToken
-          ? fishParseCheck(script.command, completionSentinel(completionToken))
-          : null;
-      echoedWrapperLines.push(
-        ...[...(parseCheck?.split("\n") ?? []), ...commandLine.split("\r")].filter(
-          (line) => line.length > 0,
-        ),
-      );
-      return { completionShell, commandLine, parseCheck, shellPid: opened.pid };
+      echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
+      if (completionShell !== "fish" || !completionToken) {
+        return { completionShell, commandLine, rejection: null, shellPid: opened.pid };
+      }
+      const line = fishRejectionLine(shell, script.command, completionSentinel(completionToken));
+      echoedWrapperLines.push(...line.split("\n").filter((echoed) => echoed.length > 0));
+      // Parsing only, off to the side while the shell starts. A check that cannot run rejects nothing.
+      const rejected = yield* processRunner
+        .run({
+          command: shell,
+          args: ["--no-execute", "-c", script.command],
+          timeout: "5 seconds",
+        })
+        .pipe(
+          Effect.map((result) => result.code !== null && Number(result.code) !== 0),
+          Effect.orElseSucceed(() => false),
+          Effect.forkIn(serviceScope),
+        );
+      return {
+        completionShell,
+        commandLine,
+        rejection: { line, rejected },
+        shellPid: opened.pid,
+      };
     }).pipe(
       Effect.onError(() =>
         Effect.sync(() => {
@@ -695,38 +695,27 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fnUntraced(function* (shell) {
           if (shell === "exited" || commandLine === null) return false;
-          const write = (data: string) => {
-            const writeInput = {
-              threadId: input.threadId,
-              terminalId,
-              // A shell that exited before this write would otherwise drop it without an error.
-              ...(shellPid === null ? {} : { expectedPid: shellPid }),
-              data,
-            };
-            return input.canWriteCommand === undefined
-              ? terminalManager.write(writeInput).pipe(Effect.as(true))
-              : terminalManager.writeAuthorized(writeInput, input.canWriteCommand);
+          // Fish expands abbreviations only in what is typed, so a script it accepts is typed as is.
+          const rejectionLine =
+            rejection !== null && (yield* Fiber.join(rejection.rejected)) ? rejection.line : null;
+          const line = rejectionLine ?? commandLine;
+          const writeInput = {
+            threadId: input.threadId,
+            terminalId,
+            // A shell that exited before this write would otherwise drop it without an error.
+            ...(shellPid === null ? {} : { expectedPid: shellPid }),
+            // A live line editor takes the whole line as one paste, so line-editor plugins
+            // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
+            data:
+              shell === "ready" && (completionShell === "posix" || rejectionLine !== null)
+                ? `\x1b[200~ ${line.replaceAll("\r", "\n")}\x1b[201~\r`
+                : projectScriptTerminalInput(line),
           };
-          // A live line editor takes a paste as one piece, so line-editor plugins (zsh-autopair,
-          // autopair.fish) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
-          const paste = (text: string) =>
-            shell === "ready"
-              ? `\x1b[200~ ${text.replaceAll("\r", "\n")}\x1b[201~\r`
-              : projectScriptTerminalInput(text);
-          // Fish expands abbreviations only in what is typed, so the script itself is typed as is,
-          // and only once fish has shown it can parse it.
-          if (parseCheck !== null && observed !== undefined) {
-            if (!(yield* write(paste(parseCheck)))) {
-              yield* observed.abandon(true);
-              return false;
-            }
-            if (!(yield* observed.scriptParsed)) return true;
+          if (input.canWriteCommand === undefined) {
+            yield* terminalManager.write(writeInput);
+            return true;
           }
-          const written = yield* write(
-            completionShell === "posix"
-              ? paste(commandLine)
-              : projectScriptTerminalInput(commandLine),
-          );
+          const written = yield* terminalManager.writeAuthorized(writeInput, input.canWriteCommand);
           if (!written) yield* observed?.abandon(true) ?? Effect.void;
           return written;
         }),
@@ -801,4 +790,6 @@ export const make = Effect.gen(function* () {
   return ProjectSetupScriptRunner.of({ runForThread });
 });
 
-export const layer = Layer.effect(ProjectSetupScriptRunner, make);
+export const layer = Layer.effect(ProjectSetupScriptRunner, make).pipe(
+  Layer.provide(ProcessRunner.layer),
+);
