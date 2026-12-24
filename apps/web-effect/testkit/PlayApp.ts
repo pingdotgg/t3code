@@ -39,7 +39,7 @@ import * as TestHost from "effect/ui/testing/TestHost";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";
-import { DesktopBridgeRef, desktopWindowAtom } from "../src/lib/desktop.ts";
+import { DesktopBridgeRef, desktopCopyFileAtom, desktopWindowAtom } from "../src/lib/desktop.ts";
 import { cloudConfiguredAtom } from "../src/cloud/publicConfig.ts";
 import { clerkTokenOf, layerClerk } from "./FakeClerk.ts";
 import { DESKTOP_WINDOW, fakeDesktopBridge } from "./FakeDesktop.ts";
@@ -373,19 +373,19 @@ const appOver = (options: PlayAppOptions) =>
       AtomRegistry.layerOptions({
         initialValues: [
           [desktopWindowAtom, options.desktop !== undefined],
+          [desktopCopyFileAtom, typeof bridgeOf(options)?.copyFile === "function"],
           [cloudConfiguredAtom, options.connectAccountId !== undefined],
         ],
       }),
     ),
   );
 
-const desktopOf = (options: PlayAppOptions) =>
-  Layer.succeed(
-    DesktopBridgeRef,
-    options.desktop === undefined
-      ? undefined
-      : fakeDesktopBridge({ ...DESKTOP_WINDOW, ...options.desktop }),
-  );
+const bridgeOf = (options: PlayAppOptions) =>
+  options.desktop === undefined
+    ? undefined
+    : fakeDesktopBridge({ ...DESKTOP_WINDOW, ...options.desktop });
+
+const desktopOf = (options: PlayAppOptions) => Layer.succeed(DesktopBridgeRef, bridgeOf(options));
 
 /**
  * The app's real services over client-runtime's fake servers, with a memory Router and the

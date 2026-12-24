@@ -14,6 +14,7 @@ import * as Story from "effect/ui/testing/Story";
 
 import { I18n } from "../i18n/I18n.ts";
 import { CopyFile } from "./copyFile.ts";
+import { DesktopCopyFile } from "./desktop.ts";
 import { Toast } from "../ui/index.ts";
 import {
   ChatMarkdown,
@@ -198,7 +199,9 @@ it("Preview media on a relative link asks its owner to find the file first, as a
     actions: true,
     threadId: ThreadId.make("t"),
     previewLookup: true,
-  }).shared(I18n, { locale: "en" });
+  })
+    .shared(I18n, { locale: "en" })
+    .shared(DesktopCopyFile, false);
   s.send(
     ChatMarkdownMessage.PressedFileChip({ target: previewTarget, gesture: "menu", x: 0, y: 0 }),
   );
@@ -221,7 +224,9 @@ it("Copy file hands the file to desktop and says how it went, as apps/web (#6357
     cwd: "/repo",
     actions: true,
     threadId: ThreadId.make("t"),
-  }).shared(I18n, { locale: "en" });
+  })
+    .shared(I18n, { locale: "en" })
+    .shared(DesktopCopyFile, true);
   const copy = () =>
     s
       .send(

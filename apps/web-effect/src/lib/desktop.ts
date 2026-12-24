@@ -31,6 +31,19 @@ export const DesktopWindow = UiAtom.share(desktopWindowAtom, {
 });
 
 /**
+ * apps/web's canCopyFiles: a desktop bridge that puts a file itself on the clipboard, for views;
+ * a Play seeds it from the bridge it gives `DesktopBridgeRef`.
+ */
+export const desktopCopyFileAtom = Atom.make(typeof desktopBridge?.copyFile === "function").pipe(
+  Atom.keepAlive,
+);
+
+export const DesktopCopyFile = UiAtom.share(desktopCopyFileAtom, {
+  name: "DesktopCopyFile",
+  schema: Schema.Boolean,
+});
+
+/**
  * apps/web's custom frontend switch: a desktop that offers it, and whether this window runs a
  * custom frontend. A sync IPC read, so once: switching frontends always reloads the window.
  */

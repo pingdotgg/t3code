@@ -77,7 +77,7 @@ import { LINK_HERE } from "../model.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { WorkspaceRevision } from "./WorkspaceRevision.ts";
 import { DEFAULT_LOCALE, messagesFor } from "../i18n/messages.ts";
-import { desktopBridge, isElectron } from "./desktop.ts";
+import { DesktopCopyFile, isElectron } from "./desktop.ts";
 import {
   CopyFile,
   CopyFileOutcome,
@@ -3151,6 +3151,7 @@ const fileMenuContext = (
     readonly canOpenInBrowser?: boolean | undefined;
   },
   resolve: M,
+  canCopyFiles: boolean,
 ): FileMenuContext => ({
   actions: props.actions === true,
   canPreview: props.threadId !== undefined,
@@ -3158,7 +3159,7 @@ const fileMenuContext = (
   canOpenInBrowser: props.canOpenInBrowser === true,
   cwd: props.cwd,
   macHost: typeof navigator !== "undefined" && isMacPlatform(navigator.platform),
-  canCopyFiles: typeof desktopBridge?.copyFile === "function",
+  canCopyFiles,
   resolve,
 });
 
@@ -3256,6 +3257,7 @@ export const ChatMarkdown = Html.component({
     mentions: { owner: MarkdownMentionCatalog, optional: true },
     serverOrigin: { owner: MarkdownServerOrigin, optional: true },
     hostPaths: { owner: MarkdownHostPaths, optional: true },
+    canCopyFiles: DesktopCopyFile,
   },
 })
   .make({
@@ -3369,7 +3371,7 @@ export const ChatMarkdown = Html.component({
           }
           const items = fileMenuItems(
             target,
-            fileMenuContext($.props, messagesFor($.reads.i18n.locale)),
+            fileMenuContext($.props, messagesFor($.reads.i18n.locale), $.reads.canCopyFiles),
           );
           return $.evolve({ fileMenu: () => target, fileMenuDiff: () => null }).run(
             ...nativeMenu(
@@ -3390,7 +3392,7 @@ export const ChatMarkdown = Html.component({
       },
       ResolvedFileMenu: ($, { target, x, y, diff }) => {
         const m = messagesFor($.reads.i18n.locale);
-        const items = fileMenuItems(target, fileMenuContext($.props, m));
+        const items = fileMenuItems(target, fileMenuContext($.props, m, $.reads.canCopyFiles));
         // apps/web: "Open diff" right after "Preview media", before the editor.
         const at = items.findIndex((item) => item.value === "editor");
         const withDiff =
@@ -3706,7 +3708,10 @@ export const ChatMarkdown = Html.component({
               { value: "chat", label: m(msg("Copy for chat apps")) },
               ...(canCopyPng() ? [{ value: "png", label: m(msg("Copy as PNG")) }] : []),
             ];
-      const fileItems = fileMenu === null ? [] : fileMenuItems(fileMenu, fileMenuContext(props, m));
+      const fileItems =
+        fileMenu === null
+          ? []
+          : fileMenuItems(fileMenu, fileMenuContext(props, m, h.reads.canCopyFiles));
       // One wrapper whether or not a menu shows, so opening it never remounts the markdown.
       const linkCard = model.linkCard;
       return h.div.class("contents").children(

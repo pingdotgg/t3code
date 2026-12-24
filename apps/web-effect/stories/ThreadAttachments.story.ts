@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { AppNoDeps } from "../src/components/App.ts";
+import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
 import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
 import { ThreadShortcutContext } from "../src/components/threadShortcutContext.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -316,4 +317,59 @@ it.effect(
         ),
       ),
     ),
+);
+
+/** Opens the file menu of a chip in the reply that names src/math.ts. */
+const openChipMenu = Effect.gen(function* () {
+  const play = yield* openApp;
+  yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+  yield* play.mounted(
+    Locator.and(
+      Locator.className("t3-chat-markdown"),
+      Locator.text("Added clamp", { exact: false }),
+    ),
+    DrawChatMarkdown,
+    {
+      _tag: "chip",
+      target: {
+        anchorId: "t3-chat-file-link-1",
+        path: "/workspace/codething-mvp/src/math.ts",
+        targetPath: "/workspace/codething-mvp/src/math.ts",
+        line: null,
+        column: null,
+        isDirectory: false,
+        relativePath: "src/math.ts",
+        media: null,
+      },
+      gesture: "menu",
+      x: 0,
+      y: 0,
+    },
+  );
+  yield* play.expect(HtmlLocator.role("menuitem", { name: "Download" })).toExist();
+  return play;
+});
+
+const chipApp = (desktop: boolean) =>
+  threadApp({
+    url: `/local/${THREAD}`,
+    ...(desktop ? { desktop: { copyFile: async () => "copied" as const } } : {}),
+    primary: {
+      shell: { threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })] },
+      threads: { timelines: { [THREAD]: { projection: clampTurn } } },
+    },
+  });
+
+it.effect("a chat file chip offers Copy file on desktop, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* openChipMenu;
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy file" })).toExist();
+  }).pipe(Effect.provide(chipApp(true))),
+);
+
+it.effect("a chat file chip offers no Copy file in a browser, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* openChipMenu;
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy file" })).toBeAbsent();
+  }).pipe(Effect.provide(chipApp(false))),
 );
