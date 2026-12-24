@@ -546,6 +546,12 @@ it.effect("starts a named project as a committed repository, and suffixes a take
           "main",
         );
         assert.equal(yield* gitOutput(first.workspaceRoot, ["status", "--porcelain"]), "");
+
+        // The first project still owns its path after its folder is deleted from disk.
+        yield* fileSystem.remove(first.workspaceRoot, { recursive: true });
+        const third = yield* folders.createNamedProject({ name: "Pinball Stats" });
+        assert.equal(third.workspaceRoot, path.join(root, "pinball-stats-3"));
+        assert.isFalse(yield* fileSystem.exists(first.workspaceRoot));
       }),
     ),
   ),
@@ -640,37 +646,45 @@ it.effect("says Git is not installed when a named project cannot start Git", () 
   ),
 );
 
-it.effect("keeps a folder that another project owns when the create conflicts", () =>
-  withScratch(({ baseDir }) =>
-    withGitEnv(
-      TEST_IDENTITY,
-      Effect.gen(function* () {
-        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-        const projects = yield* ProjectService.ProjectService;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const taken = path.join(yield* folders.namedProjectsRoot, "taken");
-        yield* projects.create({
-          commandId: CommandId.make("command:owner"),
-          projectId: ProjectId.make("project:owner"),
-          title: "Owner",
-          workspaceRoot: taken,
-          createWorkspaceRootIfMissing: true,
-        });
-        yield* fileSystem.remove(taken, { recursive: true });
+it.effect("keeps a folder that another project claims while it is being created", () =>
+  withScratch(
+    ({ baseDir }) =>
+      withGitEnv(
+        TEST_IDENTITY,
+        Effect.gen(function* () {
+          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const projects = yield* ProjectService.ProjectService;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const taken = path.join(yield* folders.namedProjectsRoot, "taken");
 
-        const failure = yield* Effect.flip(folders.createNamedProject({ name: "Taken" }));
+          const failure = yield* Effect.flip(folders.createNamedProject({ name: "Taken" }));
 
-        assert.equal(failure._tag, "NamedProjectCreateError");
-        assert.equal(failure.message, "Failed to create the project.");
-        assert.isTrue(yield* fileSystem.exists(path.join(taken, "README.md")));
-        const owner = yield* projects.getByWorkspaceRoot(taken);
-        assert.equal(Option.getOrThrow(owner).id, ProjectId.make("project:owner"));
-        assert.deepEqual(yield* fileSystem.readDirectory(path.resolve(baseDir, "projects")), [
-          "taken",
-        ]);
-      }),
-    ),
+          assert.equal(failure._tag, "NamedProjectCreateError");
+          assert.equal(failure.message, "Failed to create the project.");
+          assert.isTrue(yield* fileSystem.exists(path.join(taken, "README.md")));
+          const owner = yield* projects.getByWorkspaceRoot(taken);
+          assert.equal(Option.getOrThrow(owner).id, ProjectId.make("project:owner"));
+          assert.deepEqual(yield* fileSystem.readDirectory(path.resolve(baseDir, "projects")), [
+            "taken",
+          ]);
+        }),
+      ),
+    {
+      projects: (real) =>
+        ProjectService.ProjectService.of({
+          ...real,
+          create: (input) =>
+            real
+              .create({
+                commandId: CommandId.make("command:owner"),
+                projectId: ProjectId.make("project:owner"),
+                title: "Owner",
+                workspaceRoot: input.workspaceRoot,
+              })
+              .pipe(Effect.andThen(real.create(input))),
+        }),
+    },
   ),
 );
 

@@ -154,6 +154,7 @@ const make = Effect.gen(function* () {
   const claimFreeFolder = Effect.fnUntraced(function* <E>(
     folderFor: (attempt: number) => Effect.Effect<Option.Option<string>, E>,
     onError: (folder: string, cause: PlatformError.PlatformError) => E,
+    isOwned: (folder: string) => Effect.Effect<boolean, E> = () => Effect.succeed(false),
   ) {
     for (let attempt = 1; ; attempt++) {
       const folder = yield* folderFor(attempt);
@@ -166,7 +167,11 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError((cause) => onError(folder.value, cause)),
       );
-      if (claimed) return folder;
+      if (!claimed) continue;
+      const release = fileSystem.remove(folder.value).pipe(Effect.ignoreCause);
+      const owned = yield* isOwned(folder.value).pipe(Effect.onError(() => release));
+      if (!owned) return folder;
+      yield* release;
     }
   });
 
@@ -330,7 +335,15 @@ const make = Effect.gen(function* () {
       readSettings: serverSettings.getSettings,
       fileSystem,
       path,
-      claimFreeFolder,
+      // A project whose folder was removed from disk still owns its path. Checked after the claim
+      // because getByWorkspaceRoot fails on a missing folder.
+      claimFreeFolder: (folderFor, onError) =>
+        claimFreeFolder(folderFor, onError, (folder) =>
+          projects.getByWorkspaceRoot(folder).pipe(
+            Effect.map(Option.isSome),
+            Effect.mapError((cause) => new NamedProjectFolderError({ folder, cause })),
+          ),
+        ),
     });
 
   const scaffoldRepository = Effect.fn("ManagedProjectFolders.scaffoldRepository")(function* (
