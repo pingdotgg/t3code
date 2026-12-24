@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadTitleTextFromPrompt } from "@t3tools/client-runtime/operations";
+import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { uploadedComposerContext } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   formatComposerModelMention,
@@ -46,6 +47,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
+  formatComposerContextReference,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -1417,11 +1419,20 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     if (approvals.length > 0) {
-      const declined = await declineForSend(props.threadRef, approvals, text);
+      const typedText = withoutVoiceReferences(text, { version: 1, records }, sending);
+      const declined = await declineForSend(props.threadRef, approvals, typedText);
       // Feedback answered the request with the text alone, so the attachments stay for later.
       if (declined === "responded") {
         release();
-        restoreDraftAttachments(draftKey, environmentId, sending);
+        const recordings = records.filter(
+          (record) =>
+            record.kind === "file" && "name" in record && voiceMessageDuration(record) !== null,
+        );
+        if (recordings.length === 0) restoreDraftAttachments(draftKey, environmentId, sending);
+        else {
+          const chips = recordings.map(formatComposerContextReference).join(" ");
+          restoreDraft(`${chips} `, recordings, sending);
+        }
         return;
       }
       if (!declined) {
