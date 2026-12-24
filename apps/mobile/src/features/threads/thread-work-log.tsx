@@ -1311,6 +1311,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 ? gt`Output is no longer available.`
                 : gt`Loading output…`
               : null;
+  const retainedCountOutput =
+    expanded &&
+    !streamsOutput &&
+    fetchedOutput === null &&
+    shownItem.type === "command_execution" &&
+    shownItem.output?.trim() === "0"
+      ? shownItem.output.trim()
+      : null;
+  const shownOutput = fetchedOutput ?? retainedCountOutput;
   const exitLine =
     exitCode === null ? null : (
       <Text
@@ -1692,7 +1701,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 )}
               </Text>
             ) : null}
-            {fetchedOutput ? (
+            {shownOutput ? (
               <Text
                 selectable
                 className={cn(
@@ -1700,14 +1709,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   (!call || call.command || call.args || call.argsText) && "mt-1.5",
                 )}
               >
-                {isJsonToolText(fetchedOutput) ? (
-                  <ToolCodeText
-                    code={fetchedOutput}
-                    language="json"
-                    theme={props.themeAppearance}
-                  />
+                {isJsonToolText(shownOutput) ? (
+                  <ToolCodeText code={shownOutput} language="json" theme={props.themeAppearance} />
                 ) : (
-                  fetchedOutput
+                  shownOutput
                 )}
               </Text>
             ) : null}

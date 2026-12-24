@@ -495,7 +495,7 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
         // any other non-blank output, including diagnostics, stays omitted, and
         // so does output the provider replaced with a preview.
         ...(output?.trim() === "0" && item.savedOutputPath === undefined
-          ? { output }
+          ? { output: "0" }
           : output?.trim() || item.savedOutputPath !== undefined
             ? { outputOmitted: true }
             : {}),

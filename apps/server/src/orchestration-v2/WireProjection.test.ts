@@ -344,9 +344,14 @@ describe("orchestration V2 wire projection", () => {
       exitCode: 1,
     };
     const projected = projectTurnItemForWire(item);
-    expect(projected).toMatchObject({ output: "0\n", exitCode: 1 });
+    expect(projected).toMatchObject({ output: "0", exitCode: 1 });
     expect(projected).not.toHaveProperty("outputOmitted");
     expect(projectTurnItemForWire(projected)).toEqual(projected);
+
+    // Surrounding whitespace is not sent; only the normalized count reaches the wire.
+    for (const output of ["0", "  0\n", "\n0\n"]) {
+      expect(projectTurnItemForWire({ ...item, output })).toMatchObject({ output: "0" });
+    }
 
     // Diagnostic output that merely contains a 0 is still omitted.
     for (const output of [
