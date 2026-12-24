@@ -50,7 +50,7 @@ export function ServerResourcesScreen() {
   const m = useMessages();
   const theme = useTheme();
   const text = useDiagnosticsText();
-  const { environmentId, title } = useRoute().params as SettingsRoutes["ServerResources"];
+  const { environmentId } = useRoute().params as SettingsRoutes["ServerResources"];
   const { readings, refreshing, refresh } = useResourceReadings([environmentId]);
   const reading = readings[0];
   const snapshot = reading?.data ?? null;
@@ -116,7 +116,8 @@ export function ServerResourcesScreen() {
 
   return (
     <DiagnosticsPage
-      title={title}
+      title={m(msg("Resources"))}
+      subtitle={reading?.label}
       refreshing={refreshing}
       onRefresh={() => {
         refresh();

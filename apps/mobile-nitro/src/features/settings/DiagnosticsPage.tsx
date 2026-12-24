@@ -12,6 +12,7 @@ import { m as resolveNow, useFormattingLocale, useMessages } from "../../i18n/me
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { copyText, showAlert } from "../../ui/uikit.ts";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { ActionRow, SettingsPage, StatusRow } from "./controls.tsx";
 
 export function useDiagnosticsText(): DiagnosticsText {
@@ -21,6 +22,8 @@ export function useDiagnosticsText(): DiagnosticsText {
 /** A page of what a server reports, read again by pulling down. */
 export function DiagnosticsPage(props: {
   readonly title: string;
+  /** The environment a page is about, when it is about one. */
+  readonly subtitle?: string | undefined;
   readonly filters?: ComponentProps<typeof NavigationBar>["filters"] | null;
   readonly refreshing: boolean;
   readonly onRefresh: () => void;
@@ -30,7 +33,10 @@ export function DiagnosticsPage(props: {
     <View layout={{ flex: 1 }}>
       <NavigationBar
         itemStyle="standard"
-        title={{ text: props.title }}
+        title={{
+          text: props.title,
+          ...(props.subtitle === undefined ? {} : { subtitle: props.subtitle }),
+        }}
         {...(props.filters ? { filters: props.filters } : {})}
       />
       <SettingsPage
@@ -61,6 +67,7 @@ export function DiagnosticsListRow(props: {
   return (
     <StatusRow
       title={row.title}
+      {...(row.machine === undefined ? {} : { icon: ENVIRONMENT_MACHINE_SYMBOLS[row.machine] })}
       value={row.value}
       line={row.line}
       {...(row.danger === true ? { lineTone: "danger" as const } : {})}

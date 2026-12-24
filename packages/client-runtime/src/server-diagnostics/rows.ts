@@ -1,3 +1,4 @@
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { type M, mSource } from "gt-i18n";
 
 import type { FormattingLocale } from "./format.ts";
@@ -14,6 +15,8 @@ export const SOURCE_TEXT: DiagnosticsText = { resolve: mSource, locale: "en" };
 export interface DiagnosticsRow {
   readonly key: string;
   readonly title: string;
+  /** Set where the title is an environment's name. */
+  readonly machine?: EnvironmentMachineKind;
   readonly value?: string;
   /** At most one line is drawn under the title. */
   readonly line?: string;

@@ -61,7 +61,6 @@ export function ServerDiagnosticsScreen() {
                     ? () =>
                         navigation.push("ServerResources", {
                           environmentId: row.environmentId,
-                          title: row.title,
                         })
                     : undefined
                 }

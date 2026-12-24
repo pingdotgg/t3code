@@ -96,7 +96,12 @@ export function SettingsServerProcessRouteScreen({ route }: StaticScreenProps<Pa
   };
 
   return (
-    <DiagnosticsPage title={title} refreshing={refreshing && !stopping} onRefresh={refresh}>
+    <DiagnosticsPage
+      title={title}
+      subtitle={reading?.label}
+      refreshing={refreshing && !stopping}
+      onRefresh={refresh}
+    >
       {entry === undefined ? (
         <DiagnosticsNote>
           {reading?.data
@@ -124,13 +129,7 @@ export function SettingsServerProcessRouteScreen({ route }: StaticScreenProps<Pa
             <ListActionRow
               icon="stop.fill"
               tone="danger"
-              label={
-                stopping || (asked && refreshing)
-                  ? gt`Stopping…`
-                  : asked
-                    ? gt`Force stop`
-                    : gt({ context: "verb, stops a process" })`Stop`
-              }
+              label={asked ? gt`Force stop` : gt({ context: "verb, stops a process" })`Stop`}
               loading={stopping || (asked && refreshing)}
               disabled={!canStop}
               onPress={confirmStop}

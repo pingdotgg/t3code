@@ -60,7 +60,6 @@ export function SettingsServerDiagnosticsRouteScreen() {
                     ? () =>
                         navigation.navigate("SettingsServerResources", {
                           environmentId: row.environmentId,
-                          title: row.title,
                         })
                     : undefined
                 }

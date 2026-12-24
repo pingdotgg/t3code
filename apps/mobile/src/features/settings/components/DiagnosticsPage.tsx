@@ -8,6 +8,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { type ComponentProps, type ReactNode, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../../components/EnvironmentMachineSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
@@ -27,6 +28,8 @@ export function useDiagnosticsText(): DiagnosticsText {
 /** A page of what a server reports, read again by pulling down. */
 export function DiagnosticsPage(props: {
   readonly title: string;
+  /** The environment a page is about, when it is about one. */
+  readonly subtitle?: string | undefined;
   readonly menus?: ComponentProps<typeof SettingsScreen>["menus"];
   readonly refreshing: boolean;
   readonly onRefresh: () => void;
@@ -37,6 +40,7 @@ export function DiagnosticsPage(props: {
   return (
     <SettingsScreen
       title={props.title}
+      subtitle={props.subtitle}
       menus={props.menus}
       refresh={{
         accessibilityLabel: gt`Refresh`,
@@ -75,6 +79,7 @@ export function DiagnosticsListRow(props: {
   const { detail, copy } = row;
   const content = {
     label: row.title,
+    ...(row.machine === undefined ? {} : { icon: ENVIRONMENT_MACHINE_SYMBOLS[row.machine] }),
     oneLine: true,
     oneLineLabel: true,
     ...(row.value === undefined ? {} : { detail: row.value }),
