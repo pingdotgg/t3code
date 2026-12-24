@@ -694,6 +694,8 @@ export class VoiceInputController {
           });
         } catch (error) {
           if (!this.isCurrent(operationToken)) return;
+          // Turned off while it was attaching: the recording is deleted, not kept for a retry.
+          if (this.dependencies.canStart?.() === false) throw error;
           if (this.dependencies.retryFailedRecording && this.capturedDraft) {
             this.retryRecording = {
               uri: recordingUri,
