@@ -556,7 +556,7 @@ describe("GitHubIssueTracker", () => {
                 data: null,
                 errors: [{ message: "Field 'status' doesn't exist on type 'Issue'" }],
               }
-            : operation === "IssueDetail" || operation === "IssueRead"
+            : operation === "IssueDetail"
               ? detail
               : operation === "IssueNodeId"
                 ? {
@@ -587,7 +587,6 @@ describe("GitHubIssueTracker", () => {
       expect(listing.items).toEqual([]);
       const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
       expect((yield* api.getIssue(target)).key).toBe("42");
-      expect((yield* api.readIssue(target)).key).toBe("42");
       // The issue is still proven to be one, and its states are GitHub's own.
       expect(yield* Effect.flip(api.setState({ ...target, state: "Backlog" }))).toMatchObject({
         detail: 'A GitHub issue has no "Backlog" state.',
@@ -597,8 +596,6 @@ describe("GitHubIssueTracker", () => {
         "IssueSearch",
         "IssueDetailWithStatus",
         "IssueDetail",
-        "IssueReadWithStatus",
-        "IssueRead",
         "IssueStatuses",
         "IssueNodeId",
       ]);
@@ -813,7 +810,7 @@ body:
         key: "42",
       });
       expect(seen).toEqual([
-        { owner: "acme", name: "web", number: 42 },
+        expect.objectContaining({ owner: "acme", name: "web", number: 42, page: true }),
         {
           owner: "acme",
           name: "web",
@@ -902,13 +899,12 @@ body:
         },
       });
 
-      // An agent's read reports what the page's does, past the first pages too.
+      // A brief read asks for no reactions, and only the events that link pull requests.
       const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
-      const { viewer: _, viewerPermissions: _1, reactions: _2, events: _3, ...shared } = issue;
-      expect(yield* api.readIssue(target)).toEqual({
-        ...shared,
-        comments: issue.comments.map(({ reactions: _4, ...comment }) => comment),
-      });
+      yield* api.getIssue({ ...target, brief: true });
+      expect(seen).toContainEqual(
+        expect.objectContaining({ page: false, timeline: ["CROSS_REFERENCED_EVENT"] }),
+      );
     }),
   );
 });

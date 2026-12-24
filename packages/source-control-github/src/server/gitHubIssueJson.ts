@@ -13,10 +13,7 @@ import type {
 } from "@t3tools/contracts/issue";
 import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
-import type {
-  TrackerIssueReadout,
-  TrackerIssueSummary,
-} from "@t3tools/source-control-core/server/IssueTracker";
+import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
 import type * as Issues from "./issues.graphql.ts";
 import { toReactions } from "./gitHubPullRequestJson.ts";
@@ -31,13 +28,7 @@ type Label = NonNullable<
   NonNullable<NonNullable<Issues.IssueSearchSearchNodesIssue["labels"]>["nodes"]>[number]
 >;
 type TimelineItem = NonNullable<NonNullable<DetailIssue["timelineItems"]["nodes"]>[number]>;
-type Comment = NonNullable<NonNullable<DetailIssue["comments"]["nodes"]>[number]>;
-type Comments = {
-  /** Without `reactionGroups` where the read did not ask for them. */
-  readonly nodes: ReadonlyArray<
-    (Omit<Comment, "reactionGroups"> & Partial<Pick<Comment, "reactionGroups">>) | null
-  > | null;
-};
+type Comments = Omit<DetailIssue["comments"], "totalCount">;
 type Reference = NonNullable<
   NonNullable<NonNullable<DetailIssue["closedByPullRequestsReferences"]>["nodes"]>[number]
 >;
@@ -178,22 +169,6 @@ function toLinkedPullRequest(
   };
 }
 
-/** Closing references lead; a cross-reference seen twice is filed under the stronger relation. */
-function toLinkedPullRequests(
-  closing: ReadonlyArray<Reference | null> | null | undefined,
-  mentioned: ReadonlyArray<Reference>,
-): ReadonlyArray<IssueLinkedPullRequest> {
-  const links = new Map<string, IssueLinkedPullRequest>();
-  const add = (link: IssueLinkedPullRequest | null) => {
-    if (link === null) return;
-    const key = `${link.repository.toLowerCase()}#${link.number}`;
-    if (link.closesIssue || !links.has(key)) links.set(key, link);
-  };
-  for (const node of closing ?? []) add(toLinkedPullRequest(node, true));
-  for (const node of mentioned) add(toLinkedPullRequest(node, false));
-  return [...links.values()];
-}
-
 /** The change GitHub recorded, or null for a kind this page has no vocabulary for. */
 function toEventFields(
   raw: TimelineItem,
@@ -267,9 +242,7 @@ function toComments(
         body: comment.body ?? "",
         createdAt: comment.createdAt,
         url: trimmed(comment.url),
-        ...(comment.reactionGroups === undefined
-          ? {}
-          : { reactions: toReactions(comment.reactionGroups, viewer) }),
+        reactions: toReactions(comment.reactionGroups, viewer),
       },
     ];
   });
@@ -285,9 +258,9 @@ function toViewerPermissions(raw: {
   readonly viewerPermission?: string | null | undefined;
   readonly issue: {
     readonly state: string;
-    readonly viewerCanUpdate: boolean;
-    readonly viewerCanClose: boolean;
-    readonly viewerCanReopen: boolean;
+    readonly viewerCanUpdate?: boolean | undefined;
+    readonly viewerCanClose?: boolean | undefined;
+    readonly viewerCanReopen?: boolean | undefined;
     readonly viewerCanSetStatus?: boolean | undefined;
   } | null;
   readonly hasStatuses: boolean;
@@ -304,7 +277,7 @@ function toViewerPermissions(raw: {
         ? raw.issue.viewerCanSetStatus
         : raw.issue.state === "CLOSED"
           ? raw.issue.viewerCanReopen
-          : raw.issue.viewerCanClose),
+          : raw.issue.viewerCanClose) !== false,
     comment: true,
     edit: canUpdate,
     labels: canTriage,
@@ -339,13 +312,21 @@ export function toIssueDetail(
   const viewer = trimmed(rawViewer?.login);
   const statuses = planningStatusesOf(statusRead?.planningStatuses);
 
-  const mentioned: Reference[] = [];
+  // Closing references lead; a cross-reference seen twice is filed under the stronger relation.
+  const links = new Map<string, IssueLinkedPullRequest>();
+  for (const node of issue.closedByPullRequestsReferences?.nodes ?? []) {
+    const link = toLinkedPullRequest(node, true);
+    if (link !== null) links.set(`${link.repository.toLowerCase()}#${link.number}`, link);
+  }
   const events: IssueEvent[] = [];
   for (const entry of issue.timelineItems?.nodes ?? []) {
     if (entry === null) continue;
     const item = entry;
-    if (item.__typename === "CrossReferencedEvent" && item.source.__typename === "PullRequest") {
-      mentioned.push(item.source);
+    if (item.__typename === "CrossReferencedEvent") {
+      const link =
+        item.source.__typename === "PullRequest" ? toLinkedPullRequest(item.source, false) : null;
+      const linkKey = link === null ? null : `${link.repository.toLowerCase()}#${link.number}`;
+      if (link !== null && linkKey !== null && !links.has(linkKey)) links.set(linkKey, link);
     }
     const fields = toEventFields(item);
     const id = trimmed("id" in item ? item.id : null);
@@ -367,36 +348,7 @@ export function toIssueDetail(
     comments: toComments(issue.comments, viewer),
     commentsCursor: previousCursorOf(issue.comments?.pageInfo),
     events,
-    linkedPullRequests: toLinkedPullRequests(
-      issue.closedByPullRequestsReferences?.nodes,
-      mentioned,
-    ),
-  };
-}
-
-export function toIssueReadout(
-  repository: NonNullable<
-    (Issues.IssueRead.Result | Issues.IssueReadWithStatus.Result)["repository"]
-  >,
-  issue: NonNullable<typeof repository.issue>,
-  closing: ReadonlyArray<Reference | null>,
-): TrackerIssueReadout {
-  const statuses =
-    "planningStatuses" in repository ? planningStatusesOf(repository.planningStatuses) : [];
-  return {
-    ...toSummary(issue),
-    body: issue.body,
-    states: statuses.length > 0 ? statuses.map(toPlanningState) : ISSUE_STATES,
-    comments: toComments(issue.comments, null),
-    commentsCursor: previousCursorOf(issue.comments.pageInfo),
-    linkedPullRequests: toLinkedPullRequests(
-      closing,
-      (issue.timelineItems.nodes ?? []).flatMap((item) =>
-        item?.__typename === "CrossReferencedEvent" && item.source.__typename === "PullRequest"
-          ? [item.source]
-          : [],
-      ),
-    ),
+    linkedPullRequests: [...links.values()],
   };
 }
 

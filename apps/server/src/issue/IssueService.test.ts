@@ -478,35 +478,34 @@ describe("IssueService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("serves an agent's read and link from a recent read until a write", () =>
+  it.effect("serves a brief read from a recent whole one until a write", () =>
     Effect.gen(function* () {
       const reads: string[] = [];
-      const read = (kind: string) => (input: { readonly key: string }) =>
-        Effect.sync(() => (reads.push(kind), issue(input.key)));
       const service = yield* makeService({
         projects: [project({ id: "web", repository: "acme/web" })],
         trackers: [
           fakeTracker({
-            getIssue: read("detail"),
-            readIssue: read("read"),
-            getIssueLink: read("link"),
+            getIssue: (input) =>
+              Effect.sync(
+                () => (reads.push(input.brief === true ? "brief" : "whole"), issue(input.key)),
+              ),
           }),
         ],
       });
       const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "42" };
-      yield* service.linkMetadata(ref);
-      yield* service.read(ref);
-      yield* service.read(ref);
-      yield* service.linkMetadata(ref);
-      expect(reads).toEqual(["link", "read"]);
+      const brief = { ...ref, brief: true };
+      yield* service.detail(brief);
+      yield* service.detail(brief);
+      yield* service.detail(ref);
+      expect(reads).toEqual(["brief", "whole"]);
 
       // After a write both kinds of read must see it; the page's then serves the agent's.
       yield* service.setState({ ...ref, state: "closed" });
       yield* service.detail(ref);
-      yield* service.read(ref);
+      yield* service.detail(brief);
       yield* service.setState({ ...ref, state: "open" });
-      yield* service.read(ref);
-      expect(reads).toEqual(["link", "read", "detail", "read"]);
+      yield* service.detail(brief);
+      expect(reads).toEqual(["brief", "whole", "whole", "brief"]);
     }).pipe(Effect.scoped),
   );
 
