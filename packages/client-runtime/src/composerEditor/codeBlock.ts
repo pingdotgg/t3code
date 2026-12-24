@@ -1,4 +1,4 @@
-import type { ContentMatch, NodeType } from "@tiptap/pm/model";
+import type { ContentMatch, Node as ProseMirrorNode, NodeType } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
@@ -180,7 +180,120 @@ export function indentCodeBlock(
   return true;
 }
 
-/** Tiptap's input rules only fire on a space, leaving a fence followed by Enter literal. */
+interface TrailingOpeningFence {
+  readonly fence: string;
+  readonly language: string;
+  readonly prefixEnd: number;
+}
+
+function hasOpenFenceBeforeLine(masked: string, lineStart: number): boolean {
+  if (lineStart === 0) return false;
+  let openFence: string | null = null;
+  for (const rawLine of masked.slice(0, lineStart - 1).split("\n")) {
+    const line = rawLine.replace(/^ {1,3}/, "");
+    if (openFence !== null) {
+      if (isClosingFence(line, openFence)) openFence = null;
+    } else {
+      const opening = parseOpeningFence(line);
+      if (opening) openFence = opening.fence;
+    }
+  }
+  return openFence !== null;
+}
+
+function findClosingRun(line: string, from: number, char: "`" | "~", length: number): number {
+  for (let at = from; at < line.length;) {
+    if (line[at] !== char) {
+      at += 1;
+      continue;
+    }
+    let end = at;
+    while (line[end] === char) end += 1;
+    if (end - at === length) return at;
+    at = end;
+  }
+  return -1;
+}
+
+function parseTrailingOpeningFence(paragraph: ProseMirrorNode): TrailingOpeningFence | null {
+  const lastChild = paragraph.lastChild;
+  if (!lastChild?.isText || lastChild.marks.length > 0) return null;
+  const lastChildStart = paragraph.content.size - lastChild.nodeSize;
+
+  // Keep 1:1 offsets with `paragraph.content` so slicing preserves preceding marks and chips.
+  let masked = "";
+  paragraph.forEach((child) => {
+    if (child.type.name === "hardBreak") {
+      masked += "\n";
+    } else if (child.isText) {
+      masked += child.marks.some((mark) => mark.type.spec.code)
+        ? "x".repeat(child.nodeSize)
+        : child.text!;
+    } else {
+      masked += "\uFFFC".repeat(child.nodeSize);
+    }
+  });
+
+  const lineStart = masked.lastIndexOf("\n") + 1;
+  if (hasOpenFenceBeforeLine(masked, lineStart)) return null;
+  const line = masked.slice(lineStart);
+  let hasUnclosedBacktickFence = false;
+  let hasUnclosedTildeFence = false;
+
+  for (let index = 0; index < line.length;) {
+    const char = line[index]!;
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (char === "`" || char === "~") {
+      let runEnd = index;
+      while (line[runEnd] === char) runEnd += 1;
+      const length = runEnd - index;
+      if (char === "`" || length >= 3) {
+        const close = findClosingRun(line, runEnd, char, length);
+        if (close !== -1) {
+          index = close + length;
+          continue;
+        }
+      }
+      if (length >= 3) {
+        const startOffset = lineStart + index;
+        // Tilde fences require a boundary so casual trailing tildes like "hello~~~" still send.
+        const allowed =
+          char === "`"
+            ? !hasUnclosedBacktickFence
+            : !hasUnclosedTildeFence && (index === 0 || /[ \t\uFFFC]/.test(line[index - 1]!));
+        if (allowed && startOffset >= lastChildStart) {
+          const match = /^([^\s`~]*)[ \t]*$/.exec(line.slice(runEnd));
+          if (match) {
+            let prefixEnd = startOffset;
+            while (
+              prefixEnd > lineStart &&
+              (masked[prefixEnd - 1] === " " || masked[prefixEnd - 1] === "\t")
+            ) {
+              prefixEnd -= 1;
+            }
+            if (prefixEnd === lineStart && lineStart > 0) prefixEnd -= 1;
+            return {
+              fence: line.slice(index, runEnd),
+              language: match[1]!,
+              prefixEnd,
+            };
+          }
+        }
+        if (char === "`") hasUnclosedBacktickFence = true;
+        else hasUnclosedTildeFence = true;
+      }
+      index = runEnd;
+      continue;
+    }
+    index += 1;
+  }
+  return null;
+}
+
+/** Converts a whole-line or trailing opening fence into a code block when Enter is pressed. */
 export function convertCodeFenceOnEnter(
   state: EditorState,
   dispatch?: (transaction: Transaction) => void,
@@ -189,19 +302,30 @@ export function convertCodeFenceOnEnter(
   // List and quote serializers cannot write fences, so allow only top-level paragraphs.
   if (!empty || $from.parent.type.name !== "paragraph" || $from.depth !== 1) return false;
   if ($from.parentOffset !== $from.parent.content.size) return false;
-  const opening = parseOpeningFence(serializeSelection(state.doc, $from.start(), $from.end()));
   const codeBlock = state.schema.nodes.codeBlock;
-  if (!opening || !codeBlock) return false;
+  if (!codeBlock) return false;
+
+  const wholeOpening = parseOpeningFence(serializeSelection(state.doc, $from.start(), $from.end()));
+  const trailing = wholeOpening ? null : parseTrailingOpeningFence($from.parent);
+  const opening = wholeOpening ?? trailing;
+  if (!opening) return false;
 
   if (dispatch) {
     const blockStart = $from.before();
     const { fence, language } = opening;
+    const block = codeBlock.create({ language, fence, close: `\n${fence}` });
+    const preceding =
+      trailing && trailing.prefixEnd > 0
+        ? $from.parent.copy($from.parent.content.cut(0, trailing.prefixEnd))
+        : null;
+    const replacement = preceding ? [preceding, block] : block;
+    const caret = blockStart + (preceding ? preceding.nodeSize : 0) + 1;
     const transaction = state.tr.replaceWith(
       blockStart,
       blockStart + $from.parent.nodeSize,
-      codeBlock.create({ language, fence, close: `\n${fence}` }),
+      replacement,
     );
-    transaction.setSelection(TextSelection.create(transaction.doc, blockStart + 1));
+    transaction.setSelection(TextSelection.create(transaction.doc, caret));
     dispatch(transaction.scrollIntoView());
   }
   return true;

@@ -158,16 +158,169 @@ describe("convertCodeFenceOnEnter", () => {
     return editor;
   }
 
+  function convert(editor: Editor) {
+    return convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr));
+  }
+
   it.each([
     ["```ts", "```", "ts"],
+    ["   ```ts ", "```", "ts"],
     ["~~~py", "~~~", "py"],
-  ])("turns %s into a code block", (text, fence, language) => {
+  ])("turns %j into a single code block", (text, fence, language) => {
     const editor = paragraphEditor(text);
-    expect(convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr))).toBe(true);
+    expect(convert(editor)).toBe(true);
+    expect(editor.state.doc.childCount).toBe(1);
     const block = editor.state.doc.firstChild!;
     expect(block.type.name).toBe("codeBlock");
     expect(block.attrs).toMatchObject({ fence, language, close: `\n${fence}` });
     expect(block.textContent).toBe("");
     expect(editor.state.selection.from).toBe(1);
+  });
+
+  it.each([
+    ["text ``` ", "text", "```", ""],
+    ["check this ~~~py ", "check this", "~~~", "py"],
+    ["use ```foo``` ```ts", "use ```foo```", "```", "ts"],
+  ])(
+    "splits trailing fence in %j into preceding paragraph %j and %s(%s) code block",
+    (text, prefix, fence, language) => {
+      const editor = paragraphEditor(text);
+      expect(convert(editor)).toBe(true);
+      expect(editor.state.doc.childCount).toBe(2);
+      const before = editor.state.doc.child(0);
+      const block = editor.state.doc.child(1);
+      expect(before.type.name).toBe("paragraph");
+      expect(before.textContent).toBe(prefix);
+      expect(block.type.name).toBe("codeBlock");
+      expect(block.attrs).toMatchObject({ fence, language, close: `\n${fence}` });
+      expect(block.textContent).toBe("");
+      expect(editor.state.selection.from).toBe(before.nodeSize + 1);
+      editor.view.dispatch(editor.state.tr.insertText("const x = 1"));
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(
+        `${prefix}\n${fence}${language}\nconst x = 1\n${fence}`,
+      );
+    },
+  );
+
+  it("preserves preceding inline chips and marks when opening a trailing code fence", () => {
+    const editor = new Editor({
+      extensions,
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "see " },
+              {
+                type: "composer-mention",
+                attrs: { path: "README.md", source: "@README.md" },
+              },
+              { type: "text", text: " " },
+              { type: "text", text: "now", marks: [{ type: "bold" }] },
+              { type: "text", text: " " },
+              { type: "text", text: "foo", marks: [{ type: "code" }] },
+              { type: "text", text: "  ```ts " },
+            ],
+          },
+        ],
+      },
+    });
+    const endPos = 1 + editor.state.doc.firstChild!.content.size;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, endPos)),
+    );
+
+    expect(convert(editor)).toBe(true);
+    expect(editor.state.doc.childCount).toBe(2);
+    const before = editor.state.doc.child(0);
+    const block = editor.state.doc.child(1);
+    expect(block.type.name).toBe("codeBlock");
+    expect(block.attrs).toMatchObject({ fence: "```", language: "ts", close: "\n```" });
+    expect(editor.state.selection.from).toBe(before.nodeSize + 1);
+    editor.view.dispatch(editor.state.tr.insertText("x"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      "see @README.md **now** `foo`\n```ts\nx\n```",
+    );
+  });
+
+  it("places the caret inside the new code block when splitting after an earlier block", () => {
+    const editor = new Editor({
+      extensions,
+      content: {
+        type: "doc",
+        content: buildTiptapContent("```js\nold()\n```\nnext ```py ", () => null, {
+          blocks: true,
+        }),
+      },
+    });
+    const endPos = editor.state.doc.content.size - 1;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, endPos)),
+    );
+
+    expect(convert(editor)).toBe(true);
+    expect(editor.state.doc.childCount).toBe(3);
+    editor.view.dispatch(editor.state.tr.insertText("pass"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      "```js\nold()\n```\nnext\n```py\npass\n```",
+    );
+  });
+
+  it.each(["hello world", "use ```foo``` ", "use ```ts for typescript", "text \\```", "hello~~~"])(
+    "leaves %j untouched so Enter can send normally",
+    (text) => {
+      const editor = paragraphEditor(text);
+      const before = editor.state.doc.toJSON();
+      expect(convert(editor)).toBe(false);
+      expect(editor.state.doc.toJSON()).toEqual(before);
+    },
+  );
+
+  it("ignores a trailing fence inside marked inline code or closing an earlier hard-break fence", () => {
+    const marked = new Editor({
+      extensions,
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "text ```", marks: [{ type: "code" }] }],
+          },
+        ],
+      },
+    });
+    marked.view.dispatch(
+      marked.state.tr.setSelection(TextSelection.create(marked.state.doc, 1 + "text ```".length)),
+    );
+    expect(convert(marked)).toBe(false);
+
+    const closedHardBreakFence = new Editor({
+      extensions,
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "```js" },
+              { type: "hardBreak" },
+              { type: "text", text: "foo()" },
+              { type: "hardBreak" },
+              { type: "text", text: "```" },
+            ],
+          },
+        ],
+      },
+    });
+    const endPos = 1 + closedHardBreakFence.state.doc.firstChild!.content.size;
+    closedHardBreakFence.view.dispatch(
+      closedHardBreakFence.state.tr.setSelection(
+        TextSelection.create(closedHardBreakFence.state.doc, endPos),
+      ),
+    );
+    const before = closedHardBreakFence.state.doc.toJSON();
+    expect(convert(closedHardBreakFence)).toBe(false);
+    expect(closedHardBreakFence.state.doc.toJSON()).toEqual(before);
   });
 });
