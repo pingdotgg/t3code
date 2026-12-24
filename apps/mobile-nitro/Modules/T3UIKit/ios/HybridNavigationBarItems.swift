@@ -98,6 +98,10 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     view.onSearchActiveChanged = listener
   }
 
+  func setOnSearchSubmitted(listener: (any Callback<(String), Void>)?) throws {
+    view.onSearchSubmitted = listener
+  }
+
   func setSearchText(text: String) throws {
     view.setSearchText(text)
   }
@@ -112,12 +116,15 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
 }
 
 /// Zero-size; once in a window it configures the navigation item of the screen hosting it.
-final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchControllerDelegate {
+final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchControllerDelegate,
+  UISearchBarDelegate
+{
   private var dirty = true
   var searchPlaceholder: String? { didSet { if searchPlaceholder != oldValue { dirty = true } } }
   var filters: [NavigationFilter] = [] { didSet { dirty = true } }
   var onSearchTextChanged: (any Callback<(String), Void>)?
   var onSearchActiveChanged: (any Callback<(Bool), Void>)?
+  var onSearchSubmitted: (any Callback<(String), Void>)?
   var actions: [NavigationAction] = [] { didSet { dirty = true } }
   var menuItems: [NavigationMenuItem] = [] { didSet { dirty = true } }
   var menuTitle: String? { didSet { if menuTitle != oldValue { dirty = true } } }
@@ -450,6 +457,14 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     return nil
   }
 
+  /// A group narrows the list once its first choice, its "all", is off and another one is on.
+  /// Settings also checks every environment while "all" is on.
+  private var isFilterCustomized: Bool {
+    Dictionary(grouping: filters, by: \.group).values.contains { group in
+      group.first?.on == false && group.contains { $0.on }
+    }
+  }
+
   private static func isStandaloneAction(_ id: String) -> Bool {
     id == "inspector-close" || id == "maximize" || id == "host-pressure" || id == "devices"
       || id == "browser" || id.hasPrefix("__sep__:")
@@ -520,6 +535,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
         ]))
       filterButton = button
     }
+    filterButton?.image = UIImage(
+      systemName: isFilterCustomized
+        ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *), let filterButton {
       filterButton.axisBehavior = columnInfo?.column == .primary ? .horizontalOnly : .automatic
@@ -923,6 +941,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     SearchFieldTint.track(search.searchBar)
     search.searchResultsUpdater = self
     search.delegate = self
+    search.searchBar.delegate = self
     searchController = search
     return search
   }
@@ -1009,6 +1028,11 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
 
   func updateSearchResults(for searchController: UISearchController) {
     onSearchTextChanged?.callAndForget(searchController.searchBar.text ?? "")
+  }
+
+  func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+    searchBar.resignFirstResponder()
+    onSearchSubmitted?.callAndForget(searchBar.text ?? "")
   }
 
   func willPresentSearchController(_ searchController: UISearchController) {

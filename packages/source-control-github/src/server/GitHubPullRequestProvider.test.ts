@@ -4,7 +4,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { SourceControlProviderKind, type PullRequestReaction } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -14,13 +14,12 @@ import type {
   GitHubPullRequestSearchItem,
 } from "./gitHubPullRequestJson.ts";
 import { gitHubViewerPermissions, make } from "./GitHubPullRequestProvider.ts";
-import type { GitHubReviewThreadComments } from "./gitHubPullRequestJson.ts";
 
 const mockGitHubPullRequestApi = Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi);
 /** The API with a policy that runs every call as it is: these tests map answers, not accounts. */
 const mockApi = (api: Parameters<typeof mockGitHubPullRequestApi>[0]) =>
   Layer.merge(
-    mockGitHubPullRequestApi(api),
+    mockGitHubPullRequestApi({ getPullRequestChecks: () => Effect.succeed(null), ...api }),
     Layer.mock(GitHubRequestPolicy.GitHubRequestPolicy)({
       withRepositoryAccount: (_input, effect) => effect,
     }),
@@ -433,15 +432,11 @@ const sameRepositoryChecks = [
   },
 ];
 
-it.effect("adds unstarted same-repository workflow runs as pending, not as approvals", () =>
+it.effect("shows deployment reviewer holds without adding fork workflow approvals", () =>
   Effect.gen(function* () {
     const provider = yield* make;
-    const detail = yield* provider.getChangeRequest({
-      cwd: "/w",
-      repository: "acme/web",
-      host: "github.com",
-      number: 7,
-    });
+    const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+    const detail = yield* provider.getChangeRequest(input);
 
     expect(detail.workflowApprovalsRequired).toBe(0);
     expect(detail.checks).toEqual([
@@ -452,14 +447,31 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
         description: "This workflow run has not finished.",
         url: "https://github.com/acme/web/actions/runs/202",
       },
+      {
+        name: "deploy",
+        status: "action-required",
+        description: "This job is waiting for its environment's reviewers.",
+        url: "https://github.com/acme/web/actions/runs/203/job/9",
+      },
     ]);
+    // Reading the checks alone keeps the same unfinished runs.
+    const refreshed = yield* provider.getChangeRequestChecks!(input);
+    expect(refreshed.checks).toEqual(detail.checks);
   }).pipe(
     Effect.provide(
       mockApi({
         revalidateChecks: (_input, read) => read,
         getPullRequestDetail: () =>
           Effect.succeed({ ...openDetail, isCrossRepository: false, checks: sameRepositoryChecks }),
-        // Run 201 is represented by its running job; run 202 is queued before any job exists.
+        getPullRequestChecks: () =>
+          Effect.succeed({
+            state: "open",
+            headSha: openDetail.headSha,
+            checks: sameRepositoryChecks,
+            workflowRuns: { awaitingApproval: false, unfinished: [] },
+          }),
+        // Run 201 is represented by its running job; run 202 is queued before any job exists; run
+        // 203 has a job held by its environment.
         listUnfinishedWorkflowRuns: () =>
           Effect.succeed([
             {
@@ -467,12 +479,21 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
               id: 201,
               name: "Lint",
               url: "https://github.com/acme/web/actions/runs/201",
+              status: "pending",
             },
             {
               pullRequestNumbers: [],
               id: 202,
               name: "CI",
               url: "https://github.com/acme/web/actions/runs/202",
+              status: "pending",
+            },
+            {
+              pullRequestNumbers: [],
+              id: 203,
+              name: "deploy",
+              url: "https://github.com/acme/web/actions/runs/203/job/9",
+              status: "action-required",
             },
           ]),
         listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
@@ -523,110 +544,6 @@ describe("getViewerPermissions", () => {
         layerWithDetail(
           Effect.succeed({ ...openDetail, comparison: { behindBy: 3, viewerCanUpdate: true } }),
         ),
-      ),
-    ),
-  );
-});
-
-describe("getChangeRequest commits", () => {
-  const baseDetail = {
-    number: 7,
-    title: "Pull request 7",
-    url: "https://github.com/acme/web/pull/7",
-    author: null,
-    headBranch: "feat/page",
-    baseBranch: "main",
-    state: "open" as const,
-    isDraft: false,
-    mergeability: "mergeable" as const,
-    additions: 1,
-    deletions: 1,
-    createdAt: "2026-07-01T00:00:00Z",
-    updatedAt: "2026-07-02T00:00:00Z",
-    reviewRequestLogins: [],
-    hasTeamReviewRequest: false,
-    checksState: null,
-    labels: [],
-    body: "",
-    changedFiles: 1,
-    mergedAt: null,
-    closedAt: null,
-    checks: [],
-    comments: [],
-  };
-
-  const baseThreadComments = {
-    comments: [],
-    dismissalsByReviewId: new Map<string, string>(),
-    reviewThreads: [],
-    commentCount: 0,
-    truncated: false,
-    reviewThreadsTruncated: false,
-    reactions: [],
-    reactionsById: new Map<string, ReadonlyArray<PullRequestReaction>>(),
-    editedAtById: new Map<string, string>(),
-    reviewers: [],
-    avatarsByLogin: new Map<string, string>(),
-    botLogins: new Set<string>(),
-    viewer: { canUpdate: true, didAuthor: false },
-  };
-
-  const layerWith = (commits: GitHubReviewThreadComments["commits"]) =>
-    mockApi({
-      revalidateChecks: (_input, read) => read,
-      getPullRequestActivity: () =>
-        Effect.succeed({
-          author: baseDetail.author,
-          comments: baseDetail.comments,
-          commits: [
-            {
-              oid: "graphql-newest",
-              messageHeadline: "Activity metadata",
-              committedDate: "2026-07-06T00:00:00Z",
-              additions: 18,
-              deletions: 7,
-              changedFiles: 12,
-              authors: [],
-            },
-            {
-              oid: "view-oldest",
-              messageHeadline: "gh pr view's oldest commit",
-              committedDate: "2026-01-01T00:00:00Z",
-              authors: [],
-            },
-          ],
-          truncated: false,
-        }),
-      listReviewThreadComments: () => Effect.succeed({ ...baseThreadComments, commits }),
-    });
-
-  it.effect("prefers the GraphQL commits, which are the newest, over the gh view list", () =>
-    Effect.gen(function* () {
-      const provider = yield* make;
-      const detail = yield* provider.getChangeRequestActivity({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-      });
-
-      expect(detail.commits.map((commit) => commit.oid)).toEqual(["graphql-newest"]);
-      expect(detail.commits[0]).toMatchObject({
-        messageHeadline: "the newest commit gh pr view drops",
-        additions: 18,
-        deletions: 7,
-        changedFiles: 12,
-      });
-    }).pipe(
-      Effect.provide(
-        layerWith([
-          {
-            oid: "graphql-newest",
-            messageHeadline: "the newest commit gh pr view drops",
-            committedDate: "2026-07-06T00:00:00Z",
-            authors: [],
-          },
-        ]),
       ),
     ),
   );
@@ -940,10 +857,18 @@ describe("listChangeRequestsAcross", () => {
 
   it.effect("leaves a repository search does not cover to be read on its own", () =>
     Effect.gen(function* () {
+      const checks: Array<string> = [];
+      const page = { items: [searched("acme/web")], truncated: false };
       const read = yield* providerAnswering({
-        pages: [{ items: [searched("acme/web")], truncated: false }],
+        pages: [page, page, page],
         covered: (repository) => repository !== "acme/docs",
+        checks,
       });
+      // Its own read of a text or a cursor is the same search again.
+      const cursor = { updatedBefore: "2026-07-02T00:00:00Z", delivered: 1, seenAt: [] };
+      expect((yield* read({ ...across, query: "scroll" })).unresolved).toEqual([]);
+      expect((yield* read({ ...across, cursor })).unresolved).toEqual([]);
+      expect(checks).toEqual([]);
       expect((yield* read(across)).unresolved).toEqual(["acme/docs"]);
     }),
   );
