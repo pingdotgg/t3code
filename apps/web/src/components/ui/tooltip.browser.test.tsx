@@ -252,3 +252,57 @@ it("waits for the pointer to move before opening on a trigger that appears under
   });
   await expect.element(page.getByText("Save to composer")).toBeVisible();
 });
+
+it("does not leave a focused trigger's tooltip as loose text after the page for screen readers", async () => {
+  await using screen = await render(
+    <main>
+      <Tooltip>
+        <TooltipTrigger>Context</TooltipTrigger>
+        <TooltipPopup>91,325 of 1,000,000 tokens</TooltipPopup>
+      </Tooltip>
+      <p>End of page</p>
+    </main>,
+  );
+
+  await userEvent.keyboard("{Tab}");
+  await expect.element(screen.getByRole("button", { name: "Context" })).toHaveFocus();
+  const details = page.getByText("91,325 of 1,000,000 tokens");
+  await expect.element(details).toBeVisible();
+
+  const popup = details.element();
+  const end = screen.getByText("End of page").element();
+  const followsPage = Boolean(
+    end.compareDocumentPosition(popup) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  const exposed = popup.closest('[aria-hidden="true"]') === null;
+  expect(followsPage && exposed).toBe(false);
+});
+
+it("describes a focused trigger with its tooltip, next to the trigger's own description", async () => {
+  await using screen = await render(
+    <>
+      <p id="own">Own hint.</p>
+      <Tooltip>
+        <TooltipTrigger render={<button type="button" aria-describedby="own" />}>
+          Context
+        </TooltipTrigger>
+        <TooltipPopup>
+          <div className="flex flex-col">
+            <span>14,102 cached</span>
+            <span>Output: 4</span>
+          </div>
+        </TooltipPopup>
+      </Tooltip>
+      <button type="button">Next</button>
+    </>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "Context" });
+  await userEvent.keyboard("{Tab}");
+  await expect
+    .element(trigger)
+    .toHaveAccessibleDescription(/^Own hint\. 14,102 cached ?Output: 4$/);
+
+  await userEvent.keyboard("{Tab}");
+  await expect.element(trigger).toHaveAccessibleDescription("Own hint.");
+});

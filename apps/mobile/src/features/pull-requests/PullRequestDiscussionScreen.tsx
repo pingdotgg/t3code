@@ -37,6 +37,7 @@ import { PullRequestCommentFooter } from "./PullRequestReactions";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
+import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
 
@@ -74,7 +75,9 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       (thread) => thread.id === params.discussionId,
     );
   const filePath = thread?.path ?? null;
-  const [body, setBody] = useState("");
+  const store = usePullRequestReviewDraft(params, params.discussionId);
+  const body = store.draft.comment;
+  const setBody = (comment: string) => store.update((draft) => ({ ...draft, comment }));
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
@@ -125,7 +128,8 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
         input: { ...target.input, threadId: thread.id, body: submitted },
       });
       if (AsyncResult.isFailure(response)) return response;
-      setBody((current) => (current === submitted ? "" : current));
+      store.update((draft) => (draft.comment === submitted ? { ...draft, comment: "" } : draft));
+      void store.flush();
       setNotice(gt`Reply posted.`);
       refresh();
       return response;
@@ -167,6 +171,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       ? resolvePullRequestReviewAnchor(location.anchor, [], [{ comments }])
       : null;
   const canReply = permissions.canReply && Boolean(thread);
+  const draftError = canReply ? store.error : null;
   const resolveLabel = thread?.isResolved
     ? gt({ context: "review thread" })`Unresolve`
     : gt({ context: "review thread" })`Resolve`;
@@ -294,9 +299,9 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                 onPress={() => void more()}
               />
             ) : null}
-            {error || activity.error ? (
+            {error || activity.error || draftError ? (
               <Text selectable className="py-4 text-sm text-danger-foreground">
-                {error ?? activity.error}
+                {error ?? activity.error ?? draftError}
               </Text>
             ) : null}
             {notice ? <Text className="py-4 text-sm text-foreground-muted">{notice}</Text> : null}
