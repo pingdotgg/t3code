@@ -33,13 +33,8 @@ import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { useAppActive } from "../../lib/appState";
-import {
-  effectiveSnoozed,
-  threadWokeAt,
-  isIndefiniteSnooze,
-  isThreadWokeUnseen,
-  snoozeWakeLabel,
-} from "@t3tools/client-runtime/state/thread-settled";
+import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import { presentThreadLifecycle } from "@t3tools/client-runtime/state/thread-notices";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -92,8 +87,8 @@ import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
   isBackgroundWorkStopPending,
-  threadLimitRecoveryOwnsSnooze,
   compactBackgroundWorkLabels,
+  forceStopNotice,
   splitPendingBackgroundWork,
   presentProviderGoal,
   providerGoalControls,
@@ -118,7 +113,7 @@ import {
   useSyncExternalStore,
   type ComponentProps,
 } from "react";
-import { useGT, useLocale, useMessages, plural, part } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 
 import {
   AppState,
@@ -788,23 +783,8 @@ function ThreadDetailBody(
       if (!isAtomCommandInterrupted(result)) Dialog.alert(gt`Could not force stop the agent`);
       return;
     }
-    const others = result.value.sharedWithThreadIds.length;
-    if (result.value.outcome === "releasing") {
-      Dialog.alert(gt`Turn stopped; the agent is still shutting down`);
-    }
-    if (result.value.outcome === "shared") {
-      Dialog.alert(
-        gt`Turn stopped; the agent process kept running`,
-        gt`${plural(
-          { count: others },
-          {
-            "=0": "It is shared with other working threads. Stop those to free it.",
-            one: part`It is shared with ${{ count: others }} working thread. Stop that thread to free it.`,
-            other: part`It is shared with ${{ count: others }} working threads. Stop those to free it.`,
-          },
-        )}`,
-      );
-    }
+    const notice = forceStopNotice(result.value, messages);
+    if (notice !== null) Dialog.alert(notice.title, notice.detail ?? undefined);
   };
   const statusRequest = props.statusRequests[selectedThreadKey] ?? null;
   const statusPending = isBackgroundWorkStopPending(
@@ -834,17 +814,9 @@ function ThreadDetailBody(
     return () => clearTimeout(timer);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Re-arm if timer clamping fires before the wake time.
   }, [snoozed, snoozedUntil, lifecycleNow]);
-  // The usage-limit recovery card shows this snooze and its Wake now.
-  const lifecycleSnoozed =
-    snoozed && !threadLimitRecoveryOwnsSnooze(props.selectedThread, Date.parse(lifecycleNow));
-  const settled = configLoaded && props.selectedThread.settledOverride === "settled";
-  const wokeAt = configLoaded ? threadWokeAt(props.selectedThread, { now: lifecycleNow }) : null;
-  const woke = isThreadWokeUnseen({
-    wokeAt,
-    settled,
-    lastVisitedAt: props.selectedThread.lastVisitedAt,
-    latestRunCompletedAt: props.selectedThread.latestRun?.completedAt ?? null,
-  });
+  const lifecycle = configLoaded
+    ? presentThreadLifecycle(props.selectedThread, lifecycleNow, messages)
+    : null;
   const runStatusAction = async (action: "stop" | "wake" | "unsettle" | "dismiss") => {
     const permitted =
       action === "wake" || action === "unsettle" ? canTriageThread : props.canOperateThread;
@@ -871,7 +843,7 @@ function ThreadDetailBody(
             ? await unsettleThread({ ...target, input: { ...target.input, reason: "user" } })
             : await visitThread({
                 ...target,
-                input: { ...target.input, visitedAt: wokeAt ?? lifecycleNow },
+                input: { ...target.input, visitedAt: lifecycle?.wokeAt ?? lifecycleNow },
               });
     props.setStatusRequests((current) =>
       current[request.threadKey] !== request
@@ -956,47 +928,29 @@ function ThreadDetailBody(
   // The background line shows only while its toggle is on; the user's line always shows.
   const backgroundLine = props.onCloseBackground ? workLine("background", background, true) : null;
   const userActionLine = workLine("user-action", userAction, backgroundLine === null);
-  const lifecycleLine = ((): ThreadStatusLineModel | null => {
-    if (contentPresentationKind !== "ready" || !(lifecycleSnoozed || settled || woke)) return null;
-    const actionLabel = lifecycleSnoozed
-      ? gt`Wake now`
-      : settled
-        ? gt({ context: "verb, thread action" })`Un-settle`
-        : gt`Dismiss`;
-    const wake =
-      lifecycleSnoozed &&
-      snoozedUntil !== null &&
-      !isIndefiniteSnooze(snoozedUntil) &&
-      Date.parse(snoozedUntil) > Date.parse(lifecycleNow)
-        ? snoozeWakeLabel(snoozedUntil, { now: lifecycleNow }, messages)
-        : null;
-    return {
-      key: "lifecycle",
-      icon: settled && !lifecycleSnoozed ? "checkmark.circle" : "alarm",
-      label: lifecycleSnoozed
-        ? wake === null
-          ? gt({ context: "thread state" })`Snoozed`
-          : gt`Snoozed, ${{ time: wake }} left`
-        : settled
-          ? gt({ context: "thread state" })`Settled`
-          : gt`Woke from snooze`,
-      action: {
-        label: statusPending
-          ? lifecycleSnoozed
-            ? gt`Waking...`
-            : settled
-              ? gt`Un-settling...`
-              : gt`Dismissing...`
-          : actionLabel,
-        accessibilityLabel: actionLabel,
-        disabled:
-          !(lifecycleSnoozed || settled ? canTriageThread : props.canOperateThread) ||
-          statusPending,
-        onPress: () =>
-          void runStatusAction(lifecycleSnoozed ? "wake" : settled ? "unsettle" : "dismiss"),
-      },
-    };
-  })();
+  const lifecycleLine: ThreadStatusLineModel | null =
+    lifecycle === null || contentPresentationKind !== "ready"
+      ? null
+      : {
+          key: "lifecycle",
+          icon: lifecycle.state === "settled" ? "checkmark.circle" : "alarm",
+          label: lifecycle.label,
+          action: {
+            label: statusPending ? lifecycle.pendingLabel : lifecycle.actionLabel,
+            accessibilityLabel: lifecycle.actionLabel,
+            disabled:
+              !(lifecycle.state === "woke" ? props.canOperateThread : canTriageThread) ||
+              statusPending,
+            onPress: () =>
+              void runStatusAction(
+                lifecycle.state === "snoozed"
+                  ? "wake"
+                  : lifecycle.state === "settled"
+                    ? "unsettle"
+                    : "dismiss",
+              ),
+          },
+        };
   const statusLines = [userActionLine, lifecycleLine].filter((line) => line !== null);
   const goalPresentation =
     props.selectedThread.goal !== null && contentPresentationKind === "ready"

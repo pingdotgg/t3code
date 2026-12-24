@@ -6223,7 +6223,6 @@
   "63163a401eaea6cc": "Your prompt was kept in the project draft.",
   "ad38faa02e661207": "Turn stopped; the agent is still shutting down",
   "2340ea100bf80a50": "Turn stopped; the agent process kept running",
-  "411fb2e2b165a38c": [["count", "plural", { "=0": "It is shared with other working threads. Stop those to free it.", "one": ["It is shared with ", ["count"], " working thread. Stop that thread to free it."], "other": ["It is shared with ", ["count"], " working threads. Stop those to free it."] }]],
   "4ae5ac137a95b084": "Could not update goal",
   "8464aaadfb90bbfd": "Stop background work",
   "21e816caa15266ba": "Snoozed",
@@ -8597,5 +8596,7 @@
   "452ea50f3d913fc2": "Could not remove the key. Check the connection and your permissions.",
   "1cd93c90492f4dd1": "Could not save the key. Check the connection and your permissions.",
   "bcf89eb816869618": "Everyone using it for dictation or read aloud will lose access.",
-  "a88a5f313dac798f": "Saved"
+  "a88a5f313dac798f": "Saved",
+  "6a1e2301a4037f65": [["others", "plural", { "=0": "It is shared with other working threads. Stop those to free it.", "one": ["It is shared with ", ["others"], " working thread. Stop that thread to free it."], "other": ["It is shared with ", ["others"], " working threads. Stop those to free it."] }]],
+  "beec6937fad7528a": "Show full message"
 }

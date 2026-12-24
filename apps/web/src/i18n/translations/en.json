@@ -12712,5 +12712,15 @@
   "8a5d555e3af13dd3": ["Mixed · connected on ", ["environment"]],
   "2e62b451b5a37d4a": ["Mixed · not connected on ", ["environment"]],
   "29da9c9ab2dbdeee": ["Mixed · credential rejected on ", ["environment"]],
-  "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]]
+  "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]],
+  "fc316c5cb7f4a88f": ["Failed to connect to ", ["environmentLabel"], ": ", ["connectionError"]],
+  "a30f05c0c2a88f23": ["Failed to connect to ", ["environmentLabel"]],
+  "0e1985c09057bc8d": [["environmentLabel"], " is not connected"],
+  "21e816caa15266ba": "Snoozed",
+  "c92b6506debbe40f": ["Snoozed, ", ["time"], " left"],
+  "172c38e93cdcebc6": "Dismissing...",
+  "26eefc67379c4b39": "Settled",
+  "a3f19ba5f71bb931": "Un-settle",
+  "20973d6691a119af": "Retrying connection…",
+  "0670e7f30dbecd48": "Awaiting device approval"
 }

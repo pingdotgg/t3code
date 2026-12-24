@@ -12986,5 +12986,15 @@
   "8a5d555e3af13dd3": ["Blandat · ansluten på ", ["environment"]],
   "2e62b451b5a37d4a": ["Blandat · inte ansluten på ", ["environment"]],
   "29da9c9ab2dbdeee": ["Blandat · autentiseringsuppgift avvisad på ", ["environment"]],
-  "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]]
+  "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]],
+  "fc316c5cb7f4a88f": ["Kunde inte ansluta till ", ["environmentLabel"], ": ", ["connectionError"]],
+  "a30f05c0c2a88f23": ["Kunde inte ansluta till ", ["environmentLabel"]],
+  "0e1985c09057bc8d": [["environmentLabel"], " är inte ansluten"],
+  "21e816caa15266ba": "Snoozad",
+  "c92b6506debbe40f": ["Snoozad, ", ["time"], " kvar"],
+  "172c38e93cdcebc6": "Stänger...",
+  "26eefc67379c4b39": "Klar",
+  "a3f19ba5f71bb931": "Markera som ej klar",
+  "20973d6691a119af": "Försöker ansluta igen…",
+  "0670e7f30dbecd48": "Väntar på godkännande av enheten"
 }

@@ -12273,5 +12273,15 @@
   "8a5d555e3af13dd3": ["不一致 · 仅连接于 ", ["environment"]],
   "2e62b451b5a37d4a": ["不一致 · 未连接 ", ["environment"]],
   "29da9c9ab2dbdeee": ["不一致 · 凭据被拒绝于 ", ["environment"]],
-  "b6a3887f9f88accc": ["不一致 · 已连接 ", ["count"], " / ", ["total"]]
+  "b6a3887f9f88accc": ["不一致 · 已连接 ", ["count"], " / ", ["total"]],
+  "fc316c5cb7f4a88f": ["无法连接到 ", ["environmentLabel"], "：", ["connectionError"]],
+  "a30f05c0c2a88f23": ["无法连接到 ", ["environmentLabel"]],
+  "0e1985c09057bc8d": [["environmentLabel"], " 未连接"],
+  "21e816caa15266ba": "稍后处理",
+  "c92b6506debbe40f": ["稍后处理，还剩 ", ["time"]],
+  "172c38e93cdcebc6": "正在关闭...",
+  "26eefc67379c4b39": "已搞定",
+  "a3f19ba5f71bb931": "恢复会话",
+  "20973d6691a119af": "正在重试连接…",
+  "0670e7f30dbecd48": "正在等待设备批准"
 }

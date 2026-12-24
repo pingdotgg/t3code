@@ -12486,5 +12486,15 @@
   "8a5d555e3af13dd3": ["혼합 · ", ["environment"], ": 연결됨"],
   "2e62b451b5a37d4a": ["혼합 · ", ["environment"], ": 연결 안 됨"],
   "29da9c9ab2dbdeee": ["혼합 · ", ["environment"], ": 자격 증명 거부됨"],
-  "b6a3887f9f88accc": ["혼합 · 연결됨 ", ["count"], " / ", ["total"]]
+  "b6a3887f9f88accc": ["혼합 · 연결됨 ", ["count"], " / ", ["total"]],
+  "fc316c5cb7f4a88f": [["environmentLabel"], "에 연결하지 못했습니다: ", ["connectionError"]],
+  "a30f05c0c2a88f23": [["environmentLabel"], "에 연결하지 못했습니다"],
+  "0e1985c09057bc8d": [["environmentLabel"], "이(가) 연결되지 않았습니다"],
+  "21e816caa15266ba": "다시 알림 설정됨",
+  "c92b6506debbe40f": ["다시 알림 설정됨, ", ["time"], " 남음"],
+  "172c38e93cdcebc6": "닫는 중...",
+  "26eefc67379c4b39": "정리됨",
+  "a3f19ba5f71bb931": "정리 취소",
+  "20973d6691a119af": "연결 다시 시도 중…",
+  "0670e7f30dbecd48": "기기 승인 대기 중"
 }

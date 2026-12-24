@@ -6733,7 +6733,6 @@
   "63163a401eaea6cc": "Votre prompt a été conservé dans le brouillon du projet.",
   "ad38faa02e661207": "Tour arrêté ; l’agent est encore en train de s’arrêter",
   "2340ea100bf80a50": "Tour arrêté ; le processus de l’agent continue de tourner",
-  "411fb2e2b165a38c": [["count", "plural", { "=0": "Il est partagé avec d’autres fils en cours. Arrêtez-les pour le libérer.", "one": ["Il est partagé avec ", ["count"], " fil en cours. Arrêtez-le pour le libérer."], "other": ["Il est partagé avec ", ["count"], " fils en cours. Arrêtez-les pour le libérer."] }]],
   "4ae5ac137a95b084": "Impossible de mettre à jour l’objectif",
   "8464aaadfb90bbfd": "Arrêter le travail en arrière-plan",
   "21e816caa15266ba": "Reporté",
@@ -9109,5 +9108,7 @@
   "452ea50f3d913fc2": "Impossible de retirer la clé. Vérifiez la connexion et vos autorisations.",
   "1cd93c90492f4dd1": "Impossible d’enregistrer la clé. Vérifiez la connexion et vos autorisations.",
   "bcf89eb816869618": "Les personnes qui l’utilisent pour la dictée ou la lecture perdront l’accès.",
-  "a88a5f313dac798f": "Enregistré"
+  "a88a5f313dac798f": "Enregistré",
+  "6a1e2301a4037f65": [["others", "plural", { "=0": "Il est partagé avec d’autres fils en cours. Arrêtez-les pour le libérer.", "one": ["Il est partagé avec ", ["others"], " fil en cours. Arrêtez-le pour le libérer."], "other": ["Il est partagé avec ", ["others"], " fils en cours. Arrêtez-les pour le libérer."] }]],
+  "beec6937fad7528a": "Afficher le message complet"
 }

@@ -13305,5 +13305,15 @@
   "8a5d555e3af13dd3": ["Mixte · connecté sur ", ["environment"]],
   "2e62b451b5a37d4a": ["Mixte · non connecté sur ", ["environment"]],
   "29da9c9ab2dbdeee": ["Mixte · identifiant refusé sur ", ["environment"]],
-  "b6a3887f9f88accc": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]]
+  "b6a3887f9f88accc": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
+  "fc316c5cb7f4a88f": ["Échec de la connexion à ", ["environmentLabel"], " : ", ["connectionError"]],
+  "a30f05c0c2a88f23": ["Échec de la connexion à ", ["environmentLabel"]],
+  "0e1985c09057bc8d": [["environmentLabel"], " n’est pas connecté"],
+  "21e816caa15266ba": "Reporté",
+  "c92b6506debbe40f": ["Reporté, encore ", ["time"]],
+  "172c38e93cdcebc6": "Fermeture...",
+  "26eefc67379c4b39": "Clos",
+  "a3f19ba5f71bb931": "Rouvrir",
+  "20973d6691a119af": "Nouvelle tentative de connexion…",
+  "0670e7f30dbecd48": "En attente d’approbation de l’appareil"
 }

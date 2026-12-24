@@ -13246,5 +13246,15 @@
   "8a5d555e3af13dd3": ["Mixto · conectado en ", ["environment"]],
   "2e62b451b5a37d4a": ["Mixto · sin conexión en ", ["environment"]],
   "29da9c9ab2dbdeee": ["Mixto · credencial rechazada en ", ["environment"]],
-  "b6a3887f9f88accc": ["Mixto · conectado en ", ["count"], " de ", ["total"]]
+  "b6a3887f9f88accc": ["Mixto · conectado en ", ["count"], " de ", ["total"]],
+  "fc316c5cb7f4a88f": ["No se pudo conectar con ", ["environmentLabel"], ": ", ["connectionError"]],
+  "a30f05c0c2a88f23": ["No se pudo conectar con ", ["environmentLabel"]],
+  "0e1985c09057bc8d": [["environmentLabel"], " no está conectado"],
+  "21e816caa15266ba": "Pospuesto",
+  "c92b6506debbe40f": ["Pospuesto, quedan ", ["time"]],
+  "172c38e93cdcebc6": "Descartando...",
+  "26eefc67379c4b39": "Resuelto",
+  "a3f19ba5f71bb931": "Quitar de resueltos",
+  "20973d6691a119af": "Reintentando la conexión…",
+  "0670e7f30dbecd48": "Esperando la aprobación del dispositivo"
 }

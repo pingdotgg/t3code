@@ -6857,13 +6857,6 @@
   "63163a401eaea6cc": "Dein Prompt wurde im Projektentwurf behalten.",
   "ad38faa02e661207": "Runde gestoppt; der Agent wird noch beendet",
   "2340ea100bf80a50": "Runde gestoppt; der Agentenprozess läuft weiter",
-  "411fb2e2b165a38c": [
-    [
-      "count",
-      "plural",
-      { "=0": "Er wird mit anderen arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben.", "one": ["Er wird mit ", ["count"], " arbeitenden Thread geteilt. Stoppe diesen, um ihn freizugeben."], "other": ["Er wird mit ", ["count"], " arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben."] }
-    ]
-  ],
   "4ae5ac137a95b084": "Ziel konnte nicht aktualisiert werden",
   "8464aaadfb90bbfd": "Hintergrundarbeit stoppen",
   "21e816caa15266ba": "Zurückgestellt",
@@ -9247,5 +9240,13 @@
   "452ea50f3d913fc2": "Schlüssel nicht entfernt. Prüfe die Verbindung und deine Berechtigungen.",
   "1cd93c90492f4dd1": "Schlüssel nicht gesichert. Prüfe die Verbindung und deine Berechtigungen.",
   "bcf89eb816869618": "Alle, die ihn für Diktat oder Vorlesen nutzen, verlieren den Zugriff.",
-  "a88a5f313dac798f": "Gespeichert"
+  "a88a5f313dac798f": "Gespeichert",
+  "6a1e2301a4037f65": [
+    [
+      "others",
+      "plural",
+      { "=0": "Er wird mit anderen arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben.", "one": ["Er wird mit ", ["others"], " arbeitenden Thread geteilt. Stoppe diesen, um ihn freizugeben."], "other": ["Er wird mit ", ["others"], " arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben."] }
+    ]
+  ],
+  "beec6937fad7528a": "Vollständige Nachricht anzeigen"
 }

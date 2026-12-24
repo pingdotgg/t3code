@@ -13328,5 +13328,15 @@
   "8a5d555e3af13dd3": ["混在 · ", ["environment"], ": 接続済み"],
   "2e62b451b5a37d4a": ["混在 · ", ["environment"], ": 未接続"],
   "29da9c9ab2dbdeee": ["混在 · ", ["environment"], ": 資格情報の拒否"],
-  "b6a3887f9f88accc": ["混在 · 接続済み ", ["count"], " / ", ["total"]]
+  "b6a3887f9f88accc": ["混在 · 接続済み ", ["count"], " / ", ["total"]],
+  "fc316c5cb7f4a88f": [["environmentLabel"], " に接続できませんでした: ", ["connectionError"]],
+  "a30f05c0c2a88f23": [["environmentLabel"], " に接続できませんでした"],
+  "0e1985c09057bc8d": [["environmentLabel"], " は接続されていません"],
+  "21e816caa15266ba": "スヌーズ中",
+  "c92b6506debbe40f": ["スヌーズ中、残り ", ["time"]],
+  "172c38e93cdcebc6": "閉じています...",
+  "26eefc67379c4b39": "対応済み",
+  "a3f19ba5f71bb931": "対応済みを解除",
+  "20973d6691a119af": "接続を再試行しています…",
+  "0670e7f30dbecd48": "デバイスの承認を待っています"
 }

@@ -6705,7 +6705,6 @@
   "63163a401eaea6cc": "Tu prompt se conservó en el borrador del proyecto.",
   "ad38faa02e661207": "Turno detenido; el agente aún se está cerrando",
   "2340ea100bf80a50": "Turno detenido; el proceso del agente siguió ejecutándose",
-  "411fb2e2b165a38c": [["count", "plural", { "=0": "Se comparte con otros hilos en curso. Detenlos para liberarlo.", "one": ["Se comparte con ", ["count"], " hilo en curso. Detenlo para liberarlo."], "other": ["Se comparte con ", ["count"], " hilos en curso. Detenlos para liberarlo."] }]],
   "4ae5ac137a95b084": "No se pudo actualizar el objetivo",
   "8464aaadfb90bbfd": "Detener el trabajo en segundo plano",
   "21e816caa15266ba": "Pospuesto",
@@ -9089,5 +9088,7 @@
   "452ea50f3d913fc2": "No se pudo quitar la clave. Revisa la conexión y tus permisos.",
   "1cd93c90492f4dd1": "No se pudo guardar la clave. Revisa la conexión y tus permisos.",
   "bcf89eb816869618": "Quienes la usen para dictado o lectura en voz alta perderán el acceso.",
-  "a88a5f313dac798f": "Guardado"
+  "a88a5f313dac798f": "Guardado",
+  "6a1e2301a4037f65": [["others", "plural", { "=0": "Se comparte con otros hilos en curso. Detenlos para liberarlo.", "one": ["Se comparte con ", ["others"], " hilo en curso. Detenlo para liberarlo."], "other": ["Se comparte con ", ["others"], " hilos en curso. Detenlos para liberarlo."] }]],
+  "beec6937fad7528a": "Mostrar el mensaje completo"
 }

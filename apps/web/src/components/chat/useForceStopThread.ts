@@ -1,10 +1,11 @@
-import { useMessages, msg, plural, part } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useState } from "react";
 
+import { forceStopNotice } from "@t3tools/client-runtime/state/thread-execution";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import {
@@ -44,27 +45,12 @@ export function useForceStopThread(environmentId: EnvironmentId) {
       });
       return;
     }
-    const others = result.value.sharedWithThreadIds.length;
-    if (result.value.outcome === "releasing") {
+    const notice = forceStopNotice(result.value, m);
+    if (notice !== null) {
       toastManager.add({
         type: "info",
-        title: m(msg("Turn stopped; the agent is still shutting down")),
-      });
-    }
-    if (result.value.outcome === "shared") {
-      toastManager.add({
-        type: "info",
-        title: m(msg("Turn stopped; the agent process kept running")),
-        description: m(
-          msg`${plural(
-            { others },
-            {
-              "=0": "It is shared with other working threads. Stop those to free it.",
-              one: part`It is shared with ${{ others }} working thread. Stop that thread to free it.`,
-              other: part`It is shared with ${{ others }} working threads. Stop those to free it.`,
-            },
-          )}`,
-        ),
+        title: notice.title,
+        description: notice.detail ?? undefined,
       });
     }
   };

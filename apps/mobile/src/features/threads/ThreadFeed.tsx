@@ -395,10 +395,10 @@ import {
   resolveThreadLink,
   useEnvironmentPreviewTunnelOff,
   useLiveThreadLinkLabels,
-  useQuietThreadShellSelector,
 } from "../../state/entities";
 import { useThreadChipIcons } from "./useThreadChipIcons";
 import { useEnvironmentPresentation } from "../../state/presentation";
+import { useThreadTitle } from "../../state/thread-titles";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
@@ -1825,9 +1825,6 @@ function useMarkdownStyles(): MarkdownStyleSets {
   };
 }
 
-const selectShellTitle = (shell: { readonly title: string } | null) =>
-  shell === null ? null : shell.title.trim();
-
 /** How the feed draws a user message, by who sent it. A new kind of sender has to be decided here. */
 function userMessageRowKind(attribution: UserMessageAttribution): "user" | "automation" | "agent" {
   switch (attribution) {
@@ -1850,9 +1847,9 @@ function AgentMessageFoldHeader(props: {
   readonly onToggle: () => void;
   readonly iconSubtleColor: ColorValue;
 }) {
-  const senderShellTitle = useQuietThreadShellSelector(props.senderRef, selectShellTitle);
+  const liveTitle = useThreadTitle(props.senderRef);
   const gt = useGT();
-  const label = messageSenderTitle(senderShellTitle, props.sender) ?? gt`Agent`;
+  const label = messageSenderTitle(liveTitle, props.sender) ?? gt`Agent`;
   return (
     <Pressable
       accessibilityRole="button"

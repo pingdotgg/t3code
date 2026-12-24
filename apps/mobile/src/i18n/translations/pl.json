@@ -7154,19 +7154,6 @@
   "63163a401eaea6cc": "Twój prompt został zachowany w szkicu projektu.",
   "ad38faa02e661207": "Wymiana zatrzymana; agent jeszcze się wyłącza",
   "2340ea100bf80a50": "Wymiana zatrzymana; proces agenta nadal działa",
-  "411fb2e2b165a38c": [
-    [
-      "count",
-      "plural",
-      {
-        "=0": "Jest współdzielony z innymi działającymi wątkami. Zatrzymaj je, aby go zwolnić.",
-        "few": ["Jest współdzielony z ", ["count"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."],
-        "many": ["Jest współdzielony z ", ["count"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."],
-        "one": ["Jest współdzielony z ", ["count"], " działającym wątkiem. Zatrzymaj ten wątek, aby go zwolnić."],
-        "other": ["Jest współdzielony z ", ["count"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."]
-      }
-    ]
-  ],
   "4ae5ac137a95b084": "Nie udało się zaktualizować celu",
   "8464aaadfb90bbfd": "Zatrzymaj pracę w tle",
   "21e816caa15266ba": "Uśpione",
@@ -9732,5 +9719,19 @@
   "452ea50f3d913fc2": "Nie udało się usunąć klucza. Sprawdź połączenie i uprawnienia.",
   "1cd93c90492f4dd1": "Nie udało się zapisać klucza. Sprawdź połączenie i uprawnienia.",
   "bcf89eb816869618": "Osoby używające go do dyktowania lub czytania stracą dostęp.",
-  "a88a5f313dac798f": "Zapisane"
+  "a88a5f313dac798f": "Zapisane",
+  "6a1e2301a4037f65": [
+    [
+      "others",
+      "plural",
+      {
+        "=0": "Jest współdzielony z innymi działającymi wątkami. Zatrzymaj je, aby go zwolnić.",
+        "few": ["Jest współdzielony z ", ["others"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."],
+        "many": ["Jest współdzielony z ", ["others"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."],
+        "one": ["Jest współdzielony z ", ["others"], " działającym wątkiem. Zatrzymaj ten wątek, aby go zwolnić."],
+        "other": ["Jest współdzielony z ", ["others"], " działającymi wątkami. Zatrzymaj je, aby go zwolnić."]
+      }
+    ]
+  ],
+  "beec6937fad7528a": "Pokaż pełną wiadomość"
 }

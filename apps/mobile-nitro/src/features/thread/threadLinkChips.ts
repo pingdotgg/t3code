@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { createThreadTitleAtoms } from "@t3tools/client-runtime/state/thread-title";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { threadLinkRefs } from "@t3tools/shared/threadLinks";
@@ -51,30 +52,14 @@ const threadTitleAtom = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`nitro:thread-link-title:${key}`));
 });
 
-const NO_THREAD_TITLE_ATOM = Atom.make<string | null>(null);
-
-/**
- * web's useThreadTitle: a thread's live title, asked of its environment when the shells leave the
- * thread out, as they do for archived and older settled ones. Null until it is known.
- */
-const liveThreadTitleAtom = Atom.family((key: string) => {
-  const [environmentId, threadId] = decodeThreadKey(JSON.parse(key));
-  return Atom.make((get): string | null => {
-    const shell = get(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
-    if (shell !== null) return shell.title;
-    const connection = get(environmentPresentations.presentationAtom(environmentId))?.connection;
-    if (connection?.phase !== "connected") return null;
-    const titles = get(
-      orchestrationEnvironment.threadTitles({ environmentId, input: { threadIds: [threadId] } }),
-    );
-    return AsyncResult.getOrElse(titles, () => null)?.[threadId] ?? null;
-  }).pipe(Atom.withLabel(`nitro:thread-title:${key}`));
+const { titleAtom } = createThreadTitleAtoms({
+  threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  threadTitles: orchestrationEnvironment.threadTitles,
 });
 
 export function useThreadTitle(ref: ScopedThreadRef | null): string | null {
-  return useAtomValue(
-    ref === null ? NO_THREAD_TITLE_ATOM : liveThreadTitleAtom(threadLinkKey(ref)),
-  );
+  return useAtomValue(titleAtom(ref));
 }
 
 /** The titles of one message's linked threads; its key is the message's environment, then theirs. */

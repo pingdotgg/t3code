@@ -155,6 +155,28 @@ export function foldedUserMessageSummary(text: string): string {
   ).trim();
 }
 
+// Scripts drawn about as wide as they are high take two columns.
+const WIDE_CHARACTER = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60]/gu;
+
+/**
+ * Whether `text` wraps to at least `lines` lines of `columns` characters. It stands in for the
+ * drawn height in a client that cannot measure text before it lays it out.
+ */
+export function wrapsToLines(text: string, columns: number, lines: number): boolean {
+  let count = 0;
+  let start = 0;
+  while (start <= text.length) {
+    const newline = text.indexOf("\n", start);
+    const line = text.slice(start, newline === -1 ? undefined : newline);
+    const width = line.length + (line.match(WIDE_CHARACTER)?.length ?? 0);
+    count += Math.max(1, Math.ceil(width / Math.max(1, columns)));
+    if (count >= lines) return true;
+    if (newline === -1) return false;
+    start = newline + 1;
+  }
+  return false;
+}
+
 export function resolveUserMessagePresentation(message: {
   readonly id?: string;
   readonly role: string;
