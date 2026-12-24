@@ -87,6 +87,7 @@ import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteSc
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
+import { AddProjectImportRoute } from "./features/projects/AddProjectImportRoute";
 import {
   AddProjectLocalRoute,
   ThreadWorkspaceFolderRoute,
@@ -255,6 +256,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   NewTaskBranch: msg("Branch"),
   NewTaskRepositories: msg("Repositories"),
   AddProject: msg("Add project"),
+  AddProjectImport: msg("Import projects"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   SettingsLegal: msg("Legal"),
@@ -810,6 +812,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     AddProjectLocal: createNativeStackScreen({
       linking: "new/add-project/local",
       screen: AddProjectLocalRoute,
+      options: pageRoute(),
+    }),
+    AddProjectImport: createNativeStackScreen({
+      screen: AddProjectImportRoute,
       options: pageRoute(),
     }),
     AddProjectNew: createNativeStackScreen({

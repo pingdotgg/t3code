@@ -1,3 +1,4 @@
+import { importSourceNames } from "@t3tools/client-runtime/project-import";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -639,6 +640,12 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
           input: {},
         }),
   );
+  const serverConfigs = useServerConfigs();
+  const importSources = importSourceNames(
+    selectedEnvironment === null
+      ? null
+      : serverConfigs.get(selectedEnvironment.environmentId)?.providers,
+  ).join(", ");
   const messages = useMessages();
   const readiness = buildAddProjectRemoteSourceReadiness(discoveryState.data, messages);
   const gt = useGT();
@@ -734,6 +741,32 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
                 )
               }
             />
+            {importSources === "" ? null : (
+              <ListRow
+                title={gt`Import projects`}
+                subtitle={
+                  canCreateProject
+                    ? gt`From your ${{ sources: importSources }} history`
+                    : gt`This connection cannot add projects.`
+                }
+                icon={
+                  <SymbolView
+                    name="arrow.down.circle"
+                    size={Platform.OS === "android" ? 24 : 17}
+                    tintColorClassName="accent-icon"
+                    type="monochrome"
+                  />
+                }
+                disabled={!isConnected || !canCreateProject}
+                onPress={() =>
+                  navigation.dispatch(
+                    StackActions.push("AddProjectImport", {
+                      environmentId: selectedEnvironment.environmentId,
+                    }),
+                  )
+                }
+              />
+            )}
             {(
               [
                 "url",

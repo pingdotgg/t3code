@@ -1,3 +1,4 @@
+import { importSourceNames } from "@t3tools/client-runtime/project-import";
 import { useAtomValue } from "@effect/atom-react";
 import {
   addProjectRemoteSourceLabel,
@@ -62,6 +63,7 @@ import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { listedCloneStarts, waitForProjectClone } from "../../state/projectClones.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { formatQueryError } from "../../state/forge.ts";
@@ -188,6 +190,10 @@ export function AddProjectScreen() {
     AsyncResult.getOrElse(discovery, () => null),
     m,
   );
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const importSources = importSourceNames(
+    environmentId === null ? null : serverConfigs.get(environmentId)?.providers,
+  ).join(", ");
   const sources: ReadonlyArray<AddProjectRemoteSource> =
     selected === null
       ? []
@@ -237,6 +243,23 @@ export function AddProjectScreen() {
               navigation.push("AddProjectLocal", { environmentId: selected.environmentId })
             }
           />
+          {importSources === "" ? null : (
+            <GroupedRow
+              key="import"
+              icon="arrow.down.circle"
+              title={m(msg("Import projects"))}
+              subtitle={
+                canCreate
+                  ? m(msg`From your ${{ sources: importSources }} history`)
+                  : m(msg("This connection cannot add projects."))
+              }
+              chevron
+              disabled={!connected || !canCreate}
+              onPress={() =>
+                navigation.push("AddProjectImport", { environmentId: selected.environmentId })
+              }
+            />
+          )}
           {sources.map((source) => {
             const ready = canClone && readiness(source).ready;
             const label = addProjectRemoteSourceLabel(source, m);
