@@ -554,19 +554,23 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     const local = yield* resolveLocal();
     if (local === null) {
       const managed = yield* Effect.exit(resolveManaged());
+      const executable = Exit.isSuccess(managed) ? managed.value : null;
       // The user's own Codex is gone, so the state follows what runs instead of it.
-      yield* SubscriptionRef.updateSome(state, (current) =>
-        isRunning(current) || current.source !== "local"
-          ? Option.none()
-          : Option.some({
-              ...current,
-              ...offer(Exit.isSuccess(managed) ? managed.value.version : null),
-              phase: Exit.isSuccess(managed) ? "succeeded" : "idle",
-              source: Exit.isSuccess(managed) ? "managed" : null,
-              installedVersion: Exit.isSuccess(managed) ? managed.value.version : null,
-              executablePath: Exit.isSuccess(managed) ? managed.value.executablePath : null,
-            } satisfies ProviderInstallState),
-      );
+      if ((yield* SubscriptionRef.get(state)).source === "local") {
+        const kept = yield* keptInstall(executable?.version ?? null);
+        yield* SubscriptionRef.updateSome(state, (current) =>
+          isRunning(current) || current.source !== "local"
+            ? Option.none()
+            : Option.some({
+                ...current,
+                ...offer(kept),
+                phase: executable === null ? "idle" : "succeeded",
+                source: executable === null ? null : "managed",
+                installedVersion: executable?.version ?? null,
+                executablePath: executable?.executablePath ?? null,
+              } satisfies ProviderInstallState),
+        );
+      }
       return yield* managed;
     }
     // The user's own Codex can be updated or installed at any time, and is what runs from now on.
