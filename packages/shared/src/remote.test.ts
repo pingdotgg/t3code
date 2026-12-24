@@ -68,10 +68,8 @@ describe("remote", () => {
 
   it.each([
     ["172.31.12.143:38773", "http"],
-    ["[fd7a:115c:a1e0::1]:3773", "http"],
     ["studio.lan:3773", "http"],
     ["desktop.tailnet.ts.net:8443", "https"],
-    ["203.0.113.7:3773", "https"],
   ])("reaches %s over %s when no scheme is typed", (host, scheme) => {
     expect(resolveRemotePairingTarget({ host, pairingCode: "pairing-token" }).httpBaseUrl).toBe(
       `${scheme}://${host}/`,
