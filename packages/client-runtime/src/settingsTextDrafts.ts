@@ -20,8 +20,10 @@ export function readSettingsTextDrafts<Key extends string>(
   const patch: Partial<Record<Key, string>> = {};
   const typed = (key: Key): string | null => {
     const draft = drafts?.targetsKey === targetsKey ? drafts.texts[key] : undefined;
-    // Someone else saved another value meanwhile, and the field now shows that one.
-    return draft === undefined || draft.over !== saved[key] ? null : draft.text;
+    // Someone else saved another value meanwhile, and the field now shows that one. A save that
+    // reached only some targets leaves them mixed, and keeps the text to save again.
+    const replaced = saved[key] !== null && saved[key] !== draft?.over;
+    return draft === undefined || replaced ? null : draft.text;
   };
   for (const key of Object.keys(saved) as Key[]) {
     const text = typed(key)?.trim();
