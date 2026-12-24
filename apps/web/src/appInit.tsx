@@ -18,6 +18,7 @@ import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
 import { startClientErrorReporting } from "./lib/clientErrorReporting";
 import { startTelemetry } from "./lib/telemetryFleet";
+import { startUpdatePrefetch } from "./lib/updatePrefetch";
 import {
   dismissChatOverlays,
   retainThreadOverlaysForThread,
@@ -320,6 +321,7 @@ export function startAppServices(): AppRouter {
   });
   startTelemetry();
   startClientErrorReporting();
+  startUpdatePrefetch();
   startEnvironmentThemeRepaint();
   startThemeBackground();
   startBrowserChromeThemeSync(router);
