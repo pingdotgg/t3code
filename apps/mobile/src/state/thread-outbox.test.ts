@@ -211,6 +211,25 @@ describe("thread outbox", () => {
     ).toEqual(fastOn);
   });
 
+  it.each([
+    [{ shownRuntimeMode: "full-access" }, "approval-required", "approval-required"],
+    [{ shownRuntimeMode: "approval-required" }, "full-access", "approval-required"],
+    [{ runtimeMode: "full-access" }, "approval-required", "full-access"],
+  ] as const)(
+    "sends a waiting message with %o into a thread now in %s as %s",
+    (mode, now, sent) => {
+      const thread = {
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: now,
+        interactionMode: "default",
+      } as const;
+      const message = queuedMessage({ messageId: "mode", createdAt: "2026-11-03T10:00:00.000Z" });
+      expect(resolveQueuedThreadSettings({ ...message, ...mode }, thread, []).runtimeMode).toBe(
+        sent,
+      );
+    },
+  );
+
   it("keeps atom state aligned with durable writes and removals", async () => {
     const registry = AtomRegistry.make();
     const stored = new Map<MessageId, QueuedThreadMessage>();

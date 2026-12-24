@@ -613,7 +613,11 @@ export const Thread = {
       }),
   }),
 
-  setRuntimeMode: (threadId: ThreadId, runtimeMode: RuntimeMode): CommandBuilder => ({
+  setRuntimeMode: (
+    threadId: ThreadId,
+    runtimeMode: RuntimeMode,
+    expectedRuntimeMode?: RuntimeMode,
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `setRuntimeMode (${runtimeMode})`,
     threadId,
@@ -623,6 +627,7 @@ export const Thread = {
         commandId: ctx.nextCommandId("set-runtime-mode"),
         threadId: tid,
         runtimeMode,
+        ...(expectedRuntimeMode ? { expectedRuntimeMode } : {}),
       }),
   }),
 

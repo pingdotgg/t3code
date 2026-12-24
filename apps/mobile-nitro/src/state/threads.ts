@@ -23,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { applyRuntimeModePick } from "@t3tools/client-runtime/state/runtime-mode-pick";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -43,6 +44,7 @@ import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts"
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
+import { readComposerDraft, setComposerDraftRuntimeModePick } from "./composerDrafts.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -347,9 +349,36 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
   reconcile();
 }
 
-/** The permissions the next message runs with; the server records them on the turn. */
-export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
-  updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
+/** Sets the thread's permissions, or without a pick takes up one kept, as apps/mobile does. */
+export function selectThreadRuntimeMode(
+  ref: ThreadRef,
+  made: RuntimeMode | null,
+  notice: Pick<Parameters<typeof applyRuntimeModePick>[0], "tell" | "m">,
+) {
+  const draftKey = `${ref.environmentId}:${ref.threadId}`;
+  const pick = made ?? readComposerDraft(draftKey).runtimeModePick;
+  if (!pick) return;
+  const hold = (runtimeMode: RuntimeMode | undefined) => {
+    updateComposerSettings(ref, ({ runtimeMode: _runtimeMode, ...rest }) =>
+      runtimeMode ? { ...rest, runtimeMode } : rest,
+    );
+    setComposerDraftRuntimeModePick(draftKey, runtimeMode);
+  };
+  hold(pick);
+  applyRuntimeModePick({
+    ...notice,
+    registry: appAtomRegistry,
+    threadRef: ref,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    shellStateAtom: environmentShell.stateValueAtom,
+    pick,
+    resumed: made === null,
+    held: () => appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode,
+    release: () => hold(undefined),
+    save: (command) => runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, command),
+    // `sendMessage` does not save the mode, so an unsaved pick would never apply.
+    sentWithNextMessage: false,
+  });
 }
 
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([

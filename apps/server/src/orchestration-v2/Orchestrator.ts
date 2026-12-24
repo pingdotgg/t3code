@@ -74,6 +74,7 @@ import {
   orchestrationV2RunWorkStartedAt,
   RUN_STOPPED_BY_USER_REASON,
   WORKSPACE_MISSING_ERROR_CODE,
+  RUNTIME_MODE_CHANGED_ELSEWHERE_REASON,
 } from "@t3tools/contracts/orchestrationV2";
 import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -5596,6 +5597,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${command.threadId} branch changed before the metadata update could be applied.`,
+      });
+    }
+    if (
+      command.type === "thread.runtime-mode.set" &&
+      command.expectedRuntimeMode !== undefined &&
+      command.expectedRuntimeMode !== thread.runtimeMode &&
+      isRuntimeModeAbove(command.runtimeMode, thread.runtimeMode)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: RUNTIME_MODE_CHANGED_ELSEWHERE_REASON,
       });
     }
     if (command.type === "thread.metadata.update" && command.expectedEmpty === true) {

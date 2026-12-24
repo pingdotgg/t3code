@@ -61,13 +61,14 @@ import {
   environmentProjects,
   environmentThreadShells,
   selectThreadModel,
-  setComposerRuntimeMode,
+  selectThreadRuntimeMode,
 } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { SwitchGlyph } from "../settings/controls.tsx";
 import {
@@ -789,7 +790,10 @@ function ModelPickerContent() {
           target.onUpdateRuntimeMode(mode);
           return;
         }
-        setComposerRuntimeMode(target, mode);
+        selectThreadRuntimeMode(target, mode, {
+          tell: (_kind, title, message) => void showAlert(title, message),
+          m,
+        });
       },
     };
   });
