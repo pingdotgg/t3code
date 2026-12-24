@@ -52,6 +52,12 @@ interface PreviewMiniPlayerStoreState {
     position?: PreviewMiniPlayerPosition,
   ) => void;
   readonly removeThread: (ref: ScopedThreadRef) => void;
+  /** Takes a floating browser along to the machine a thread moved to; `tabIds` as it continues there. */
+  readonly moveThread: (
+    from: ScopedThreadRef,
+    to: ScopedThreadRef,
+    tabIds: ReadonlyMap<string, string>,
+  ) => void;
 }
 
 export function previewMiniPlayerSourceKey(source: PreviewMiniPlayerSource): string {
@@ -142,6 +148,22 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
             width,
             position: position ?? current.position,
           },
+        },
+      };
+    }),
+  moveThread: (from, to, tabIds) =>
+    set((state) => {
+      const { [scopedThreadKey(from)]: player, ...byThreadKey } = state.byThreadKey;
+      if (!player) return state;
+      const tabId =
+        player.source.kind === "browser" && player.source.threadId === undefined
+          ? tabIds.get(player.source.tabId)
+          : undefined;
+      if (tabId === undefined) return { byThreadKey };
+      return {
+        byThreadKey: {
+          ...byThreadKey,
+          [scopedThreadKey(to)]: { ...player, source: browserMiniPlayerSource(tabId) },
         },
       };
     }),

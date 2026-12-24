@@ -165,6 +165,7 @@ import {
 } from "./ThreadAgentsScreen.tsx";
 import {
   ThreadInspectorPreviewContext,
+  type ThreadInspectorMode,
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
@@ -396,16 +397,6 @@ function toggled<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
   return next;
 }
 
-type ThreadInspectorMode =
-  | "files"
-  | "git"
-  | "review"
-  | "terminal"
-  | "agents"
-  | "browser"
-  | "device"
-  | "preview";
-
 export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
   readonly onMaximize: () => void;
   readonly onBackToAgents?: () => void;
@@ -453,9 +444,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canUseInspectorColumn = useCanUseSplitInspector() && inspectorPreview === undefined;
   const canUseInspector = useCanUseInspectorSheet() && inspectorPreview === undefined;
   const split = useOptionalSplitView();
-  const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
+  const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(
+    params.inspector?.mode ?? null,
+  );
   const [inspectorTerminalId, setInspectorTerminalId] = useState<string | undefined>(undefined);
-  const [previewTarget, setPreviewTarget] = useState<ThreadInspectorPreviewTarget | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<ThreadInspectorPreviewTarget | null>(
+    params.inspector?.target ?? null,
+  );
   const environmentLabel = useAtomValue(
     settingsTargetsAtom,
     (targets) => targets.find((entry) => entry.environmentId === environmentId)?.label,
@@ -576,6 +571,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     }
     return cwd === null ? "git" : "files";
   })();
+  const shownInspectorMode =
+    split?.isInspectorVisible === true ? (chosenInspectorMode ?? activeInspectorMode) : null;
+  const sidePanel = useMemo(
+    () => ({
+      mode: shownInspectorMode,
+      target: shownInspectorMode === "preview" ? previewTarget : null,
+    }),
+    [shownInspectorMode, previewTarget],
+  );
 
   const openInspectorMode = useCallback(
     (mode: ThreadInspectorMode) => {
@@ -860,6 +864,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ? null
     : {
         active: activeInspectorMode,
+        // A new thread screen starts with the column hidden.
+        ...(params.inspector?.mode ? { revealKey: "moved" } : {}),
         revision: `${cwd ?? ""}|${inspectorTerminalId ?? ""}|${previewRevision}`,
         panes: [
           ...(cwd === null
@@ -1256,7 +1262,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         {shell && missingWorkspace ? (
           <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
         ) : null}
-        {shell ? <ThreadHandoffCard thread={shell} /> : null}
+        {shell ? <ThreadHandoffCard thread={shell} sidePanel={sidePanel} /> : null}
         {shell ? (
           <UsageLimitRecoveryCard
             key={shell.latestRun?.runId}
@@ -1314,6 +1320,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       openThreadReview,
       runControls.queuedCount,
       shell,
+      sidePanel,
       sideChatsShown,
       threadRef,
       toggleAgentsInspector,
@@ -1422,7 +1429,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               gap: 6,
             }}
           >
-            <ThreadHandoffCard thread={shell} />
+            <ThreadHandoffCard thread={shell} sidePanel={sidePanel} />
             <ChildThreadApprovals threadRef={threadRef} />
             <ProviderSubagentBar
               provider={providerSubagentProvider}
@@ -1467,7 +1474,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               gap: 6,
             }}
           >
-            <ThreadHandoffCard thread={shell} />
+            <ThreadHandoffCard thread={shell} sidePanel={sidePanel} />
           </View>
         ) : (
           <Composer

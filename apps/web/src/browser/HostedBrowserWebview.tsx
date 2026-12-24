@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { DesktopPreviewColorScheme } from "@t3tools/contracts/ipc";
 import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
@@ -63,6 +64,8 @@ export function HostedBrowserWebview(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string;
   readonly runtimeTabId: string;
+  /** Whose browser profile and localhost the page uses; another machine's for an adopted page. */
+  readonly profileEnvironmentId: EnvironmentId;
   readonly initialUrl: string | null;
   readonly viewport: PreviewViewportSetting;
   readonly pictureInPicture: boolean;
@@ -79,6 +82,7 @@ export function HostedBrowserWebview(props: {
     threadRef,
     tabId,
     runtimeTabId,
+    profileEnvironmentId,
     initialUrl,
     viewport,
     pictureInPicture,
@@ -88,7 +92,7 @@ export function HostedBrowserWebview(props: {
     serverRendering,
   } = props;
   const clientSettingsHydrated = useClientSettingsHydrated();
-  const config = usePreviewWebviewConfig(threadRef.environmentId, profileId);
+  const config = usePreviewWebviewConfig(profileEnvironmentId, profileId);
   const [initialSrc] = useState(() => initialUrl ?? "about:blank");
   const tabLeaseRef = useRef<AcquiredDesktopTab | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);

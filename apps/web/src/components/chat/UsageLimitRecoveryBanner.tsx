@@ -6,6 +6,7 @@ import type {
   OrchestrationV2LimitRecovery,
   OrchestrationV2LimitRecoveryUpdate,
 } from "@t3tools/contracts/orchestrationV2";
+import { PLACEMENT_MINIMUM_FAILURE_CODE } from "@t3tools/contracts/placement";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
@@ -122,7 +123,10 @@ function usageLimitRecoveryBannerItem(
       variant: "warning",
       group: "environment",
       icon: <GaugeIcon />,
-      title: resolve(msg("Usage limit reached")),
+      title:
+        errorCode === PLACEMENT_MINIMUM_FAILURE_CODE
+          ? resolve(msg("Account minimum reached"))
+          : resolve(msg("Usage limit reached")),
       description: resetDescription,
       actions: recoveryActions,
     };

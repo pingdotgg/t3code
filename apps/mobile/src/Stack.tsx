@@ -131,6 +131,7 @@ import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowU
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
+  SettingsProfileRulesRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
   SettingsEnvironmentSourceControlRouteScreen,
@@ -208,6 +209,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsProviderAccounts: msg("Providers"),
   SettingsProviderEnvironments: msg("Account"),
   SettingsProvider: msg({ context: "settings page of one coding agent provider" })`Provider`,
+  SettingsProfileRules: msg("Profile rules"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
@@ -350,6 +352,11 @@ const SETTINGS_SCREENS = {
   }),
   SettingsProvider: createNativeStackScreen({
     screen: SettingsProviderRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProfileRules: createNativeStackScreen({
+    screen: SettingsProfileRulesRouteScreen,
+    linking: "settings/profile-rules",
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({

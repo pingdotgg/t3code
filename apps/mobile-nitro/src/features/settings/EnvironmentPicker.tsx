@@ -8,6 +8,7 @@ import {
   isSettingsConfigPending,
   isSettingsScopeConfigPending,
 } from "@t3tools/client-runtime/state/shared-settings";
+import { hasPlacementRuleAccounts } from "@t3tools/client-runtime/state/placement-rules";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -165,6 +166,7 @@ export function useSettingsEnvironmentMenu(): {
   } | null;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hasPlacementRules: boolean;
 } {
   const m = useMessages();
   const {
@@ -222,6 +224,10 @@ export function useSettingsEnvironmentMenu(): {
 
   return {
     noServerTargets: selectedTargets.length === 0,
+    // Rules are for the accounts profiles list, and profiles are set up on web.
+    hasPlacementRules: selectedTargets.some((target) =>
+      hasPlacementRuleAccounts(target.serverConfig.settings),
+    ),
     hasAgentFeedback:
       selectedProjectKey === null &&
       selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),

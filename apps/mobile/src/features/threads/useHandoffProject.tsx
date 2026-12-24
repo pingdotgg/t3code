@@ -8,7 +8,7 @@ import {
   AuthSourceControlWriteScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { repositoryGroupingKeyOf, type ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { useGT } from "gt-react-native";
@@ -47,10 +47,16 @@ export function useHandoffProject(
           ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
         ]
       : synced;
-  const key = source?.repositoryIdentity?.canonicalKey;
+  const key = source?.repositoryIdentity
+    ? repositoryGroupingKeyOf(source.repositoryIdentity)
+    : undefined;
   const matches =
     key && !projectChoices
-      ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
+      ? synced.filter(
+          (project) =>
+            project.repositoryIdentity &&
+            repositoryGroupingKeyOf(project.repositoryIdentity) === key,
+        )
       : [];
   const project =
     candidates.find(

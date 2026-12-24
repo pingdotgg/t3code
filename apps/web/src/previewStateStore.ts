@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { previewUrlNeedsMachine } from "@t3tools/client-runtime/preview/moved-thread-tabs";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { DesktopPreviewColorScheme, DesktopPreviewFavicon } from "@t3tools/contracts/ipc";
 import type {
@@ -28,6 +30,16 @@ export interface DesktopPreviewOverlay {
   favicon: DesktopPreviewFavicon | null;
 }
 
+/** A live desktop page a tab took over from the machine its thread moved away from. */
+export interface AdoptedPreviewPage {
+  /** The desktop tab that already holds the page; a tab's own id would load it again. */
+  readonly runtimeTabId: string;
+  /** Whose browser profile the page runs in. Electron cannot change it without a reload. */
+  readonly environmentId: EnvironmentId;
+  /** That environment's own origin, which serves files to pages wherever they are shown. */
+  readonly ownOrigin: string | null;
+}
+
 export interface ThreadPreviewState {
   snapshot: PreviewSessionSnapshot | null;
   sessions: Record<string, PreviewSessionSnapshot>;
@@ -38,6 +50,9 @@ export interface ThreadPreviewState {
   activeTabId: string | null;
   desktopOverlay: DesktopPreviewOverlay | null;
   desktopByTabId: Record<string, DesktopPreviewOverlay>;
+  adoptedByTabId: Readonly<Record<string, AdoptedPreviewPage>>;
+  /** Pages are on their way here, so a tab must not load its own copy first. */
+  awaitsPages: boolean;
   recentlySeenUrls: string[];
   listLoaded: boolean;
   serverEpoch: string | null;
@@ -52,6 +67,8 @@ const EMPTY_THREAD_PREVIEW_STATE: ThreadPreviewState = Object.freeze({
   activeTabId: null,
   desktopOverlay: null,
   desktopByTabId: {},
+  adoptedByTabId: {},
+  awaitsPages: false,
   recentlySeenUrls: [] as string[],
   listLoaded: false,
   serverEpoch: null,
@@ -110,6 +127,21 @@ function syncActivePreviewThread(threadKey: string, state: ThreadPreviewState): 
   });
 }
 
+/**
+ * An adopted page keeps the localhost of the machine it came from. Once it goes to one, the tab
+ * lets go of it and loads the address on the machine its thread is on now.
+ */
+function withoutStrayedPages(state: ThreadPreviewState): ThreadPreviewState {
+  const adopted = Object.entries(state.adoptedByTabId);
+  const kept = adopted.filter(([tabId, page]) => {
+    const status = state.sessions[tabId]?.navStatus;
+    return !status || status._tag === "Idle" || !previewUrlNeedsMachine(status.url, page.ownOrigin);
+  });
+  return kept.length === adopted.length
+    ? state
+    : { ...state, adoptedByTabId: Object.fromEntries(kept) };
+}
+
 function updateThreadPreviewState(
   ref: ScopedThreadRef,
   update: (current: ThreadPreviewState) => ThreadPreviewState,
@@ -122,7 +154,7 @@ function updateThreadPreviewState(
   const atom = previewStateAtom(threadKey);
   let nextState = appAtomRegistry.get(atom);
   const changed = appAtomRegistry.modify(atom, (current) => {
-    nextState = update(current);
+    nextState = withoutStrayedPages(update(current));
     return [nextState !== current, nextState];
   });
   if (changed) syncActivePreviewThread(threadKey, nextState);
@@ -152,6 +184,7 @@ const removeSession = (current: ThreadPreviewState, tabId: string): ThreadPrevie
   if (!current.sessions[tabId]) return current;
   const { [tabId]: _closed, ...sessions } = current.sessions;
   const { [tabId]: _desktop, ...desktopByTabId } = current.desktopByTabId;
+  const { [tabId]: _adopted, ...adoptedByTabId } = current.adoptedByTabId;
   const openerTabId = current.sessions[tabId].openerTabId;
   const nextSnapshot = (openerTabId && sessions[openerTabId]) || latestSnapshot(sessions);
   const activeTabId =
@@ -161,6 +194,7 @@ const removeSession = (current: ThreadPreviewState, tabId: string): ThreadPrevie
     ...current,
     sessions,
     desktopByTabId,
+    adoptedByTabId,
     activeTabId: snapshot?.tabId ?? null,
     snapshot,
     desktopOverlay: snapshot ? (desktopByTabId[snapshot.tabId] ?? null) : null,
@@ -268,6 +302,7 @@ export function applyPreviewServerSnapshot(
         activeTabId: null,
         desktopOverlay: null,
         desktopByTabId: {},
+        adoptedByTabId: {},
       };
     }
     if (current.suppressedTabIds.has(snapshot.tabId)) return current;
@@ -336,11 +371,16 @@ export function reconcilePreviewServerSessions(
         ? current.activeTabId
         : (fallback?.tabId ?? null);
     const snapshot = activeTabId ? (sessions[activeTabId] ?? null) : null;
-    const desktopByTabId = sameServer
-      ? Object.fromEntries(
-          Object.entries(current.desktopByTabId).filter(([tabId]) => sessions[tabId] !== undefined),
-        )
-      : {};
+    // A page can be adopted before the first list names the server; no restart lost it.
+    const keepsPage = ([tabId]: readonly [string, unknown]) =>
+      sessions[tabId] !== undefined &&
+      (sameServer || (current.serverEpoch === null && current.adoptedByTabId[tabId] !== undefined));
+    const desktopByTabId = Object.fromEntries(
+      Object.entries(current.desktopByTabId).filter(keepsPage),
+    );
+    const adoptedByTabId = Object.fromEntries(
+      Object.entries(current.adoptedByTabId).filter(keepsPage),
+    );
     const suppressedTabIds = new Set(
       [...currentSuppressedTabIds].filter((tabId) =>
         snapshots.some((snapshot) => snapshot.tabId === tabId),
@@ -368,6 +408,7 @@ export function reconcilePreviewServerSessions(
       activeTabId,
       snapshot,
       desktopByTabId,
+      adoptedByTabId,
       desktopOverlay,
       recentlySeenUrls,
       listLoaded: true,
@@ -453,6 +494,27 @@ export function applyPreviewDesktopState(
       desktopOverlay: current.activeTabId === tabId ? overlay : current.desktopOverlay,
     };
   });
+}
+
+/** Keeps a moved thread's new tabs from loading until their pages arrive, or did not. */
+export function setPreviewAwaitsPages(ref: ScopedThreadRef, awaitsPages: boolean): void {
+  updateThreadPreviewState(ref, (current) =>
+    current.awaitsPages === awaitsPages ? current : { ...current, awaitsPages },
+  );
+}
+
+/** Shows `page` in the tab instead of loading the tab's address again. */
+export function adoptPreviewPage(
+  ref: ScopedThreadRef,
+  tabId: string,
+  page: AdoptedPreviewPage,
+  overlay: DesktopPreviewOverlay | null,
+): void {
+  updateThreadPreviewState(ref, (current) => ({
+    ...current,
+    adoptedByTabId: { ...current.adoptedByTabId, [tabId]: page },
+  }));
+  applyPreviewDesktopState(ref, tabId, overlay);
 }
 
 export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): string | undefined {

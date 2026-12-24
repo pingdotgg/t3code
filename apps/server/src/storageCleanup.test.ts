@@ -3038,6 +3038,8 @@ describe("storage cleanup reports and local file policies", () => {
         const folder = `${scratchRoot}/quiet-otter`;
         yield* fixture.fs.makeDirectory(folder, { recursive: true });
         yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
+        // Everything in this clone is on its remote.
+        yield* fixture.command(folder, ["clone", fixture.repo, "clone"]);
         fixture.setProjectRoots([scratchRoot]);
         fixture.setStoredWorktreePaths([]);
         // Only this rule lets cleanup delete untracked files, which is all a scratch folder has.
@@ -3060,6 +3062,37 @@ describe("storage cleanup reports and local file policies", () => {
       repository: "clone/.git",
       reason: "Contains a nested Git repository",
     },
+    {
+      name: "a clone with an unpushed commit",
+      policy: "tracked-changes",
+      inClone: [
+        ["config", "user.email", "cleanup@example.test"],
+        ["config", "user.name", "Cleanup test"],
+        ["commit", "--allow-empty", "-m", "local"],
+      ],
+      reason: "Git repository clone has commits not on a remote-tracking ref",
+    },
+    {
+      name: "a clone with an uncommitted change",
+      policy: "tracked-changes",
+      inClone: [["rm", "--cached", "tracked.txt"]],
+      reason: "Git repository clone has uncommitted changes (1 file)",
+    },
+    {
+      name: "a clone whose config runs a command",
+      policy: "tracked-changes",
+      inClone: [["config", "core.fsmonitor", "touch ../ran"]],
+      reason: "Git repository clone has Git settings that prevent a safe check",
+    },
+    {
+      name: "a clone whose worktree config runs a command",
+      policy: "tracked-changes",
+      inClone: [
+        ["config", "extensions.worktreeConfig", "true"],
+        ["config", "--worktree", "core.fsmonitor", "touch ../ran"],
+      ],
+      reason: "Git repository clone has Git settings that prevent a safe check",
+    },
     { name: "files under the default keep rule", reason: "Has local files (notes.md)" },
     {
       name: "a scheduled task",
@@ -3072,11 +3105,13 @@ describe("storage cleanup reports and local file policies", () => {
     ({
       policy,
       repository,
+      inClone,
       scheduled,
       reason,
     }: {
       readonly policy?: WorktreeKeepWhen;
       readonly repository?: string;
+      readonly inClone?: ReadonlyArray<ReadonlyArray<string>>;
       readonly scheduled?: boolean;
       readonly reason: string;
     }) =>
@@ -3091,6 +3126,9 @@ describe("storage cleanup reports and local file policies", () => {
             { recursive: true },
           );
           yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
+          if (inClone !== undefined)
+            yield* fixture.command(folder, ["clone", fixture.repo, "clone"]);
+          for (const args of inClone ?? []) yield* fixture.command(`${folder}/clone`, [...args]);
           // No thread owns this one, so it is listed and never removed.
           const leftover = `${scratchRoot}/leftover`;
           yield* fixture.fs.makeDirectory(leftover);
@@ -3110,6 +3148,7 @@ describe("storage cleanup reports and local file policies", () => {
             { path: folder, outcome: "kept", reason },
           ]);
           expect(yield* fixture.fs.exists(`${folder}/notes.md`)).toBe(true);
+          expect(yield* fixture.fs.exists(`${folder}/ran`)).toBe(false);
         }),
       ),
   );
@@ -3704,6 +3743,62 @@ describe("storage cleanup reports and local file policies", () => {
         expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("late edit\n");
         expect(yield* fs.readFileString(`${worktree}/notes.txt`)).toBe("untracked\n");
         expect(yield* fs.readFileString(`${worktree}/.env`)).toBe("ignored\n");
+      }),
+    ),
+  );
+  it.live("removes a linked review's copy once only the edits it came with are left", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, worktree, setPolicy, setThreads, command } =
+          yield* cleanupFixture();
+        yield* fs.writeFileString(`${worktree}/config.txt`, "tracked\n");
+        yield* command(worktree, ["add", "config.txt"]);
+        yield* command(worktree, ["commit", "--quiet", "-m", "config"]);
+        const branch = "t3code/delegated/0123456789abcdef";
+        yield* command(worktree, ["branch", "-m", branch]);
+        setThreads([shell({ branch, worktreePath: worktree })]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "copied edit\n");
+        yield* fs.writeFileString(`${worktree}/draft.txt`, "copied file\n");
+        yield* fs.remove(`${worktree}/config.txt`);
+        yield* fs.writeFileString(`${worktree}/.gitignore`, "config.txt\n");
+        yield* command(worktree, ["add", "-A"]);
+        const tree = (yield* command(worktree, ["write-tree"])).stdout.trim();
+        yield* command(worktree, ["reset", "--quiet"]);
+        const index = (yield* command(worktree, ["write-tree"])).stdout.trim();
+        const snapshot = (yield* command(worktree, [
+          "commit-tree",
+          tree,
+          "-p",
+          "HEAD",
+          "-m",
+          "copy",
+        ])).stdout.trim();
+        yield* command(repo, [
+          "config",
+          `branch.${branch}.t3-copied-edits`,
+          `${snapshot} ${index}`,
+        ]);
+
+        const expectKept = Effect.gen(function* () {
+          expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
+          expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("copied edit\n");
+        });
+        yield* fs.writeFileString(`${worktree}/draft.txt`, "changed since\n");
+        yield* expectKept;
+        // The same files on disk, with another version of one staged.
+        yield* command(worktree, ["add", "draft.txt"]);
+        yield* fs.writeFileString(`${worktree}/draft.txt`, "copied file\n");
+        yield* expectKept;
+
+        yield* command(worktree, ["reset", "--quiet"]);
+        yield* fs.writeFileString(`${worktree}/config.txt`, "ignored\n");
+        setPolicy("any-local-files");
+        yield* expectKept;
+        expect(yield* fs.readFileString(`${worktree}/config.txt`)).toBe("ignored\n");
+
+        setPolicy("uncommitted-changes");
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+        expect(yield* fs.exists(worktree)).toBe(false);
       }),
     ),
   );

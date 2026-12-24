@@ -101,6 +101,7 @@ import {
   readTimelinePosition,
   type RememberedTimelinePosition,
   rememberTimelinePosition,
+  timelineMessageAnchor,
 } from "./timelineScrollAnchoring";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
@@ -1137,9 +1138,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
       const row = index === undefined ? undefined : state.elementAtIndex(index);
       const element = listRef.current?.getScrollableNode();
       if (row && element) {
+        const offsetWithinRow =
+          element.getBoundingClientRect().top - row.getBoundingClientRect().top;
         const measured = {
           ...position,
-          offsetWithinRow: element.getBoundingClientRect().top - row.getBoundingClientRect().top,
+          offsetWithinRow,
+          message:
+            index === undefined ? undefined : timelineMessageAnchor(rows, index, offsetWithinRow),
           scrollOffset: element.scrollTop,
           atEnd: isAtEnd,
           disclosures: {
