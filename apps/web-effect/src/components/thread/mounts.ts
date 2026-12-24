@@ -33,6 +33,7 @@ import {
 import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
 
 import { findRangesIn, revealFolded, splitMathRange } from "../../lib/findRuns.ts";
+import { resolveFindMath } from "../../lib/markdown/findMath.ts";
 import { focusedSelection, isElementOfAnyWindow } from "../../lib/ownerWindow.ts";
 import {
   captureAssistantTextSelection,
@@ -92,6 +93,7 @@ function rowRanges(row: Element, query: string): Array<Range> {
   const ranges: Array<Range> = [];
   for (const scope of row.querySelectorAll("[data-thread-find-text]")) {
     if (scope.parentElement?.closest("[data-thread-find-text]")) continue;
+    resolveFindMath(scope);
     ranges.push(...findRangesIn(scope, query, true));
   }
   return ranges;

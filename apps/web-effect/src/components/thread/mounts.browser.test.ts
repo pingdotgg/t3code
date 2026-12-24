@@ -1,3 +1,4 @@
+import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as BrowserHost from "effect/ui/html/BrowserHost";
@@ -8,7 +9,13 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { expect as expectBrowser } from "vite-plus/test";
 
+import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
+import { I18n } from "../../i18n/I18n.ts";
+import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
+import { ImageLightbox } from "../../ui/ImageLightbox.ts";
+import { Toast } from "../../ui/index.ts";
 import {
+  HighlightFindMatches,
   LockSelectionDuringTimelineDrag,
   TIMELINE_SELECTION_DRAG_LOCK_CLASS,
   TrackTimelineNavigation,
@@ -283,5 +290,80 @@ it.live(
       // A press in the composer itself leaves its text selectable.
       press(draft);
       expect(selectable()).toBe(true);
+    }),
+);
+
+const FindHost = Html.component({
+  name: "ThreadFindFormulaHost",
+  props: Schema.Struct({ query: Schema.String, activeRowId: Schema.NullOr(Schema.String) }),
+  model: Schema.Null,
+  message: Schema.Never,
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              h.div
+                .onMount(
+                  HighlightFindMatches({
+                    active: true,
+                    query: h.props.query,
+                    activeRowId: h.props.activeRowId,
+                    activeOccurrence: 0,
+                    navigation: "",
+                  }),
+                )
+                .children(
+                  h.div.attr("data-timeline-row-id", "answer").children(
+                    ChatMarkdown(h, {
+                      props: {
+                        markdown: "Energy $E=mc^2$ and $**x**$ here.",
+                        theme: "light",
+                        className: "t3-words-markdown t3-chat-markdown",
+                        findText: true,
+                      },
+                    }),
+                  ),
+                ),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
+
+it.live(
+  "Find in Thread reads a formula as the server does, Markdown inside it included, and tints it whole, as apps/web (#62421)",
+  () =>
+    Effect.gen(function* () {
+      const services = yield* Layer.build(makeBrowserApp());
+      const mountFind = (props: typeof FindHost.props.Type) =>
+        Effect.gen(function* () {
+          const container = yield* Effect.acquireRelease(
+            Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+            (element) => Effect.sync(() => element.remove()),
+          );
+          yield* Layer.build(BrowserHost.mount(FindHost, props, container));
+          const formulas = () => [
+            ...container.querySelectorAll<HTMLElement>("[data-markdown-math]"),
+          ];
+          yield* Effect.promise(() => expectBrowser.poll(() => formulas().length).toBe(2));
+          return () => formulas().map((formula) => formula.dataset.threadFindMatch ?? null);
+        }).pipe(Effect.provide(services));
+
+      // With math off, the server reads `$**x**$` as "$x$", which its TeX never holds.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const tints = yield* mountFind({ query: "$x$", activeRowId: "answer" });
+          yield* Effect.promise(() => expectBrowser.poll(tints).toEqual([null, "active"]));
+        }),
+      );
+      // A formula holding a match that is not the current one takes the plain match tint.
+      const tints = yield* mountFind({ query: "mc^2", activeRowId: null });
+      yield* Effect.promise(() => expectBrowser.poll(tints).toEqual(["match", null]));
     }),
 );

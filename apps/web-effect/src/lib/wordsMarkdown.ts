@@ -38,6 +38,7 @@ import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { tagFindMath } from "./markdown/findMath.ts";
 import { resolveOpenInDiff } from "./markdown/openInDiff.ts";
 import { mSource, msg } from "gt-i18n";
 import {
@@ -446,6 +447,16 @@ export function wordsRenderOptions(
     ...(userMessage ? { escapeHtml: true, singleTilde: false, leadingWhitespace: true } : {}),
   };
 }
+
+/** Words' HTML for Markdown with math off, which the server's thread search reads it as. */
+const mathOffHtml = (math: MathSyntax) => (markdown: string) =>
+  decoder.decode(
+    wordsRenderToHtml(markdown, {
+      ...wordsRenderOptions(false, false, math),
+      math: false,
+      texDelimiters: false,
+    }),
+  );
 
 const RAW_HEADING = /<h[12][\s/>]/i;
 
@@ -1994,7 +2005,13 @@ function drawSource(
     // not this machine's, so they stay as written.
     const forgeContent = Boolean(input.changeRequest ?? input.mediaPage);
     if (!forgeContent) autolink(node, absoluteFilePathLinks(input.windowsDrivePaths));
-    if (input.userMessage !== true) tagSpeechMath(node, markdown, offset);
+    if (input.userMessage !== true) {
+      tagSpeechMath(node, markdown, offset);
+      tagFindMath(node, markdown, {
+        breaks: input.lineBreaks === true,
+        render: mathOffHtml(input.changeRequest ? "dollar" : true),
+      });
+    }
     const find = changeRequestReferenceAutolinker(input.changeRequest);
     if (find !== null) autolink(node, find);
     groupChipPunctuation(node);
