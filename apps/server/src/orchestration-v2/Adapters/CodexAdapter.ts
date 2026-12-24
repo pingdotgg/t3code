@@ -10830,7 +10830,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const inLineage = (context: ActiveCodexTurnContext) =>
                 lineageRoots.some(
                   (root) => context === root || isDescendantCodexTurn(context, root),
-                );
+                ) ||
+                // A subagent can outlive the turn that spawned it, which is then no longer tracked.
+                (requestedInput.requestRuntimeRestart === true &&
+                  isSubagentOfProviderThread(context, requestedInput.providerThread.id));
               const interruptTargetContexts = [
                 ...(activeTurn === undefined ? [] : [activeTurn]),
                 ...activeTurnContexts.filter(
