@@ -19,7 +19,10 @@ import {
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { patchProjectOverrides } from "@t3tools/client-runtime/scoped-settings";
-import { createSettingsSaveQueue } from "@t3tools/client-runtime/settings-save-queue";
+import {
+  createSettingsSaveQueue,
+  droppedSettingKeys,
+} from "@t3tools/client-runtime/settings-save-queue";
 import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { environmentWorktreeCleanupPatch } from "@t3tools/client-runtime/worktree-cleanup-settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
@@ -429,54 +432,6 @@ export function planProjectOverridesClear(
     unavailableReason:
       serverWrites.length > 0 ? null : m(msg("Connect the environments to reset these overrides.")),
   };
-}
-
-function writeWasDropped(value: unknown, before: unknown, saved: unknown): boolean {
-  if (value === null) return before != null && Equal.equals(saved, before);
-  if (isPlainObject(value) && !Array.isArray(before) && !Array.isArray(saved)) {
-    const field = (source: unknown, key: string) =>
-      isPlainObject(source) ? source[key] : undefined;
-    return Object.entries(value).some(([key, next]) =>
-      writeWasDropped(next, field(before, key), field(saved, key)),
-    );
-  }
-  const unchanged =
-    typeof value === "string" && typeof before === "string"
-      ? value.trim() === before
-      : Equal.equals(value, before);
-  return !unchanged && Equal.equals(saved, before);
-}
-
-/** Older servers silently drop unknown keys; report them so rows cannot stay mixed forever. */
-function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | undefined) {
-  if (saved === undefined) return [];
-  return Object.entries(write.patch).flatMap(([key, value]) => {
-    if (key === "backgroundActivity" && write.patch.backgroundActivity !== undefined) {
-      // Servers normalize this object, so compare effective values rather than the raw patch.
-      const before = resolveServerBackgroundActivitySettings(write.previous);
-      const expected = resolveServerBackgroundActivitySettings(
-        applyServerSettingsPatch(write.previous, {
-          backgroundActivity: write.patch.backgroundActivity,
-        }),
-      );
-      const after = resolveServerBackgroundActivitySettings(saved);
-      const fields = Object.keys(before) as Array<keyof typeof before>;
-      return fields.some(
-        (field) =>
-          !Equal.equals(expected[field], before[field]) &&
-          Equal.equals(after[field], before[field]),
-      )
-        ? [key]
-        : [];
-    }
-    return writeWasDropped(
-      value,
-      write.previous[key as keyof ServerSettings],
-      saved[key as keyof ServerSettings],
-    )
-      ? [key]
-      : [];
-  });
 }
 
 type ScopedSettingsPlan = ReturnType<typeof planScopedSettingsPatch>;
