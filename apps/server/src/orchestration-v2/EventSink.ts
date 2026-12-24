@@ -180,6 +180,8 @@ export interface EventSinkV2Shape {
     readonly loadedFromBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
     /** Like writeWithEffects' keepStoredContextUsage. */
     readonly keepStoredContextUsage?: boolean;
+    /** Each provider-thread.updated keeps the stored row's roster, as in "starting". */
+    readonly keepStoredBackgroundTasks?: boolean;
   }) => Effect.Effect<
     {
       readonly committed: boolean;
@@ -1059,7 +1061,7 @@ const layerBase: Layer.Layer<
             }
 
             const events =
-              input.expectedStatus === "starting"
+              input.expectedStatus === "starting" || input.keepStoredBackgroundTasks === true
                 ? yield* Effect.forEach(input.events, (event) =>
                     keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
                   )

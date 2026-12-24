@@ -1242,6 +1242,8 @@ export const layer: Layer.Layer<
                 }
               : {}),
             keepStoredContextUsage: true,
+            // Stopping a failed turn can end background work after this run read its list.
+            keepStoredBackgroundTasks: persistedStatus === "failed",
           });
           if (!result.committed) {
             if (restoredHandoffEvents.length > 0) {
@@ -1342,12 +1344,10 @@ export const layer: Layer.Layer<
           failure,
           threadDisposition: "reusable",
         });
-        const loadProviderThread = Effect.fnUntraced(function* (
-          providerThread: OrchestrationV2ProviderThread,
-        ) {
-          if (input.loadPendingBackgroundTasks === undefined) return providerThread;
+        const loadProviderThread = Effect.gen(function* () {
+          if (input.loadPendingBackgroundTasks === undefined) return input.providerThread;
           const pendingBackgroundTasks = yield* input.loadPendingBackgroundTasks();
-          return { ...providerThread, pendingBackgroundTasks };
+          return { ...input.providerThread, pendingBackgroundTasks };
         });
         const responseStreamingMode = yield* Effect.gen(function* () {
           const responseStreamingMode = yield* serverSettings.getSettings.pipe(
@@ -1379,7 +1379,7 @@ export const layer: Layer.Layer<
                 run: input.run,
                 rootNode: input.rootNode,
                 checkpointScope: input.checkpointScope,
-                providerThread: yield* loadProviderThread(input.providerThread),
+                providerThread: yield* loadProviderThread,
                 attempt: input.attempt,
                 terminal: makeFailedTerminalEvent(
                   makeProviderFailure({
@@ -2776,7 +2776,7 @@ export const layer: Layer.Layer<
                   ? Exit.succeed(true)
                   : yield* Effect.exit(input.shouldStartProviderTurn());
               if (Exit.isSuccess(shouldStart) && !shouldStart.value) return null;
-              const providerThread = yield* loadProviderThread(input.providerThread);
+              const providerThread = yield* loadProviderThread;
               yield* Ref.update(latestProviderThread, (latest) =>
                 latest === input.providerThread ? providerThread : latest,
               );
@@ -2906,13 +2906,7 @@ export const layer: Layer.Layer<
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(
-                // Work can end while the turn is being stopped, so its list is read after that.
-                Effect.all([
-                  stopAnnouncedTurn,
-                  Effect.flatMap(Ref.get(latestProviderThread), loadProviderThread),
-                ]),
-              ),
+              Effect.andThen(Effect.all([stopAnnouncedTurn, Ref.get(latestProviderThread)])),
               Effect.flatMap(([failedTurn, providerThread]) =>
                 Ref.get(latestTurnItemOrdinal).pipe(
                   Effect.flatMap((latestItemOrdinal) =>
