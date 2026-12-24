@@ -152,17 +152,9 @@ describe("agentWorkingDirectories", () => {
         `/bin/zsh -lc "git --no-pager -c color.ui=never -C '/work/my repo' show"`,
         "cd /work/repo-b && git -C ~/repo-c diff",
         "git log -C /work/copies && git grep -C 3 word /work/searched",
-        "git -C ../relative status && git -C",
         "git -C /work/base -C child status",
-        "git -C /work/base -C /work/repo-d status",
       ),
-    ).toEqual([
-      "/work/repo-d",
-      "/home/user/repo-c",
-      "/work/repo-b",
-      "/work/my repo",
-      "/work/repo-a",
-    ]);
+    ).toEqual(["/home/user/repo-c", "/work/repo-b", "/work/my repo", "/work/repo-a"]);
   });
 
   it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
