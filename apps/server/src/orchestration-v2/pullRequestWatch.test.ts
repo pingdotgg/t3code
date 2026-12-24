@@ -852,6 +852,7 @@ describe("evaluatePullRequestWatch", () => {
     const watching = watch({
       headSha: "aaaaaaaaaa",
       remarkIds: [old.id],
+      toldRemarks: [old.id],
       wakes: PULL_REQUEST_WATCH_WAKE_LIMIT - 1,
     });
     assert.deepEqual(evaluatePullRequestWatch(watching, detail(), [old]).changes, []);
@@ -892,6 +893,14 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(reportedAsNew, [1, 0, 0, 0]);
     const final = reads.at(-1)!;
     assert.deepEqual(evaluate(watching, detail(), [final], SETTLED - 1).changes, []);
+    // A wake sent for other news takes the held text along.
+    const green = detail({ checks: [check("test", "success")] });
+    const carried = evaluatePullRequestWatch(watching, green, [final]);
+    assert.deepEqual(carried.changes, [
+      { kind: "checks-passed", count: 1, required: false },
+      { kind: "edited-remarks", remarks: [final] },
+    ]);
+    assert.deepEqual(evaluate(carried.next, green, [final], SETTLED).changes, []);
     const report = evaluate(watching, detail(), [final], SETTLED);
     assert.deepEqual(report.changes, [{ kind: "edited-remarks", remarks: [final] }]);
     assert.deepEqual(evaluate(report.next, detail(), [final], 2 * SETTLED).changes, []);
@@ -967,19 +976,24 @@ describe("evaluatePullRequestWatch", () => {
       editedAt: "2026-10-02T12:06:00Z",
     };
     const result = evaluatePullRequestWatch(first.next, detail(), [completed]);
-    assert.deepEqual(result.changes, [{ kind: "edited-remarks", remarks: [completed] }]);
+    assert.deepEqual(result.changes, [{ kind: "remarks", remarks: [completed] }]);
     // Silenced progress was never told, so its first finding cannot wait for the edits to settle.
     const found = { ...finding, editedAt: "2026-10-02T12:06:00Z" };
-    const before = evaluatePullRequestWatch(
+    // Progress from before the watch was not told either, even when the first comments read fails.
+    const unread = evaluatePullRequestWatch(
       watch({ awaitingBaseline: "all", remarksThrough: "2026-10-02T12:05:30Z" }),
       detail(),
-      [codexSummary("running", null, "🔄 Running")],
+      null,
     );
-    for (const { next } of [first, before]) {
-      assert.deepEqual(evaluatePullRequestWatch(next, detail(), [found]).changes, [
-        { kind: "edited-remarks", remarks: [found] },
-      ]);
-    }
+    const before = evaluatePullRequestWatch(unread.next, detail(), [
+      codexSummary("running", null, "🔄 Running"),
+    ]);
+    assert.deepEqual(evaluatePullRequestWatch(first.next, detail(), [found]).changes, [
+      { kind: "remarks", remarks: [found] },
+    ]);
+    assert.deepEqual(evaluatePullRequestWatch(before.next, detail(), [found]).changes, [
+      { kind: "edited-remarks", remarks: [found] },
+    ]);
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
   });
 
@@ -1199,6 +1213,7 @@ describe("pullRequestWatchMessage", () => {
         changes: [{ kind: "checks-passed", count: 8, required: true }],
         next: watch(),
         exhausted: false,
+        held: [],
       },
     });
     const turn = {

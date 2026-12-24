@@ -108,8 +108,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
       Schema.Struct({ id: TrimmedNonEmptyString, editedAt: IsoDateTime, heldAt: IsoDateTime }),
     ),
   ),
-  /** Remarks whose last edit was review progress the agent was not told of; their next is news. */
-  silencedRemarks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Latest remarks the agent was told of. Only their edits are held; any other edit is news. */
+  toldRemarks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** Failed pre-merge checks last reported from a CodeRabbit comment, which it repeats on edits. */
   reportedPreMergeFailures: Schema.optional(
     Schema.Struct({ remarkId: TrimmedNonEmptyString, digest: TrimmedNonEmptyString }),

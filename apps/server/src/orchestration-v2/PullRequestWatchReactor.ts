@@ -148,7 +148,7 @@ interface LastRead {
   readonly watches: ReadonlySet<string>;
   readonly status: string | null;
   readonly remarks: string | null;
-  /** The remarks behind held edits, so one that settles on a quiet host needs no read. */
+  /** The remarks behind held edits, so reporting one on a quiet host or at the end needs no read. */
   readonly edits?: {
     readonly detail: PullRequestDetail;
     readonly remarks: ReadonlyArray<PullRequestComment>;
@@ -229,6 +229,11 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
 const editDue = ({ watch }: WatchTarget, now: number) =>
   watch.pendingEdits?.some((edit) => pullRequestEditSettled(edit, now)) === true;
 
+const heldEditsOf = ({ watch }: WatchTarget, remarks: ReadonlyArray<PullRequestComment>) =>
+  (watch.pendingEdits ?? []).flatMap(
+    (edit) => remarks.find((remark) => remark.id === edit.id) ?? [],
+  );
+
 function planRead(
   group: WatchGroup,
   last: LastRead | undefined,
@@ -289,7 +294,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
     pendingEditsKey(left) === pendingEditsKey(right) &&
-    (left.silencedRemarks ?? []).join("\n") === (right.silencedRemarks ?? []).join("\n") &&
+    (left.toldRemarks ?? []).join("\n") === (right.toldRemarks ?? []).join("\n") &&
     left.reportedPreMergeFailures?.remarkId === right.reportedPreMergeFailures?.remarkId &&
     left.reportedPreMergeFailures?.digest === right.reportedPreMergeFailures?.digest &&
     left.conflicting === right.conflicting &&
@@ -640,6 +645,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     groupKey: string,
     target: WatchTarget,
     detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">,
+    edited: ReadonlyArray<PullRequestComment>,
   ) => {
     const reason = detail.state === "merged" ? "merged" : "closed";
     const agentCommands = agentEndsOf(target);
@@ -648,7 +654,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const endedByAgent = agentCommands.some(({ succeeded }) => succeeded);
     // A running command can still fail because someone else ended it first. Its end reads again.
     if (!endedByAgent && agentCommands.length > 0) return Effect.void;
-    return endedByAgent
+    return endedByAgent && edited.length === 0
       ? record(target, null).pipe(Effect.tap(() => ended(target, reason)))
       : hold({
           groupKey,
@@ -658,7 +664,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             number: target.link.number,
             url: target.link.url,
             detail,
+            edited,
           }),
+          // Watching again must not repeat the edits this wake names.
+          ...(edited.length > 0 && { endedWatch: { ...target.watch, pendingEdits: [] } }),
           reason,
         });
   };
@@ -691,10 +700,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     ).pipe(Effect.map((landed) => landed.every(Boolean)));
 
   // A merged PR's watch holds its thread from settling, so it must not wait out the host.
-  const endMergedSnapshots = (group: WatchGroup) => {
+  const endMergedSnapshots = (group: WatchGroup, remarks: ReadonlyArray<PullRequestComment>) => {
     const merged = group.targets.filter((target) => target.link.snapshot?.state === "merged");
     return eachTarget({ ...group, targets: merged }, (target) =>
-      target.link.snapshot ? finished(group.key, target, target.link.snapshot) : Effect.void,
+      target.link.snapshot
+        ? finished(group.key, target, target.link.snapshot, heldEditsOf(target, remarks))
+        : Effect.void,
     ).pipe(
       Effect.as({ ...group, targets: group.targets.filter((target) => !merged.includes(target)) }),
     );
@@ -720,17 +731,17 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ),
     );
 
-  /** Records or wakes each target for what a read shows; returns the remarks with held edits. */
+  /** Records or wakes each target for what a read shows; returns the remarks behind held edits. */
   const evaluateTargets = Effect.fnUntraced(function* (
     group: WatchGroup,
     detail: PullRequestDetail,
     remarks: ReadonlyArray<PullRequestComment> | null,
     now: number,
   ) {
-    const pendingIds = new Set<string>();
+    const held = new Map<string, PullRequestComment>();
     yield* eachTarget(group, (target) => {
       const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
-      for (const edit of report.next.pendingEdits ?? []) pendingIds.add(edit.id);
+      for (const remark of report.held) held.set(remark.id, remark);
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -758,7 +769,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       }
       return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
     });
-    return pendingIds;
+    return [...held.values()];
   });
 
   const readGroup = Effect.fn("PullRequestWatchReactor.readGroup")(function* (
@@ -801,7 +812,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       if (Cause.hasInterruptsOnly(detailRead.cause))
         return yield* Effect.failCause(detailRead.cause);
       if (!pending) lastReads.delete(group.key);
-      const unended = yield* endMergedSnapshots(group);
+      const unended = yield* endMergedSnapshots(group, last?.edits?.remarks ?? []);
       if (unended.targets.length === 0) {
         readFailures.delete(group.key);
         return;
@@ -840,7 +851,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }
     if (detail.state !== "open") {
       lastReads.delete(group.key);
-      return yield* eachTarget(group, (target) => finished(group.key, target, detail));
+      const comments = Exit.isSuccess(activityRead)
+        ? (Option.getOrUndefined(activityRead.value)?.comments ?? [])
+        : [];
+      const remarks = [...comments, ...(last?.edits?.remarks ?? [])];
+      return yield* eachTarget(group, (target) =>
+        finished(group.key, target, detail, heldEditsOf(target, remarks)),
+      );
     }
 
     // A failed comments read leaves remarks incomplete, so the next pass reads them again;
@@ -967,12 +984,16 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       remarks: fingerprint?.remarks ?? null,
     });
     const known = remarks ?? (plan.activity ? null : (last?.edits?.remarks ?? null));
-    const pendingIds = yield* evaluateTargets({ ...group, targets }, detail, known, now);
+    const pendingRemarks = yield* evaluateTargets({ ...group, targets }, detail, known, now);
     const read = lastReads.get(group.key);
-    if (read && known && pendingIds.size > 0) {
-      const edits = { detail, remarks: known.filter(({ id }) => pendingIds.has(id)) };
-      lastReads.set(group.key, { ...read, edits });
-    }
+    // A failed comments read keeps the last text, in case the pull request ends before the next.
+    const edits =
+      known === null
+        ? last?.edits
+        : pendingRemarks.length > 0
+          ? { detail, remarks: pendingRemarks }
+          : undefined;
+    if (read && edits) lastReads.set(group.key, { ...read, edits });
   });
 
   const pollChecks = Effect.fn("PullRequestWatchReactor.pollChecks")(function* (group: WatchGroup) {
@@ -1117,7 +1138,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           }),
           Effect.flatMap((fingerprint) =>
             fingerprint === "paused"
-              ? endMergedSnapshots(group).pipe(Effect.asVoid)
+              ? endMergedSnapshots(group, lastReads.get(group.key)?.edits?.remarks ?? []).pipe(
+                  Effect.asVoid,
+                )
               : reads.withPermit(
                   readGroup(group, fingerprint).pipe(
                     Effect.catchCause(

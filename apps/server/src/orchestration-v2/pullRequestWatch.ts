@@ -25,6 +25,8 @@ export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
 export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
 /** How long an edited remark must stay unchanged before its final text is reported. */
 const EDIT_SETTLE_MS = 5 * 60_000;
+/** Bounds the saved watch, which every client receives. */
+const TOLD_REMARKS_LIMIT = 50;
 const LISTED_ITEMS = 10;
 const SNIPPET_LENGTH = 200;
 
@@ -48,6 +50,8 @@ export interface PullRequestWatchReport {
   readonly changes: ReadonlyArray<PullRequestWatchChange>;
   readonly next: ThreadPullRequestWatch;
   readonly exhausted: boolean;
+  /** The remarks behind `next.pendingEdits`, when this read showed them. */
+  readonly held: ReadonlyArray<PullRequestComment>;
 }
 
 export const isRemarksChange = (change: PullRequestWatchChange) =>
@@ -349,8 +353,11 @@ export function evaluatePullRequestWatch(
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
+  const pendingEdits = new Map(watch.pendingEdits?.map((edit) => [edit.id, edit]));
+  const heldRemarks = new Map<string, PullRequestComment>();
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
   const fresh = (remarks ?? []).filter((remark) => {
+    if (pendingEdits.has(remark.id)) heldRemarks.set(remark.id, remark);
     const at = Date.parse(activeAt(remark));
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
@@ -358,58 +365,34 @@ export function evaluatePullRequestWatch(
     );
   });
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
-  const acknowledges = (remark: PullRequestComment) =>
-    isReviewAcknowledgement(remark, watch.reportedPreMergeFailures);
-  const actionable = fresh.filter((remark) => !acknowledges(remark));
-  const seenBefore = (remark: PullRequestComment) => {
-    const at = Date.parse(remark.createdAt);
-    return at < through || (at === through && watch.remarkIds.includes(remark.id));
-  };
-  // The first read has told the agent of no remark yet, including progress from before the watch.
-  const firstRead = watch.awaitingBaseline === "all";
-  const silenced = new Set(watch.silencedRemarks);
+  const toldRemarks = new Set(watch.toldRemarks);
   const posted: PullRequestComment[] = [];
   const edited: PullRequestComment[] = [];
-  const pendingEdits = new Map(watch.pendingEdits?.map((edit) => [edit.id, edit]));
-  const holdEdit = (remark: PullRequestComment) =>
+  const holdEdit = (remark: PullRequestComment) => {
+    heldRemarks.set(remark.id, remark);
     pendingEdits.set(remark.id, {
       id: remark.id,
       editedAt: activeAt(remark),
       heldAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
     });
-  if (remarks !== null && pendingEdits.size > 0) {
-    const remarksById = new Map(remarks.map((remark) => [remark.id, remark]));
+  };
+  if (remarks !== null) {
     for (const edit of pendingEdits.values()) {
-      const remark = remarksById.get(edit.id);
+      const remark = heldRemarks.get(edit.id);
       if (remark === undefined) pendingEdits.delete(edit.id);
-      else if (activeAt(remark) !== edit.editedAt) {
-        if (acknowledges(remark)) pendingEdits.delete(edit.id);
-        else holdEdit(remark);
-      } else if (pullRequestEditSettled(edit, now)) {
-        pendingEdits.delete(edit.id);
-        edited.push(remark);
-      }
+      else if (activeAt(remark) !== edit.editedAt) holdEdit(remark);
     }
   }
-  // Bots rewrite one comment many times, so an edit of a remark the agent may know waits until it
-  // stops changing. One that ends silenced progress is the result the agent was never told.
-  for (const remark of actionable) {
-    if (!seenBefore(remark)) posted.push(remark);
-    else if (firstRead || silenced.has(remark.id)) edited.push(remark);
-    else holdEdit(remark);
-  }
-  for (const remark of (firstRead ? remarks : fresh) ?? []) {
-    if (acknowledges(remark)) silenced.add(remark.id);
-    else silenced.delete(remark.id);
-  }
-  for (const remark of [...posted, ...edited]) {
-    if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;
-    const digest = preMergeFailuresDigest(remark.body);
-    if (digest !== null) reportedPreMergeFailures = { remarkId: remark.id, digest };
-    else if (reportedPreMergeFailures?.remarkId === remark.id) reportedPreMergeFailures = undefined;
+  for (const remark of fresh) {
+    if (isReviewAcknowledgement(remark, watch.reportedPreMergeFailures)) {
+      // The result that replaces silenced progress is news, whatever the comment said before.
+      toldRemarks.delete(remark.id);
+      pendingEdits.delete(remark.id);
+    } else if (toldRemarks.has(remark.id) || pendingEdits.has(remark.id)) holdEdit(remark);
+    else if (Date.parse(remark.createdAt) < through) edited.push(remark);
+    else posted.push(remark);
   }
   if (posted.length > 0) changes.push({ kind: "remarks", remarks: posted });
-  if (edited.length > 0) changes.push({ kind: "edited-remarks", remarks: edited });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
   const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
@@ -446,6 +429,29 @@ export function evaluatePullRequestWatch(
   ) {
     changes.push({ kind: "merge-queue-removed", reason: removal.reason });
   }
+  // Bots rewrite one comment many times, so its edits wait until they stop. A wake sent anyway
+  // takes them along.
+  if (
+    changes.length > 0 ||
+    edited.length > 0 ||
+    [...pendingEdits.values()].some(
+      (edit) => heldRemarks.has(edit.id) && pullRequestEditSettled(edit, now),
+    )
+  ) {
+    for (const remark of heldRemarks.values()) {
+      if (pendingEdits.delete(remark.id)) edited.push(remark);
+    }
+  }
+  if (edited.length > 0) changes.push({ kind: "edited-remarks", remarks: edited });
+  for (const remark of [...posted, ...edited]) {
+    toldRemarks.delete(remark.id);
+    toldRemarks.add(remark.id);
+    if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;
+    const digest = preMergeFailuresDigest(remark.body);
+    if (digest !== null) reportedPreMergeFailures = { remarkId: remark.id, digest };
+    else if (reportedPreMergeFailures?.remarkId === remark.id) reportedPreMergeFailures = undefined;
+  }
+
   // Null records an empty baseline; historical IDs are saved without waking the watch.
   const mergeQueueRemovalId = removal?.id ?? watch.mergeQueueRemovalId ?? null;
 
@@ -465,7 +471,7 @@ export function evaluatePullRequestWatch(
       remarksThrough,
       remarkIds,
       ...(pendingEdits.size > 0 && { pendingEdits: [...pendingEdits.values()] }),
-      ...(silenced.size > 0 && { silencedRemarks: [...silenced] }),
+      ...(toldRemarks.size > 0 && { toldRemarks: [...toldRemarks].slice(-TOLD_REMARKS_LIMIT) }),
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
       conflicting,
       rebaseRequired,
@@ -481,6 +487,7 @@ export function evaluatePullRequestWatch(
       ...(watch.until !== undefined && { until: watch.until }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
+    held: [...heldRemarks.values()].filter((remark) => pendingEdits.has(remark.id)),
   };
 }
 
@@ -594,6 +601,26 @@ const approvalLines = (
 const failedCheckLine = (check: PullRequestCheck) =>
   `  - ${check.name}${check.status === "failure" ? "" : ` (${check.status})`}${check.url ? ` ${check.url}` : ""}`;
 
+function remarkLines(
+  change: Extract<PullRequestWatchChange, { readonly kind: "remarks" | "edited-remarks" }>,
+): Array<string> {
+  return [
+    `- ${change.remarks.length} ${change.kind === "remarks" ? "new" : "edited"} ${change.remarks.length === 1 ? "comment" : "comments"}:`,
+    ...listed(change.remarks, (remark) => {
+      const where = remark.path === null ? "" : ` on ${remark.path}`;
+      const body = snippet(remark.body);
+      const verdict = remark.reviewState ?? "reviewed";
+      const said =
+        body.length > 0
+          ? `"${body}"`
+          : remark.approvalConfirmed === false
+            ? `${verdict} (not confirmed as current)`
+            : verdict;
+      return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
+    }),
+  ];
+}
+
 function changeLines(
   change: PullRequestWatchChange,
   context: { readonly baseBranch: string; readonly commit: string },
@@ -614,21 +641,7 @@ function changeLines(
       ];
     case "remarks":
     case "edited-remarks":
-      return [
-        `- ${change.remarks.length} ${change.kind === "remarks" ? "new" : "edited"} ${change.remarks.length === 1 ? "comment" : "comments"}:`,
-        ...listed(change.remarks, (remark) => {
-          const where = remark.path === null ? "" : ` on ${remark.path}`;
-          const body = snippet(remark.body);
-          const verdict = remark.reviewState ?? "reviewed";
-          const said =
-            body.length > 0
-              ? `"${body}"`
-              : remark.approvalConfirmed === false
-                ? `${verdict} (not confirmed as current)`
-                : verdict;
-          return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
-        }),
-      ];
+      return remarkLines(change);
     case "no-checks":
       return [
         `- No checks have reported${context.commit} after ${change.minutes} minutes. None may be configured to run on this change.`,
@@ -698,6 +711,8 @@ export function pullRequestWatchEndMessage(input: {
   readonly number: number;
   readonly url: string;
   readonly detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">;
+  /** Edits still held, which no later wake can report. */
+  readonly edited: ReadonlyArray<PullRequestComment>;
 }): { readonly text: string; readonly notification: OrchestrationV2Notification } {
   const { detail } = input;
   const merged = detail.state === "merged";
@@ -708,11 +723,14 @@ export function pullRequestWatchEndMessage(input: {
         detail.mergeCommitSha ? ` as ${detail.mergeCommitSha.slice(0, 7)}` : "",
       ].join("")
     : "was closed without merging";
+  const text = [
+    `Pull request #${input.number} (${input.url}) ${how}, so T3 Code stopped watching it.`,
+    ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
+  ].join(" ");
+  const edits =
+    input.edited.length === 0 ? [] : remarkLines({ kind: "edited-remarks", remarks: input.edited });
   return {
-    text: [
-      `Pull request #${input.number} (${input.url}) ${how}, so T3 Code stopped watching it.`,
-      ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
-    ].join(" "),
+    text: [text, ...edits].join("\n"),
     notification: {
       source: { kind: "monitor" },
       outcome: merged ? "completed" : "updated",

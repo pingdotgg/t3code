@@ -1447,6 +1447,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         reviewState: null,
       };
       let comment = posted;
+      let state: "open" | "merged" = "open";
       let activityReads = 0;
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
@@ -1455,16 +1456,16 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             NodeCrypto.layer,
             layerWatchSource({
               detail: () =>
-                Effect.succeed({
+                Effect.sync(() => ({
                   ...watchedPullRequestDetail({
                     projectId: ProjectId.make(`${threadId}-project`),
                     number: key.number,
                     at,
                   }),
                   checks: [{ name: "lint", status: "success", description: null, url: null }],
-                }),
-              watchFingerprint: () =>
-                Effect.sync(() => ({ status: "same", remarks: comment.body })),
+                  state,
+                })),
+              watchFingerprint: () => Effect.sync(() => ({ status: state, remarks: comment.body })),
               activity: (ref) =>
                 Effect.sync(() => {
                   if (ref.projectId === `${threadId}-project`) activityReads += 1;
@@ -1517,12 +1518,21 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* reactor.sweep;
         yield* TestClock.adjust("2 minutes");
       }
-      const [first, second, third, ...rest] = yield* wakes;
+      // One still held when the pull request merges goes out with the last wake.
+      comment = { ...posted, body: "Found a bug", editedAt: remarkAt(3_000) };
+      yield* reactor.sweep;
+      assert.lengthOf(yield* wakes, 3);
+      state = "merged";
+      yield* TestClock.adjust("2 minutes");
+      yield* reactor.sweep;
+      const [first, second, third, last, ...rest] = yield* wakes;
       assert.include(first, "1 new comment:");
       assert.include(second, "1 edited comment:");
       assert.include(second, "Finished");
       assert.include(third, "1 edited comment:");
       assert.include(third, "Reopened");
+      assert.include(last, "was merged into main");
+      assert.include(last, "Found a bug");
       assert.deepEqual(rest, []);
     }),
   );
