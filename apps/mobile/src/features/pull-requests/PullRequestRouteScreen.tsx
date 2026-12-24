@@ -595,8 +595,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const connected = usePullRequestConnected(params.environmentId);
   const [chosenSection, setSection] = useState<"overview" | "artifacts" | "activity" | "guide">(
     () => {
-      const kind = parsePullRequestAnchor(params.navigationUrl)?.kind;
-      if (kind === "artifacts") return kind;
+      const kind = parsePullRequestAnchor(params.navigationUrl, false)?.kind;
       return kind === "timeline" || kind === "commits" ? "activity" : "overview";
     },
   );
@@ -650,7 +649,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const [headerHeight, setHeaderHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const scrollViews = useRef<Partial<Record<typeof section, LegendListRef | null>>>({});
-  const artifactRestoreOffset = useRef<number | null>(null);
+  const artifactRestoreOffset = useRef(0);
   // AnimatedLegendList re-attaches its handle and sets state whenever its ref changes,
   // so an inline ref in the tab map loops the screen into "Maximum update depth exceeded".
   const [listRefs] = useState(() => {
@@ -669,8 +668,10 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const selectSection = (next: typeof section) => {
     // A tab picked while a link waits for the pull request wins over it.
     followedLink.current = linkKey;
-    if (next === section) return;
     const from = shown(requestedSection.current);
+    requestedSection.current = next;
+    setSection(next);
+    if (next === section) return;
     const current =
       currentScrollOffset.current.tab === from
         ? currentScrollOffset.current.offset
@@ -678,12 +679,10 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     scrollOffsets.current[section] = current;
     const headerEnd = Math.max(-contentTopInset, bodyY.current - contentTopInset);
     const offset = pullRequestTabOffset(current, scrollOffsets.current[next], headerEnd);
-    requestedSection.current = next;
     scrollOffsets.current[next] = offset;
     currentScrollOffset.current = { tab: next, offset };
     if (next === "artifacts") artifactRestoreOffset.current = offset;
     else scrollViews.current[next]?.scrollToOffset({ offset, animated: false });
-    setSection(next);
   };
   const followLink = useEffectEvent(() => {
     const target = parsePullRequestAnchor(params.navigationUrl, !pr || !!artifacts);
@@ -1145,7 +1144,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                     setListAnimationsReady(true);
                     if (tab === "artifacts")
                       scrollViews.current[tab]?.scrollToOffset({
-                        offset: artifactRestoreOffset.current ?? -contentTopInset,
+                        offset: artifactRestoreOffset.current,
                         animated: false,
                       });
                   }}
@@ -1195,27 +1194,30 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                           {/* UIKit draws the tapped control's glass lens outside the hidden
                               tab's opacity, so only the visible tab mounts the control. */}
                           {Platform.OS !== "ios" || section === tab ? (
-                            <SegmentedControl
-                              options={[
-                                { value: "overview", label: gt`Overview` },
-                                ...(artifacts
-                                  ? [{ value: "artifacts" as const, label: gt`Artifacts` }]
-                                  : []),
-                                ...(guidesEnabled
-                                  ? [
-                                      {
-                                        value: "guide" as const,
-                                        label: gt({ context: "review guide tab" })`Guide`,
-                                      },
-                                    ]
-                                  : []),
-                                { value: "activity", label: gt`Activity` },
-                              ]}
-                              selected={section}
-                              onSelect={selectSection}
-                              role="tab"
-                              size="compact"
-                            />
+                            // UIKit sends nothing for a tap on the selected tab, which is a pick too.
+                            <View onTouchStart={() => selectSection(section)}>
+                              <SegmentedControl
+                                options={[
+                                  { value: "overview", label: gt`Overview` },
+                                  ...(artifacts
+                                    ? [{ value: "artifacts" as const, label: gt`Artifacts` }]
+                                    : []),
+                                  ...(guidesEnabled
+                                    ? [
+                                        {
+                                          value: "guide" as const,
+                                          label: gt({ context: "review guide tab" })`Guide`,
+                                        },
+                                      ]
+                                    : []),
+                                  { value: "activity", label: gt`Activity` },
+                                ]}
+                                selected={section}
+                                onSelect={selectSection}
+                                role="tab"
+                                size="compact"
+                              />
+                            </View>
                           ) : (
                             <View style={{ height: 32 }} />
                           )}
