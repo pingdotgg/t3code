@@ -194,6 +194,18 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("200 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectWatchedPhases(box, { all: "connected", previousSocketClosed: true }),
+
+        // A network change can leave the socket just as dead.
+        Story.Network.wakeup("network-changed"),
+        Story.advance("200 millis"),
+        Story.Client.awaitConnected(box, { minGeneration: 4 }),
+
+        // A long absence does not wait out the timer that the network change started.
+        Story.Network.wakeup("network-changed"),
+        Story.settle(),
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("50 millis"),
+        Story.Client.awaitConnected(box, { minGeneration: 5 }),
       );
     },
   );

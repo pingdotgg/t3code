@@ -43,8 +43,9 @@ import * as HttpClient from "effect/http/HttpClient";
 
 import { observeServerTime } from "../clock.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import { connectionProjectionPhase } from "../connection/model.ts";
+import { connectionProjectionPhase, type PreparedConnection } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import { directAddressKind } from "../connection/routes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -313,6 +314,8 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
   }
   return true;
 }
+
+const PAGE_REQUEST_DELAYS_BESIDE_SILENT_SESSION = [0, 300, 600].map((ms) => Duration.millis(ms));
 
 // One full connection attempt. A replaced supervisor never gets a session, so the wait must end.
 const BACKGROUND_SAVE_SESSION_WAIT = "90 seconds";
@@ -1115,6 +1118,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     return false;
   });
 
+  // Folds loading their work. A page installed meanwhile would fail them.
+  let workLoads = 0;
+  // The page read over HTTP during this subscription. A snapshot the socket sent earlier can
+  // still arrive after it, and must not bring the older rows back.
+  let pageInAttempt:
+    | { readonly sequence: number; readonly eventLogId?: string | undefined }
+    | undefined;
+  const isCoveredByPage = (sequence: number, logId: string | undefined) =>
+    pageInAttempt !== undefined &&
+    pageInAttempt.eventLogId === logId &&
+    sequence <= pageInAttempt.sequence;
   const applyItemLocked = Effect.fn("EnvironmentThreadState.applyItemLocked")(function* (
     item: OrchestrationV2ThreadStreamItem,
   ) {
@@ -1133,6 +1147,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
     if (item.kind === "snapshot") {
       yield* Ref.set(forceSnapshot, false);
+      if (isCoveredByPage(item.snapshotSequence, eventLogId)) return;
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
@@ -1160,6 +1175,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     Effect.sync(() => {
       attempt = undefined;
       catchUp = [];
+      pageInAttempt = undefined;
     }),
   );
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.
@@ -1604,10 +1620,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       }
     });
     return yield* Effect.acquireUseRelease(
-      markLoading,
+      Effect.suspend(() => {
+        if (workAnchorId !== undefined) workLoads += 1;
+        return markLoading;
+      }),
       () => runLoad,
-      (_, exit) =>
-        Exit.hasInterrupts(exit)
+      (_, exit) => {
+        if (workAnchorId !== undefined) workLoads -= 1;
+        return Exit.hasInterrupts(exit)
           ? SubscriptionRef.update(state, (latest) => ({
               ...latest,
               history:
@@ -1619,7 +1639,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                       ? { ...latest.history, loading: false }
                       : latest.history,
             }))
-          : Effect.void,
+          : Effect.void;
+      },
     );
   });
 
@@ -1841,6 +1862,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               // snapshots still go through applyItem (resetHistory).
               yield* applyLock.withPermits(1)(
                 Effect.gen(function* () {
+                  const { snapshotSequence, eventLogId: logId } = httpResult.snapshot;
+                  if (isCoveredByPage(snapshotSequence, logId)) return;
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
                   eventLogId = httpResult.snapshot.eventLogId;
                   const history: ThreadHistoryMeta =
@@ -1855,7 +1878,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             case "missing": {
               if (recheckDeletion) return yield* Effect.never;
-              if (current.status !== "deleted") yield* setDeleted();
+              const pageArrived = yield* applyLock.withPermits(1)(
+                Effect.suspend(() => {
+                  if (pageInAttempt !== undefined) return Effect.succeed(true);
+                  return (current.status === "deleted" ? Effect.void : setDeleted()).pipe(
+                    Effect.as(false),
+                  );
+                }),
+              );
+              if (pageArrived) break;
               // A 404 also means "not created yet". Only a delete event may outlive this mount.
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
               yield* Effect.sleep(
@@ -1957,6 +1988,102 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ),
     );
   yield* Effect.forkScoped(followThread());
+
+  // Never touches the status or the subscription: a replay from the older cursor skips what the
+  // page already holds, and only the socket can say that the thread is live.
+  const loadPageWhileConnecting = Effect.fn("EnvironmentThreadState.loadPageWhileConnecting")(
+    function* (prepared: PreparedConnection) {
+      // A loopback socket opens as fast as a page loads. A private address can be a distant VPN.
+      if (
+        prepared.target._tag !== "SshConnectionTarget" &&
+        directAddressKind(new URL(prepared.httpBaseUrl).hostname) === "loopback"
+      ) {
+        return;
+      }
+      // Installing a page would drop the older ones the user loaded.
+      const held = yield* SubscriptionRef.get(state);
+      if (held.status === "deleted" || held.history.expanded) return;
+      const deferTurns = !(yield* Ref.get(deferTurnsDisabled));
+      const load = snapshotLoader
+        .load(prepared, threadId, {
+          ...(historyGap ? { historyGap } : {}),
+          ...(deferTurns ? {} : { deferTurns: false }),
+        })
+        .pipe(Effect.filterOrFail((result) => result._tag === "present"));
+      // Beside a silent session, pooled HTTP connections are often dead too.
+      const waits = Option.isSome(yield* SubscriptionRef.get(supervisor.session))
+        ? PAGE_REQUEST_DELAYS_BESIDE_SILENT_SESSION
+        : [Duration.zero];
+      const loaded = yield* Effect.raceAll(
+        waits.map((wait) => Effect.sleep(wait).pipe(Effect.andThen(load))),
+      ).pipe(Effect.option);
+      if (Option.isNone(loaded) || loaded.value.history === undefined) return;
+      const { snapshot } = loaded.value;
+      const history = historyMetaFromSnapshot({ ...snapshot, ...loaded.value.history });
+      yield* applyLock.withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* SubscriptionRef.get(state);
+          if (
+            current.status === "deleted" ||
+            current.history.expanded ||
+            current.history.loading ||
+            workLoads > 0
+          ) {
+            return;
+          }
+          if (
+            Option.isSome(current.data) &&
+            (eventLogId !== snapshot.eventLogId ||
+              snapshot.snapshotSequence <= (yield* SubscriptionRef.get(lastSequence)))
+          ) {
+            return;
+          }
+          yield* SubscriptionRef.set(lastSequence, snapshot.snapshotSequence);
+          eventLogId = snapshot.eventLogId;
+          pageInAttempt = { sequence: snapshot.snapshotSequence, eventLogId };
+          // The page is the snapshot that a forced attempt would ask the socket for.
+          yield* Ref.set(forceSnapshot, false);
+          yield* SubscriptionRef.update(state, (latest) => {
+            snapshotGeneration += 1;
+            return {
+              ...latest,
+              data: Option.some(snapshot.projection),
+              history,
+              sequence: snapshot.snapshotSequence,
+            };
+          });
+          yield* remember();
+          if (shouldPersistThread(snapshot.projection, history)) {
+            yield* queuePersist(
+              snapshotToPersist(
+                snapshot.snapshotSequence,
+                snapshot.eventLogId,
+                snapshot.projection,
+                history,
+                true,
+              ),
+            );
+          }
+        }).pipe(Effect.uninterruptible),
+      );
+    },
+  );
+  if (supervisor.connecting !== undefined && canLoadHistory) {
+    yield* SubscriptionRef.changes(supervisor.connecting).pipe(
+      Stream.changesWith(
+        (left, right) =>
+          Option.getOrUndefined(left)?.httpBaseUrl === Option.getOrUndefined(right)?.httpBaseUrl,
+      ),
+      Stream.switchMap(
+        Option.match({
+          onNone: () => Stream.empty,
+          onSome: (prepared) => Stream.fromEffectDrain(loadPageWhileConnecting(prepared)),
+        }),
+      ),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
+  }
 
   return state;
 });
