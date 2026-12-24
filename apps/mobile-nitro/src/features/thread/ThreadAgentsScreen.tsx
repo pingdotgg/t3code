@@ -52,6 +52,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextRoles } from "../../ui/typography.ts";
 import {
   TreeBranch,
   TreeCard,
@@ -667,6 +668,7 @@ export function ThreadStatusPills(props: {
   readonly onOpenAgents?: (() => void) | undefined;
 }) {
   const theme = useTheme();
+  const size = useTextRoles();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const turn = useThreadTurnSubagents(props.threadRef);
@@ -694,7 +696,7 @@ export function ThreadStatusPills(props: {
           }}
         >
           <Icon name="person.2" size={13} color={theme.foreground} />
-          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+          <Text fontSize={size("caption")} fontWeight="medium" color={theme.foreground}>
             {agents.label}
           </Text>
         </GlassSurface>

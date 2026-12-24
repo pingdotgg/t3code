@@ -56,6 +56,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextRoles } from "../../ui/typography.ts";
 import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
@@ -424,6 +425,7 @@ export function openQueueSheet(target: QueueTarget): void {
 /** apps/mobile's queue pill above the composer: "N queued", opening the queue sheet. */
 export function QueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
   const theme = useTheme();
+  const size = useTextRoles();
   const m = useMessages();
   if (props.count === 0) return null;
   return (
@@ -442,7 +444,7 @@ export function QueuedPill(props: { readonly target: QueueTarget; readonly count
           }}
         >
           <Icon name="list.number" size={13} color={theme.foreground} />
-          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+          <Text fontSize={size("caption")} fontWeight="medium" color={theme.foreground}>
             {m(
               msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
             )}

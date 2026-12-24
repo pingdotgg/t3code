@@ -24,6 +24,7 @@ function toneColors(theme: Theme, tone: ButtonTone) {
 /** apps/mobile's Button: a 44 pt capsule in one of its tones, muted while disabled. */
 export function Button(props: {
   readonly label: string;
+  readonly fontSize?: number;
   readonly onPress: () => void;
   readonly tone?: ButtonTone;
   readonly icon?: string;
@@ -57,7 +58,7 @@ export function Button(props: {
     >
       {props.icon ? <Icon name={props.icon} size={18} color={foreground} /> : null}
       <Text
-        fontSize={16}
+        fontSize={props.fontSize ?? 16}
         fontWeight="medium"
         color={foreground}
         textAlign="center"

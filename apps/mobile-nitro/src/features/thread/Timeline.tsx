@@ -84,6 +84,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
+import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -2278,6 +2279,7 @@ export function LoadEarlier(props: {
   const theme = useTheme();
   const m = useMessages();
   const { loadEarlier } = useActions();
+  const { appearance } = useAppearanceTypography();
   return (
     <View layout={{ alignItems: "center", gap: 6, paddingTop: 8, paddingBottom: 12 }}>
       {props.hasMore ? (
@@ -2286,6 +2288,7 @@ export function LoadEarlier(props: {
             label={
               props.loading ? m(msg("Loading earlier activity…")) : m(msg("Load earlier activity"))
             }
+            fontSize={appearance.baseFontSize}
             icon="chevron.up"
             disabled={props.loading}
             onPress={loadEarlier}

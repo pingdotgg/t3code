@@ -14,11 +14,10 @@ export function nextComposerTextSize(
   metrics: { readonly lineHeight: number; readonly minMeasurableWidth: number },
 ): ComposerTextSize {
   const { width, height, viewWidth } = measured;
-  // A slot too narrow for a word wraps whatever is typed (it is unlaid-out, or squeezed by the
-  // controls), so its height says nothing about the draft.
+  // A slot squeezed by the controls can wrap even a single word before layout settles.
   const measurable = viewWidth >= metrics.minMeasurableWidth;
-  // A draft's own line breaks need the room whatever the slot measures.
-  const multiline = (measurable && height > metrics.lineHeight * 1.5) || draft.includes("\n");
+  // The editor reports zero width for wrapped text. Explicit breaks need room even before layout.
+  const multiline = (measurable && width === 0) || draft.includes("\n");
   // A draft that fits the inline slot again collapses; measuring against that slot keeps the
   // wider row from bouncing it back and forth. A line break can expand the draft before the slot
   // was ever measured: then one line collapses, and the slot's own measure decides from there.
