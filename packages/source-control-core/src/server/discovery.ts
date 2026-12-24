@@ -6,6 +6,7 @@ import type {
   SourceControlProviderKind,
 } from "@t3tools/contracts/sourceControl";
 import {
+  type VcsError,
   VcsProcessExitError,
   VcsProcessSpawnError,
   VcsProcessTimeoutError,
@@ -63,6 +64,16 @@ export type SourceControlCliDiscoverySpec = SourceControlDiscoverySpecBase & {
   readonly refineUnknownRemote?: (
     input: SourceControlUnknownRemoteRefinementInput,
   ) => SourceControlProviderInfo | null | undefined;
+  /**
+   * Claims the remote from what the CLI has stored, for a remote probe that waits on the remote's
+   * host. Asked only when that probe gives no quick answer; `undefined` leaves the probe to decide.
+   */
+  readonly claimRemoteOffline?: (
+    context: SourceControlProvider.SourceControlProviderContext,
+    run: (
+      args: ReadonlyArray<string>,
+    ) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, VcsError>,
+  ) => Effect.Effect<SourceControlProviderInfo | undefined, VcsError>;
 };
 
 export type SourceControlApiDiscoverySpec = SourceControlDiscoverySpecBase & {
@@ -92,6 +103,8 @@ type SourceControlCliRemoteRefinementSpec = SourceControlCliDiscoverySpec & {
 };
 
 const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
+/** Ample for a CLI that answers without the network, as it does for a host it has no login for. */
+const QUICK_REMOTE_PROBE_TIMEOUT_MS = 1_000;
 /** An API host that stalls must not hold the whole discovery answer behind it. */
 const API_PROBE_TIMEOUT = "3 seconds";
 
@@ -454,29 +467,53 @@ function refineWithSpec(input: {
     return spec.refineUnknownRemote?.({ cwd: input.cwd, context }) ?? Effect.succeed(null);
   }
   if (!isCliRemoteRefinementSpec(spec)) return Effect.succeed(null);
-  const args = spec.remoteRefinementArgs?.(context) ?? spec.authArgs;
-  return Effect.service(HostProcess.Environment).pipe(
-    Effect.flatMap((environment) =>
-      input.process.run({
-        operation: "source-control.discovery.refine-unknown-remote",
-        command: spec.executable,
-        args,
-        cwd: input.cwd,
-        ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
-        allowNonZeroExit: true,
-        timeoutMs: probeTimeoutMs(spec),
-        maxOutputBytes: 8_000,
-        appendTruncationMarker: true,
+  const run = (args: ReadonlyArray<string>, timeoutMs: number) =>
+    Effect.service(HostProcess.Environment).pipe(
+      Effect.flatMap((environment) =>
+        input.process.run({
+          operation: "source-control.discovery.refine-unknown-remote",
+          command: spec.executable,
+          args,
+          cwd: input.cwd,
+          ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
+          allowNonZeroExit: true,
+          timeoutMs,
+          maxOutputBytes: 8_000,
+          appendTruncationMarker: true,
+        }),
+      ),
+    );
+  const probe = (timeoutMs: number) =>
+    run(spec.remoteRefinementArgs?.(context) ?? spec.authArgs, timeoutMs).pipe(
+      Effect.catchIf(isMissingExecutable, () => Effect.void),
+      Effect.flatMap((auth) => {
+        const provider =
+          auth === undefined ? null : spec.refineUnknownRemote({ cwd: input.cwd, context, auth });
+        return provider === undefined
+          ? Effect.fail(new UnknownRemoteUnanswered())
+          : Effect.succeed(provider);
       }),
-    ),
-    Effect.catchIf(isMissingExecutable, () => Effect.void),
-    Effect.flatMap((auth) => {
-      const provider =
-        auth === undefined ? null : spec.refineUnknownRemote({ cwd: input.cwd, context, auth });
-      return provider === undefined
-        ? Effect.fail(new UnknownRemoteUnanswered())
-        : Effect.succeed(provider);
-    }),
+    );
+  const fullTimeoutMs = probeTimeoutMs(spec);
+  const { claimRemoteOffline } = spec;
+  const refined =
+    claimRemoteOffline === undefined
+      ? probe(fullTimeoutMs)
+      : probe(QUICK_REMOTE_PROBE_TIMEOUT_MS).pipe(
+          Effect.catch((unanswered) =>
+            claimRemoteOffline(context, (args) => run(args, fullTimeoutMs)).pipe(
+              Effect.orElseSucceed(() => undefined),
+              Effect.filterOrElse(
+                (provider) => provider !== undefined,
+                () =>
+                  isVcsProcessTimeoutError(unanswered)
+                    ? probe(fullTimeoutMs)
+                    : Effect.fail(unanswered),
+              ),
+            ),
+          ),
+        );
+  return refined.pipe(
     Effect.when(isExecutableOnPath(spec.executable)),
     Effect.map(Option.getOrNull),
   );

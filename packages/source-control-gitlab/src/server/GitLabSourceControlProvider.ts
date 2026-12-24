@@ -105,6 +105,25 @@ function parseGitLabAuth(input: SourceControlAuthProbeInput) {
 const GITLAB_HOST_NOT_LOGGED_IN_PATTERN =
   /\bnot (?:been )?authenticated with glab\b|\bno gitlab instances? ha(?:s|ve) been authenticated\b/iu;
 
+function selfHostedGitLab({ provider }: SourceControlProvider.SourceControlProviderContext) {
+  return {
+    kind: SourceControlProviderKind.make("gitlab"),
+    name: "GitLab Self-Hosted",
+    baseUrl: provider.baseUrl,
+  } as const;
+}
+
+// glab host matching requires the remote's exact spelling.
+function glabHostname({ provider, remoteUrl }: SourceControlProvider.SourceControlProviderContext) {
+  const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)/iu.exec(remoteUrl.trim())?.[1];
+  const remoteHost = authority
+    ? authority.slice(authority.lastIndexOf("@") + 1)
+    : remoteUrl.trim().replace(/^[^@:/]+@/u, "");
+  return remoteHost.toLowerCase().startsWith(provider.name.toLowerCase())
+    ? remoteHost.slice(0, provider.name.length)
+    : provider.name;
+}
+
 function refineUnknownGitLabRemote(input: SourceControlUnknownRemoteRefinementInput) {
   const host = input.context.provider.name.toLowerCase();
   const output = combinedAuthOutput(input.auth);
@@ -116,11 +135,7 @@ function refineUnknownGitLabRemote(input: SourceControlUnknownRemoteRefinementIn
     return GITLAB_HOST_NOT_LOGGED_IN_PATTERN.test(output) ? null : undefined;
   }
 
-  return {
-    kind: SourceControlProviderKind.make("gitlab"),
-    name: "GitLab Self-Hosted",
-    baseUrl: input.context.provider.baseUrl,
-  } as const;
+  return selfHostedGitLab(input.context);
 }
 
 /** The caller refines only an identity no host recognised, so its remote is on an unknown host. */
@@ -172,25 +187,29 @@ export const discovery = {
       : []),
   ],
   probeEnv: (args, environment) => {
+    // glab reads these, older releases `USER`, ahead of the login it stored for a host.
+    if (args[0] === "config") {
+      return { ...GitLabCli.WITHOUT_ENVIRONMENT_TOKEN, GLAB_USER: "", USER: "" };
+    }
     const named = args.indexOf("--hostname");
     return named !== -1 &&
       GitLabCli.hostOf(args[named + 1] ?? "") === GitLabCli.defaultHost(environment)
       ? {}
       : GitLabCli.WITHOUT_ENVIRONMENT_TOKEN;
   },
-  // glab host matching requires the remote's exact spelling.
-  remoteRefinementArgs: ({ provider, remoteUrl }) => {
-    const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)/iu.exec(remoteUrl.trim())?.[1];
-    const remoteHost = authority
-      ? authority.slice(authority.lastIndexOf("@") + 1)
-      : remoteUrl.trim().replace(/^[^@:/]+@/u, "");
-    const host = remoteHost.toLowerCase().startsWith(provider.name.toLowerCase())
-      ? remoteHost.slice(0, provider.name.length)
-      : provider.name;
-    return ["auth", "status", "--hostname", host];
-  },
+  remoteRefinementArgs: (context) => ["auth", "status", "--hostname", glabHostname(context)],
   parseAuth: parseGitLabAuth,
   refineUnknownRemote: refineUnknownGitLabRemote,
+  // `glab auth status` calls the API of a host it has a login for, so an offline one never answers.
+  claimRemoteOffline: Effect.fnUntraced(function* (context, run) {
+    const readUser = (...scope: ReadonlyArray<string>) =>
+      run(["config", "get", "user", ...scope]).pipe(
+        Effect.map(({ exitCode, stdout }) => (exitCode === 0 ? stdout.trim() : "")),
+      );
+    const user = yield* readUser("--host", glabHostname(context));
+    // glab answers a host it does not know with a top-level `user`, which is no login there.
+    return user !== "" && user !== (yield* readUser()) ? selfHostedGitLab(context) : undefined;
+  }),
   installHint:
     "Install the GitLab command-line tool (`glab`) from https://gitlab.com/gitlab-org/cli or your package manager (for example `brew install glab`).",
 } satisfies SourceControlCliDiscoverySpec;
