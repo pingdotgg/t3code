@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   hostReviewerQuery,
   mergeReviewerCandidates,
+  pullRequestReviewStanding,
   reviewerCandidateView,
 } from "./pullRequestReviewers.ts";
 
@@ -14,6 +15,18 @@ const reviewer = (
     kind?: "user" | "team";
   },
 ) => ({ login, name, avatarUrl: null, id: login, kind, isRequested });
+
+describe("pullRequestReviewStanding", () => {
+  it("follows the host's decision where the reviews fall short of it", () => {
+    const approval = { id: "1", author: null, reviewState: "APPROVED", outdated: false };
+    expect(pullRequestReviewStanding([], "changes-requested").verdict).toBe("changes-requested");
+    expect(pullRequestReviewStanding([approval], "review-required").verdict).toBe(
+      "review-required",
+    );
+    expect(pullRequestReviewStanding([approval], undefined).verdict).toBe("approved");
+    expect(pullRequestReviewStanding([], "review-required").verdict).toBeNull();
+  });
+});
 
 describe("mergeReviewerCandidates", () => {
   it("narrows the loaded candidates by login or name", () => {

@@ -492,12 +492,22 @@ export const make = Effect.gen(function* () {
       ),
 
     getChangeRequest: (input) =>
-      Effect.all([mergeRequestWithStats(input, mergeRequestDetail(input)), projectMerge(input)], {
-        concurrency: 2,
-      }).pipe(
-        Effect.flatMap(([mergeRequest, { mergeTrainsEnabled, ...mergeCapabilities }]) =>
+      Effect.all(
+        [
+          mergeRequestWithStats(input, mergeRequestDetail(input)),
+          projectMerge(input),
+          listStates({
+            cwd: input.cwd,
+            host: input.host,
+            repository: input.repository,
+            numbers: [input.number],
+          }),
+        ],
+        { concurrency: 3 },
+      ).pipe(
+        Effect.flatMap(([mergeRequest, { mergeTrainsEnabled, ...mergeCapabilities }, states]) =>
           Effect.map(
-            withMergeTrain(input, mergeRequest, mergeTrainsEnabled === true),
+            withMergeTrain(input, withListState(mergeRequest, states), mergeTrainsEnabled === true),
             (enriched) => [enriched, mergeCapabilities] as const,
           ),
         ),
@@ -541,6 +551,7 @@ export const make = Effect.gen(function* () {
             editedAtByNoteId: new Map<string, string>(),
             botLogins: new Set<string>(),
             approvers: new Map<string, PullRequestActor>(),
+            changeRequesters: new Set<string>(),
             approvalHeadSha: null,
           }),
           // Fresh, not the cached detail: refs from before a push would mark every thread outdated.
@@ -566,11 +577,18 @@ export const make = Effect.gen(function* () {
               awards.approvalHeadSha !== null &&
               awards.approvalHeadSha === commits.at(-1)?.oid &&
               (detail?.headSha === undefined || detail.headSha === awards.approvalHeadSha);
+            // A new review request withdraws the verdict without a note that says so.
+            const comments = notes.comments.filter(
+              (comment) =>
+                comment.reviewState !== "CHANGES_REQUESTED" ||
+                (comment.author !== null &&
+                  awards.changeRequesters.has(comment.author.login.toLowerCase())),
+            );
             // Notes arrive oldest first. Only the last verdict can match a current approver,
             // and a truncated history may be missing that verdict.
             const latestByApprover = new Map<string, string>();
             if (sameHead && !notes.truncated) {
-              for (const note of notes.comments) {
+              for (const note of comments) {
                 if (note.kind !== "review" || !note.author) continue;
                 const login = note.author.login.toLowerCase();
                 if (awards.approvers.has(login)) latestByApprover.set(login, note.id);
@@ -598,7 +616,7 @@ export const make = Effect.gen(function* () {
               ...(sameHead && notes.truncated && awards.approvers.size > 0
                 ? { currentApprovers: [...awards.approvers.values()] }
                 : {}),
-              comments: notes.comments.map((comment) => ({
+              comments: comments.map((comment) => ({
                 ...comment,
                 ...(comment.reviewState === "APPROVED"
                   ? {
@@ -613,7 +631,7 @@ export const make = Effect.gen(function* () {
                 url: noteUrl(comment.id),
                 reactions: awards.reactionsByNoteId.get(comment.id) ?? [],
               })),
-              commentCount: notes.comments.length,
+              commentCount: comments.length,
               commentsTruncated: notes.truncated || discussions.truncated,
               reviewThreads: discussions.threads.flatMap((thread) =>
                 thread.path === null

@@ -299,15 +299,23 @@ describe("decodeNotesJson", () => {
             author: { username: "bilal" },
             created_at: "2026-07-05T00:00:00Z",
           },
+          {
+            id: 6,
+            body: "requested changes",
+            system: true,
+            author: { username: "bilal" },
+            created_at: "2026-07-06T00:00:00Z",
+          },
         ]),
       ),
     );
 
-    expect(notes.rawCount).toBe(5);
+    expect(notes.rawCount).toBe(6);
     expect(notes.comments).toMatchObject([
       { id: "2", kind: "issue-comment", body: "approved this merge request" },
       { id: "4", kind: "review", reviewState: "APPROVED", body: "" },
       { id: "5", kind: "review", reviewState: "DISMISSED", body: "" },
+      { id: "6", kind: "review", reviewState: "CHANGES_REQUESTED", body: "" },
     ]);
   });
 

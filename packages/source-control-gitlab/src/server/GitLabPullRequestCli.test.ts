@@ -167,6 +167,15 @@ layer("GitLabPullRequestCli.layer", (it) => {
             nodes: more ? first : [{ username: "last" }],
             pageInfo: { hasNextPage: more, endCursor: more ? "more" : null },
           },
+          reviewers: {
+            nodes: [
+              {
+                username: "Sasha",
+                mergeRequestInteraction: { reviewState: "REQUESTED_CHANGES" },
+              },
+              { username: "bilal", mergeRequestInteraction: { reviewState: "UNREVIEWED" } },
+            ],
+          },
           ...(more ? { notes: { nodes: [], pageInfo: { hasNextPage: false } } } : {}),
         };
         return Effect.succeed(output(JSON.stringify({ data: { project: { mergeRequest } } })));
@@ -175,6 +184,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
       const result = yield* cli.listReactions({ cwd: "/w", repository: "acme/web", number: 7 });
       expect(result.approvers.size).toBe(101);
       expect(result.approvers.has("last")).toBe(true);
+      expect(result.changeRequesters).toEqual(new Set(["sasha"]));
       expect(result.approvalHeadSha).toBe("head");
     }),
   );

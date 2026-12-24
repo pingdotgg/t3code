@@ -2,6 +2,7 @@ import type {
   PullRequestActivity,
   PullRequestActor,
   PullRequestComment,
+  PullRequestReviewDecision,
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
 } from "@t3tools/contracts/pullRequest";
@@ -79,6 +80,29 @@ export function pullRequestReviewerEntries(
       });
   }
   return [...entries.values()];
+}
+
+/**
+ * What the reviews come to. The host's decision covers what the reviews cannot show: a verdict
+ * whose review was not read, and approvals that do not yet meet its rules.
+ */
+export function pullRequestReviewStanding(
+  reviews: ReadonlyArray<ReviewSummaryEntry>,
+  decision: PullRequestReviewDecision | null | undefined,
+) {
+  const requested = reviews.filter((review) => review.reviewState === "CHANGES_REQUESTED");
+  const approved = reviews.filter(
+    (review) => review.reviewState === "APPROVED" && !review.outdated,
+  );
+  const verdict: PullRequestReviewDecision | null =
+    requested.length > 0 || decision === "changes-requested"
+      ? "changes-requested"
+      : approved.length > 0 && decision === "review-required"
+        ? "review-required"
+        : approved.length > 0 || decision === "approved"
+          ? "approved"
+          : null;
+  return { verdict, requested, approved };
 }
 
 // Loaded rows retain the request state updated by mutations.

@@ -116,7 +116,7 @@ it.effect.each(["merge"] as const)(
       yield* provider.searchRepositoryAuthors(reference);
       yield* provider.runAction({ ...reference, action });
 
-      expect(readHosts).toEqual(Array(action === "merge" ? 15 : 13).fill(selectedHost));
+      expect(readHosts).toEqual(Array(action === "merge" ? 16 : 14).fill(selectedHost));
       expect({ url: detail.url, mutatedHosts: mergedHosts }).toEqual({
         url: `https://${selectedHost}/acme/web/-/merge_requests/7`,
         mutatedHosts: [selectedHost],
@@ -401,6 +401,7 @@ describe("getChangeRequest base freshness", () => {
       Effect.provide(
         Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
           getMergeRequestDetail: () => Effect.succeed({ ...detail, ...divergence }),
+          getListStates: () => Effect.succeed(new Map()),
           getProjectMergeCapabilities: () =>
             Effect.succeed({ merge: true, squash: true, rebase: true }),
           listMergeRequestStats: stats,
@@ -687,6 +688,7 @@ describe("optional activity reads", () => {
         editedAtByNoteId: new Map(),
         botLogins: new Set<string>(),
         approvers: new Map([["julius", { login: "Julius", name: null, avatarUrl: null }]]),
+        changeRequesters: new Set(["sasha"]),
         approvalHeadSha: currentRefs.headSha,
       }),
   };
@@ -728,6 +730,34 @@ describe("optional activity reads", () => {
           },
         });
       }),
+  );
+
+  it.effect("names who requested changes only while GitLab still holds the request", () =>
+    Effect.gen(function* () {
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
+            ...reads,
+            listNotes: () =>
+              Effect.succeed({
+                comments: ["Sasha", "Bilal"].map((login) => ({
+                  ...comment,
+                  id: login,
+                  kind: "review" as const,
+                  author: { login, name: null, avatarUrl: null },
+                  body: "",
+                  reviewState: "CHANGES_REQUESTED",
+                })),
+                truncated: false,
+              }),
+          }),
+        ),
+      );
+      const activity = yield* provider.getChangeRequestActivity(reference);
+
+      expect(activity.comments.map(({ id }) => id)).toEqual(["Sasha"]);
+      expect(activity.commentCount).toBe(1);
+    }),
   );
 
   it.effect("keeps approval history when a push resets only some approvals", () =>

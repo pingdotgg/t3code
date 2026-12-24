@@ -1,4 +1,7 @@
-import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
+import {
+  pullRequestReviewerEntries,
+  pullRequestReviewStanding,
+} from "@t3tools/client-runtime/pull-request-reviewers";
 import type {
   PullRequestActivity,
   PullRequestCheck,
@@ -233,37 +236,33 @@ export function normalizedReviewState(reviewState: string | null) {
 }
 
 export function pullRequestReviewSummary(
-  pr: Pick<PullRequestDetail, "reviewers">,
+  pr: Pick<PullRequestDetail, "reviewers" | "reviewDecision">,
   activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers"> | null,
   resolve: MessageResolver = mSource,
 ) {
   const reviews = pullRequestReviewerEntries(activity);
-  const requested = reviews.filter((review) => review.reviewState === "CHANGES_REQUESTED");
-  const approved = reviews.filter(
-    (review) => review.reviewState === "APPROVED" && !review.outdated,
-  );
-  if (requested.length)
+  const { verdict, requested, approved } = pullRequestReviewStanding(reviews, pr.reviewDecision);
+  if (verdict === "changes-requested")
     return {
       title: resolve(msg("Changes requested")),
-      count: resolve(
-        msg`${plural(
-          { count: requested.length },
-          {
-            one: part`${{ count: requested.length }} reviewer`,
-            other: part`${{ count: requested.length }} reviewers`,
-          },
-        )}`,
-      ),
+      count: requested.length
+        ? resolve(
+            msg`${plural(
+              { count: requested.length },
+              {
+                one: part`${{ count: requested.length }} reviewer`,
+                other: part`${{ count: requested.length }} reviewers`,
+              },
+            )}`,
+          )
+        : "",
       icon: "xmark.circle.fill",
       tint: "accent-danger-foreground",
       reviews,
     } as const;
-  if (approved.length)
+  if (verdict === "review-required")
     return {
-      title:
-        approved.length === 1 && approved[0]?.author
-          ? resolve(msg`Approved by ${{ login: approved[0].author.login }}`)
-          : resolve(msg("Reviews approved")),
+      title: resolve(msg("Review required")),
       count: resolve(
         msg`${plural(
           { count: approved.length },
@@ -273,6 +272,27 @@ export function pullRequestReviewSummary(
           },
         )}`,
       ),
+      icon: "person.badge.clock",
+      tint: "accent-icon-muted",
+      reviews,
+    } as const;
+  if (verdict === "approved")
+    return {
+      title:
+        approved.length === 1 && approved[0]?.author
+          ? resolve(msg`Approved by ${{ login: approved[0].author.login }}`)
+          : resolve(msg("Reviews approved")),
+      count: approved.length
+        ? resolve(
+            msg`${plural(
+              { count: approved.length },
+              {
+                one: part`${{ count: approved.length }} approved`,
+                other: part`${{ count: approved.length }} approved`,
+              },
+            )}`,
+          )
+        : "",
       icon: "checkmark.circle",
       tint: "accent-adaptive-emerald-600-400",
       reviews,

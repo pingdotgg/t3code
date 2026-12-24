@@ -1045,9 +1045,10 @@ export function decodeRevertTargetJson(
 }
 
 // Other system notes (labels, assignments, pushes) would wake agents watching for remarks.
-const APPROVAL_NOTE_REVIEW_STATES: ReadonlyMap<string, string> = new Map([
+const VERDICT_NOTE_REVIEW_STATES: ReadonlyMap<string, string> = new Map([
   ["approved this merge request", "APPROVED"],
   ["unapproved this merge request", "DISMISSED"],
+  ["requested changes", "CHANGES_REQUESTED"],
 ]);
 
 export function decodeNotesJson(
@@ -1066,7 +1067,7 @@ export function decodeNotesJson(
     if (Exit.isFailure(note)) continue;
     const value = note.value;
     if (value.system === true) {
-      const reviewState = APPROVAL_NOTE_REVIEW_STATES.get(value.body?.trim() ?? "");
+      const reviewState = VERDICT_NOTE_REVIEW_STATES.get(value.body?.trim() ?? "");
       if (reviewState === undefined) continue;
       comments.push({
         id: String(value.id),
@@ -1265,6 +1266,9 @@ export const AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $
         pageInfo { hasNextPage endCursor }
         nodes { username }
       }
+      reviewers(first: 100) @include(if: $readApprovers) {
+        nodes { username mergeRequestInteraction { reviewState } }
+      }
       awardEmoji { nodes { name user { username } } }
       notes(first: 100, after: $cursor) @include(if: $readNotes) {
         pageInfo { hasNextPage endCursor }
@@ -1308,6 +1312,29 @@ function nextActivityCursor(info: typeof ActivityPageInfo.Type) {
   return info?.hasNextPage ? trimmed(info.endCursor) : null;
 }
 
+const RawReviewerStatesSchema = Schema.optional(
+  Schema.NullOr(
+    Schema.Struct({
+      nodes: Schema.optional(
+        Schema.NullOr(
+          Schema.Array(
+            Schema.NullOr(
+              Schema.Struct({
+                username: Schema.optional(Schema.NullOr(Schema.String)),
+                mergeRequestInteraction: Schema.optional(
+                  Schema.NullOr(
+                    Schema.Struct({ reviewState: Schema.optional(Schema.NullOr(Schema.String)) }),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        ),
+      ),
+    }),
+  ),
+);
+
 const RawAwardEmojiPageSchema = Schema.Struct({
   data: Schema.Struct({
     currentUser: Schema.optional(
@@ -1326,6 +1353,7 @@ const RawAwardEmojiPageSchema = Schema.Struct({
                 }),
               ),
             ),
+            reviewers: RawReviewerStatesSchema,
             awardEmoji: RawAwardEmojiNodesSchema,
             notes: Schema.optional(
               Schema.NullOr(
@@ -1429,6 +1457,8 @@ export interface GitLabAwardEmojiPage {
   readonly editedAtByNoteId: ReadonlyMap<string, string>;
   readonly botLogins: ReadonlySet<string>;
   readonly approvers: ReadonlyMap<string, PullRequestActor>;
+  /** Lowercase logins of the reviewers whose request for changes still stands. */
+  readonly changeRequesters: ReadonlySet<string>;
   readonly approvalHeadSha: string | null;
   readonly nextApproverCursor: string | null;
   readonly nextCursor: string | null;
@@ -1451,6 +1481,12 @@ export function decodeAwardEmojiJson(
     const actor = toActor(user);
     if (actor) approvers.set(actor.login.toLowerCase(), actor);
   }
+  const changeRequesters = new Set<string>();
+  for (const reviewer of mergeRequest?.reviewers?.nodes ?? []) {
+    const login = trimmed(reviewer?.username);
+    if (login !== null && reviewer?.mergeRequestInteraction?.reviewState === "REQUESTED_CHANGES")
+      changeRequesters.add(login.toLowerCase());
+  }
   const botLogins = new Set<string>();
   for (const node of mergeRequest?.notes?.nodes ?? []) {
     const author = trimmed(node?.author?.username);
@@ -1468,6 +1504,7 @@ export function decodeAwardEmojiJson(
     editedAtByNoteId,
     botLogins,
     approvers,
+    changeRequesters,
     approvalHeadSha: trimmed(mergeRequest?.diffHeadSha),
     nextApproverCursor: nextActivityCursor(mergeRequest?.approvedBy?.pageInfo),
     nextCursor: nextActivityCursor(mergeRequest?.notes?.pageInfo),
@@ -1763,28 +1800,7 @@ const RawListStateFields = {
       }),
     ),
   ),
-  reviewers: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        nodes: Schema.optional(
-          Schema.NullOr(
-            Schema.Array(
-              Schema.NullOr(
-                Schema.Struct({
-                  username: Schema.optional(Schema.NullOr(Schema.String)),
-                  mergeRequestInteraction: Schema.optional(
-                    Schema.NullOr(
-                      Schema.Struct({ reviewState: Schema.optional(Schema.NullOr(Schema.String)) }),
-                    ),
-                  ),
-                }),
-              ),
-            ),
-          ),
-        ),
-      }),
-    ),
-  ),
+  reviewers: RawReviewerStatesSchema,
   headPipeline: Schema.optional(
     Schema.NullOr(Schema.Struct({ status: Schema.optional(Schema.NullOr(Schema.String)) })),
   ),
