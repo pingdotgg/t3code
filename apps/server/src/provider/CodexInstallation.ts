@@ -12,6 +12,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -551,7 +552,22 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     }) satisfies ProviderInstallState;
   const resolve = Effect.fn("CodexInstallation.resolve")(function* () {
     const local = yield* resolveLocal();
-    if (local === null) return yield* resolveManaged();
+    if (local === null) {
+      const managed = yield* Effect.exit(resolveManaged());
+      // The user's own Codex is gone, so the state follows what runs instead of it.
+      yield* SubscriptionRef.updateSome(state, (current) =>
+        isRunning(current) || current.source !== "local"
+          ? Option.none()
+          : Option.some({
+              ...current,
+              phase: Exit.isSuccess(managed) ? "succeeded" : "idle",
+              source: Exit.isSuccess(managed) ? "managed" : null,
+              installedVersion: Exit.isSuccess(managed) ? managed.value.version : null,
+              executablePath: Exit.isSuccess(managed) ? managed.value.executablePath : null,
+            } satisfies ProviderInstallState),
+      );
+      return yield* managed;
+    }
     // The user's own Codex can be updated or installed at any time, and is what runs from now on.
     yield* SubscriptionRef.updateSome(state, (current) =>
       isRunning(current) ||

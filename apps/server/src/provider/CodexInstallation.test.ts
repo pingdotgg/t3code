@@ -253,7 +253,7 @@ it.effect("re-probes an npm bin symlink after a restart only when its payload ch
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("reports the new version after the user's own Codex is updated", () =>
+it.effect("follows the user's own Codex when it is updated or removed", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness({ local: { version: "0.156.0" } });
     expect((yield* h.installation.state).installedVersion).toBe("0.156.0");
@@ -265,6 +265,13 @@ it.effect("reports the new version after the user's own Codex is updated", () =>
     expect(yield* h.installation.state).toMatchObject({
       source: "local",
       installedVersion: "0.156.1",
+    });
+    yield* h.fs.remove(h.localBinaryPath);
+    yield* Effect.exit(h.installation.resolve());
+    expect(yield* h.installation.state).toMatchObject({
+      source: null,
+      installedVersion: null,
+      executablePath: null,
     });
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
