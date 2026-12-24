@@ -87,12 +87,17 @@ const launch = (): void => {
   );
 };
 // Development only: `?fixture=pull-requests` shows the pull request page over the tests' fake server,
-// `?fixture=background-work` the Background work line and its Details with subagent rows.
+// `?fixture=background-work` the Background work line and its Details with subagent rows,
+// `?fixture=file-links` a reply with file links for the file link dialog.
 const fixture = import.meta.env.DEV ? new URLSearchParams(location.search).get("fixture") : null;
 if (fixture !== null) removeBootShell();
 if (import.meta.env.DEV && fixture === "pull-requests") {
   void import("./dev/pullRequestFixture.ts").then(({ mountPullRequestFixture }) =>
     Effect.runFork(Layer.launch(mountPullRequestFixture(root))),
+  );
+} else if (import.meta.env.DEV && fixture === "file-links") {
+  void import("./dev/fileLinkFixture.ts").then(({ mountFileLinkFixture }) =>
+    Effect.runFork(Layer.launch(mountFileLinkFixture(root))),
   );
 } else if (import.meta.env.DEV && fixture === "background-work") {
   void import("./dev/backgroundWorkFixture.ts").then(({ mountBackgroundWorkFixture }) =>
