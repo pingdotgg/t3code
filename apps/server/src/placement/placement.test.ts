@@ -34,6 +34,7 @@ import {
   decideProfile,
   forgetUnlinkedPeerCooldowns,
   makePlacementBook,
+  peerWindowStarts,
   type PlacementBook,
   PlacementBookRef,
   placementLimitedUntil,
@@ -43,7 +44,6 @@ import {
   recordPlacementRefill,
   recordSessionSample,
   shareablePlacementCooldowns,
-  windowStartTaken,
 } from "./PlacementBook.ts";
 import {
   answerPeerCooldowns,
@@ -737,7 +737,7 @@ describe("placement cooldowns across linked environments", () => {
     });
     expect(supervised.cooldowns.map((cooldown) => cooldown.key)).toEqual(["claudeAgent/claude-1"]);
     expect(book.peerCooldownsBySource.size).toBe(0);
-    expect(windowStartTaken(book, "window", t0)).toBe(false);
+    expect(peerWindowStarts(book, { key: "window" }, t0)).toEqual([]);
     const full = answerPeerCooldowns({
       book,
       caller: { access: "full-access", sessionId: "session-b" as never },
@@ -748,7 +748,7 @@ describe("placement cooldowns across linked environments", () => {
     expect(full.cooldowns.map((cooldown) => cooldown.key)).toEqual(["claudeAgent/claude-1"]);
     expect(peerUntil(book, "claudeAgent/claude-david")).toBe(t0 + 5_000);
     expect(full.windowStarts).toEqual([]);
-    expect(windowStartTaken(book, "window", t0)).toBe(true);
+    expect(peerWindowStarts(book, { key: "window" }, t0)).toHaveLength(1);
   });
 
   it.effect("sends its cooldowns to every link and keeps what they answer", () =>
@@ -1729,8 +1729,22 @@ describe("local placement worker", () => {
       servers: "whose usage never shows the window",
       aToB: true,
       bToA: true,
-      shown: false,
+      shownAfter: Infinity,
       minutes: [0, 300],
+    },
+    {
+      servers: "whose usage shows the window late",
+      aToB: true,
+      bToA: true,
+      shownAfter: 10,
+      minutes: [0, 240],
+    },
+    {
+      servers: "of which one can't tell the workspace",
+      aToB: true,
+      bToA: true,
+      workspaces: { "env-b": "org-1" },
+      minutes: [0, 240],
     },
     {
       servers: "of which the first one's request fails",
@@ -1740,10 +1754,10 @@ describe("local placement worker", () => {
       minutes: [5, 250],
     },
     {
-      servers: "signed in to different accounts",
+      servers: "signed in to different workspaces",
       aToB: true,
       bToA: true,
-      sameAccount: false,
+      workspaces: { "env-a": "org-1", "env-b": "org-2" },
       minutes: [0, 0, 240, 240],
     },
   ])("sends one request for a 5-hour window from two servers $servers", (input) =>
@@ -1752,19 +1766,24 @@ describe("local placement worker", () => {
       const start = Date.parse("2026-11-21T18:00:00.000Z");
       let now = start;
       const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
-      const accountOf = (id: string) => (input.sameAccount === false ? id : "david");
-      const runsUntil = new Map<string, number>();
+      const workspaces: Record<string, string | undefined> = input.workspaces ?? {};
+      const separate = new Set(Object.values(workspaces)).size > 1;
+      const accountOf = (id: string) => (separate ? id : "shared");
+      const windows = new Map<string, { readonly shownAt: number; readonly endsAt: number }>();
       const reading = (checkedAt: number, id: string) => {
-        const resetsAt = runsUntil.get(accountOf(id)) ?? start;
+        const window = windows.get(accountOf(id));
+        const resetsAt = window !== undefined && window.shownAt <= now ? window.endsAt : start;
+        const workspaceId = workspaces[id];
         return hubAt(iso(checkedAt), [[david.model, 0]]).map((source) => ({
           ...source,
           accounts: source.accounts.map((account) => ({
             ...account,
-            email: `${accountOf(id)}@example.com`,
+            email: "david@example.com",
+            ...(workspaceId === undefined ? {} : { workspaceId }),
             usageLimits: {
               ...account.usageLimits,
-              windows: account.usageLimits.windows.map((window) => ({
-                ...window,
+              windows: account.usageLimits.windows.map((limit) => ({
+                ...limit,
                 resetsAt: iso(resetsAt),
               })),
             },
@@ -1805,10 +1824,10 @@ describe("local placement worker", () => {
           nowMs: () => now,
           book: books[id],
           peers: {
-            claimWindowStart: (key) =>
+            claimWindowStart: (window) =>
               claimWindowStart({
                 book: books[id],
-                key,
+                window,
                 environmentId: id as never,
                 exchange: exchange(id),
                 now: () => now,
@@ -1821,7 +1840,10 @@ describe("local placement worker", () => {
           onSessionStart: () => {
             if (input.failsOn === id) throw new Error("no answer");
             minutes.push((now - start) / 60_000);
-            if (input.shown !== false) runsUntil.set(accountOf(id), now + 4 * hour);
+            windows.set(accountOf(id), {
+              shownAt: now + (input.shownAfter ?? 0) * 60_000,
+              endsAt: now + 4 * hour,
+            });
           },
         });
       const a = yield* server("env-a");

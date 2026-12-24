@@ -198,8 +198,10 @@ export const MAX_PLACEMENT_COOLDOWNS_PER_EXCHANGE = 500;
  * running. Linked environments share these so that only one of them sends that request.
  */
 export const PlacementWindowStart = Schema.Struct({
-  /** The account and window, as `placementWindowKey` forms it. */
+  /** The login and window, as `placementWindow` forms them. */
   key: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  /** The login's workspace, where a server knows it: two that differ are two accounts. */
+  workspace: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
   until: Schema.DateTimeUtc,
   /** The server that has not decided yet; of several, the lowest id sends the request. */
   claimedBy: Schema.optionalKey(EnvironmentId),

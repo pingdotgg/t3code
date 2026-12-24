@@ -27,10 +27,12 @@ import {
   peerWindowStarts,
   type PlacementBook,
   PlacementBookRef,
+  type PlacementWindow,
   recordPeerCooldowns,
+  recordWindowStart,
   shareablePlacementCooldowns,
   shareableWindowStarts,
-  windowStartTaken,
+  startsWindow,
 } from "./PlacementBook.ts";
 
 /** Linked environments hear of a new cooldown at once, and of the rest this often. */
@@ -115,21 +117,25 @@ export const exchangePeerCooldowns = Effect.fn("placement.exchangePeerCooldowns"
  */
 export const claimWindowStart = Effect.fnUntraced(function* (input: {
   readonly book: PlacementBook;
-  readonly key: string;
+  readonly window: PlacementWindow;
   readonly environmentId: EnvironmentId;
   readonly exchange: Effect.Effect<void>;
   readonly now: () => number;
 }) {
-  const { book, key, environmentId } = input;
-  if (windowStartTaken(book, key, input.now())) return false;
+  const { book, window, environmentId } = input;
+  if (
+    startsWindow(book, window, input.now()) ||
+    peerWindowStarts(book, window, input.now()).length > 0
+  ) {
+    return false;
+  }
   const until = input.now() + PLACEMENT_SESSION_MS;
-  book.windowStarts.set(key, { until, claimedBy: environmentId });
+  recordWindowStart(book, window, { until, claimedBy: environmentId });
   yield* input.exchange;
-  const yields = peerWindowStarts(book, key, input.now()).some(
+  const yields = peerWindowStarts(book, window, input.now()).some(
     ({ claimedBy }) => claimedBy === undefined || claimedBy < environmentId,
   );
-  if (yields) book.windowStarts.delete(key);
-  else book.windowStarts.set(key, { until });
+  recordWindowStart(book, window, yields ? null : { until });
   return !yields;
 });
 
@@ -138,7 +144,7 @@ export class PlacementPeers extends Context.Service<
   PlacementPeers,
   {
     /** True when this server is the one to start the window; its entry in the book then says so. */
-    readonly claimWindowStart: (key: string) => Effect.Effect<boolean>;
+    readonly claimWindowStart: (window: PlacementWindow) => Effect.Effect<boolean>;
   }
 >()("t3/placement/PlacementPeerCooldowns/PlacementPeers") {}
 
@@ -154,7 +160,7 @@ export function localCooldownFingerprint(book: PlacementBook, now: number) {
       if (until > now) parts.push(`${key}@${Math.round(until / 60_000)}`);
     }
   }
-  for (const [key, { until, claimedBy }] of book.windowStarts) {
+  for (const { key, until, claimedBy } of book.windowStarts) {
     if (until > now) parts.push(`${key}@${claimedBy ?? "started"}`);
   }
   return parts.toSorted().join("|");
@@ -233,8 +239,8 @@ export const layer = Layer.effect(
       Effect.catchCause((cause) => Effect.logDebug("placement.peer-cooldowns-failed", { cause })),
     );
     return PlacementPeers.of({
-      claimWindowStart: Effect.fn("PlacementPeers.claimWindowStart")((key) =>
-        claimWindowStart({ book, key, environmentId, exchange: announce, now }),
+      claimWindowStart: Effect.fn("PlacementPeers.claimWindowStart")((window) =>
+        claimWindowStart({ book, window, environmentId, exchange: announce, now }),
       ),
     });
   }),
