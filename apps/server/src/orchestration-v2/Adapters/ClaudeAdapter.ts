@@ -1497,19 +1497,6 @@ function claudeMessagesBeforeTrailingAborts(messages: ReadonlyArray<ClaudeHistor
   return end;
 }
 
-// Claude Code 2.1.324 and older drop such a reply when loading a session, so they cannot resume at it.
-function isClaudeThinkingOnlyContent(content: unknown): boolean {
-  return (
-    Array.isArray(content) &&
-    content.length > 0 &&
-    content.every(
-      (block: unknown) =>
-        Predicate.isObject(block) &&
-        (block.type === "thinking" || block.type === "redacted_thinking"),
-    )
-  );
-}
-
 // Claude Code's own resume prompt. An empty one leaves the request ending on the cut reply, which
 // models without prefill reject; Claude Code then turns tool search off for the session.
 const CLAUDE_RESUME_PROMPT = "Continue from where you left off.";
@@ -1520,13 +1507,7 @@ export function claudeResumeSessionAt(
   let end = claudeMessagesBeforeTrailingAborts(messages);
   if (end === messages.length) return undefined;
   // A steer taken mid-turn is stored only as a queued_command attachment, so the CLI cannot resume at it.
-  while (
-    end > 0 &&
-    (messages[end - 1]!.isQueuedCommand === true ||
-      isClaudeThinkingOnlyContent(messages[end - 1]!.message.content))
-  ) {
-    end--;
-  }
+  while (end > 0 && messages[end - 1]!.isQueuedCommand === true) end--;
   return messages[end - 1]?.uuid;
 }
 
@@ -5891,6 +5872,9 @@ function claudeResumeRestoresModelLedger(version: string | undefined): boolean {
   );
 }
 
+// Earlier versions drop a reply that holds only thinking when loading a session.
+const CLAUDE_RESUMES_AT_THINKING_VERSION = "2.1.326";
+
 /** The version a gateway sent in place of the session's own, when the session itself meets the requirement. */
 function claudeRewrittenVersion(
   message: SDKResultMessage,
@@ -6168,8 +6152,8 @@ interface ActiveClaudeTurnContext {
   nativeThreadId: string;
   readonly nativeTurnId: string;
   nativeMessageCursor: string | null;
-  // The entry a thinking-only reply follows. Null after a result, when a steer may be the next
-  // prompt; undefined when unknown, as after a compaction.
+  // The entry a thinking-only reply follows, for a CLI that cannot resume at such a reply. Null after
+  // a result, when a steer may be the next prompt; undefined when unknown, as after a compaction.
   resumableEntryUuid: string | null | undefined;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly providerTurnOrdinal: number;
@@ -6383,6 +6367,7 @@ interface ClaudeLiveQueryContext {
   // From system/init; feature-detects control requests such as MCP Apps.
   capabilities: ReadonlySet<string>;
   claudeCodeVersion: string | undefined;
+  resumesAtThinking: boolean;
   permissionMode: PermissionMode;
   stopping: boolean;
   // A turn that had not attached when the CLI exited fails its start with this cause.
@@ -13419,6 +13404,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               claudeToolResultBlocksFromUserMessage(message).length > 0
             ) {
               context.owesSubagentWake = false;
+              if (message.uuid !== undefined && input.replayed !== true) {
+                context.resumableEntryUuid = message.uuid;
+              }
               const held = heldTurnNotificationsByNativeThread.get(liveQuery.nativeThreadId);
               if (held !== undefined) {
                 for (const [taskId, entry] of held) {
@@ -13839,14 +13827,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (message.type === "system" && message.subtype === "compact_boundary")
           ) {
             context.resumableEntryUuid = undefined;
-          } else if (
-            message.type === "user" &&
-            message.parent_tool_use_id === null &&
-            message.uuid !== undefined &&
-            input.replayed !== true &&
-            claudeToolResultBlocksFromUserMessage(message).length > 0
-          ) {
-            context.resumableEntryUuid = message.uuid;
           }
 
           if (message.type === "assistant" && input.replayed !== true) {
@@ -13865,7 +13845,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 );
               }
               // Subagent uuids exist only in the sidechain transcript, so resume and fork cannot target them.
-              if (isClaudeThinkingOnlyContent(message.message.content)) {
+              if (
+                !liveQuery.resumesAtThinking &&
+                message.message.content.length > 0 &&
+                message.message.content.every(
+                  (block) => block.type === "thinking" || block.type === "redacted_thinking",
+                )
+              ) {
                 // Claude stores steers it answers together under the last uuid. A steer read before
                 // the result is an attachment, which Claude cannot resume at.
                 if (context.resumableEntryUuid === null) {
@@ -16764,6 +16750,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             checkMcpStartup: false,
             capabilities: new Set(),
             claudeCodeVersion: undefined,
+            resumesAtThinking: false,
             permissionMode: queryOptions.permissionMode,
             stopping: false,
             exitCause: undefined,
@@ -16843,6 +16830,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     context.receivedInit = true;
                     context.capabilities = new Set(message.capabilities ?? []);
                     context.claudeCodeVersion = message.claude_code_version;
+                    context.resumesAtThinking =
+                      message.claude_code_version !== undefined &&
+                      compareSemverVersions(
+                        message.claude_code_version,
+                        CLAUDE_RESUMES_AT_THINKING_VERSION,
+                      ) >= 0;
                     if (
                       shouldResume &&
                       !claudeResumeRestoresModelLedger(message.claude_code_version)

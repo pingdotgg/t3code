@@ -690,23 +690,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ],
       head: "completed-tool",
     },
-    {
-      name: "a reply stopped after only thinking",
-      messages: [
-        { uuid: "prompt", type: "user", message: { content: "Run the task" } },
-        {
-          uuid: "thinking",
-          type: "assistant",
-          message: { content: [{ type: "thinking", thinking: "Hm.", signature: "signature" }] },
-        },
-        {
-          uuid: "stop",
-          type: "user",
-          message: { content: [{ type: "text", text: "[Request interrupted by user]" }] },
-        },
-      ],
-      head: "prompt",
-    },
   ])("selects the native history head for $name", ({ messages, head }) => {
     assert.equal(ClaudeAdapter.claudeResumeSessionAt(messages), head);
   });
@@ -8206,6 +8189,44 @@ describe("ClaudeAdapter rollback", () => {
         providerThreadTurns: [turn, { ...turn, id: ProviderTurnId.make("next"), ordinal: 2 }],
       });
       assert.equal(rolledBack.providerThread.nativeConversationHeadRef?.nativeId, toolResultUuid);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // A steer read mid-tool sits between the tool result and the thinking, so only the thinking keeps it.
+  it.effect.each([
+    { version: "2.1.324", head: "tool result" },
+    { version: "2.1.326", head: "thinking" },
+  ] as const)("Claude Code $version resumes a steered, stopped turn at its $head", (row) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const uuids = {
+        "tool result": "00000000-0000-4000-8000-000000034754",
+        thinking: "00000000-0000-4000-8000-000000034755",
+      };
+      const turn = yield* h.startTurn("Run the command.");
+      yield* h.claude.emitAndWait(F.init({ claude_code_version: row.version }));
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id: "toolu_steered", name: "Bash", input: { command: "echo hi" } }),
+      );
+      yield* h.steerTurn(turn, "Remember ORCHID731.");
+      const steer = h.claude.promptUuid(1);
+      yield* h.claude.emitAndWait(
+        F.toolResult({ toolUseId: "toolu_steered", content: "hi" }, { uuid: uuids["tool result"] }),
+      );
+      yield* h.claude.emitAndWait(F.commandLifecycle(steer, "started"));
+      yield* h.claude.emitAndWait(
+        F.assistantText("", {
+          uuid: uuids.thinking,
+          content: [{ type: "thinking", thinking: "Hm.", signature: "signature" }],
+          userMessageUuids: [steer],
+        }),
+      );
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: h.lastProviderTurn().id,
+      });
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      assert.equal(h.lastProviderTurn().nativeTurnRef?.nativeId, uuids[row.head]);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
