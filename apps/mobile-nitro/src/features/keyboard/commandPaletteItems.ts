@@ -137,7 +137,3 @@ export function filterCommandPaletteItems(
     ...fromMessages.filter((item) => item !== lead),
   ];
 }
-
-export function nextPaletteIndex(index: number, direction: -1 | 1, count: number): number {
-  return count === 0 ? 0 : (index + direction + count) % count;
-}

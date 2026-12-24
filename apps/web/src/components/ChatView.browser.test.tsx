@@ -1068,7 +1068,7 @@ it("opening the right panel keeps the chat on screen", async () => {
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
 });
 
-it("a run that starts does not move Enter in the command palette to Delete", async () => {
+it("a run or a subagent that starts does not move Enter in the command palette to Delete", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("palette-run", 1);
   using _idle = installFakeEnvironment([thread]);
@@ -1095,6 +1095,14 @@ it("a run that starts does not move Enter in the command palette to Delete", asy
   await vi.waitFor(() => expect(appAtomRegistry.get(shell)?.runtime?.status).not.toBe("running"));
   await userEvent.keyboard(" thread");
   await expect.element(archive).toBeVisible();
+
+  // Listed right after "Delete"; a first subagent enables a row above both.
+  await userEvent.clear(page.getByRole("combobox"));
+  await userEvent.hover(page.getByRole("option", { name: /^Go to file/ }));
+  using _delegating = installFakeEnvironment([{ ...thread, runningSubagentCount: 1 }]);
+  await vi.waitFor(() => expect(appAtomRegistry.get(shell)?.source.runningSubagentCount).toBe(1));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("dialog", { name: "File picker" })).toBeVisible();
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {

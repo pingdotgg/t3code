@@ -780,11 +780,21 @@ const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
   ).pipe(Atom.withLabel(`web-thread-has-subagents:${key}`));
 });
 
+const NO_THREAD_DETAIL_ATOM = Atom.make(null);
+
 /** Whether the thread's projection or child shells show a subagent; holds while that answer does. */
 export function useThreadHasSubagents(ref: ScopedThreadRef | null): boolean {
   useSubagentChildShellsComplete(ref);
   return useAtomValue(
     ref === null ? NO_SUBAGENTS_ATOM : threadHasSubagentsAtomFamily(threadKey(ref)),
+  );
+}
+
+/** Whether the thread's details have arrived; its shell alone does not say what they hold. */
+export function useThreadDetailLoaded(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(
+    ref === null ? NO_THREAD_DETAIL_ATOM : environmentThreadDetails.quietThreadAtom(ref),
+    (thread) => thread !== null,
   );
 }
 

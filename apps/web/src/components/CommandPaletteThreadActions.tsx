@@ -1,4 +1,3 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import {
@@ -26,7 +25,6 @@ import {
   TimerIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useState } from "react";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import {
@@ -72,33 +70,17 @@ const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> =
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
 };
 
-type ThreadMenu = NonNullable<ReturnType<ReturnType<typeof useThreadActionMenu>["readMenu"]>>;
-
-function createThreadMenuHold() {
-  let held: { readonly key: string; readonly menu: ThreadMenu } | null = null;
-  return {
-    read(key: string | null, readMenu: () => ThreadMenu | null): ThreadMenu | null {
-      if (held !== null && held.key === key) return held.menu;
-      const menu = readMenu();
-      held = key !== null && menu?.isLoaded ? { key, menu } : null;
-      return menu;
-    },
-  };
-}
-
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
 export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
-  readonly query: string;
-}): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
-  const { threadRef, projectCwd, query } = input;
-  const { readMenu } = useThreadActionMenu({ threadRef, projectCwd, canShareWithGuest: false });
-  const [menuHold] = useState(createThreadMenuHold);
-  // The list highlights by position, so a run that starts or ends while the user is choosing would
-  // put another action under the highlight. A new query clears the highlight, so it reads again.
-  const menu = menuHold.read(threadRef && `${scopedThreadKey(threadRef)}:${query}`, readMenu);
-  if (!menu) return [];
+}): {
+  readonly items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
+  readonly isLoaded: boolean;
+} {
+  const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
+  const menu = readMenu();
+  if (!menu) return { items: [], isLoaded: false };
 
   const toPaletteItem = (
     item: ContextMenuItem<ThreadActionMenuId>,
@@ -143,5 +125,8 @@ export function useCommandPaletteThreadActions(input: {
     };
   };
 
-  return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
+  return {
+    items: menu.items.flatMap((item) => toPaletteItem(item) ?? []),
+    isLoaded: menu.isLoaded,
+  };
 }
