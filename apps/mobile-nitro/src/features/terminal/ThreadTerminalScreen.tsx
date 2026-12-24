@@ -527,6 +527,7 @@ function ThreadTerminal(props: {
     // Input from the bar bypasses the native field, so a syllable it holds must not be recomposed.
     surface.current?.resetInput();
     if (key === "paste") {
+      surface.current?.scrollToBottom();
       setPendingModifier(null);
       void pasteText(readClipboard);
       return;
@@ -546,6 +547,7 @@ function ThreadTerminal(props: {
       });
       return;
     }
+    surface.current?.scrollToBottom();
     writeModifiedInput(action.data);
   };
 

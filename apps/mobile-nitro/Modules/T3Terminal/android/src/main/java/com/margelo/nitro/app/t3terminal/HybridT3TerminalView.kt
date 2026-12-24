@@ -117,6 +117,10 @@ private constructor(
     terminalView.resetInputField()
   }
 
+  override fun scrollToBottom() {
+    terminalView.scrollToBottom()
+  }
+
   override fun dismissKeyboard() {
     terminalView.dismissKeyboard()
   }
