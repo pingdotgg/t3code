@@ -25,7 +25,7 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { fileBasename } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";
-import { msg, plural, part } from "gt-i18n";
+import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -65,11 +65,6 @@ import { ProjectActionsSection } from "./ProjectActionScreens.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
-
-const checkoutCount = (count: number, m: MessageResolver) =>
-  m(
-    msg`${plural({ count }, { one: part`${{ count }} checkout`, other: part`${{ count }} checkouts` })}`,
-  );
 
 type Presentations = Atom.Type<typeof environmentPresentations.presentationsAtom>;
 
@@ -180,16 +175,39 @@ export function ProjectsScreen() {
   const m = useMessages();
   const theme = useTheme();
   const groups = useAtomValue(projectGroupsAtom);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const removableEnvironmentIds = useAtomValue(removableEnvironmentIdsAtom);
   const open = pickableProjectGroups(groups);
   const archived = groups.filter((group) => group.archived);
   const row = (group: ProjectGroup<EnvironmentProject>) => {
+    const members = group.members.map((member) => member.project);
+    const [representative] = members;
+    const environments = new Set(
+      members.map(
+        ({ environmentId }) =>
+          presentations.get(environmentId)?.entry.target.label ?? m(msg("Environment")),
+      ),
+    );
     const content = (
       <GroupedRow
         key={group.key}
-        icon={group.pinned ? "pin" : "folder"}
+        {...(representative === undefined
+          ? {}
+          : {
+              leading: (
+                <ProjectFavicon
+                  environmentId={representative.environmentId}
+                  projectTitle={representative.title}
+                  workspaceRoot={representative.workspaceRoot}
+                  faviconPath={representative.faviconPath ?? null}
+                  projectIcon={representative.projectIcon ?? null}
+                  size={24}
+                />
+              ),
+            })}
         title={group.label}
-        subtitle={checkoutCount(group.members.length, m)}
+        subtitle={[...environments].join(", ")}
+        subtitleLines={1}
         chevron
         onPress={() => navigation.push("Project", { groupKey: group.key })}
       />
@@ -228,7 +246,6 @@ export function ProjectsScreen() {
         <GroupedRow
           icon="plus"
           title={m(msg("Add project"))}
-          subtitle={m(msg("Clone a repository, open a folder, or start a new one"))}
           chevron
           onPress={() => navigation.push("AddProject", undefined)}
         />
@@ -236,11 +253,7 @@ export function ProjectsScreen() {
       {groups.length === 0 ? (
         <Note>{m(msg("Connect an environment with projects to manage them."))}</Note>
       ) : null}
-      {open.length > 0 ? (
-        <GroupedSection footer={m(msg("Grouped as Settings → General says."))}>
-          {open.map(row)}
-        </GroupedSection>
-      ) : null}
+      {open.length > 0 ? <GroupedSection>{open.map(row)}</GroupedSection> : null}
       {archived.length > 0 ? (
         <GroupedSection
           title={m(msg({ context: "section heading for archived projects" })`Archived`)}

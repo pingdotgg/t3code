@@ -1573,10 +1573,7 @@
   "3993cda2f9c34815": "Repozytoria wewnątrz folderu tego projektu stają się jego częścią, gdy tylko się tam pojawią.",
   "616ec985c9a18180": ["Dodaj ", ["name"]],
   "a359bc4328ef13ba": ["Wymienione w pliku obszaru roboczego · ", ["path"]],
-  "6b790262919a7486": [["count", "plural", { "few": [["count"], " checkouty"], "many": [["count"], " checkoutów"], "one": [["count"], " checkout"], "other": [["count"], " checkoutów"] }]],
-  "a8d25089494f7884": "Clone a repository, open a folder, or start a new one",
   "eda11f4487977750": "Connect an environment with projects to manage them.",
-  "f20742a5962c17a2": "Grouped as Settings → General says.",
   "8b28515eed532490": "Archived",
   "4f9b59764f710907": "This project is no longer on a connected environment.",
   "5e8486b4fd70d886": "Organizuj",
@@ -6913,7 +6910,6 @@
     ]
   ],
   "d179fae673996bf1": "Usuwa wpis projektu i jego wątki. Pliki na dysku pozostają nietknięte.",
-  "82c158f932fbb0db": "Wybierz projekt filtrem powyżej, aby zarządzać jego nazwą, checkoutami i usuwaniem.",
   "fa38c677c3af4f00": "Ten projekt nie ma checkoutu na wybranych połączonych środowiskach. Zmień filtr powyżej.",
   "e127a4080352792f": "Połącz, aby wczytać modele",
   "4a5edce8eacf5f5a": "Usuń niekompletne połączenie",
@@ -8706,5 +8702,7 @@
   "61a47d1ff8870dc3": "Ta akcja została zmieniona gdzie indziej podczas edycji.",
   "a13749293c57c228": "Odrzuć moje zmiany",
   "44b35526644a4fe0": "Zastąp",
-  "9a943ea650fab64b": "Akcja nie została całkowicie usunięta"
+  "9a943ea650fab64b": "Akcja nie została całkowicie usunięta",
+  "ce5b959e11c7db09": "Połącz środowisko z projektami, aby nimi zarządzać.",
+  "ef2fadeec3f36c79": "Wybierz projekt w filtrze powyżej."
 }

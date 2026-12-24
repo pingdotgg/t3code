@@ -1573,10 +1573,7 @@
   "3993cda2f9c34815": "Os repositórios dentro da pasta deste projeto fazem parte dele assim que estão lá.",
   "616ec985c9a18180": ["Adicionar ", ["name"]],
   "a359bc4328ef13ba": ["Listada no arquivo de workspace · ", ["path"]],
-  "6b790262919a7486": [["count", "plural", { "one": [["count"], " checkout"], "other": [["count"], " checkouts"] }]],
-  "a8d25089494f7884": "Clone um repositório, abra uma pasta ou comece um novo",
   "eda11f4487977750": "Conecte um ambiente com projetos para gerenciá-los.",
-  "f20742a5962c17a2": "Agrupados conforme Configurações → Geral.",
   "8b28515eed532490": "Arquivados",
   "4f9b59764f710907": "Este projeto não está mais em um ambiente conectado.",
   "5e8486b4fd70d886": "Organizar",
@@ -6418,7 +6415,6 @@
   "d58cd2a76b084587": "Exclui as entradas de checkout da máquina selecionada e as threads delas. Outras máquinas e os arquivos no disco não são afetados.",
   "d99a4e78be52f928": [["count", "plural", { "one": "Exclui a entrada de checkout e as threads dela em todas as máquinas. Os arquivos no disco não são afetados.", "other": ["Exclui todas as ", ["count"], " entradas de checkout e as threads delas em todas as máquinas. Os arquivos no disco não são afetados."] }]],
   "d179fae673996bf1": "Exclui a entrada do projeto e as threads dela. Os arquivos no disco não são afetados.",
-  "82c158f932fbb0db": "Escolha um projeto com o filtro acima para gerenciar o nome, os checkouts e a remoção dele.",
   "fa38c677c3af4f00": "Este projeto não tem checkout nos ambientes conectados selecionados. Altere o filtro acima.",
   "e127a4080352792f": "Conecte para carregar os modelos",
   "4a5edce8eacf5f5a": "Remover conexão incompleta",
@@ -8058,5 +8054,7 @@
   "61a47d1ff8870dc3": "Esta ação foi alterada em outro lugar enquanto você a editava.",
   "a13749293c57c228": "Descartar minhas alterações",
   "44b35526644a4fe0": "Substituir",
-  "9a943ea650fab64b": "Ação não excluída por completo"
+  "9a943ea650fab64b": "Ação não excluída por completo",
+  "ce5b959e11c7db09": "Conecte um ambiente com projetos para gerenciá-los.",
+  "ef2fadeec3f36c79": "Escolha um projeto com o filtro acima."
 }
