@@ -4981,7 +4981,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         );
         assert.deepEqual(
           resends.map((effect) => [effect.status, effect.request]),
-          outcome !== "starting"
+          outcome === "cancelled"
             ? []
             : [["pending", { type: "provider-turn.start", runId: RunId.make(turn.turnId) }]],
         );
