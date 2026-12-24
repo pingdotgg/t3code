@@ -97,7 +97,12 @@ import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  projectGroupingAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import {
   readEnvironmentScope,
   serverEnvironment,
@@ -507,7 +512,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
   const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
-  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const projectGrouping = useAtomValue(projectGroupingAtom);
   const m = useMessages();
   // A stable selector runs once per change to the project list, not once per render.
   const selectProjectTitle = useCallback(
@@ -515,11 +520,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       project === null
         ? null
         : (scratchProjectDefaultLabel(project, m) ??
-          resolveProjectDisplayTitle(project, projects, {
-            sidebarProjectGroupingMode: projectGroupingMode,
-            sidebarProjectGroupingOverrides: {},
-          })),
-    [m, project, projectGroupingMode],
+          resolveProjectDisplayTitle(project, projects, projectGrouping)),
+    [m, project, projectGrouping],
   );
   // The route's subtitle stands in until the project reaches this client.
   const projectTitle =

@@ -17,7 +17,7 @@ import {
 import { threadSelectionDeferral } from "./deferred-navigation";
 import { uuidv4 } from "../../lib/uuid";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { useAtomValue } from "@effect/atom-react";
 import {
   CommonActions,
@@ -71,10 +71,7 @@ import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { workspaceConnections } from "../../state/workspace";
-import {
-  DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
-  resolveMobileProjectGroupingSettings,
-} from "../../state/project-grouping";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
   parseActiveThreadPath,
   useHardwareKeyboardCommand,
@@ -255,19 +252,16 @@ export function AdaptiveWorkspaceLayout(props: {
   readonly workspaceRouteName: string | undefined;
 }) {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const projectGrouping = useMobileProjectGroupingSettings();
   if (!AsyncResult.isSuccess(preferencesResult)) {
     return AsyncResult.isFailure(preferencesResult) ? (
-      <AdaptiveWorkspaceLayoutContent
-        {...props}
-        projectGroupingMode={DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingMode}
-      />
+      <AdaptiveWorkspaceLayoutContent {...props} projectGrouping={projectGrouping} />
     ) : null;
   }
-  const groupingSettings = resolveMobileProjectGroupingSettings(preferencesResult.value);
   return (
     <AdaptiveWorkspaceLayoutContent
       {...props}
-      projectGroupingMode={groupingSettings.sidebarProjectGroupingMode}
+      projectGrouping={projectGrouping}
       savedThreadListFilters={preferencesResult.value.threadListFilters}
     />
   );
@@ -280,13 +274,13 @@ function AdaptiveWorkspaceLayoutContent(
     readonly workspaceRouteKey: string | undefined;
     readonly workspaceRouteName: string | undefined;
   } & {
-    readonly projectGroupingMode: SidebarProjectGroupingMode;
+    readonly projectGrouping: ProjectGroupingSettings;
     readonly savedThreadListFilters?: ThreadListFilters | undefined;
   },
 ) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
-  const projectGroupingMode = props.projectGroupingMode;
+  const projectGrouping = props.projectGrouping;
   const nativeWorkspace = use(NativeWorkspaceModeContext);
   const usesPresentationHost = use(WorkspacePresentationHostContext);
   const windowDimensions = useWindowDimensions();
@@ -646,9 +640,9 @@ function AdaptiveWorkspaceLayoutContent(
     const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
     const listEnvironmentId = newTaskListEnvironmentId(listFilters?.environmentId, environments);
     const filteredScope = resolveHomeProjectFilterScope(
-      buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
+      buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGrouping }),
       projects,
-      { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },
+      { selectedProjectKey: listFilters?.projectKey ?? null, projectGrouping },
     );
     const connectedEnvironmentIds = new Set(
       environments
@@ -1007,7 +1001,7 @@ function AdaptiveWorkspaceLayoutContent(
   if (nativeWorkspace) {
     return (
       <HomeListOptionsProvider
-        projectGroupingMode={projectGroupingMode}
+        projectGrouping={projectGrouping}
         savedFilters={props.savedThreadListFilters}
       >
         <AdaptiveWorkspaceContext value={contextValue}>
@@ -1204,7 +1198,7 @@ function AdaptiveWorkspaceLayoutContent(
 
   return (
     <HomeListOptionsProvider
-      projectGroupingMode={projectGroupingMode}
+      projectGrouping={projectGrouping}
       savedFilters={props.savedThreadListFilters}
     >
       <AdaptiveWorkspaceContext value={contextValue}>

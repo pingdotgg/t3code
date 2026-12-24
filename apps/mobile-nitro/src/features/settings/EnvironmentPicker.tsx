@@ -16,7 +16,7 @@ import { type ComponentProps, useMemo } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { projectGroupingAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { NavigationBar, type NavigationFilter } from "../../ui/NavigationBar.tsx";
@@ -95,7 +95,7 @@ export function useSettingsScopeFilter() {
   const selectedIds = useAtomValue(selectedEnvironmentIdsAtom);
   const selectedProjectKey = useAtomValue(selectedSettingsProjectKeyAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const groupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const projectGrouping = useAtomValue(projectGroupingAtom);
   const m = useMessages();
   const locale = useLocale();
 
@@ -113,15 +113,12 @@ export function useSettingsScopeFilter() {
         ...buildProjectGroups(
           {
             projects,
-            settings: {
-              sidebarProjectGroupingMode: groupingMode,
-              sidebarProjectGroupingOverrides: {},
-            },
+            settings: projectGrouping,
           },
           m,
         ),
       ].sort((left, right) => left.label.localeCompare(right.label, locale)),
-    [projects, groupingMode, m, locale],
+    [projects, projectGrouping, m, locale],
   );
 
   const scopeConfigPending = useAtomValue(

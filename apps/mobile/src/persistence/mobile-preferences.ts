@@ -6,7 +6,7 @@ import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
   type DiffColorScheme,
-  type SidebarProjectGroupingMode,
+  SidebarProjectGroupingMode,
   TimestampFormat,
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
@@ -202,6 +202,8 @@ export interface Preferences {
   readonly rawAudioEnabled?: boolean;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
+  /** Rules of single checkouts, by `derivePhysicalProjectKey`. */
+  readonly projectGroupingOverrides?: Readonly<Record<string, SidebarProjectGroupingMode>>;
   readonly toolCallVisibility?: ToolCallVisibility;
   /** Unset means off; on, a thread opens at its last user message instead of its end. */
   readonly openThreadsAtLastUserMessage?: boolean;
@@ -280,6 +282,7 @@ const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isTimestampFormat = Schema.is(TimestampFormat);
 const isHomeProjectSortOrder = Schema.is(HomeProjectSortOrder);
+const isProjectGroupingMode = Schema.is(SidebarProjectGroupingMode);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
@@ -338,6 +341,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     rawAudioEnabled?: boolean;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
+    projectGroupingOverrides?: Readonly<Record<string, SidebarProjectGroupingMode>>;
     toolCallVisibility?: ToolCallVisibility;
     openThreadsAtLastUserMessage?: boolean;
     threadSwipes?: ThreadSwipePreferences;
@@ -549,12 +553,18 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.projectGroupingEnabled === "boolean") {
     preferences.projectGroupingEnabled = parsed.projectGroupingEnabled;
   }
-  if (
-    parsed.projectGroupingMode === "repository" ||
-    parsed.projectGroupingMode === "repository_path" ||
-    parsed.projectGroupingMode === "separate"
-  ) {
+  if (isProjectGroupingMode(parsed.projectGroupingMode)) {
     preferences.projectGroupingMode = parsed.projectGroupingMode;
+  }
+  if (
+    typeof parsed.projectGroupingOverrides === "object" &&
+    parsed.projectGroupingOverrides !== null
+  ) {
+    preferences.projectGroupingOverrides = Object.fromEntries(
+      Object.entries(parsed.projectGroupingOverrides).flatMap(([key, mode]) =>
+        isProjectGroupingMode(mode) ? [[key, mode]] : [],
+      ),
+    );
   }
   if (isToolCallVisibility(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;

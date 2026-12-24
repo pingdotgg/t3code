@@ -264,7 +264,7 @@ export function NewTaskFlowProvider(
       {
         projects,
         environmentId: null,
-        projectGroupingMode: groupingSettings.sidebarProjectGroupingMode,
+        projectGrouping: groupingSettings,
       },
       messages,
     ),

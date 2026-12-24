@@ -10,7 +10,7 @@ import type {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { environmentCatalog } from "./environments.ts";
-import { readPreferences } from "./preferences.ts";
+import { projectGroupingAtom, readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   connectedEnvironmentIdsAtom,
@@ -27,10 +27,7 @@ export function readNewThreadProject(project: EnvironmentProject): EnvironmentPr
   return resolveNewThreadProject({
     project,
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
-    settings: {
-      sidebarProjectGroupingMode: readPreferences().projectGroupingMode,
-      sidebarProjectGroupingOverrides: {},
-    },
+    settings: appAtomRegistry.get(projectGroupingAtom),
     hasReadyProvider: ({ environmentId, id }) =>
       projectHasReadyProvider(
         connectedIds.includes(environmentId) &&

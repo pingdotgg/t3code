@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/home-project-scopes";
 import { type SidebarProjectGroupingMode, TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
+import { PROJECT_GROUPING_MODE_LABELS } from "@t3tools/client-runtime/state/project-grouping";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -90,22 +91,18 @@ export function KeyboardScreen() {
 
 const GROUPING_OPTIONS: ReadonlyArray<{
   readonly mode: SidebarProjectGroupingMode;
-  readonly title: string;
   readonly description: string;
 }> = [
   {
     mode: "repository",
-    title: msg("Group by repository"),
     description: msg("Matching repositories appear as one project."),
   },
   {
     mode: "repository_path",
-    title: msg("Group by repository path"),
     description: msg("Keep monorepo paths separate."),
   },
   {
     mode: "separate",
-    title: msg("Keep separate"),
     description: msg("Show every workspace as its own project."),
   },
 ];
@@ -157,7 +154,7 @@ export function GeneralScreen() {
         {GROUPING_OPTIONS.map((option) => (
           <ChoiceRow
             key={option.mode}
-            title={m(option.title)}
+            title={m(PROJECT_GROUPING_MODE_LABELS[option.mode])}
             description={m(option.description)}
             selected={preferences.projectGroupingMode === option.mode}
             onPress={() => void savePreferences({ projectGroupingMode: option.mode })}

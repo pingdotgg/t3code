@@ -160,6 +160,7 @@ describe("decodePreferences", () => {
       resizeImageAttachments: false,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
+      projectGroupingOverrides: { "env-1:/work/app": "separate" },
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

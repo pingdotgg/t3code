@@ -1,9 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  checkoutGroupingChoices,
+  derivePhysicalProjectKey,
   deriveProjectGroupLabel,
   pickableProjectGroups,
   type ProjectGroup,
+  projectGroupKeyAfterChange,
+  type ProjectGroupingSelection,
+  withProjectGroupingOverride,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
@@ -22,6 +27,7 @@ import { msg, plural, part } from "gt-i18n";
 import { useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
+import { View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
@@ -29,21 +35,21 @@ import { environmentPresentations, environmentShell } from "../../state/environm
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, sessionHasScope } from "../../state/server.ts";
-import { environmentThreadShells, readUnloadedThreadCount } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  readUnloadedThreadCount,
+} from "../../state/threads.ts";
+import { projectGroupingAtom, savePreferences } from "../../state/preferences.ts";
+import { copyText } from "../../platform/native.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
-import {
-  ActionRow,
-  ConfirmRow,
-  FieldRow,
-  Note,
-  SettingsPage,
-  TextBlock,
-  ToggleRow,
-} from "./controls.tsx";
+import { ActionRow, ConfirmRow, FieldRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
@@ -326,6 +332,16 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       },
     };
   };
+  const removeCheckout = async (member: EnvironmentProject) => {
+    const removal = plan([member]);
+    const confirmed = await confirmAlert({
+      title: m(msg("Remove checkout")),
+      message: removal.confirmationMessage,
+      confirmTitle: m(msg("Remove checkout")),
+      destructive: true,
+    });
+    if (confirmed) await runAll([member], (target) => deleteMember(target, removal));
+  };
   const trimmed = name.trim();
 
   return (
@@ -365,26 +381,29 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           onChange={(archived) => void update({ archived })}
         />
       </GroupedSection>
-      <GroupedSection title={m(msg("Checkouts"))}>
-        {members.flatMap((member) => [
-          <TextBlock
+      <GroupedSection
+        title={m(msg("Checkouts"))}
+        footer={m(
+          msg(
+            "The grouping rule decides which project a checkout belongs to on this device. Changing it can move the checkout to another project.",
+          ),
+        )}
+      >
+        {members.map((member) => (
+          <CheckoutRow
             key={`${member.environmentId}:${member.id}`}
-            title={labelOf(member) ?? m(msg("Environment"))}
-            lines={[member.workspaceRoot]}
-          />,
-          ...(members.length > 1
-            ? [
-                <ConfirmRow
-                  key={`${member.environmentId}:${member.id}:remove`}
-                  icon="minus.circle"
-                  title={m(msg("Remove checkout"))}
-                  destructive
-                  disabled={pending || !connected(member)}
-                  {...removalRow(`${member.environmentId}:${member.id}`, [member])}
-                />,
-              ]
-            : []),
-        ])}
+            member={member}
+            environmentLabel={labelOf(member) ?? m(msg("Environment"))}
+            groupKey={props.group.key}
+            onMoved={(groupKey) => navigation.setParams({ groupKey })}
+            {...(members.length > 1
+              ? {
+                  onRemove: () => void removeCheckout(member),
+                  removable: !pending && connected(member),
+                }
+              : {})}
+          />
+        ))}
       </GroupedSection>
       {members.map((member) => (
         <ProjectRepositoriesSection
@@ -408,5 +427,89 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       </GroupedSection>
       {error === null ? null : <Note tone="danger">{error}</Note>}
     </SettingsPage>
+  );
+}
+
+/** One checkout. Its menu sets the grouping rule, copies the folder's path and removes it. */
+function CheckoutRow(props: {
+  readonly member: EnvironmentProject;
+  readonly environmentLabel: string;
+  readonly groupKey: string;
+  readonly onMoved: (groupKey: string) => void;
+  readonly onRemove?: () => void;
+  readonly removable?: boolean;
+}) {
+  const { member } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const settings = useAtomValue(projectGroupingAtom);
+  const { selected, ownLabel, choices } = checkoutGroupingChoices(member, settings, m);
+  const pickRule = (rule: ProjectGroupingSelection) => {
+    if (rule === selected) return;
+    const overrides = withProjectGroupingOverride(
+      settings.sidebarProjectGroupingOverrides,
+      derivePhysicalProjectKey(member),
+      rule,
+    );
+    const movedTo = projectGroupKeyAfterChange(
+      props.groupKey,
+      member,
+      appAtomRegistry.get(environmentProjects.projectsAtom),
+      { ...settings, sidebarProjectGroupingOverrides: overrides },
+    );
+    if (movedTo !== props.groupKey) props.onMoved(movedTo);
+    void savePreferences({ projectGroupingOverrides: overrides });
+  };
+  return (
+    <View>
+      <GroupedRow
+        title={props.environmentLabel}
+        subtitle={member.workspaceRoot}
+        subtitleLines={1}
+        {...(ownLabel === null ? {} : { detail: ownLabel })}
+        accessory={<Icon name="chevron.down" size={14} color={theme.chevron} />}
+      />
+      <MenuOverlay
+        accessibilityTitle={[props.environmentLabel, member.workspaceRoot, ownLabel]
+          .filter(Boolean)
+          .join(", ")}
+        items={[
+          ...choices.map(({ id, label }) => ({
+            id: `rule:${id}`,
+            title: label,
+            group: "rule",
+            on: id === selected,
+          })),
+          {
+            id: "copy-path",
+            title: m(msg("Copy path")),
+            systemImage: "doc.on.doc",
+            group: "manage",
+            on: false,
+          },
+          ...(props.onRemove === undefined
+            ? []
+            : [
+                {
+                  id: "remove",
+                  title: m(msg("Remove checkout")),
+                  systemImage: "trash",
+                  group: "manage",
+                  on: false,
+                  destructive: true,
+                  disabled: props.removable !== true,
+                },
+              ]),
+        ]}
+        onSelect={(id) => {
+          if (id === "copy-path") copyText(member.workspaceRoot);
+          else if (id === "remove") props.onRemove?.();
+          else {
+            const choice = choices.find((candidate) => id === `rule:${candidate.id}`);
+            if (choice !== undefined) pickRule(choice.id);
+          }
+        }}
+      />
+    </View>
   );
 }

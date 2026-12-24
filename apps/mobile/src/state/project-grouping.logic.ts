@@ -1,12 +1,10 @@
-import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  DEFAULT_PROJECT_GROUPING_SETTINGS,
+  type ProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 
 import type { Preferences } from "../persistence/mobile-preferences";
-
-export const DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS: ProjectGroupingSettings = {
-  sidebarProjectGroupingMode: "repository",
-  sidebarProjectGroupingOverrides: {},
-};
 
 export function resolveMobileProjectGroupingSettings(
   preferences: Preferences,
@@ -15,7 +13,9 @@ export function resolveMobileProjectGroupingSettings(
     sidebarProjectGroupingMode:
       preferences.projectGroupingMode ??
       (preferences.projectGroupingEnabled === false ? "separate" : "repository"),
-    sidebarProjectGroupingOverrides: {},
+    sidebarProjectGroupingOverrides:
+      preferences.projectGroupingOverrides ??
+      DEFAULT_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingOverrides,
   };
 }
 

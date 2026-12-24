@@ -1,4 +1,8 @@
 import { setClockFormat } from "@t3tools/client-runtime/clock-format";
+import {
+  type ProjectGroupingSettings,
+  sameProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { T3Voice } from "app-t3voice";
 import * as Atom from "effect/reactivity/Atom";
 import { Appearance } from "nitro-ui-renderer";
@@ -24,6 +28,15 @@ export const preferencesAtom = Atom.make<Preferences>(DEFAULT_PREFERENCES).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:preferences"),
 );
+
+/** Keeps its value while other preferences change, so lists grouped by it stay as they are. */
+export const projectGroupingAtom = Atom.make((get): ProjectGroupingSettings => {
+  const { projectGroupingMode, projectGroupingOverrides } = get(preferencesAtom);
+  return {
+    sidebarProjectGroupingMode: projectGroupingMode,
+    sidebarProjectGroupingOverrides: projectGroupingOverrides,
+  };
+}).pipe(Atom.withEquality(sameProjectGroupingSettings), Atom.withLabel("nitro:project-grouping"));
 
 export const preferencesLoadedAtom = Atom.make(false).pipe(
   Atom.keepAlive,

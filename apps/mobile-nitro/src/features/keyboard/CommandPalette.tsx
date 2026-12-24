@@ -69,7 +69,7 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, projectGroupingAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
@@ -941,8 +941,8 @@ const paletteProjectOrderFamily = Atom.family((m: MessageResolver) =>
           get(steadyNavigationThreadShellsAtom),
           get(launchingChatsAtom),
         ),
-        projectGroupingMode: get(preferencesAtom).projectGroupingMode,
         projectSortOrder: get(preferencesAtom).projectSortOrder,
+        projectGrouping: get(projectGroupingAtom),
       },
       m,
     ),

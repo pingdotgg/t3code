@@ -8,6 +8,7 @@ import {
 import { TIMESTAMP_FORMAT_LABELS } from "@t3tools/client-runtime/clock-format";
 import { type SidebarProjectGroupingMode, TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
+import { PROJECT_GROUPING_MODE_LABELS } from "@t3tools/client-runtime/state/project-grouping";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -30,22 +31,18 @@ const isHomeProjectSortOrder = Schema.is(HomeProjectSortOrder);
 
 const GROUPING_OPTIONS: ReadonlyArray<{
   readonly mode: SidebarProjectGroupingMode;
-  readonly label: string;
   readonly description: string;
 }> = [
   {
     mode: "repository",
-    label: msg("Group by repository"),
     description: msg("Matching repositories appear as one project."),
   },
   {
     mode: "repository_path",
-    label: msg("Group by repository path"),
     description: msg("Keep monorepo paths separate."),
   },
   {
     mode: "separate",
-    label: msg("Keep separate"),
     description: msg("Show every workspace as its own project."),
   },
 ];
@@ -118,7 +115,7 @@ export function SettingsProjectGroupingRouteScreen() {
           {GROUPING_OPTIONS.map((option, index) => (
             <SettingsChoiceRow
               key={option.mode}
-              label={m(option.label)}
+              label={m(PROJECT_GROUPING_MODE_LABELS[option.mode])}
               description={m(option.description)}
               selected={selectedMode === option.mode}
               separated={index > 0}
