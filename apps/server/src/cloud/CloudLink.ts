@@ -85,6 +85,7 @@ import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudMintKeys from "./CloudMintKeys.ts";
 import {
   AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
+  CLOUD_ACCESS_WITHOUT_TUNNEL,
   CLOUD_DIRECT_ACCESS,
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
@@ -937,7 +938,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       // partial write the machine stays unlinked, recovery skips it, and `--for` can ask again.
       const directAccess = payload.directAccess ?? payload.endpointRuntime !== null;
       yield* directAccess
-        ? secrets.set(CLOUD_DIRECT_ACCESS, stringToBytes("true"))
+        ? secrets.set(
+            CLOUD_DIRECT_ACCESS,
+            stringToBytes(payload.endpointRuntime === null ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true"),
+          )
         : secrets.remove(CLOUD_DIRECT_ACCESS);
       yield* secrets.set(CLOUD_LINKED_USER_ID, stringToBytes(payload.cloudUserId));
       yield* endpointRuntime.setAccessWanted(directAccess);
@@ -1069,7 +1073,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         schema: RelayEnvironmentLinkResponse,
         timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
       });
-      yield* setCliDesiredCloudLink(true, mode).pipe(withSecrets);
+      // A machine that joins without a tunnel waits for the user to give it one. One that had a
+      // tunnel and came back to a full account asks again on its next start.
+      const joinedWithout =
+        link.tunnelLimitReached !== undefined &&
+        Option.isSome(yield* secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET));
+      const linkedMode = joinedWithout ? "direct" : mode;
+      yield* setCliDesiredCloudLink(true, linkedMode).pipe(withSecrets);
       yield* installLink(relayUrl, link, { confirmedOrigin: parsedOrigin.origin });
       yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
       if (link.tunnelLimitReached !== undefined) {
@@ -1078,7 +1088,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           { tunnelLimit: link.tunnelLimitReached },
         );
       }
-      return mode;
+      return linkedMode;
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("persist-desired-link")),
   );
@@ -1202,7 +1212,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         const current = yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
         if (Option.isNone(current) || bytesToString(current.value) !== credential) return;
         yield* endpointRuntime.applyConfig(null);
-        yield* secrets.set(CLOUD_DIRECT_ACCESS, stringToBytes("true"));
+        yield* secrets.set(CLOUD_DIRECT_ACCESS, stringToBytes(CLOUD_ACCESS_WITHOUT_TUNNEL));
         yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
         yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
         // Otherwise a CLI link asks for a tunnel again on the next start.
@@ -1252,6 +1262,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           return false;
         }
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(encoded));
+        yield* secrets.set(CLOUD_DIRECT_ACCESS, stringToBytes("true"));
         yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
         yield* secrets.remove(CLOUD_LINK_REVOKED);
         yield* endpointRuntime.setAccessWanted(true);
@@ -1798,8 +1809,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           );
       });
       const wantedTunnel = (yield* readCliDesiredLinkMode.pipe(withSecrets)) === "managed";
-      const giveUpTunnel = request({ enabled: false }).pipe(
-        Effect.andThen(dropTunnel(connection.environmentCredential)),
+      // Here first: whatever the relay answers, this machine must not keep a tunnel it refused.
+      const giveUpTunnel = dropTunnel(connection.environmentCredential).pipe(
+        Effect.ensuring(request({ enabled: false }).pipe(Effect.ignore({ log: true }))),
         Effect.andThen(wantedTunnel ? setDesiredTunnel(true) : Effect.void),
         Effect.ignore({ log: true }),
       );
@@ -1885,7 +1897,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const revoked = yield* secrets.get(CLOUD_LINK_REVOKED);
       if (connection === null || Option.isSome(revoked)) return;
       // With a tunnel, a new device connects through it and learns the addresses from this machine.
-      const hasTunnel = Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG));
+      const access = Option.map(yield* secrets.get(CLOUD_DIRECT_ACCESS), bytesToString);
+      const hasTunnel = Option.getOrNull(access) !== CLOUD_ACCESS_WITHOUT_TUNNEL;
       const shared =
         !hasTunnel && (yield* serverSettings.getSettings).shareConnectAddresses ? routes : [];
       const key = [

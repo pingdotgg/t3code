@@ -37,6 +37,7 @@ import {
   RelayManagedEndpointRecoveryRegistrationRequest,
 } from "@t3tools/contracts/relay";
 import {
+  CLOUD_ACCESS_WITHOUT_TUNNEL,
   CLOUD_DIRECT_ACCESS,
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
@@ -921,7 +922,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       const address = { kind: "lan", httpBaseUrl: "http://192.168.1.4:3773/" };
       let respond = () => Response.json({ ok: true });
       const { values, requests, accessWanted, run } = makeReleaseHarness(
-        [...linkSecrets, [CLOUD_DIRECT_ACCESS, "true"]],
+        [...linkSecrets, [CLOUD_DIRECT_ACCESS, CLOUD_ACCESS_WITHOUT_TUNNEL]],
         { respond: () => respond(), settings: { shareConnectAddresses: shared } },
       );
       const sent = () => requests.map(({ body }) => sentJson(body));
@@ -960,8 +961,15 @@ describe("releaseManagedTunnelOnShutdown", () => {
     },
   );
 
-  it.effect("keeps its addresses to itself while it has a tunnel", () => {
-    const { requests, run } = makeReleaseHarness([...linkSecrets, tunnelSecret]);
+  it.effect.each([
+    { name: "while it has a tunnel", secrets: [tunnelSecret] },
+    { name: "from a restart until it has its tunnel back", secrets: [] },
+  ])("keeps its addresses to itself $name", ({ secrets }) => {
+    const { requests, run } = makeReleaseHarness([
+      ...linkSecrets,
+      ...secrets,
+      [CLOUD_DIRECT_ACCESS, "true"],
+    ]);
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
       yield* link.publishRoutes([{ kind: "lan", httpBaseUrl: "http://192.168.1.4:3773/" }]);
@@ -978,7 +986,15 @@ describe("releaseManagedTunnelOnShutdown", () => {
       mode: "managed",
       sent: [true, false],
     },
-  ])("changes nothing when a swap $name", ({ missing, connects, mode, sent }) => {
+    {
+      name: "never connects and the relay fails too",
+      missing: false,
+      connects: false,
+      relayFails: true,
+      mode: "managed",
+      sent: [true, false],
+    },
+  ])("changes nothing when a swap $name", ({ missing, connects, relayFails, mode, sent }) => {
     const { values, requests, run } = makeReleaseHarness(
       [...linkSecrets, [CLOUD_DIRECT_ACCESS, "true"], [CLOUD_CLI_DESIRED_LINK_SECRET, mode]],
       {
@@ -998,7 +1014,9 @@ describe("releaseManagedTunnelOnShutdown", () => {
                 endpoint: { ...manualEndpoint, providerKind: "cloudflare_tunnel" },
                 endpointRuntime: tunnelConfig,
               })
-            : Response.json({ endpoint: manualEndpoint, endpointRuntime: null }),
+            : relayFails
+              ? new Response("Bad gateway", { status: 502 })
+              : Response.json({ endpoint: manualEndpoint, endpointRuntime: null }),
       },
     );
     return Effect.gen(function* () {
