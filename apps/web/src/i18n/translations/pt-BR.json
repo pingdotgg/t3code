@@ -7347,6 +7347,7 @@
   "12caa5f714eef2d1": "Adicione um projeto e os pull requests do repositório dele aparecem aqui.",
   "89156df0382ac23d": ["Não foi possível concluir a pesquisa por “", { "i": 1, "v": "v" }, "”"],
   "f93c662f9f98d7b3": ["Nada corresponde a “", { "i": 1, "v": "v" }, "”"],
+  "9eed6b8050b41f7a": "Nenhum pull request carregado até agora corresponde. Carregue mais pull requests para pesquisar os mais antigos ou tente menos palavras.",
   "335f16c766b675f9": "Os hosts foram pesquisados. Tente menos palavras ou pesquise por número, autor ou branch.",
   "3e2e4940c7332c07": "Limpar pesquisa",
   "904ba7dd648e09c0": "Todos",

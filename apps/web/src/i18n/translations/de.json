@@ -7617,6 +7617,7 @@
   "12caa5f714eef2d1": "Füge ein Projekt hinzu, dann erscheinen hier die Pull Requests aus seinem Repository.",
   "89156df0382ac23d": ["Die Suche nach „", { "i": 1, "v": "v" }, "“ konnte nicht abgeschlossen werden"],
   "f93c662f9f98d7b3": ["Nichts passt zu „", { "i": 1, "v": "v" }, "“"],
+  "9eed6b8050b41f7a": "Bisher passt keiner der geladenen Pull Requests. Lade weitere Pull Requests, um ältere zu durchsuchen, oder versuche weniger Wörter.",
   "335f16c766b675f9": "Die Hosts wurden danach durchsucht. Versuche weniger Wörter oder suche nach Nummer, Autor oder Branch.",
   "3e2e4940c7332c07": "Suche leeren",
   "904ba7dd648e09c0": "Alle",

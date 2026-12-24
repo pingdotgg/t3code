@@ -115,6 +115,27 @@ export function openFileLinkFromChat(
   });
 }
 
+function settleDialogFileReveal(
+  threadKey: string,
+  relativePath: string,
+  revealRequestId: number,
+): void {
+  const entry = appAtomRegistry.get(filePreviewDialogAtom);
+  if (
+    entry === null ||
+    entry.threadKey !== threadKey ||
+    entry.value.relativePath !== relativePath ||
+    entry.value.line === undefined ||
+    entry.value.revealRequestId !== revealRequestId
+  ) {
+    return;
+  }
+  appAtomRegistry.set(filePreviewDialogAtom, {
+    threadKey: entry.threadKey,
+    value: { ...entry.value, line: undefined },
+  });
+}
+
 // Anything the dialog's content opens in the side panel (a folder, a diff, a browser tab) would
 // land behind the dialog, so the dialog gives way to it.
 useRightPanelStore.subscribe((state, previous) => {
@@ -148,7 +169,8 @@ export function FilePreviewDialogHost(props: {
   readonly workspaceMutationId: string | null;
 }) {
   const { threadRef, workspaceRoot, projectName } = props;
-  const file = useThreadOverlay(filePreviewDialogAtom, scopedThreadKey(threadRef));
+  const threadKey = scopedThreadKey(threadRef);
+  const file = useThreadOverlay(filePreviewDialogAtom, threadKey);
   const open = file !== null && workspaceRoot !== undefined && projectName !== null;
   const doc = useOwnerWindow().document;
   const [opener, setOpener] = useState(() => readOpener(doc));
@@ -233,6 +255,9 @@ export function FilePreviewDialogHost(props: {
                   relativePath={file.relativePath}
                   revealLine={file.line ?? null}
                   revealRequestId={file.revealRequestId}
+                  onSettleReveal={(relativePath, revealRequestId) =>
+                    settleDialogFileReveal(threadKey, relativePath, revealRequestId)
+                  }
                   onOpenFile={(path) => openFileLinkFromChat(threadRef, path, undefined)}
                   onNavigateFolder={(path) => openPanelFile(path || ".")}
                   folderTrail={undefined}
