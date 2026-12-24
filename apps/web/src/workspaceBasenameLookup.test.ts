@@ -153,8 +153,10 @@ describe("agentWorkingDirectories", () => {
         "cd /work/repo-b && git -C ~/repo-c diff",
         "git log -C /work/copies && git grep -C 3 word /work/searched",
         "git -C /work/base -C child status",
+        "cd /work/tree && git -C /work/base --work-tree=/work/tree diff",
+        "git --work-tree /work/tree -C /work/base diff",
       ),
-    ).toEqual(["/home/user/repo-c", "/work/repo-b", "/work/my repo", "/work/repo-a"]);
+    ).toEqual(["/work/tree", "/home/user/repo-c", "/work/repo-b", "/work/my repo", "/work/repo-a"]);
   });
 
   it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {

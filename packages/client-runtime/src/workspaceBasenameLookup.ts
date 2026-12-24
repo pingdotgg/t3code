@@ -253,12 +253,16 @@ function directoryOperands(script: string): Array<string> {
       if (operand !== "-") operands.push(operand ?? "~");
     } else if (name === "git") {
       // Each `-C` starts from the one before it, so only the last can name where git ran.
+      // With `--work-tree`, git reads files from there instead.
       let operand: string | undefined;
+      let hasWorkTree = false;
       for (let index = 0; rest[index]?.startsWith("-"); index++) {
-        if (rest[index] === "-C") operand = rest[++index];
-        else if (GIT_OPTION_WITH_VALUE.test(rest[index]!)) index++;
+        const option = rest[index]!;
+        if (/^--work-tree(?:=|$)/.test(option)) hasWorkTree = true;
+        if (option === "-C") operand = rest[++index];
+        else if (GIT_OPTION_WITH_VALUE.test(option)) index++;
       }
-      if (operand !== undefined) operands.push(operand);
+      if (operand !== undefined && !hasWorkTree) operands.push(operand);
     } else if (SHELL_NAME.test(name)) {
       const endOfOptions = rest.indexOf("--");
       const options = endOfOptions < 0 ? rest : rest.slice(0, endOfOptions);
