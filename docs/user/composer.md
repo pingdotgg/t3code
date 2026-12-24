@@ -21,7 +21,7 @@ The composer renders Markdown live as you type and reveals raw markers when your
 Attach up to **100 files** per message:
 
 - **Images**: Up to 10 MiB each, 80 MiB total per message. HEIC/HEIF photos are converted to JPEG, and oversized photos are resized automatically.
-- **Other files (including videos)**: Up to 50 MiB each (subject to environment limits). On web and desktop, an environment on this computer or one you reach directly over Tailscale takes files up to 2 GiB each. Video attachments pass a file path; only [Antigravity](./providers-antigravity.md#skills-and-attachments) sends supported videos natively to Gemini models.
+- **Other files (including videos)**: Up to 50 MiB each (subject to environment limits). On web and desktop, you can attach files up to 2 GiB each on this computer or over a direct LAN or Tailscale connection. Video attachments pass a file path. Only [Antigravity](./providers-antigravity.md#skills-and-attachments) sends supported videos natively to Gemini models.
 
 Files upload to the environment's machine as soon as you attach them, and all uploads must finish before sending. Provider and model limits still apply.
 
@@ -58,7 +58,7 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 ## Custom models and defaults
 
 - **Remembered defaults**: T3 Code remembers your last provider, model, and options for new threads. A project's configured model overrides this. Leaving reasoning level or service tier unset uses the provider's default.
-- **Custom models**: Add unlisted models in **Settings → Providers → Models** (web and desktop; not supported for Antigravity, which uses its account catalog).
+- **Custom models**: Add unlisted models under **Models** on a provider's page in **Settings → Providers** (not supported for Antigravity, which uses its account catalog).
 - **Rename a built-in model across all clients**: Add an entry in the server's `userdata/settings.json`:
 
 ```json
@@ -85,11 +85,11 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 ## Suggested next prompt
 
-After a Claude or Codex turn completes, the empty composer shows a predicted next message (tab complete). This is on by default. Turn it off in **Settings → Threads → Suggest next prompt** (web and desktop). Each environment keeps its own setting.
+After a turn completes, the empty composer shows a predicted next message (tab complete) for providers that support it. It is on by default. Turn it off in **Settings → Threads → Suggest next prompt** (web and desktop). Each environment keeps its own setting.
 
-- Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss.
-- Each suggestion uses one cached request against your plan's usage. Claude skips suggestions on the first turn and near usage limits.
-- Codex requires CLI version 0.165+ (update in **Settings → Providers**). Open Claude threads pick up the setting after restarting.
+- Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss. On mobile, type a space in the empty composer to accept.
+- Each suggestion uses one cached request against your plan's usage. Predictions never run tools.
+- Open threads may need a restart to pick up a change to the setting. Codex needs CLI version 0.165+ (update in **Settings → Providers**).
 
 ## Edit an earlier prompt
 
@@ -134,8 +134,9 @@ your environment isn't reachable over HTTPS or on this computer, OpenRouter show
 back into T3 Code instead.
 
 **Local model** reads replies on your selected environment, so the text never leaves it.
-Download a model once from the same settings page, where you can search models and filter them by
-language. The list starts filtered to your language, so clear the filter to see every model.
+Download a model once from the same settings page. After a T3 Code update, the first playback
+may need an internet connection to update the speech engine. It reuses your downloaded models.
+The list starts filtered to your language, so clear the filter to see every model.
 Kokoro (about 220 MB) is the default, with natural English voices plus Spanish, French, Hindi,
 Italian, and Portuguese. Qwen3-TTS 1.7B (about 2.8 GB) sounds the most natural and reads numbers
 and units best in ten languages, but needs a GPU and about 7 GB of memory; Qwen3-TTS 0.6B (about
@@ -167,8 +168,11 @@ If you stop the agent or the server restarts, queued messages pause in order. Cl
 
 Type `/` for commands or `$` for skills from the selected environment and provider.
 
+Type `:skill-name` to use the same skill picker as a text expander on web, desktop, or mobile. Choosing a local skill inserts its instructions into your draft, without the YAML metadata. Edit or remove the text before sending; the skill file stays available for reuse. Unreadable or truncated files leave your draft unchanged. Remote-only skills still use `$` invocation.
+
 - Skills also appear in the `/` menu unless you disable **Settings → Chat → Show skills in slash menu** (under Advanced).
-- Provider commands must start the message; T3 Code commands (like `/model`) and `$` skills work on any line.
+- Provider commands must start the message. `/model` and `$` skills work on any line.
+- `/fork` opens a new thread with the conversation through the last completed agent reply.
 - `/compact` reduces context usage when supported by the provider.
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
@@ -204,6 +208,7 @@ When a preview asks for a file password, enter it and select **Unlock**. T3 Code
 Select an image or video attachment or link to preview it.
 
 - **Web and desktop**: Right-click media to save it or copy its path/URL.
+- **Desktop**: Right-click media or any file link and choose **Copy file** to paste the file itself into Finder, Explorer, or another app. A file on a remote environment is downloaded first. On Linux with Wayland, return to T3 Code if you switched away during the download; the copy finishes then.
 - **Mobile**: Long-press a thumbnail and choose **Save or share**.
 
 File links point to the file on the environment's machine, so moving or deleting the original breaks the preview—save a copy if you need to keep it.

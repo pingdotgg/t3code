@@ -16,6 +16,8 @@ import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
   appImageUrlHandlerPath,
+  executableLinkPath,
+  needsExecQuoting,
   renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
@@ -39,6 +41,18 @@ function readCommandLineSwitchValue(
   return value.length > 0 ? value : null;
 }
 
+// Chromium aborts this process, and the server with it, once the GPU process keeps crashing in the last
+// fallback mode. The switch also stops the fallback to software rendering, so it must wait for that mode.
+function keepAliveAfterLastGpuFallback(_event: Electron.Event, details: Electron.Details): void {
+  if (details.type !== "GPU") return;
+  // Rejects only in the last mode, where Chromium blocks GPU access. Feature statuses can't tell: they
+  // read as disabled in software GL too until its GPU process has started.
+  Electron.app.getGPUInfo("basic").catch(() => {
+    Electron.app.off("child-process-gone", keepAliveAfterLastGpuFallback);
+    Electron.app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
+  });
+}
+
 export const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
 ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
@@ -59,6 +73,7 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
 
 const LinuxDesktopEntryConfig = Config.all({
   xdgDataHome: trimmedString("XDG_DATA_HOME"),
+  t3Home: trimmedString("T3CODE_HOME"),
   launcherPath: trimmedString("T3CODE_DESKTOP_LAUNCHER_PATH"),
   appImagePath: trimmedString("APPIMAGE"),
   // electron-updater sets this on the AppImage it relaunches after installing an update.
@@ -71,6 +86,7 @@ export const make = Effect.gen(function* () {
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
+    Electron.app.on("child-process-gone", keepAliveAfterLastGpuFallback);
     const linuxPasswordStoreCommandLine =
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")
@@ -158,11 +174,25 @@ export const make = Effect.gen(function* () {
                 appImagePath: appImagePath.value,
                 executablePath: process.execPath,
                 pid: process.pid,
+                t3Home: Option.map(linuxDesktopEntryConfig.t3Home, NodePath.posix.resolve),
               }),
               { encoding: "utf8", mode: 0o755 },
             );
           }
           execTarget = handlerPath;
+        } else if (
+          Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
+          needsExecQuoting(process.execPath)
+        ) {
+          // Registration creates the link after startup; a second instance must not undo its entry.
+          const linkPath = executableLinkPath(
+            applicationsDir,
+            linux.linuxDesktopEntryName,
+            NodePath.posix.join,
+          );
+          try {
+            if (NodeFS.readlinkSync(linkPath) === process.execPath) execTarget = linkPath;
+          } catch {}
         }
         NodeFS.writeFileSync(
           desktopEntryPath,

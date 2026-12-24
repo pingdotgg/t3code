@@ -1,6 +1,7 @@
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource, msg } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
+import { fileReviewCommentMatches, type ReviewCommentContext } from "~/reviewCommentContext";
 
 export interface FileCommentAnnotationEntry {
   id: string;
@@ -36,7 +37,7 @@ export function normalizeFileCommentRange(range: SelectedLineRange): {
 export function formatFileCommentRange(
   startLine: number,
   endLine: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return startLine === endLine
     ? `L${startLine}`
@@ -58,6 +59,38 @@ export function remapFileCommentAnnotations(
         };
       }),
     },
+  }));
+}
+
+/**
+ * The composer draft's comments on this file. Quotes have no text and are never shown inline.
+ * A comment whose code moved or changed is left out: once annotated, the next edit would replace
+ * the code it quotes with whatever is on its lines now.
+ */
+export function restoreFileCommentAnnotations(
+  reviewComments: ReadonlyArray<ReviewCommentContext>,
+  relativePath: string,
+  contents: string,
+): FileCommentLineAnnotation[] {
+  const entriesByLine = new Map<number, FileCommentAnnotationEntry[]>();
+  for (const comment of reviewComments) {
+    if (comment.sectionId !== `file:${relativePath}` || comment.text.length === 0) continue;
+    if (!fileReviewCommentMatches(comment, contents)) continue;
+    const endLine = comment.endIndex + 1;
+    const entry: FileCommentAnnotationEntry = {
+      id: comment.id,
+      kind: "comment",
+      startLine: comment.startIndex + 1,
+      endLine,
+      text: comment.text,
+    };
+    const entries = entriesByLine.get(endLine);
+    if (entries) entries.push(entry);
+    else entriesByLine.set(endLine, [entry]);
+  }
+  return Array.from(entriesByLine, ([lineNumber, entries]) => ({
+    lineNumber,
+    metadata: { entries },
   }));
 }
 

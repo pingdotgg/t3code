@@ -1,7 +1,7 @@
 import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 type VoiceComposerPresentation = {
   readonly statusLabel: string | null;
@@ -9,7 +9,7 @@ type VoiceComposerPresentation = {
 
 export function resolveVoiceComposerPresentation(
   state: VoiceInputState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   rawAudio = false,
 ): VoiceComposerPresentation {
   switch (state.phase) {

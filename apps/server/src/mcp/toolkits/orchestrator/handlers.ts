@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -128,7 +128,16 @@ const handlers = {
       { refused: "schedule tasks in this environment" },
     ),
     McpToolAccess.writes(
-      ({ scheduledTaskId, prompt, title, schedule, enabled, freshSession, bindToCurrentThread }) =>
+      ({
+        scheduledTaskId,
+        prompt,
+        title,
+        schedule,
+        enabled,
+        freshSession,
+        bindToCurrentThread,
+        sendMode,
+      }) =>
         Effect.gen(function* () {
           if (scheduledTaskId === undefined) return yield* Effect.die("unreachable");
           const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -141,6 +150,7 @@ const handlers = {
             enabled,
             freshSession,
             bindToCurrentThread,
+            sendMode,
           });
         }),
     ),
@@ -182,9 +192,13 @@ const handlers = {
       }),
     ),
     (_input, _environmentId, listed) =>
-      Effect.map(groupsHidden, (hidden) =>
-        hidden ? { ...listed, threads: listed.threads.map(withoutGroup) } : listed,
-      ),
+      Effect.map(McpInvocationContext.McpInvocationContext, (scope) => ({
+        ...listed,
+        threads: listed.threads.map((thread) => {
+          const row = OrchestratorMcpService.threadListRowFor(scope, listed.projectId, thread);
+          return scope.threadGroups === true ? row : withoutGroup(row);
+        }),
+      })),
   ),
   t3_thread_read: McpToolAccess.afterForwarding(
     McpToolAccess.readsHistory((input) =>
