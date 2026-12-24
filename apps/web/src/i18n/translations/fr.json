@@ -13291,5 +13291,7 @@
   "57cdf8a072906efa": ["Mixte · vérification impossible : ", ["environment"]],
   "48f84d1e9a268072": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "e093287cf174e3bb": "Pas d'autorisation de le modifier",
-  "2b2a670d42a82cb0": "Désactivé"
+  "2b2a670d42a82cb0": "Désactivé",
+  "0f9e8fcbe84a6128": "Supprimer les anciens appels d’outils ?",
+  "5c93d42ca3a86e42": ["Les appels d’outils et le raisonnement sont supprimés définitivement sur ", ["environments"], " : après 2 jours pour les sous-agents et le contexte compacté, 30 jours pour les autres fils."]
 }

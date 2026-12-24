@@ -13192,5 +13192,7 @@
   "57cdf8a072906efa": ["Misto · não foi possível verificar ", ["environment"]],
   "48f84d1e9a268072": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "e093287cf174e3bb": "Sem permissão para alterar",
-  "2b2a670d42a82cb0": "Desativado"
+  "2b2a670d42a82cb0": "Desativado",
+  "0f9e8fcbe84a6128": "Excluir chamadas de ferramenta antigas?",
+  "5c93d42ca3a86e42": ["Chamadas de ferramenta e raciocínio são excluídos para sempre em ", ["environments"], ": após 2 dias em subagentes e contexto compactado, 30 dias nas outras threads."]
 }

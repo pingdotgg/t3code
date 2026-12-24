@@ -12698,5 +12698,7 @@
   "57cdf8a072906efa": ["Mixed · couldn't check ", ["environment"]],
   "48f84d1e9a268072": ["Mixed · signed in on ", ["count"], " of ", ["total"]],
   "e093287cf174e3bb": "No permission to change it",
-  "2b2a670d42a82cb0": "Turned off"
+  "2b2a670d42a82cb0": "Turned off",
+  "0f9e8fcbe84a6128": "Delete old tool calls?",
+  "5c93d42ca3a86e42": ["Tool calls and reasoning are permanently deleted on ", ["environments"], ": after 2 days for subagents and compacted context, 30 days for other threads."]
 }

@@ -14036,5 +14036,7 @@
   "57cdf8a072906efa": ["Różnie · nie sprawdzono ", ["environment"]],
   "48f84d1e9a268072": ["Różnie · zalogowano na ", ["count"], " z ", ["total"]],
   "e093287cf174e3bb": "Brak uprawnień do zmiany",
-  "2b2a670d42a82cb0": "Wyłączone"
+  "2b2a670d42a82cb0": "Wyłączone",
+  "0f9e8fcbe84a6128": "Usunąć stare wywołania narzędzi?",
+  "5c93d42ca3a86e42": ["Wywołania narzędzi i rozumowanie są trwale usuwane na ", ["environments"], ": po 2 dniach dla subagentów i skompaktowanego kontekstu, po 30 dniach dla innych wątków."]
 }

@@ -13232,5 +13232,7 @@
   "57cdf8a072906efa": ["Mixto · no se pudo comprobar ", ["environment"]],
   "48f84d1e9a268072": ["Mixto · sesión iniciada en ", ["count"], " de ", ["total"]],
   "e093287cf174e3bb": "Sin permiso para cambiarlo",
-  "2b2a670d42a82cb0": "Desactivado"
+  "2b2a670d42a82cb0": "Desactivado",
+  "0f9e8fcbe84a6128": "¿Eliminar llamadas a herramientas antiguas?",
+  "5c93d42ca3a86e42": ["Las llamadas a herramientas y el razonamiento se eliminan para siempre en ", ["environments"], ": a los 2 días en subagentes y contexto compactado, a los 30 en los demás hilos."]
 }

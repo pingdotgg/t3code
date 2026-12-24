@@ -126,7 +126,12 @@ function RowBody(props: {
           {props.title}
         </Text>
         {props.description === undefined ? null : (
-          <Text fontSize={14} color={theme.muted} numberOfLines={props.oneLine === true ? 1 : 0}>
+          <Text
+            fontSize={14}
+            color={theme.muted}
+            numberOfLines={props.oneLine === true ? 1 : 0}
+            ellipsizeMode="tail"
+          >
             {props.description}
           </Text>
         )}
@@ -244,6 +249,8 @@ export function ToggleRow(props: {
   readonly icon?: string;
   readonly title: string;
   readonly description?: string;
+  /** Cuts a description that can grow, such as a list of names, at one line. */
+  readonly oneLine?: boolean;
   readonly value: boolean | null;
   readonly disabled?: boolean;
   readonly onChange: (value: boolean) => void;
@@ -255,6 +262,7 @@ export function ToggleRow(props: {
       {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
+      oneLine={props.oneLine === true}
       disabled={disabled}
       trailing={<SwitchGlyph on={on} disabled={disabled} />}
     />

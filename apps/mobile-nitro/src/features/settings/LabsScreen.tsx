@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  backgroundCompactionDescription,
+  deleteOldToolCallsConfirmation,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -12,7 +12,6 @@ import {
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 import { type ReactNode, useState } from "react";
 
@@ -77,12 +76,12 @@ export function LabsScreen() {
           title={m(msg("Sidebar"))}
           footer={m(
             msg(
-              "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
+              "Groups threads into project folders. Pinned, Snoozed and Settled stay outside them.",
             ),
           )}
         >
           <ToggleRow
-            title={m(msg("Boring sidebar (group by project)"))}
+            title={m(msg("Boring sidebar"))}
             value={boringSidebarEnabled}
             onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
           />
@@ -135,7 +134,7 @@ function LabsNotice() {
       </View>
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={16} fontWeight="bold" color={theme.warningForeground} numberOfLines={0}>
-          {m(msg("These are EXPERIMENTAL features."))}
+          {m(msg("Experimental features"))}
         </Text>
         <Text fontSize={14} color={theme.warningForeground} numberOfLines={0}>
           {m(msg("Things here can break, change and disappear at any point"))}
@@ -171,13 +170,7 @@ function ServerBetas({ environments }: BetaProps) {
         capability="threadGroups"
         setting="threadGroupsEnabled"
         description={m(
-          Platform.OS === "ios"
-            ? msg(
-                "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
-              )
-            : msg(
-                "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
-              ),
+          msg("Long-press a thread and pick Add to group under More. Forks join on their own."),
         )}
       />
       <GuestLinks environments={environments} />
@@ -185,11 +178,7 @@ function ServerBetas({ environments }: BetaProps) {
         label={m(msg("Workflows"))}
         environments={environments}
         setting="workflowsEnabled"
-        description={m(
-          msg(
-            "Run multi-step workflows from files on the server. While off, runs wait until it is on again.",
-          ),
-        )}
+        description={m(msg("Runs multi-step workflows from server files. While off, runs wait."))}
       >
         <SkippedRunsRow environments={environments} />
       </ServerBetaSection>
@@ -197,7 +186,9 @@ function ServerBetas({ environments }: BetaProps) {
         label={m(msg("Background compaction"))}
         environments={environments}
         setting="backgroundCompactionEnabled"
-        description={m(backgroundCompactionDescription)}
+        description={m(
+          msg("Shorter pauses when context is compacted. Some agents apply it after a restart."),
+        )}
       />
       <ServerBetaSection
         label={m(msg("Fast worktree checkout"))}
@@ -205,9 +196,7 @@ function ServerBetas({ environments }: BetaProps) {
         capability="fastWorktreeCheckout"
         setting="fastWorktreeCheckout"
         description={m(
-          msg(
-            "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-          ),
+          msg("On a Mac, clones new worktrees from a cached checkout. Off deletes the cache."),
         )}
       />
       <ServerBetaSection
@@ -216,10 +205,9 @@ function ServerBetas({ environments }: BetaProps) {
         capability="deleteOldToolCalls"
         setting="deleteOldToolCalls"
         description={m(
-          msg(
-            "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
-          ),
+          msg("Permanently deletes old tool calls and reasoning. Messages and answers stay."),
         )}
+        confirmOn={deleteOldToolCallsConfirmation}
       />
     </>
   );
@@ -254,9 +242,7 @@ function GuestLinks({ environments }: BetaProps) {
       setting="guestSharingEnabled"
       deniedOn={denied}
       description={m(
-        msg(
-          "Share a thread with a guest who watches it live and sends messages you approve. Needs T3 Connect. Turning it off stops every guest link.",
-        ),
+        msg("Guests watch a thread live; you approve what they send. Off stops every guest link."),
       )}
     />
   );
@@ -320,10 +306,12 @@ function ServerBetaSection(
     readonly description: string;
     /** Why it can't be turned on. Turning it off still works. */
     readonly deniedOn?: string | undefined;
+    /** Asked before turning it on, for a beta that deletes data. */
+    readonly confirmOn?: typeof deleteOldToolCallsConfirmation;
     readonly children?: ReactNode;
   },
 ) {
-  const { setting } = props;
+  const { setting, confirmOn } = props;
   const m = useMessages();
   const { targets, managed, disabled, write } = useServerBeta(
     props.environments,
@@ -341,13 +329,28 @@ function ServerBetaSection(
     })),
     m,
   );
+  const change = async (next: boolean) => {
+    if (
+      next &&
+      confirmOn !== undefined &&
+      !(await confirm({
+        ...confirmOn(
+          targets.map((target) => target.environment.label),
+          mNow,
+        ),
+        destructive: true,
+      }))
+    )
+      return;
+    await write({ [setting]: next });
+  };
   return (
     <GroupedSection footer={managed ?? denied ?? props.description}>
       <ScopedToggleRow
         title={props.label}
         state={{ ...state, disabled: disabled || state.disabled }}
         pending={null}
-        onChange={(next) => void write({ [setting]: next })}
+        onChange={(next) => void change(next)}
       />
       {value === false ? null : props.children}
     </GroupedSection>
@@ -364,7 +367,14 @@ function SkippedRunsRow({ environments }: BetaProps) {
   ].sort((left, right) => left - right);
   const save = async (next: number | null) => {
     if (next === null || next === kept) return;
-    const drops = targets.some((target) => target.settings.workflowSkippedRunsKept > next);
+    // Read now: another client may have raised it since this menu opened.
+    const drops = targets.some((target) => {
+      const settings =
+        appAtomRegistry.get(
+          serverEnvironment.settingsValueAtom(target.environment.environmentId),
+        ) ?? target.settings;
+      return settings.workflowSkippedRunsKept > next;
+    });
     if (
       drops &&
       !(await confirm({

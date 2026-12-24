@@ -13486,5 +13486,7 @@
   "57cdf8a072906efa": ["Gemischt · nicht prüfbar: ", ["environment"]],
   "48f84d1e9a268072": ["Gemischt · angemeldet auf ", ["count"], " von ", ["total"]],
   "e093287cf174e3bb": "Keine Berechtigung zum Ändern",
-  "2b2a670d42a82cb0": "Ausgeschaltet"
+  "2b2a670d42a82cb0": "Ausgeschaltet",
+  "0f9e8fcbe84a6128": "Alte Tool-Aufrufe löschen?",
+  "5c93d42ca3a86e42": ["Tool-Aufrufe und Denkschritte werden auf ", ["environments"], " dauerhaft gelöscht: nach 2 Tagen bei Subagenten und komprimiertem Kontext, nach 30 Tagen bei anderen Threads."]
 }

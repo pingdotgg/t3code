@@ -12972,5 +12972,7 @@
   "57cdf8a072906efa": ["Blandat · kunde inte kontrollera ", ["environment"]],
   "48f84d1e9a268072": ["Blandat · inloggad på ", ["count"], " av ", ["total"]],
   "e093287cf174e3bb": "Ingen behörighet att ändra",
-  "2b2a670d42a82cb0": "Avstängd"
+  "2b2a670d42a82cb0": "Avstängd",
+  "0f9e8fcbe84a6128": "Radera gamla verktygsanrop?",
+  "5c93d42ca3a86e42": ["Verktygsanrop och resonemang raderas permanent på ", ["environments"], ": efter 2 dagar för subagenter och komprimerad kontext, 30 dagar för andra trådar."]
 }

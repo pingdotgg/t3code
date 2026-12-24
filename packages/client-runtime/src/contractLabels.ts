@@ -279,3 +279,14 @@ export const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string>
   "on-request": msg("When you ask, you see a short report and send it if you approve."),
   auto: msg("Agents also report T3 Code problems they hit on their own."),
 };
+
+/** Asked before servers start deleting old tool calls, which the short row can't fully describe. */
+export function deleteOldToolCallsConfirmation(environments: ReadonlyArray<string>, resolve: M) {
+  return {
+    title: resolve(msg("Delete old tool calls?")),
+    message: resolve(
+      msg`Tool calls and reasoning are permanently deleted on ${{ environments: environments.join(", ") }}: after 2 days for subagents and compacted context, 30 days for other threads.`,
+    ),
+    confirmText: resolve(msg("Turn on")),
+  };
+}
