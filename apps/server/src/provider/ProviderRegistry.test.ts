@@ -2890,7 +2890,7 @@ it.layer(
             })),
           ).pipe(Layer.provide(NodeServices.layer));
 
-          const lookups = yield* Ref.make(0);
+          const lookupsUntilHold = yield* Ref.make(Infinity);
           const staleDrained = yield* Deferred.make<void>();
           yield* Effect.gen(function* () {
             const registry = yield* ProviderRegistry.ProviderRegistry;
@@ -2929,16 +2929,26 @@ it.layer(
               state: failedUpdate,
             });
 
-            // Release the first cache write, then wait for the queued stale snapshot to be handled.
+            // The older cache write finishes last, then the queued stale snapshot is handled.
             yield* Ref.set(gated, false);
-            yield* Deferred.succeed(streamWrite, undefined);
-            yield* Deferred.await(staleDrained);
             yield* Deferred.succeed(probeWrite, undefined);
             assert.strictEqual((yield* Fiber.join(update))[0]?.version, "1.6.3");
+            // Only the stream looks the instance up from here: the stale entry, then the probe's.
+            yield* Ref.set(lookupsUntilHold, 2);
+            yield* Deferred.succeed(streamWrite, undefined);
+            yield* Deferred.await(staleDrained);
             const finalProvider = (yield* registry.getProviders)[0];
             assert.strictEqual(finalProvider?.version, "1.6.3");
             // The dropped snapshot says "current", which would otherwise clear the failure.
             assert.deepStrictEqual(finalProvider?.updateState, failedUpdate);
+            const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
+            const cached = yield* readProviderStatusCache(
+              yield* resolveProviderStatusCachePath({
+                cacheDir: providerStatusCacheDir,
+                instanceId,
+              }),
+            );
+            assert.strictEqual(cached?.version, "1.6.3");
           }).pipe(
             Effect.provide(
               ProviderRegistry.layer.pipe(
@@ -2948,9 +2958,8 @@ it.layer(
                     getInstance: (id) =>
                       Effect.gen(function* () {
                         if (id !== instanceId) return undefined;
-                        // Lookups: first stream entry, refresh, stale stream entry, streamed probe.
-                        // Hold the last one, or it would repair an overwritten version.
-                        if ((yield* Ref.updateAndGet(lookups, (n) => n + 1)) === 4) {
+                        // Hold the streamed probe, or it would repair an overwritten version.
+                        if ((yield* Ref.updateAndGet(lookupsUntilHold, (n) => n - 1)) === 0) {
                           yield* Deferred.succeed(staleDrained, undefined);
                           return yield* Effect.never;
                         }

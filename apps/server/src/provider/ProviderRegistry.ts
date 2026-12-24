@@ -684,9 +684,11 @@ export const layer = Layer.effect(
     );
     const syncSemaphore = yield* Semaphore.make(1);
 
+    // The row each instance's cache file should end up with, set in commit order.
+    const latestToPersist = new Map<ProviderInstanceId, ServerProvider>();
     const persistProvider = Effect.fn("ProviderRegistry.persistProvider")(function* (
       provider: ServerProvider,
-    ) {
+    ): Effect.fn.Return<void> {
       const key = snapshotInstanceKey(provider);
       const filePath = yield* resolveProviderStatusCachePath({
         cacheDir: config.providerStatusCacheDir,
@@ -703,6 +705,9 @@ export const layer = Layer.effect(
         Effect.tapError(Effect.logError),
         Effect.ignore,
       );
+      // Writes can overlap, so this older one may have just replaced a newer commit's file.
+      const latest = latestToPersist.get(key);
+      if (latest !== undefined && latest !== provider) yield* persistProvider(latest);
     });
 
     const applyProviderUpdateState = (provider: ServerProvider): ServerProvider => {
@@ -760,15 +765,15 @@ export const layer = Layer.effect(
       },
     ) {
       const manifest = yield* manifestService.current;
-      const [previousProviders, providers, providersToPersist] = yield* Ref.modify(
+      const { changed, providers, providersToPersist } = yield* Ref.modify(
         providersRef,
         (previousProviders) => {
           const source = options?.source;
           if (source !== undefined) {
             if (source.seq < (committedSnapshotSeqs.get(source.instance) ?? 0)) {
-              const nothingToPersist: Array<ServerProvider> = [];
+              const providersToPersist: Array<ServerProvider> = [];
               return [
-                [previousProviders, previousProviders, nothingToPersist] as const,
+                { changed: false, providers: previousProviders, providersToPersist },
                 previousProviders,
               ];
             }
@@ -797,20 +802,23 @@ export const layer = Layer.effect(
               classifyCompatibility(provider, manifest),
             ),
           );
-          const providersToPersist = providers.filter((provider) =>
-            updatedKeys.has(snapshotInstanceKey(provider)),
-          );
-          return [[previousProviders, providers, providersToPersist] as const, providers];
+          const changed = haveProvidersChanged(previousProviders, providers);
+          const providersToPersist =
+            changed && options?.persist !== false
+              ? providers.filter((provider) => updatedKeys.has(snapshotInstanceKey(provider)))
+              : [];
+          for (const provider of providersToPersist) {
+            latestToPersist.set(snapshotInstanceKey(provider), provider);
+          }
+          return [{ changed, providers, providersToPersist }, providers];
         },
       );
 
-      if (haveProvidersChanged(previousProviders, providers)) {
-        if (options?.persist !== false) {
-          yield* Effect.forEach(providersToPersist, persistProvider, {
-            concurrency: "unbounded",
-            discard: true,
-          });
-        }
+      if (changed) {
+        yield* Effect.forEach(providersToPersist, persistProvider, {
+          concurrency: "unbounded",
+          discard: true,
+        });
         if (options?.publish !== false) {
           // A newer upsert may have committed and published during the cache write; never republish an older array.
           yield* PubSub.publish(changesPubSub, yield* Ref.get(providersRef));
