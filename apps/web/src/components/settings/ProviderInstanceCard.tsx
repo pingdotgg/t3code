@@ -732,7 +732,7 @@ export function ProviderInstanceCard({
   const VersionAdvisoryIcon =
     hasCompatibilityWarning ||
     isReinstall ||
-    providerUpdateCheckFailed(liveProvider?.versionAdvisory)
+    providerUpdateCheckFailed(liveProvider?.versionAdvisory, liveProvider?.compatibilityAdvisory)
       ? AlertTriangleIcon
       : ArrowUpCircleIcon;
   const onRunVersionAction =

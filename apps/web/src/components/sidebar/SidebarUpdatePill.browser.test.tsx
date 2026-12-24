@@ -20,7 +20,6 @@ const mocks = vi.hoisted(() => {
     update: null as DesktopUpdateState | null,
     hasUpdates: false,
     rows: [] as ReadonlyArray<UpdateEverythingRow>,
-    uncheckedProviders: [] as ReadonlyArray<{ label: string; providers: string[] }>,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -63,7 +62,7 @@ vi.mock("./useUpdateEverything", async () => {
         rows: mocks.rows,
         machines: [],
         restarts: [],
-        uncheckedProviders: mocks.uncheckedProviders,
+        uncheckedProviders: [],
       };
     },
   };
@@ -96,19 +95,16 @@ function setup(
     isElectron = true,
     hasUpdates = false,
     rows = [],
-    uncheckedProviders = [],
   }: {
     isElectron?: boolean;
     hasUpdates?: boolean;
     rows?: ReadonlyArray<UpdateEverythingRow>;
-    uncheckedProviders?: typeof mocks.uncheckedProviders;
   } = {},
 ) {
   mocks.isElectron = isElectron;
   mocks.update = update;
   mocks.hasUpdates = hasUpdates;
   mocks.rows = rows;
-  mocks.uncheckedProviders = uncheckedProviders;
 }
 
 describe("SidebarUpdatePill update everything", () => {

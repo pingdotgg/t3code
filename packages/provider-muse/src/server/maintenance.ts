@@ -9,7 +9,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import {
   enrichProviderSnapshotWithVersionAdvisory,
-  lookUpLatestVersion,
   makeManualOnlyProviderMaintenanceCapabilities,
   makeProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
@@ -117,7 +116,8 @@ export const latestMuseVersion = Effect.fn("latestMuseVersion")(function* (
             )
           : Effect.succeed(null),
       ),
-      lookUpLatestVersion,
+      Effect.timeout(4_000),
+      Effect.orElseSucceed(() => null),
     ),
     { ...options, fallbackToStale: options?.fresh !== true },
   );

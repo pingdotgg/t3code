@@ -517,14 +517,11 @@ function SidebarUpdateControl() {
         ...(manualVersion
           ? [gt`Update T3 Code to ${{ version: manualVersion }} manually on this machine.`]
           : []),
-        // A running check can still answer for these.
-        ...(providerCheck === "dialog" || everything.uncheckedProviders.length === 0
+        ...(everything.uncheckedProviders.length === 0
           ? []
           : [
               gt`Could not check for provider updates: ${{
-                machines: everything.uncheckedProviders
-                  .map(({ label, providers }) => `${label} (${providers.join(", ")})`)
-                  .join(", "),
+                machines: everything.uncheckedProviders.join(", "),
               }}`,
             ]),
       ]}

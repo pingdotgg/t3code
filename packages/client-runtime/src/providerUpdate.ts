@@ -23,10 +23,15 @@ export interface ProviderVersionAdvisory {
   readonly targetVersion: string | null;
 }
 
-/** The last lookup failed, and nothing known from before says there is an update. */
+/** The last lookup failed, and there is no usable update known from before to offer instead. */
 export const providerUpdateCheckFailed = (
   advisory: ServerProviderVersionAdvisory | undefined,
-): boolean => advisory?.checkFailed === true && advisory.status !== "behind_latest";
+  compatibility: ServerProviderCompatibilityAdvisory | undefined,
+): boolean =>
+  advisory?.checkFailed === true &&
+  (advisory.status !== "behind_latest" ||
+    compatibility?.latestVersionStatus === "broken" ||
+    compatibility?.latestVersionStatus === "unsupported");
 
 export function getProviderVersionAdvisoryPresentation(
   advisory: ServerProviderVersionAdvisory | undefined,
@@ -63,7 +68,7 @@ export function getProviderVersionAdvisoryPresentation(
       targetVersion,
     };
   }
-  if (providerUpdateCheckFailed(advisory)) {
+  if (providerUpdateCheckFailed(advisory, compatibility)) {
     return {
       title: resolve(msg("Could not check for updates")),
       detail: resolve(

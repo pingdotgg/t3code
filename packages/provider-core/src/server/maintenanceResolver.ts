@@ -1670,20 +1670,13 @@ export function latestProviderVersionCacheKeys(
 
 export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVersion")(function* (
   maintenanceCapabilities: ProviderMaintenanceCapabilities,
-  options?: { readonly fallbackToStale?: boolean },
 ) {
   const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
   const installerKey = installerLatestVersionKey(maintenanceCapabilities);
-  const canFallBackToNpm =
-    maintenanceCapabilities.latestVersion === undefined &&
-    maintenanceCapabilities.packageName !== null;
   if (installerKey && maintenanceCapabilities.lookupLatestVersion) {
     const installable = yield* latestVersions.cached(
       installerKey,
       maintenanceCapabilities.lookupLatestVersion,
-      // When npm is a live fallback (such as bun without npm CLI on PATH), null means
-      // "fall through to npm" rather than "reuse a stale installer answer".
-      { fallbackToStale: options?.fallbackToStale === true && !canFallBackToNpm },
     );
     if (installable !== null) return installable;
   }
@@ -1695,18 +1688,24 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
     return null;
   }
 
-  const npmLatest = yield* latestVersions.cached(packageName, fetchNpmLatestVersion(packageName));
-  if (npmLatest !== null) return npmLatest;
-  // When both live lookups fail, prefer installer history over stale npm history so an older
-  // npm fallback entry cannot mask a newer known installer version.
-  if (options?.fallbackToStale === true) {
-    if (installerKey) {
-      const staleInstallable = yield* latestVersions.lastKnown(installerKey);
-      if (staleInstallable !== null) return staleInstallable;
-    }
-    return yield* latestVersions.lastKnown(packageName);
-  }
-  return null;
+  return yield* latestVersions.cached(packageName, fetchNpmLatestVersion(packageName));
+});
+
+/** Whether npm's registry answers for this install when its installer cannot. */
+const canFallBackToNpm = (capabilities: ProviderMaintenanceCapabilities) =>
+  capabilities.latestVersion === undefined && capabilities.packageName !== null;
+
+const lastKnownProviderVersion = Effect.fn("lastKnownProviderVersion")(function* (
+  capabilities: ProviderMaintenanceCapabilities,
+) {
+  const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+  // Installer history goes first so an older npm entry cannot mask a newer installer version.
+  const installerKey = installerLatestVersionKey(capabilities);
+  const installable = installerKey ? yield* latestVersions.lastKnown(installerKey) : null;
+  if (installable !== null) return installable;
+  return capabilities.packageName !== null && canFallBackToNpm(capabilities)
+    ? yield* latestVersions.lastKnown(capabilities.packageName)
+    : null;
 });
 
 export const invalidateLatestProviderVersion = Effect.fn("invalidateLatestProviderVersion")(
@@ -1754,12 +1753,10 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
   const liveVersion = yield* resolveLatestProviderVersion(capabilities);
   const latestVersion =
     liveVersion === null && options?.fallbackToStale !== false
-      ? yield* resolveLatestProviderVersion(capabilities, { fallbackToStale: true })
+      ? yield* lastKnownProviderVersion(capabilities)
       : liveVersion;
   // An install T3 Code has no source to ask about was never checked, which is not a failure.
-  const canCheck =
-    capabilities.lookupLatestVersion !== undefined ||
-    (capabilities.latestVersion === undefined && capabilities.packageName !== null);
+  const canCheck = capabilities.lookupLatestVersion !== undefined || canFallBackToNpm(capabilities);
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({
