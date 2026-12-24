@@ -1,15 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  type ServerSettings,
-} from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 
 import {
-  clampAutoSettleDays,
   planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
   planMobileScopedSettingsPatch,
@@ -119,13 +113,10 @@ describe("scopedServerSettings", () => {
     expect(sync.mismatches.map((m) => m.label)).toEqual(["Linux"]);
   });
 
-  it("toggles environment filter and clamps auto-settle days", () => {
+  it("toggles the environment filter", () => {
     const available = [{ environmentId: envA }, { environmentId: envB }];
     const toggled = toggleSettingsEnvironment(null, available, envA);
     expect(toggled ? [...toggled] : null).toEqual([envB]);
     expect(toggleSettingsEnvironment(toggled, available, envA)).toBeNull();
-    expect(clampAutoSettleDays(0)).toBe(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS);
-    expect(clampAutoSettleDays(999)).toBe(MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS);
-    expect(clampAutoSettleDays(14.4)).toBe(14);
   });
 });

@@ -1,11 +1,17 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  continueWatchedTabs,
+  environmentOrigin,
+} from "@t3tools/client-runtime/preview/moved-thread-tabs";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
 import { createPreviewTunnelUrlReader } from "@t3tools/client-runtime/state/previewTunnel";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import type {
   PreviewEvent,
@@ -218,6 +224,25 @@ export function useEnvironmentPreviewTunnelOff(environmentId: EnvironmentId): bo
 export function readEnvironmentPreviewTunnelOff(environmentId: EnvironmentId): boolean {
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
   return config !== null && !allowsPreviewTunnel(config);
+}
+
+/** Takes the tabs this device watches along when it follows a thread to the machine it moved to. */
+export function continueThreadBrowserTabs(from: ScopedThreadRef, to: ScopedThreadRef) {
+  const prepared = Option.getOrNull(
+    appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(from.environmentId)),
+  );
+  return continueWatchedTabs({
+    from,
+    to,
+    tabs: appAtomRegistry.get(serverBrowserTabsAtom(scopedThreadKey(from))).tabs,
+    ownOrigin: environmentOrigin(prepared?.httpBaseUrl),
+    open: (target) =>
+      runAtomCommand(appAtomRegistry, previewEnvironment.open, target, {
+        reportFailure: false,
+      }).then((result) => result._tag === "Success"),
+    close: (target) =>
+      runAtomCommand(appAtomRegistry, previewEnvironment.close, target, { reportFailure: false }),
+  });
 }
 
 // The earliest time the next access request may go out.

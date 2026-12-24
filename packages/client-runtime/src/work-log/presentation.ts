@@ -4,6 +4,7 @@ import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { PLACEMENT_MINIMUM_FAILURE_CODE } from "@t3tools/contracts/placement";
 import {
   isToolLifecycleItemType,
   type RuntimeItemStatus,
@@ -112,7 +113,9 @@ export function providerErrorPresentation(
     return {
       label:
         item.failure.class === "usage_limit"
-          ? resolve(msg("Usage limit reached"))
+          ? item.failure.code === PLACEMENT_MINIMUM_FAILURE_CODE
+            ? resolve(msg("Account minimum reached"))
+            : resolve(msg("Usage limit reached"))
           : item.title?.trim() || resolve(msg("Provider error")),
       detail: item.failure.message,
     };

@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { movedSidePanel, type SidePanel } from "@t3tools/client-runtime/moved-side-panel";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -21,10 +23,15 @@ import {
   useCanMoveThreads,
   useConnectLinkedEnvironment,
 } from "../../state/peerLinks.ts";
+import { continueThreadBrowserTabs } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
+import type {
+  ThreadInspectorMode,
+  ThreadInspectorPreviewTarget,
+} from "./threadInspectorContext.ts";
 
 /** Machines an unasked connect was tried for; a failed one leaves the card's button after that. */
 const followTried = new Set<string>();
@@ -82,17 +89,23 @@ function AdoptMovedThread(props: {
   );
 }
 
+interface ThreadHandoffCardProps {
+  readonly thread: EnvironmentThreadShell;
+  /** What the screen's inspector shows, which goes along when the thread moves. */
+  readonly sidePanel: SidePanel<ThreadInspectorMode, ThreadInspectorPreviewTarget>;
+}
+
 /**
  * apps/mobile's ThreadHandoffCard: shows a thread's move to a linked machine (pending, departing,
  * departed, failed) or an adoption prompt for threads moved here over a limited link.
  */
-export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShell }) {
+export function ThreadHandoffCard(props: ThreadHandoffCardProps) {
   if (props.thread.handoff === null && !threadAwaitsAdoption(props.thread)) return null;
-  return <ThreadHandoffCardContent thread={props.thread} />;
+  return <ThreadHandoffCardContent {...props} />;
 }
 
-function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShell }) {
-  const { thread } = props;
+function ThreadHandoffCardContent(props: ThreadHandoffCardProps) {
+  const { thread, sidePanel } = props;
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -118,10 +131,10 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
     title: thread.title,
   });
 
-  const latestRef = useRef({ moved, navigation, connection, title: thread.title });
+  const latestRef = useRef({ moved, navigation, connection, thread, sidePanel });
   useEffect(() => {
-    latestRef.current = { moved, navigation, connection, title: thread.title };
-  }, [moved, navigation, connection, thread.title]);
+    latestRef.current = { moved, navigation, connection, thread, sidePanel };
+  }, [moved, navigation, connection, thread, sidePanel]);
 
   // A departed thread follows to the destination machine once focused, pairing first if needed,
   // unless the user switched that machine off; then this copy stays.
@@ -130,12 +143,22 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
     const current = latestRef.current.moved;
     if (movedId === undefined || current === null || !screenFocused || turnedOff) return;
     if (connectedThere) {
-      latestRef.current.navigation.replace("Thread", {
-        environmentId: current.environmentId,
-        threadId: current.threadId,
-        title: latestRef.current.title,
-        subtitle: "",
-      });
+      const leaving = latestRef.current;
+      const to = scopeThreadRef(current.environmentId, current.threadId);
+      const tabs = continueThreadBrowserTabs(
+        scopeThreadRef(leaving.thread.environmentId, leaving.thread.id),
+        to,
+      );
+      const open = () =>
+        leaving.navigation.replace("Thread", {
+          ...to,
+          title: leaving.thread.title,
+          subtitle: "",
+          inspector: movedSidePanel(leaving.sidePanel, to),
+        });
+      // The browser pane closes itself while a thread has no tabs, so they arrive first.
+      if (leaving.sidePanel.mode === "browser") void tabs.then(open, open);
+      else open();
       return;
     }
     if (followTried.has(current.environmentId)) return;
@@ -203,7 +226,9 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
           : m(msg`Could not move to ${{ machine }}`);
   const detail =
     handoff.state === "pending"
-      ? m(msg("Sending a message keeps it here instead."))
+      ? handoff.idle === true
+        ? m(msg("Messages you queue go with it and run there."))
+        : m(msg("Sending a message keeps it here instead."))
       : handoff.state === "departed"
         ? m(msg("This copy is read-only."))
         : handoff.state === "failed"

@@ -40,6 +40,7 @@ import {
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpThreadListResult,
 } from "@t3tools/contracts/orchestratorMcp";
+import { PLACEMENT_INSTANCE_ID } from "@t3tools/contracts/placement";
 import type { Project } from "@t3tools/contracts/project";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
@@ -2645,6 +2646,194 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
+  it.effect.each<{
+    readonly name: string;
+    readonly placementProfile?: string;
+    readonly pinned?: boolean;
+    readonly target?: OrchestratorMcpTarget;
+    readonly options?: ModelSelection["options"];
+    readonly tags?: ReadonlyArray<string>;
+    readonly rejected?: string;
+  }>([
+    { name: "nothing", tags: ["placement:default"] },
+    {
+      name: "an option it sets",
+      target: { options: [{ id: "effort", value: "high" }] },
+      options: [
+        { id: "effort", value: "high" },
+        { id: "fastMode", value: true },
+      ],
+      tags: ["placement:default"],
+    },
+    {
+      name: "the options cleared",
+      target: { options: [] },
+      options: [],
+      tags: ["placement:default"],
+    },
+    {
+      name: "a profile picked as a model, with an option",
+      placementProfile: "review",
+      target: {
+        providerInstanceId: PLACEMENT_INSTANCE_ID,
+        model: "review",
+        options: [{ id: "fastMode", value: false }],
+      },
+      options: [
+        { id: "effort", value: "low" },
+        { id: "fastMode", value: false },
+      ],
+      tags: ["placement:review"],
+    },
+    {
+      name: "an option the profile's model lacks",
+      target: { options: [{ id: "reasoningEffort", value: "high" }] },
+      rejected: "Model gpt-5.5 on provider codex-placed rejected options",
+    },
+    { name: "the review profile", placementProfile: "review", tags: ["placement:review"] },
+    { name: "a profile named by label", placementProfile: "REVIEW", tags: ["placement:review"] },
+    { name: "a model it names", pinned: true, tags: [] },
+    { name: "a pinned model", placementProfile: "", pinned: true, tags: [] },
+    {
+      name: "a profile and a model",
+      placementProfile: "review",
+      pinned: true,
+      rejected: "not both",
+    },
+    { name: "an unknown profile", placementProfile: "anthropic", rejected: '"review" (Review)' },
+  ])("delegating with $name sets the child's placement profile", (asked) =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("codex");
+      const modelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
+      const placed = {
+        instanceId: ProviderInstanceId.make("codex-placed"),
+        model: "gpt-5.5",
+        options: [
+          { id: "effort", value: "low" },
+          { id: "fastMode", value: true },
+        ],
+      };
+      const placedProvider = providerSnapshot({ ...placed, driver });
+      const entries = [{ selection: placed, enabled: true }];
+      const layerTest = layerIsolatedMcpEnvironment({
+        name: "mcp-delegation-placement",
+        adapters: [codexInstanceId, placed.instanceId].map((id) => makeStubAdapter(id, driver)),
+        providers: [
+          providerSnapshot({ ...modelSelection, driver }),
+          {
+            ...placedProvider,
+            models: placedProvider.models.map((model) => ({
+              ...model,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "effort",
+                    label: "Reasoning",
+                    type: "select",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "high", label: "High" },
+                    ],
+                  },
+                  { id: "fastMode", label: "Fast", type: "boolean" },
+                ],
+              },
+            })),
+          },
+        ],
+        settings: {
+          providerInstances: {
+            [codexInstanceId]: { driver, enabled: true },
+            [placed.instanceId]: { driver, enabled: true },
+          },
+          placementProfiles: {
+            default: { label: "Default", entries },
+            review: { label: "Review", entries },
+          },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:create"),
+          threadId: parentThreadId,
+          projectId,
+          title: "MCP parent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make("parent:placement"),
+          threadId: parentThreadId,
+          tag: "placement:default",
+          tagged: true,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:start"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("parent:message"),
+          text: "Delegate a review.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const target = asked.pinned
+          ? { target: { providerInstanceId: codexInstanceId, model: modelSelection.model } }
+          : asked.target === undefined
+            ? {}
+            : { target: asked.target };
+        const delegated = service.delegateTask(scope, {
+          task: "Review the change.",
+          role: "review",
+          ...(asked.placementProfile === undefined
+            ? {}
+            : { placementProfile: asked.placementProfile }),
+          ...target,
+          mode: "async",
+          clientRequestId: "placement-child",
+        });
+        if (asked.rejected !== undefined) {
+          const error = yield* Effect.flip(delegated);
+          assert.equal(error.code, "invalid_request");
+          assert.include(error.message, asked.rejected);
+          assert.isEmpty((yield* orchestrator.getThreadProjection(parentThreadId)).subagents);
+          return;
+        }
+        const result = yield* delegated;
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const childThreadId = parent.subagents.find(
+          (subagent) => subagent.id === result.taskId,
+        )?.childThreadId;
+        if (!childThreadId) return yield* Effect.die("Delegation did not create a child thread");
+        const child = yield* orchestrator.getThreadProjection(childThreadId);
+        assert.deepEqual(child.thread.tags ?? [], asked.tags);
+        const expected = asked.pinned
+          ? modelSelection
+          : { ...placed, options: asked.options ?? placed.options };
+        assert.deepEqual(child.thread.modelSelection, expected);
+
+        // `create_threads` takes no profile: its threads join this one's unless they name a model.
+        if (asked.placementProfile !== undefined) return;
+        const { threads } = yield* service.createThreads(scope, {
+          threads: [target],
+          clientRequestId: "placement-thread",
+        });
+        const created = yield* orchestrator.getThreadProjection(threads[0]!.threadId);
+        assert.deepEqual(created.thread.tags ?? [], asked.tags);
+        assert.deepEqual(created.thread.modelSelection, expected);
+      }).pipe(Effect.provide(layerTest));
+    }),
+  );
   // docs/user/multi-repo-projects.md: each repository branches from the thread's base branch.
   it.effect(
     "starts a worktree child of a multi-repository project from the parent task folder's branch",
@@ -2749,6 +2938,123 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           ),
         );
       }),
+  );
+
+  it.effect("Auto may place a review or research whose agent wrote out the default isolation", () =>
+    Effect.gen(function* () {
+      const offered: Array<string | undefined> = [];
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        childThreadId,
+        providerInstanceId: codexInstanceId,
+        model: "gpt-5.4",
+        status: "running",
+      });
+      let dispatched = false;
+      const layerRemote = Layer.effect(
+        RemoteDelegation.RemoteDelegation,
+        Effect.map(RemoteDelegation.RemoteDelegation, (real) =>
+          RemoteDelegation.RemoteDelegation.of({
+            ...real,
+            delegateToLeastBusy: (_scope, input, run) =>
+              Effect.sync(() => {
+                offered.push(`${input.clientRequestId} ${run.copyOf?.cwd}`);
+                return null;
+              }),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const review = {
+          task: "Review the change.",
+          role: "review",
+          isolation: "shared",
+          mode: "async",
+        } as const;
+        const free = yield* service.delegateTask(scope, { ...review, clientRequestId: "free" });
+        assert.deepEqual(offered, ["free /work/parent"]);
+        assert.isUndefined(free.placement);
+
+        const pinned = yield* service.delegateTask(scope, {
+          ...review,
+          target: { environmentId: scope.environmentId },
+          clientRequestId: "pinned",
+        });
+        assert.lengthOf(offered, 1);
+        assert.include(pinned.placement, "target.environmentId");
+
+        // A launch on another machine carries a profile or options, not both.
+        yield* service.delegateTask(scope, {
+          ...review,
+          placementProfile: "review",
+          clientRequestId: "profile",
+        });
+        yield* service.delegateTask(scope, {
+          ...review,
+          placementProfile: "review",
+          target: { options: [{ id: "effort", value: "high" }] },
+          clientRequestId: "profile-and-options",
+        });
+        assert.deepEqual(offered.slice(1), ["profile /work/parent"]);
+
+        yield* service.delegateTask(scope, {
+          ...review,
+          role: "research",
+          clientRequestId: "research",
+        });
+        yield* service.delegateTask(scope, { ...review, role: "test", clientRequestId: "test" });
+        assert.deepEqual(offered.slice(2), ["research /work/parent"]);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            settings: {
+              autoPlacement: { enabled: true, weights: {}, changedAt: 1 },
+              placementProfiles: {
+                review: {
+                  label: "Review",
+                  entries: [
+                    { selection: { instanceId: codexInstanceId, model: "gpt-5.4" }, enabled: true },
+                  ],
+                },
+              },
+            },
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+            ],
+            adapterInstanceIds: [codexInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: (threadId) => {
+                  if (threadId !== parentThreadId) return Effect.succeed(childProjection);
+                  const parent = parentProjection(dispatched ? [task] : []);
+                  return Effect.succeed({
+                    ...parent,
+                    thread: { ...parent.thread, worktreePath: "/work/parent" },
+                  });
+                },
+                dispatch: () =>
+                  Effect.sync(() => {
+                    dispatched = true;
+                    return { sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] };
+                  }),
+              }),
+            wrapThreadLaunch: (real) =>
+              ThreadLaunchService.ThreadLaunchService.of({
+                ...real,
+                isSingleRepository: () => Effect.succeed(true),
+              }),
+          }).pipe(Layer.provide(layerRemote)),
+        ),
+      );
+    }),
   );
 
   // docs/user/multi-repo-projects.md: each repository starts from the thread's base branch
@@ -4672,6 +4978,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       ...shell("thread:c-settled", "project:c", false),
       settledOverride: "settled",
       settledAt: DateTime.makeUnsafe("2026-01-02T00:00:00Z"),
+      lastVisitedAt: DateTime.makeUnsafe("2026-01-02T00:00:05Z"),
     },
     {
       ...shell("thread:c-awaiting-command", "project:c", false),
@@ -4879,6 +5186,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       assert.isTrue(listed.threads.some((thread) => thread.threadId === "thread:stays"));
     }).pipe(Effect.provide(moved));
   });
+
+  it.effect("lists when the user last opened each thread", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, { projectId: ProjectId.make("project:c") });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => [thread.threadId, thread.lastVisitedAt]),
+        [
+          ["thread:c-settled", "2026-01-02T00:00:05.000Z"],
+          ["thread:c-awaiting-command", null],
+        ],
+      );
+    }).pipe(Effect.provide(service)),
+  );
 
   it.effect("counts a thread holding awaited background work as live in the status filter", () =>
     Effect.gen(function* () {

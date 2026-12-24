@@ -29,6 +29,7 @@ import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
+import type { ThreadSidePanel } from "./thread-inspector-navigation";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { useAppActive } from "../../lib/appState";
@@ -289,6 +290,7 @@ export interface ThreadDetailScreenProps {
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly canOperateThread: boolean;
   readonly selectedThread: EnvironmentThreadShell;
+  readonly sidePanel?: ThreadSidePanel;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
   readonly sideChats?: ReadonlyArray<EnvironmentThreadShell>;
@@ -2096,7 +2098,10 @@ function ThreadDetailBody(
                           : undefined
                       }
                     >
-                      <ThreadHandoffCard thread={props.selectedThread} />
+                      <ThreadHandoffCard
+                        thread={props.selectedThread}
+                        sidePanel={props.sidePanel}
+                      />
                     </View>
                     <UsageLimitRecoveryCard
                       key={props.selectedThread.latestRun?.runId}

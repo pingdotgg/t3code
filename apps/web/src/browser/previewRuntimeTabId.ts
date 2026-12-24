@@ -1,10 +1,15 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
+import type { ThreadPreviewState } from "~/previewStateStore";
+
 /** Desktop ids must distinguish environments and server restarts; server tab ids are process-local. */
 export function previewRuntimeTabId(
   threadRef: ScopedThreadRef,
-  serverEpoch: string | null,
+  state: Pick<ThreadPreviewState, "serverEpoch" | "adoptedByTabId">,
   tabId: string,
 ): string {
-  return JSON.stringify([threadRef.environmentId, threadRef.threadId, serverEpoch, tabId]);
+  return (
+    state.adoptedByTabId[tabId]?.runtimeTabId ??
+    JSON.stringify([threadRef.environmentId, threadRef.threadId, state.serverEpoch, tabId])
+  );
 }

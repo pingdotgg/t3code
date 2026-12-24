@@ -9,6 +9,7 @@ import {
   isManagedSettingPath,
   type ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
+import { PLACEMENT_INSTANCE_ID } from "@t3tools/contracts/placement";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
@@ -323,6 +324,8 @@ export function deriveProviderInstanceRows(
 ): ReadonlyArray<ProviderInstanceRow> {
   const byDriver = new Map<ProviderDriverKind, ProviderInstanceRow[]>();
   for (const [id, instance] of Object.entries(settings.providerInstances ?? {})) {
+    // Profiles have their own settings page; the server adds this instance for the pickers.
+    if (id === PLACEMENT_INSTANCE_ID) continue;
     const list = byDriver.get(instance.driver) ?? [];
     list.push({
       instanceId: id as ProviderInstanceId,

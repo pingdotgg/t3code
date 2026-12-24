@@ -109,6 +109,7 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
   useThreadPreviewState: (() => ({
     activeTabId: "tab-1",
     serverEpoch: mocks.serverEpoch,
+    adoptedByTabId: {},
     desktopByTabId: {
       "tab-1": {
         hasWebContents: true,
@@ -225,7 +226,11 @@ const TEST_THREAD_REF = {
   environmentId: EnvironmentId.make("environment-1"),
   threadId: ThreadId.make("thread-1"),
 } as const;
-const TEST_RUNTIME_TAB_ID = previewRuntimeTabId(TEST_THREAD_REF, null, "tab-1");
+const TEST_RUNTIME_TAB_ID = previewRuntimeTabId(
+  TEST_THREAD_REF,
+  { serverEpoch: null, adoptedByTabId: {} },
+  "tab-1",
+);
 
 function view(onSendAnnotation?: ComponentProps<typeof PreviewView>["onSendAnnotation"]) {
   return (

@@ -4,6 +4,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { isPlacementPick } from "@t3tools/contracts/placement";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
@@ -127,11 +128,13 @@ export function resolveModelSwitchChange(
     providers.find((provider) => provider.instanceId === selection.instanceId)?.models;
   const fromEffort = resolveEffort(from, modelsOf(from));
   const toEffort = resolveEffort(to, modelsOf(to));
-  const modelChanged = from.model !== to.model;
+  const modelChanged = from.model !== to.model || from.instanceId !== to.instanceId;
   const effort =
-    fromEffort && toEffort && fromEffort.value !== toEffort.value
-      ? { from: fromEffort.label, to: toEffort.label }
-      : null;
+    isPlacementPick(from) && toEffort
+      ? { from: "", to: `(${toEffort.label})` }
+      : fromEffort && toEffort && fromEffort.value !== toEffort.value
+        ? { from: fromEffort.label, to: toEffort.label }
+        : null;
   return modelChanged || effort ? { modelChanged, effort } : null;
 }
 

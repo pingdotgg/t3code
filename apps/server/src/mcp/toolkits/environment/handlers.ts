@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
@@ -271,12 +272,20 @@ const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* 
 const GB = 1e9;
 const gigabytes = (bytes: number) => Math.round((bytes / GB) * 10) / 10;
 
-const machine = Effect.gen(function* () {
+const machine = Effect.fn("EnvironmentToolkit.machine")(function* (alwaysOn: boolean | undefined) {
   const hostResources = yield* HostResources.HostResources;
-  const [snapshot, pressure] = yield* Effect.all([hostResources.read, hostResources.readPressure], {
-    concurrency: "unbounded",
-  });
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const [snapshot, pressure, workingThreads] = yield* Effect.all(
+    [
+      hostResources.read,
+      hostResources.readPressure,
+      threads.countWorkingThreads().pipe(Effect.orElseSucceed(() => undefined)),
+    ],
+    { concurrency: "unbounded" },
+  );
   return {
+    ...(workingThreads === undefined ? {} : { workingThreads }),
+    ...(alwaysOn === undefined ? {} : { alwaysOn }),
     pressure: {
       memory: pressure.memory,
       cpu: pressure.cpu,
@@ -317,7 +326,11 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
         preferences: preferences(current),
-        machine: yield* machine,
+        machine: yield* machine(descriptor.alwaysOn),
+        clones: {
+          directory: current.addProjectBaseDirectory || "~",
+          byHostAndOwner: current.ghqCloneLayout,
+        },
       };
     }),
   ),

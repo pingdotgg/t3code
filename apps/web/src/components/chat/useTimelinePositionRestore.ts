@@ -2,7 +2,10 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { observeResize } from "~/lib/observeResize";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
-import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
+import {
+  findTimelineMessageAnchor,
+  type RememberedTimelinePosition,
+} from "./timelineScrollAnchoring";
 import type { TimelineViewport } from "./timelineViewport";
 
 // A streaming reply moves the end every frame, so the target may never hold
@@ -86,11 +89,19 @@ export function resolveTimelineOpeningTarget(
   anchorLastUserMessage: boolean,
 ): { readonly index: number; readonly rowId: string; readonly offsetWithinRow: number } | null {
   if (position?.atEnd === false) {
-    return {
-      index: rows.findIndex((row) => row.id === position.rowId),
-      rowId: position.rowId,
-      offsetWithinRow: position.offsetWithinRow,
-    };
+    const index = rows.findIndex((row) => row.id === position.rowId);
+    if (index === -1 && position.message) {
+      const messageIndex = findTimelineMessageAnchor(rows, position.message);
+      const row = rows[messageIndex];
+      if (row) {
+        return {
+          index: messageIndex,
+          rowId: row.id,
+          offsetWithinRow: position.message.offsetWithinRow,
+        };
+      }
+    }
+    return { index, rowId: position.rowId, offsetWithinRow: position.offsetWithinRow };
   }
   const index = anchorLastUserMessage ? lastUserMessageRowIndex(rows) : -1;
   const row = rows[index];

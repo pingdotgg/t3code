@@ -58,6 +58,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/contracts/orchestrationV2";
+import { PLACEMENT_MINIMUM_FAILURE_CODE } from "@t3tools/contracts/placement";
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
@@ -1141,7 +1142,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           minute: "2-digit",
         })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
-    const label = warning
+    // Reaching an account's minimum is placement's own stop, which the row's summary names.
+    const providerLimit = warning && failureItem.failure.code !== PLACEMENT_MINIMUM_FAILURE_CODE;
+    const label = providerLimit
       ? resetTime
         ? gt`Usage limit reached. Retry after ${{ resetTime }}.`
         : gt`Usage limit reached.`

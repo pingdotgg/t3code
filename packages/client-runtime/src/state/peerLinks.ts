@@ -217,7 +217,12 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
     start: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:thread-handoff:start",
       tag: WS_METHODS.threadHandoffStart,
-      concurrency: sameThread,
+      concurrency: {
+        mode: "singleFlight",
+        // A move the user starts must not join another request, such as Auto's, which can wait
+        // minutes for its moment.
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
+      },
       // The user who moved the thread makes it theirs where it landed, when this client has
       // its own connection there. Otherwise the thread offers that itself once they open it.
       onSuccess: (_target, registry, moved) =>
@@ -251,27 +256,29 @@ export const threadAwaitsAdoption = (thread: {
   isMovedThreadId(thread.id) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
 
 /**
- * Takes unsent drafts along when their thread moves to another machine. The thread continues
- * under a new key there and the copy left behind redirects to it, so a draft that stayed could
- * not be reached. A machine the user switched off is not followed, so its draft stays too.
+ * Takes what a client keeps per thread along when the thread moves to another machine. The thread
+ * continues under a new key there and the copy left behind redirects to it, so what stayed could
+ * not be reached. A machine the user switched off is not followed, so its state stays too.
  */
-export function subscribeMovedThreadDrafts(input: {
+export function subscribeMovedThreads(input: {
   readonly registry: AtomRegistry.AtomRegistry;
-  /** Keys of drafts holding something the user wrote. */
-  readonly draftKeysAtom: Atom.Atom<ReadonlyArray<string>>;
+  /** Keys of the threads that have something to take along. */
+  readonly keysAtom: Atom.Atom<ReadonlyArray<string>>;
   readonly threadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
   readonly threadShellAtom: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<Pick<EnvironmentThreadShell, "handoff"> | null>;
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
-  /** Leaves both drafts alone when `to` already has one of its own. */
+  /** Holds a move back until this client can use the thread there. */
+  readonly readyAtom?: (to: ScopedThreadRef) => Atom.Atom<boolean>;
+  /** Can run again for the same threads while `from` still has something. */
   readonly move: (from: ScopedThreadRef, to: ScopedThreadRef) => void;
 }): () => void {
   const threadKeysAtom = Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
   const movesAtom = Atom.make((get) => {
     const threadKeys = get(threadKeysAtom);
     const moves: Array<readonly [ScopedThreadRef, ScopedThreadRef]> = [];
-    for (const key of get(input.draftKeysAtom)) {
+    for (const key of get(input.keysAtom)) {
       const ref = parseScopedThreadKey(key);
       if (!ref || !threadKeys.has(key)) continue;
       const handoff = get(input.threadShellAtom(ref))?.handoff;
@@ -281,7 +288,9 @@ export function subscribeMovedThreadDrafts(input: {
       ) {
         continue;
       }
-      moves.push([ref, scopeThreadRef(handoff.environmentId, handoff.threadId)]);
+      const to = scopeThreadRef(handoff.environmentId, handoff.threadId);
+      if (input.readyAtom && !get(input.readyAtom(to))) continue;
+      moves.push([ref, to]);
     }
     return moves;
   });
@@ -292,6 +301,17 @@ export function subscribeMovedThreadDrafts(input: {
     },
     { immediate: true },
   );
+}
+
+/** `subscribeMovedThreads` for unsent drafts. */
+export function subscribeMovedThreadDrafts({
+  draftKeysAtom,
+  ...input
+}: Omit<Parameters<typeof subscribeMovedThreads>[0], "keysAtom" | "readyAtom"> & {
+  /** Keys of drafts holding something the user wrote. */
+  readonly draftKeysAtom: Atom.Atom<ReadonlyArray<string>>;
+}): () => void {
+  return subscribeMovedThreads({ ...input, keysAtom: draftKeysAtom });
 }
 
 /** A thread can start a move unless one is waiting, under way or done. */

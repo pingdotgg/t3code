@@ -64,6 +64,8 @@ export interface PairingConnectionInput {
   readonly host?: string;
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
+  /** Nobody asked for this pairing: it came from this environment's links (`register`). */
+  readonly linkedFrom?: EnvironmentId;
 }
 
 export interface SshConnectionInput {
@@ -239,7 +241,8 @@ const registerPairingConnection = Effect.fn(
   const registration = yield* preparePairingRegistration(input);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const knownAddressOnly = input.expectedEnvironmentId === undefined;
-  if (!(yield* registry.register(registration, { knownAddressOnly }))) {
+  const linkedFrom = input.linkedFrom === undefined ? {} : { linkedFrom: input.linkedFrom };
+  if (!(yield* registry.register(registration, { knownAddressOnly, ...linkedFrom }))) {
     return registration.target.environmentId;
   }
   yield* registry.setCompatibility(registration.target.environmentId, null);

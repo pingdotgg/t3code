@@ -1025,32 +1025,41 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       }),
   );
 
-  it.effect("readThread names where a moved thread continues", () => {
+  it.effect("readThread says a thread is moving, then where it continues", () => {
     const movedTo = {
       environmentId: EnvironmentId.make("environment-destination"),
       label: "Destination",
       threadId: ThreadId.make("thread:import:moved"),
     };
-    const shell: OrchestrationV2ThreadShell = {
+    const shellOf = (
+      handoff: OrchestrationV2ThreadShell["handoff"],
+    ): OrchestrationV2ThreadShell => ({
       ...makeShell({ threadId: childThreadId, title: "Moved", status: "completed" }),
-      handoff: { state: "departed", handoffId: "handoff:moved", ...movedTo },
+      handoff,
+    });
+    const recordsOf = (shell: OrchestrationV2ThreadShell) => {
+      const projection = makeProjection(shell);
+      return { ...projection, thread: { ...projection.thread, handoff: shell.handoff } };
     };
-    const projection = makeProjection(shell);
-    const moved = { ...projection, thread: { ...projection.thread, handoff: shell.handoff } };
+    const { threadId: _threadId, ...destination } = movedTo;
+    let shell = shellOf({ state: "departing", handoffId: "handoff:moved", ...destination });
     return Effect.gen(function* () {
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const read = yield* service.readThread(
-        { ...makeScope(), thread: undefined },
-        { threadId: childThreadId },
-      );
-      const encoded = yield* encodeThreadRead(read);
-      expect(encoded.thread.movedTo).toEqual(movedTo);
+      const read = service
+        .readThread({ ...makeScope(), thread: undefined }, { threadId: childThreadId })
+        .pipe(
+          Effect.flatMap(encodeThreadRead),
+          Effect.map(({ thread }) => ({ moving: thread.moving, movedTo: thread.movedTo })),
+        );
+      expect(yield* read).toEqual({ moving: true, movedTo: undefined });
+      shell = shellOf({ state: "departed", handoffId: "handoff:moved", ...movedTo });
+      expect(yield* read).toEqual({ moving: undefined, movedTo });
     }).pipe(
       Effect.provide(
         layerService({
-          getThreadRecords: () => Effect.succeed(moved),
-          getProjectThreadRecords: () => Effect.succeed(moved),
-          getThreadShell: () => Effect.succeed(shell),
+          getThreadRecords: () => Effect.sync(() => recordsOf(shell)),
+          getProjectThreadRecords: () => Effect.sync(() => recordsOf(shell)),
+          getThreadShell: () => Effect.sync(() => shell),
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
           getRunCount: () => Effect.succeed(0),
@@ -1672,6 +1681,48 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           message: "follow-up",
         });
         expect(sends).toEqual([delegatedChildId]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("readThread reports when the user last opened the thread", () =>
+    Effect.gen(function* () {
+      const visitedId = ThreadId.make("thread-mcp-orchestrator-visited");
+      const unvisitedId = ThreadId.make("thread-mcp-orchestrator-unvisited");
+      const visitedAt = DateTime.makeUnsafe("2026-08-04T11:59:30.000Z");
+      const parentShell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const shellFor = (threadId: ThreadId) =>
+        makeShell({ threadId, title: "Read me", status: "completed" });
+      const projectionFor = (threadId: ThreadId) => {
+        const base = makeProjection(shellFor(threadId), { runs: [] });
+        return {
+          ...base,
+          thread: { ...base.thread, lastVisitedAt: threadId === visitedId ? visitedAt : null },
+        };
+      };
+      const layer = layerService({
+        getThreadRecords: (threadId) =>
+          Effect.succeed(
+            threadId === parentThreadId
+              ? makeProjection(parentShell, {
+                  runs: [makeRun({ id: RunId.make("run-parent"), ordinal: 1, status: "running" })],
+                })
+              : projectionFor(threadId),
+          ),
+        getProjectThreadRecords: (input) => Effect.succeed(projectionFor(input.threadId)),
+        getThreadShell: (threadId) =>
+          Effect.succeed(threadId === parentThreadId ? parentShell : shellFor(threadId)),
+        getTimelinePage: () =>
+          Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+        getRunCount: () => Effect.succeed(0),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const visited = yield* service.readThread(makeScope(), { threadId: visitedId });
+        expect(visited.thread.lastVisitedAt).toBe("2026-08-04T11:59:30.000Z");
+        const unvisited = yield* service.readThread(makeScope(), { threadId: unvisitedId });
+        expect(unvisited.thread.lastVisitedAt).toBeNull();
       }).pipe(Effect.provide(layer));
     }),
   );

@@ -81,6 +81,7 @@ interface ThreadDetailsPanelProps extends Pick<
   offersWorkspaceModes: boolean;
   envLocked: boolean;
   machineLocked?: boolean;
+  hostMovable?: boolean;
   availableEnvironments: readonly EnvironmentOption[];
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
@@ -166,6 +167,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       : {}),
     envLocked: props.envLocked,
     machineLocked: props.machineLocked ?? props.envLocked,
+    hostMovable: props.hostMovable ?? false,
     forceNewWorktree: props.forceNewWorktree ?? false,
     onComposerFocusRequest: props.onComposerFocusRequest,
     composerTarget: props.composerDraftTarget,

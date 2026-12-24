@@ -30,6 +30,8 @@ export const ServerProviderResetCreditOption = Schema.Struct({
   creditId: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   description: TrimmedNonEmptyString,
+  /** What it refills: a reset for one window leaves the others as they are. */
+  refills: Schema.optional(Schema.Literals(["session", "weekly", "fable", "full"])),
   availableCount: NonNegativeInt,
   expiresAt: Schema.optional(IsoDateTime),
 });
@@ -38,7 +40,7 @@ export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOp
 export const ServerProviderResetCredits = Schema.Struct({
   availableCount: NonNegativeInt,
   nextExpiresAt: Schema.optional(IsoDateTime),
-  /** Pins hub redemption to the displayed credit, including retries from another client. */
+  /** Pins redemption to this credit, including retries from another client or machine. */
   nextCreditId: Schema.optional(TrimmedNonEmptyString),
   /** Present when resets differ in what they refill; redeem one by its `creditId`. */
   options: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditOption)),

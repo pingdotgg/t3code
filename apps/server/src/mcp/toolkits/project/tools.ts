@@ -1,5 +1,6 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
+  EnvironmentId,
   GitRefName,
   NonBlankString,
   NonNegativeInt,
@@ -13,6 +14,7 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2RunStatus,
+  OrchestrationV2ThreadHandoffBundle,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   clampedPositiveInt,
@@ -41,6 +43,7 @@ import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import * as DelegatedWork from "../../../peer/handoff/DelegatedWork.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as Digest from "effect/crypto/Digest";
@@ -196,7 +199,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
+    "Top-level thread. Task in `message`. Inherits project, profile or model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -214,6 +217,12 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     title: TrimmedNonEmptyString,
     generateTitle: Schema.optional(Schema.Boolean),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
+    placementProfile: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "Profile id or label from `orchestrator_capabilities.placement.profiles`: it picks the model and switches accounts. Not with `modelSelection`.",
+      }),
+    ),
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
     workspaceStrategy: Schema.optional(
@@ -244,8 +253,12 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    /** Set by a linked environment, or a client after `t3_thread_place`: Auto may move the thread on. */
+    autoPlaced: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({
+    /** Set when Auto started it on a linked machine; tools need it beside the ids there. */
+    environmentId: Schema.optional(EnvironmentId),
     threadId: ThreadId,
     link: Schema.optional(Schema.String),
     projectId: ProjectId,
@@ -269,6 +282,34 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const ThreadPlaceTool = Tool.make("t3_thread_place", {
+  ...shared,
+  description:
+    "Where Auto would start this thread now: the least busy machine that can run it. Launch it there with the returned `projectId` (none: `scratch: true`), model or profile, and `autoPlaced`.",
+  parameters: Schema.Struct({
+    projectId: Schema.optional(ProjectId.annotate({ description: "Omit for No project." })),
+    message: TrimmedNonEmptyString,
+    modelSelection: ThreadLaunchTool.parametersSchema.fields.modelSelection,
+    placementProfile: ThreadLaunchTool.parametersSchema.fields.placementProfile,
+  }),
+  success: Schema.Struct({
+    environmentId: EnvironmentId,
+    /** The linked machine's name. Absent when it is this one. */
+    label: Schema.optional(Schema.String),
+    /** The project's id there. Absent for No project. */
+    projectId: Schema.optional(ProjectId),
+    /** What the machine was picked for: the ones asked for, or this machine's defaults. */
+    modelSelection: Schema.optional(ModelSelection),
+    placementProfile: Schema.optional(Schema.String),
+    /** False when Auto has no say, as when it is off: the thread stays where it starts. */
+    autoPlaced: Schema.Boolean,
+  }),
+  dependencies: [...shared.dependencies, ProviderRegistry.ProviderRegistry],
+})
+  .annotate(Tool.Destructive, false)
+  // An agent's own launch goes through Auto by itself.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+
 const ThreadImportTool = Tool.make("t3_thread_import", {
   ...shared,
   description:
@@ -283,6 +324,8 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
     ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
+    ServerConfig.ServerConfig,
+    DocumentText.DocumentText,
   ],
 })
   .annotate(Tool.Destructive, true)
@@ -290,9 +333,47 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   // A linked environment's handoff calls this; nothing else is offered it.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
+const DelegatedWorkTool = Tool.make("t3_delegated_work", {
+  ...shared,
+  description:
+    "Carries the git work of a linked environment's subagent. prepare: a worktree from an uploaded bundle. discard: removes one no thread took. collect: what a thread did up to a run's end, as a bundle to download.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["prepare", "discard", "collect"]),
+    projectId: Schema.optional(ProjectId),
+    /** Names the work, so its checkout and refs are its own. */
+    workId: Schema.String.check(Schema.isPattern(/^[a-z0-9]{8,64}$/)),
+    bundle: Schema.optional(OrchestrationV2ThreadHandoffBundle),
+    /** Files outside git that the task names, as `packFolder` packs them. */
+    files: Schema.optional(
+      Schema.Struct({ attachmentId: TrimmedNonEmptyString, commit: TrimmedNonEmptyString }),
+    ),
+    threadId: Schema.optional(ThreadId),
+    runId: Schema.optional(RunId),
+  }),
+  success: Schema.Struct({
+    worktreePath: Schema.optional(TrimmedNonEmptyString),
+    /** The folder `files` were put in. */
+    filesPath: Schema.optional(TrimmedNonEmptyString),
+    work: Schema.optional(
+      Schema.Struct({
+        attachmentId: Schema.String,
+        relativeUrl: Schema.String,
+        tip: Schema.String,
+        snapshot: Schema.String,
+      }),
+    ),
+  }),
+  dependencies: [...shared.dependencies, DelegatedWork.DelegatedWork],
+})
+  .annotate(Tool.Destructive, true)
+  // RemoteDelegation calls this over a link; nothing else is offered it.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
+  ThreadPlaceTool,
   ThreadImportTool,
+  DelegatedWorkTool,
   ProjectListTool,
   ProjectReadTool,
   ProjectCreateTool,

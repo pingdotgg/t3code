@@ -126,9 +126,9 @@ function BrowserMiniPlayer({
   const threadRef = previewMiniPlayerSourceThreadRef(hostRef, miniPlayer.source);
   const foreign = threadRef !== hostRef;
   const httpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
-  const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
+  const { previewState, snapshot, desktopOverlay, serverTab, sourceSize } =
     useBrowserMiniPlayerSource(threadRef, tabId);
-  const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
+  const runtimeTabId = previewRuntimeTabId(threadRef, previewState, tabId);
   const recordingTabIds = useActiveBrowserRecordingTabIds();
   const recording =
     recordingTabIds.has(runtimeTabId) ||

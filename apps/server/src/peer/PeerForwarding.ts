@@ -154,7 +154,14 @@ const make = Effect.gen(function* () {
     requested: unknown,
   ) {
     if (!isRuntimeMode(requested)) return;
-    const link = yield* links.get(environmentId).pipe(Effect.mapError(linkStorageFailure));
+    const link = yield* links
+      .get(environmentId)
+      .pipe(
+        Effect.mapError(
+          ({ message }) =>
+            new PeerMcpClient.PeerCallNotSent({ code: "orchestration_error", message }),
+        ),
+      );
     if (Option.isNone(link)) return;
     if (DateTime.isLessThanOrEqualTo(link.value.expiresAt, yield* DateTime.now)) return;
     const { label, access } = link.value;
@@ -178,7 +185,12 @@ const make = Effect.gen(function* () {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
-    ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
+    ).pipe(
+      Effect.mapError(() => {
+        const { code, message } = unavailable();
+        return new PeerMcpClient.PeerCallNotSent({ code, message });
+      }),
+    )) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     // A pending upload lives here, so it cannot go with the call.

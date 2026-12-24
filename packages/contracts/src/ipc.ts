@@ -989,6 +989,14 @@ export const DesktopPreviewCreateTabInputSchema = Schema.Struct({
   ),
 });
 
+/** Hands a tab's live page to another server tab, or to none when the desktop alone runs it. */
+export const DesktopPreviewRebindTabInputSchema = Schema.Struct({
+  tabId: DesktopPreviewTabIdSchema,
+  serverTab: Schema.NullOr(
+    Schema.Struct({ threadId: TrimmedNonEmptyString, tabId: TrimmedNonEmptyString }),
+  ),
+});
+
 export interface DesktopPreviewTabDefaults {
   readonly zoomFactor?: number | undefined;
   readonly colorScheme?: DesktopPreviewColorScheme | undefined;
@@ -1407,6 +1415,11 @@ export interface DesktopPreviewBridge {
   setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) => Promise<void>;
   createTab: (tabId: string, defaults?: DesktopPreviewTabDefaults) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;
+  /** Keeps the page and changes which server tab drives it; null leaves it to the desktop. */
+  rebindTab: (
+    tabId: string,
+    serverTab: { readonly threadId: string; readonly tabId: string } | null,
+  ) => Promise<void>;
   registerWebview: (tabId: string, webContentsId: number) => Promise<void>;
   navigate: (tabId: string, url: string) => Promise<void>;
   goBack: (tabId: string) => Promise<void>;

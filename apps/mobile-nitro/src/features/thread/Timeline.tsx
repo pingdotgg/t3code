@@ -54,6 +54,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
+import { PLACEMENT_MINIMUM_FAILURE_CODE } from "@t3tools/contracts/placement";
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
@@ -1529,7 +1530,9 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const resetTime = resetAt
     ? `${shortDateTimeFormat().format(new Date(resetAt))} (${shortDateTimeFormat().resolvedOptions().timeZone})`
     : null;
-  const label = warning
+  // Reaching an account's minimum is placement's own stop, which the row's summary names.
+  const providerLimit = warning && item.failure.code !== PLACEMENT_MINIMUM_FAILURE_CODE;
+  const label = providerLimit
     ? resetTime
       ? m(msg`Usage limit reached. Retry after ${{ resetTime }}.`)
       : m(msg("Usage limit reached."))

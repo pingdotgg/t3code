@@ -4,6 +4,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { movedSidePanel } from "@t3tools/client-runtime/moved-side-panel";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -18,8 +20,11 @@ import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
+import { continueThreadBrowserTabs } from "../../state/preview";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
+import type { ThreadSidePanel } from "./thread-inspector-navigation";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 /** Machines an unasked connect was tried for; a failed one leaves the card's button after that. */
@@ -76,7 +81,14 @@ function AdoptMovedThread(props: {
  * continues, pairing with that machine first when needed, so it reads as one thread; the card
  * stays only when this device cannot reach the machine.
  */
-export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThreadShell }) {
+export function ThreadHandoffCard({
+  thread,
+  sidePanel = { mode: null, target: null },
+}: {
+  readonly thread: EnvironmentThreadShell;
+  /** What the screen's inspector shows, which goes along when the thread moves. */
+  readonly sidePanel?: ThreadSidePanel | undefined;
+}) {
   const gt = useGT();
   const navigation = useNavigation();
   const openThread = useOpenLinkedThread();
@@ -104,16 +116,27 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     title: thread.title,
   });
   const screenFocused = useIsFocused();
+  const { fileInspector, fileInspectorPreferredVisible } = useWorkspacePaneState();
   // A machine the user switched off is not followed; this copy stays.
   const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
   const follow = useEffectEvent((reachable: boolean, focused: boolean, off: boolean) => {
     // Another screen the user opened on top is theirs to keep; coming back follows then.
     if (moved === null || !focused || off) return;
     if (reachable) {
+      const from = scopeThreadRef(thread.environmentId, thread.id);
+      const to = scopeThreadRef(moved.environmentId, moved.threadId);
+      void continueThreadBrowserTabs(from, to);
+      // A target opens the pane, so one the user has hidden stays behind.
+      const shown =
+        fileInspector.supported && fileInspectorPreferredVisible
+          ? sidePanel
+          : { ...sidePanel, target: null };
+      const { mode, target } = movedSidePanel(shown, to);
       navigation.dispatch(
         StackActions.replace("Thread", {
-          environmentId: moved.environmentId,
-          threadId: moved.threadId,
+          ...to,
+          ...(mode === null ? {} : { inspectorMode: mode }),
+          ...(target === null ? {} : { inspector: target }),
         }),
       );
       return;
@@ -175,7 +198,9 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           : gt`Could not move to ${{ machine }}`;
   const detail =
     handoff.state === "pending"
-      ? gt`Sending a message keeps it here instead.`
+      ? handoff.idle === true
+        ? gt`Messages you queue go with it and run there.`
+        : gt`Sending a message keeps it here instead.`
       : handoff.state === "departed"
         ? gt`This copy is read-only.`
         : handoff.state === "failed"

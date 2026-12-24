@@ -12,9 +12,13 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -23,14 +27,18 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
@@ -195,6 +203,134 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+/** What the gateway's hub reports, one reading at a time. */
+class UsageReadings extends Context.Service<
+  UsageReadings,
+  Queue.Queue<ReadonlyArray<UsageLimitSourceSnapshot>>
+>()("t3/orchestration-v2/EffectWorker.test/UsageReadings") {}
+
+it.effect("a gateway account's usage limit holds only that account's delegate starts", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("codex");
+    const exhausted = "codex-david/gpt-6.2-sol";
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+    const usage = yield* UsageReadings;
+    yield* launches.observe(
+      instance,
+      {
+        id: TurnItemId.make("limit"),
+        providerThreadId,
+        startedAt: now,
+        status: "failed",
+        updatedAt: now,
+        failure: {
+          class: "usage_limit",
+          code: "usageLimitExceeded",
+          message: "You've hit your usage limit.",
+          retryable: null,
+          resetAt,
+        },
+      },
+      { timedRetries: new Map(), model: exhausted },
+    );
+    const slot = { capacity: 4, release: Effect.void };
+    const admit = (attempt: string, model: string) =>
+      launches
+        .acquire(instance, threadId, RunAttemptId.make(attempt), slot, model)
+        .pipe(Effect.flatMap((admission) => admission.valid));
+    assert.isTrue(yield* Effect.scoped(admit("healthy", "make/gpt-6.2-sol")));
+    const held = yield* Effect.scoped(admit("held", exhausted)).pipe(Effect.flip);
+    assert.equal(held._tag, "DelegateLaunchHeld");
+    assert.equal(held._tag === "DelegateLaunchHeld" && held.resetAt, resetAt);
+
+    // A reading from before the refusal says nothing; one after a banked reset ends the hold.
+    const read = Effect.fnUntraced(function* (usedPercent: number, origin = "http://hub") {
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* Queue.offer(usage, [
+        {
+          id: UsageLimitSourceId.make("hub"),
+          kind: "cliproxy",
+          label: "hub",
+          origin,
+          checkedAt,
+          accounts: [
+            {
+              id: "codex-david",
+              driver: ProviderDriverKind.make("codex"),
+              models: [exhausted],
+              usageLimits: {
+                checkedAt,
+                windows: [{ id: "primary", kind: "weekly", label: "Weekly", usedPercent }],
+              },
+            },
+          ],
+        },
+      ]);
+      yield* TestClock.adjust("1 second");
+    });
+    yield* read(0);
+    assert.equal(
+      (yield* Effect.scoped(admit("early", exhausted)).pipe(Effect.result))._tag,
+      "Failure",
+    );
+    yield* read(0, "http://other-hub");
+    assert.equal(
+      (yield* Effect.scoped(admit("other-hub", exhausted)).pipe(Effect.result))._tag,
+      "Failure",
+    );
+    yield* read(100);
+    assert.equal(
+      (yield* Effect.scoped(admit("spent", exhausted)).pipe(Effect.result))._tag,
+      "Failure",
+    );
+    yield* read(0);
+    assert.isTrue(yield* Effect.scoped(admit("refilled", exhausted)));
+  }).pipe(
+    Effect.provide(
+      DelegateLaunches.layer.pipe(
+        Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Effect.succeed<readonly ServerProvider[]>([
+            {
+              instanceId: ProviderInstanceId.make("codex"),
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              installed: true,
+              version: null,
+              status: "ready",
+              auth: { status: "authenticated", endpoint: "http://hub" },
+              checkedAt: "1970-01-01T00:00:00.000Z",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            },
+          ]),
+        })),
+        Layer.provide(
+          Layer.mergeAll(
+            ProviderInstanceRegistry.layerEmpty,
+            ProviderRegistry.layerEmpty,
+            Layer.effect(
+              UsageLimitSources.UsageLimitSources,
+              Effect.map(UsageReadings, (usage) =>
+                UsageLimitSources.UsageLimitSources.of({
+                  current: Effect.succeed([]),
+                  streamChanges: Stream.fromQueue(usage),
+                  refresh: Effect.void,
+                  consumeResetCredit: () => Effect.die("unused"),
+                }),
+              ),
+            ),
+          ),
+        ),
+        Layer.provideMerge(Layer.effect(UsageReadings, Queue.unbounded())),
+      ),
+    ),
+  ),
 );
 
 const lockedIndexMessage =

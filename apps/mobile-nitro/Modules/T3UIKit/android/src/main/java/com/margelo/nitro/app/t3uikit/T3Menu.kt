@@ -278,8 +278,7 @@ internal class T3Menu private constructor(
       minimumHeight = dp(48f)
       setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
       isEnabled = !item.disabled
-      alpha = if (item.disabled) 0.38f else 1f
-      contentDescription = item.title
+      contentDescription = listOfNotNull(item.title, item.subtitle?.takeIf { it.isNotEmpty() }).joinToString(", ")
     }
     val icon = ImageView(context)
     val titleView = text(item.title, 16f, style.foreground, medium = false).apply {
@@ -331,7 +330,10 @@ internal class T3Menu private constructor(
     row.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     row.addView(trailing, iconParams(20f, start = 12f, end = 0f))
     paint()
-    if (!item.disabled) {
+    if (item.disabled) {
+      // The subtitle often says why the row is off, so it stays readable.
+      for (view in listOf(icon, titleView, trailing)) view.alpha = 0.38f
+    } else {
       row.setOnClickListener {
         when {
           dismissing -> Unit

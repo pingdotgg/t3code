@@ -60,6 +60,22 @@ it.layer(layer)("PreviewManager", (it) => {
     }),
   );
 
+  it.effect("opens one tab for a moved thread's tab however many clients bring it along", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const input = { threadId, url: "https://example.com/", continues: "env-1:tab_1" };
+      const [first, second] = yield* Effect.all([manager.open(input), manager.open(input)], {
+        concurrency: "unbounded",
+      });
+      expect(second.tabId).toBe(first.tabId);
+      expect((yield* manager.list({ threadId })).sessions).toHaveLength(1);
+
+      yield* manager.close({ threadId, tabId: first.tabId });
+      expect((yield* manager.open(input)).tabId).not.toBe(first.tabId);
+    }),
+  );
+
   it.effect("reissues presentation requests without replaying them on navigation", () =>
     Effect.gen(function* () {
       const threadId = freshThreadId();

@@ -1,10 +1,14 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
+import { PeerLinkClientPairingResult, PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { expect } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as TokenStore from "../../src/authorization/tokenStore.ts";
@@ -53,6 +57,9 @@ const findLearnedRouteId = (entry: ConnectionCatalogEntry): string => {
   return learned.target.connectionId;
 };
 
+const encodePeerLinks = Schema.encodeSync(Schema.Struct({ links: Schema.Array(PeerLinkSummary) }));
+const encodeClientPairing = Schema.encodeSync(PeerLinkClientPairingResult);
+
 const requireEntry = Effect.fn("OnboardingStory.requireEntry")(function* (
   state: ClientStoryState,
   ref: HostRef,
@@ -66,6 +73,57 @@ const toEnvId = (id: EnvironmentId | string): EnvironmentId =>
   typeof id === "string" ? EnvironmentId.make(id) : id;
 
 export const Onboarding = {
+  /** `ref` links to `linked`, and gets this client a pairing for each over its link. */
+  linkEnvironments(
+    ref: HostRef,
+    linked: ReadonlyArray<{ readonly host: HostRef; readonly access: PeerLinkSummary["access"] }>,
+  ): StoryStep {
+    return doStep(`${ref.environmentId} links to other environments`, (state) => {
+      const linkedAt = DateTime.makeUnsafe("2026-10-01T12:00:00Z");
+      const expiresAt = DateTime.makeUnsafe("2036-10-01T12:00:00Z");
+      const links = linked.map(({ host, access }): PeerLinkSummary => ({
+        environmentId: host.environmentId,
+        label: host.options.label ?? host.environmentId,
+        urls: ["https://unreachable.example.test", host.options.httpBaseUrl],
+        access,
+        linkedAt,
+        expiresAt,
+        lastReachedAt: null,
+        lastError: null,
+        status: "reachable",
+      }));
+      const host = state.host(ref);
+      host.setRpcHandler(WS_METHODS.peerLinksNames, ({ socket, request }) =>
+        Effect.sync(() =>
+          socket.sendExitSuccess(request.id, {
+            links: links.map(({ environmentId, label }) => ({ environmentId, label })),
+          }),
+        ),
+      );
+      host.setRpcHandler(WS_METHODS.peerLinksList, ({ socket, request }) =>
+        Effect.sync(() => socket.sendExitSuccess(request.id, encodePeerLinks({ links }))),
+      );
+      host.setRpcHandler(WS_METHODS.peerLinksPairClient, ({ socket, request }) =>
+        Effect.sync(() => {
+          const { environmentId } = request.payload as { readonly environmentId: string };
+          const link = links.find((candidate) => candidate.environmentId === environmentId);
+          if (link === undefined) throw new Error(`No link to '${environmentId}'`);
+          socket.sendExitSuccess(
+            request.id,
+            encodeClientPairing({
+              type: "credential",
+              environmentId: link.environmentId,
+              label: link.label,
+              urls: link.urls,
+              credential: `linked-code-${environmentId}`,
+              expiresAt,
+            }),
+          );
+        }),
+      );
+    });
+  },
+
   expectPairBlocked(
     ref: HostRef,
     options: {

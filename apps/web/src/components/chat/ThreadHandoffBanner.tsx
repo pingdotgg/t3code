@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import {
   threadAwaitsAdoption,
@@ -17,6 +17,7 @@ import { useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import type { MessageResolver } from "~/i18n/messages";
+import { arrivingThreadPanelsAtom } from "~/lib/movedThreadPanels";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import {
@@ -60,8 +61,10 @@ export function ThreadHandoffFollower({
 }) {
   const connected = useConnectedEnvironmentIds();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const arriving = useAtomValue(arrivingThreadPanelsAtom);
   const handoff = shell?.handoff;
   if (shell == null || handoff?.state !== "departed") return null;
+  if (arriving.has(scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id)))) return null;
   if (environmentTurnedOff(catalog, handoff.environmentId)) return null;
   const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
   return connected.includes(handoff.environmentId) ? (
@@ -151,7 +154,10 @@ export function useThreadHandoffBannerItem(
         variant: "info",
         icon,
         title: gt`Moving to ${{ machine }} when this turn ends`,
-        description: gt`Sending a message keeps it here instead.`,
+        description:
+          handoff.idle === true
+            ? gt`Messages you queue go with it and run there.`
+            : gt`Sending a message keeps it here instead.`,
         actions: (
           <Button
             size="xs"

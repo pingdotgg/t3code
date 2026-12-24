@@ -1,6 +1,8 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
+import * as PlacementPeerCooldowns from "../placement/PlacementPeerCooldowns.ts";
+import * as PlacementWorker from "../placement/PlacementWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -457,6 +459,17 @@ export const layerProduction = Layer.mergeAll(
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
+  ),
+  PlacementWorker.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerEventSink,
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+        // The same links Settings and agents use, by layer memoization.
+        PlacementPeerCooldowns.layer.pipe(Layer.provide(PeerLinks.layer)),
+      ),
+    ),
   ),
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,

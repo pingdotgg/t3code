@@ -53,6 +53,8 @@ interface AdaptiveWorkspaceLayoutValue extends AdaptiveWorkspaceActions {
 interface WorkspacePaneStateValue {
   readonly panes: WorkspacePaneLayout;
   readonly fileInspector: FileInspectorPaneLayout;
+  /** The user's choice; `panes` also reports the inspector hidden while a sheet covers its screen. */
+  readonly fileInspectorPreferredVisible: boolean;
   readonly primarySidebarSearchQuery: string;
   /**
    * Whether the content pane offers a sidebar button: false without columns, on a list that keeps
@@ -95,6 +97,7 @@ export const AdaptiveWorkspaceContext = createContext<AdaptiveWorkspaceLayoutVal
 export const WorkspacePaneStateContext = createContext<WorkspacePaneStateValue>({
   panes: compactPanes,
   fileInspector: compactFileInspector,
+  fileInspectorPreferredVisible: true,
   primarySidebarSearchQuery: "",
   sidebarToggleable: false,
   sidebarByOrientation: null,

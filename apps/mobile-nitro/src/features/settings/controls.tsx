@@ -10,15 +10,18 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useSlow } from "../../lib/useSlow.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
+import { alert, prompt } from "../../ui/uikit.ts";
 
 export const NOT_AVAILABLE_YET = msg("Not available yet");
+const NO_MENU_ITEMS: [] = [];
+const NOOP_SELECT = () => {};
 
 /**
  * A settings page body: grouped sections inset like the RN app's, on its page color: the sheet on
@@ -255,6 +258,98 @@ export function ScopedToggleRow(props: {
   );
 }
 
+/** A row's number between minus and plus. Tapping the number asks for an exact one. */
+export function StepperField(props: {
+  readonly value: number;
+  readonly min: number;
+  readonly max: number;
+  readonly step?: number;
+  /** The value as shown, with its unit. */
+  readonly label: string;
+  readonly promptTitle: string;
+  readonly disabled: boolean;
+  readonly onValueChange: (value: number) => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const step = props.step ?? 1;
+  const commit = (value: number) => {
+    const next = Math.max(props.min, Math.min(props.max, Math.round(value)));
+    if (!props.disabled && next !== props.value) props.onValueChange(next);
+  };
+  const enter = async () => {
+    if (props.disabled) return;
+    const raw = await prompt({
+      title: props.promptTitle,
+      initialValue: String(props.value),
+      confirmText: m(msg("Save")),
+    });
+    const parsed = Number(raw?.trim() || Number.NaN);
+    if (Number.isFinite(parsed)) commit(parsed);
+  };
+  // Nitro views have no accessible name of their own. The native overlay carries it.
+  const overlay = (name: string, onPress: () => void) =>
+    props.disabled ? null : (
+      <MenuOverlay
+        items={NO_MENU_ITEMS}
+        onSelect={NOOP_SELECT}
+        accessibilityTitle={name}
+        onPress={onPress}
+      />
+    );
+  const button = (icon: "minus" | "plus", name: string, amount: number, enabled: boolean) => (
+    <View
+      layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+      style={{
+        background: theme.subtle,
+        cornerRadius: 16,
+        opacity: enabled && !props.disabled ? 1 : 0.4,
+      }}
+    >
+      <Icon name={icon} size={14} color={theme.foreground} />
+      {enabled ? overlay(name, () => commit(props.value + amount)) : null}
+    </View>
+  );
+  const label = props.promptTitle;
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {button("minus", m(msg`Decrease ${{ label }}`), -step, props.value > props.min)}
+      <View
+        layout={{
+          minWidth: 72,
+          height: 32,
+          paddingLeft: 10,
+          paddingRight: 10,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+        style={{ background: theme.subtle, cornerRadius: 10, opacity: props.disabled ? 0.5 : 1 }}
+      >
+        <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
+          {props.label}
+        </Text>
+        {overlay(`${label}, ${props.label}`, () => void enter())}
+      </View>
+      {button("plus", m(msg`Increase ${{ label }}`), step, props.value < props.max)}
+    </View>
+  );
+}
+
+/** A row that ends in a control of its own. */
+export function ControlRow(props: {
+  readonly title: string;
+  readonly disabled?: boolean;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <RowBody
+      title={props.title}
+      {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
+      trailing={props.children}
+    />
+  );
+}
+
 /**
  * A row for an action that changes or deletes something. alpha.17 has no alert host, so the first
  * tap arms it and the second runs it.
@@ -338,7 +433,8 @@ export function ActionRow(props: {
   readonly spinner?: boolean;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
-  readonly onPress: () => void;
+  /** Left out when something laid over the row takes the tap, such as a menu. */
+  readonly onPress?: () => void;
 }) {
   const theme = useTheme();
   const danger = props.destructive === true ? theme.danger : undefined;
@@ -384,7 +480,11 @@ export function ActionRow(props: {
       {props.spinner === true && props.busy === true ? <ActivityIndicator /> : null}
     </View>
   );
-  return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
+  return inert || props.onPress === undefined ? (
+    content
+  ) : (
+    <Pressable onPress={props.onPress}>{content}</Pressable>
+  );
 }
 
 /**

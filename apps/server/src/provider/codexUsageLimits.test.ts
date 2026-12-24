@@ -13,6 +13,28 @@ import {
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
+  it("names the banked reset that expires first, so redeeming it cannot spend a later one", () => {
+    const credit = { grantedAt: 1_784_000_000, resetType: "codexRateLimits" } as const;
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: { planType: "plus" },
+        resetCredits: {
+          availableCount: 2,
+          credits: [
+            { ...credit, id: "later", status: "available", expiresAt: 1_786_000_000 },
+            { ...credit, id: "redeemed", status: "redeemed", expiresAt: 1_784_500_000 },
+            { ...credit, id: "first", status: "available", expiresAt: 1_785_000_000 },
+          ],
+        },
+      }).resetCredits,
+    ).toEqual({
+      availableCount: 2,
+      nextExpiresAt: "2026-07-25T17:20:00.000Z",
+      nextCreditId: "first",
+    });
+  });
+
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
     const usageLimits = codexRateLimitsToLimits({
       checkedAt,

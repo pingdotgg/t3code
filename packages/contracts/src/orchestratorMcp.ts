@@ -4,6 +4,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 
 import { AuthMcpClientAccess } from "./auth.ts";
+import { ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "./chatAttachment.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -30,10 +31,12 @@ import {
 } from "./scheduledTask.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import { PullRequestState } from "./pullRequest.ts";
+import { PlacementProfile } from "./placement.ts";
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
+  ThreadPullRequestWatch,
 } from "./threadPullRequest.ts";
 import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
@@ -45,6 +48,8 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
   OrchestrationV2RunStatus,
+  OrchestrationV2ThreadHandoffBundle,
+  OrchestrationV2ThreadHandoffScratchFolder,
   OrchestrationV2TurnItemStatus,
   type OrchestrationV2ThreadHandoff,
   isProviderNativeSubagentThread,
@@ -141,7 +146,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
   environmentId: Schema.optional(
     EnvironmentId.annotate({
       description:
-        "Linked environment to run in. Provider and model default to yours; others come from `orchestrator_capabilities` with this `environmentId`.",
+        "Linked environment to run in. Profile or model default to yours; others come from `orchestrator_capabilities` with this `environmentId`.",
     }),
   ),
   projectId: Schema.optional(
@@ -201,10 +206,16 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   ),
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
+  placementProfile: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "Profile id or label from `orchestrator_capabilities.placement.profiles`: it picks the model and switches accounts. Not with `target.model`, which pins a model, no profile. Omit both for yours.",
+    }),
+  ),
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "'shared' (default): parent checkout. 'worktree': prepared checkout of the parent commit, no uncommitted edits. Avoid absolute paths in `task` and paste outside files: a less busy machine can then take it.",
     }),
   ),
   mode: Schema.optional(
@@ -214,7 +225,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     }),
   ),
   timeoutMs: Schema.optional(Schema.Finite).annotate({
-    description: "Mode 'wait' only. At most 45 s. A timeout does not cancel the child.",
+    description: "Mode 'wait' only. At most 45 s. Never cancels the child.",
   }),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   runtimeMode: Schema.optional(
@@ -302,6 +313,8 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   remoteChild: Schema.optional(
     Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, label: Schema.String }),
   ),
+  /** Why the task runs where it does, and what it started from in a linked environment. */
+  placement: Schema.optional(Schema.String),
   link: Schema.optional(Schema.String),
   childRunId: Schema.NullOr(RunId),
   childNodeId: NodeId,
@@ -501,6 +514,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   settledAt: Schema.NullOr(IsoDateTime),
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  /** When the user last opened the thread; null: never. Absent from linked environments that predate it. */
+  lastVisitedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),
@@ -602,6 +617,11 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   readOnly: OrchestratorMcpThreadReadOnly,
   movedTo: OrchestratorMcpThreadMovedTo,
+  /**
+   * A move to a linked environment is under way: a turn stopped for it goes on there, or here
+   * when the move fails. Absent otherwise.
+   */
+  moving: Schema.optional(Schema.Literal(true)),
   /** The linked environment's thread that delegated this one; absent otherwise. */
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   runCount: NonNegativeInt,
@@ -614,6 +634,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   settledAt: Schema.NullOr(IsoDateTime),
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  /** When the user last opened the thread; null: never. Absent from linked environments that predate it. */
+  lastVisitedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),
@@ -835,6 +857,8 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String.check(Schema.isMaxLength(200_000)),
   createdAt: IsoDateTime,
+  /** The reply that ended its turn there; the rest were progress notes and fold away. */
+  phase: Schema.optional(Schema.Literal("final_answer")),
 });
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
@@ -848,9 +872,15 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
     threadId: ThreadId,
     handoffId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   }),
-  /** A No project move carries its folder as a pending tar upload instead of a project. */
+  /** Required unless `scratch` is given. */
   projectId: Schema.optional(ProjectId),
-  scratch: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  /**
+   * A No project thread: it lands in the No project here, created if missing, with its own
+   * folder when it had one. Excludes projectId, worktreePath, bundle and subagentBranches.
+   */
+  scratch: Schema.optional(
+    Schema.Struct({ folder: Schema.optional(OrchestrationV2ThreadHandoffScratchFolder) }),
+  ),
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
@@ -863,14 +893,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
    * bundle of its branch and working tree. It lands in a new worktree here,
    * which the thread then works in; worktreePath must then be omitted.
    */
-  bundle: Schema.optional(
-    Schema.Struct({
-      attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
-      branch: Schema.NullOr(GitRefName),
-      tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
-      snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
-    }),
-  ),
+  bundle: Schema.optional(OrchestrationV2ThreadHandoffBundle),
   // Older receivers reject unknown top-level arguments, but silently discard nested fields.
   subagentBranches: Schema.optional(
     Schema.Array(
@@ -883,6 +906,60 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
+  /**
+   * The user's messages still queued there, in order; they run here as the thread's queue.
+   * Their attachments are uploads prepared here with t3_attachment_prepare_upload.
+   */
+  queuedMessages: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        text: Schema.String.check(Schema.isMaxLength(120_000)),
+        attachments: Schema.Array(ChatAttachment).check(
+          Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
+        ),
+      }),
+    ).check(Schema.isMaxLength(100)),
+  ),
+  /** Stop held the queue there, so the queued messages wait here until the user resumes them. */
+  queuedMessagesHeld: Schema.optional(Schema.Literal(true)),
+  /** Auto machine selection placed the thread where it came from, so it stays Auto-placed here. */
+  autoPlaced: Schema.optional(Schema.Boolean),
+  /**
+   * The placement profile the thread ran in there. Ids are each machine's own, so a profile here
+   * with that id, else that label, takes the thread in on the account it picks; with none, the
+   * thread keeps `modelSelection`.
+   */
+  placementProfile: Schema.optional(
+    Schema.Struct({
+      id: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+      label: PlacementProfile.fields.label,
+    }),
+  ),
+  /** The pull requests linked to the thread there, linked to it here too. */
+  pullRequests: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        ...ThreadPullRequestKey.fields,
+        url: TrimmedNonEmptyString,
+        source: ThreadPullRequestLinkSource,
+        repositoryWebUrl: Schema.optional(TrimmedNonEmptyString),
+      }),
+    ).check(Schema.isMaxLength(200)),
+  ),
+  /**
+   * The watches of those pull requests there, which carry on here from where they were. Its own
+   * argument, not a field of `pullRequests`, so a machine that cannot restore them refuses it.
+   */
+  pullRequestWatches: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ ...ThreadPullRequestKey.fields, watch: ThreadPullRequestWatch }),
+    ).check(Schema.isMaxLength(200)),
+  ),
+  /**
+   * Its agent asked for this there, in a turn that had not ended: done here once the turn that
+   * goes on ends, or at once when none does.
+   */
+  closeAfterTurn: Schema.optional(Schema.Literals(["archive", "settle"])),
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 
@@ -976,6 +1053,20 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     scheduledTasks: Schema.Boolean,
     maxBatchThreads: Schema.Number,
   }),
+  /** Placement profiles and the account each would start a new thread on now. */
+  placement: Schema.optional(
+    Schema.Struct({
+      profile: Schema.NullOr(Schema.String),
+      profiles: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          label: Schema.String,
+          next: Schema.NullOr(Schema.String),
+          entries: Schema.Array(Schema.String),
+        }),
+      ),
+    }),
+  ),
 });
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;
 

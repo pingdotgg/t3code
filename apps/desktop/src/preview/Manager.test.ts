@@ -1587,6 +1587,42 @@ describe("PreviewManager", () => {
     }).pipe(Effect.provide(managerLayer())),
   );
 
+  effectIt.effect("hands a loaded page over to the server its thread moved to", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+      const lines = yield* Queue.unbounded<{ type: string; tabId: string }>();
+      yield* host.events.pipe(
+        Stream.runForEach((line) => Queue.offer(lines, JSON.parse(new TextDecoder().decode(line)))),
+        Effect.forkScoped,
+      );
+      const contents = Object.assign(
+        makeTestPreviewWebContents(async () => {
+          throw new Error("unused");
+        }, 42),
+        {
+          isDevToolsOpened: () => false,
+          getUserAgent: () => "Electron",
+          loadURL: vi.fn(async () => undefined),
+          reload: vi.fn(),
+        },
+      );
+      fromId.mockReturnValue(contents);
+      const manager = yield* PreviewManager.PreviewManager;
+      yield* manager.createTab("tab_1", { serverTab: { threadId: "thread-1", tabId: "old" } });
+      yield* manager.registerWebview("tab_1", 42);
+      expect(yield* Queue.take(lines)).toMatchObject({ type: "attached", tabId: "old" });
+
+      yield* manager.rebindTab("tab_1", { threadId: "thread-2", tabId: "new" });
+      expect(yield* Queue.take(lines)).toMatchObject({ type: "detached", tabId: "old" });
+      expect(yield* Queue.take(lines)).toMatchObject({ type: "attached", tabId: "new" });
+
+      yield* manager.rebindTab("tab_1", null);
+      expect(yield* Queue.take(lines)).toMatchObject({ type: "detached", tabId: "new" });
+      expect(contents.loadURL).not.toHaveBeenCalled();
+      expect(contents.reload).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(managerLayer())),
+  );
+
   effectIt.effect(
     "asks the client to paint a navigated server tab while the agent captures it, and to size it for a viewer",
     () =>

@@ -56,6 +56,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
+import * as DelegatedWork from "../peer/handoff/DelegatedWork.ts";
 import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -108,6 +109,7 @@ import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 
 const layerOfflineHttpClient = Layer.succeed(
   HttpClient.HttpClient,
@@ -182,6 +184,15 @@ const layerRoot = Layer.mergeAll(
   NativeTelemetryClient.layerTest(),
   layerCloudManagedEndpointRuntime,
   Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable),
+  Layer.succeed(
+    UsageLimitSources.UsageLimitSources,
+    UsageLimitSources.UsageLimitSources.of({
+      current: Effect.succeed([]),
+      streamChanges: Stream.make([]),
+      refresh: Effect.void,
+      consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
+    }),
+  ),
 );
 
 const layerBase = Layer.mergeAll(
@@ -303,9 +314,12 @@ const layerPeersAndHandoff = Layer.mergeAll(
   PeerLinkRequests.layer,
   RemoteDelegation.layer,
   ThreadHandoff.layer,
-  HandoffImport.layer,
   ThreadIssueService.layer,
-).pipe(Layer.provideMerge(layerPeerForwarding));
+).pipe(
+  Layer.provideMerge(DelegatedWork.layer),
+  Layer.provideMerge(HandoffImport.layer),
+  Layer.provideMerge(layerPeerForwarding),
+);
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),

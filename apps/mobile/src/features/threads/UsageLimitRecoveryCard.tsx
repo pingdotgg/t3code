@@ -7,6 +7,7 @@ import {
   threadLimitNoticeResetAt,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PLACEMENT_MINIMUM_FAILURE_CODE } from "@t3tools/contracts/placement";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
@@ -14,7 +15,7 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
 import * as Clipboard from "expo-clipboard";
-import { useMessages, T, useGT } from "gt-react-native";
+import { useMessages, useGT } from "gt-react-native";
 
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -67,6 +68,9 @@ export function UsageLimitRecoveryCard({
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
+  // A profile's rule stopped the thread, so the provider's own limit is not reached.
+  const minimumTitle = code === PLACEMENT_MINIMUM_FAILURE_CODE ? gt`Account minimum reached` : null;
+  const title = chatGptLimit ? gt`ChatGPT usage limit reached` : minimumTitle;
   if (
     thread.runtime?.status !== "failed" ||
     // Older servers report ChatGPT sharing limits as provider errors.
@@ -170,14 +174,12 @@ export function UsageLimitRecoveryCard({
         </View>
       ) : null}
       <View className="min-w-0 flex-1 gap-1">
-        {chatGptLimit ? (
-          <Text className="text-sm font-t3-medium text-foreground">
-            <T>ChatGPT usage limit reached</T>
-          </Text>
-        ) : null}
+        {title === null ? null : (
+          <Text className="text-sm font-t3-medium text-foreground">{title}</Text>
+        )}
         <Text
           className={
-            chatGptLimit ? "text-sm text-foreground-muted" : "text-sm text-warning-foreground"
+            title === null ? "text-sm text-warning-foreground" : "text-sm text-foreground-muted"
           }
         >
           {workspaceLimit
@@ -186,15 +188,17 @@ export function UsageLimitRecoveryCard({
               : gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`
             : chatGptLimit
               ? (resetText ?? gt`Review your usage settings in ChatGPT.`)
-              : retryPending
-                ? gt`Usage limit reached. Waiting to retry.`
-                : resetDate !== null
-                  ? resumesUpcoming
-                    ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
-                    : resetPassed
-                      ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
-                      : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
-                  : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
+              : minimumTitle !== null && resetText !== null
+                ? resetText
+                : retryPending
+                  ? gt`Usage limit reached. Waiting to retry.`
+                  : resetDate !== null
+                    ? resumesUpcoming
+                      ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
+                      : resetPassed
+                        ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
+                        : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
+                    : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
         </Text>
         {workspaceLimit && isRetry && resumes && resetText !== null ? (
           <Text className="text-sm text-foreground-muted">{resetText}</Text>
