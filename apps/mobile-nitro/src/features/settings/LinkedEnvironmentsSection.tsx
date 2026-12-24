@@ -136,9 +136,7 @@ function LinkedEnvironments({ environmentId, environmentLabel }: SectionProps) {
   return (
     <GroupedSection
       title={m(msg("Linked environments"))}
-      footer={m(
-        msg`Agents on ${{ environment: environmentLabel }} can launch and drive threads on linked machines.`,
-      )}
+      footer={m(msg`Agents on ${{ environment: environmentLabel }} can work with threads there.`)}
     >
       {result._tag === "Failure" ? (
         <ProblemRow

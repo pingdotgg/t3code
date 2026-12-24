@@ -7794,8 +7794,6 @@
   "185bcce6f0b3b8d5": "Länka en miljö",
   "a8407ad2baaf4575": "Länka",
   "3142a6397a47397d": "Välj en dator",
-  "bde802179100013d": ["Parkopplingskoden skickas till ", ["destination"], ". Kontrollera att det är din dator."],
-  "ad38f2320a48cdbd": ["Agenter på ", ["environment"], " kan sedan starta trådar där, skriva till dem och vänta på dem."],
   "01e73558dca53712": "Åtkomst",
   "4c3a326123ea9638": ["Glömma ", ["label"], "?"],
   "1a0222ac33c01719": ["Agenter på ", ["environment"], " slutar arbeta där."],
@@ -7805,12 +7803,15 @@
   "135dc50eb50cd920": "Kunde inte glömma länken",
   "080d893e7dea4aba": "Länka igen",
   "1c1929d5704758d3": "Länkade miljöer",
-  "8c1e65a2013da81c": ["Agenter på ", ["environment"], " kan starta och styra trådar på länkade datorer."],
   "6ae265d3fb660da8": "Kunde inte läsa in länkade miljöer",
   "e0817800dcff657b": "Läser in länkade miljöer…",
   "ee59134e76452b6e": "Redan länkad. Om du länkar igen förnyas länken med den åtkomst du väljer.",
   "8814083b2c0276ea": [["days", "plural", { "one": ["Går ut om ", ["days"], " dag. Länka den igen för att förnya."], "other": ["Går ut om ", ["days"], " dagar. Länka den igen för att förnya."] }]],
-  "250ca362b79e9b25": "Skapa en parkopplingslänk på den datorn i Inställningar → Delning och åtkomst och klistra in koden här.",
-  "cd16c8239db25fae": ["Skapa en parkopplingslänk på ", ["label"], " i Inställningar → Delning och åtkomst och klistra in koden här."],
-  "45d4f0d764bf8e6b": "Slå bara på miljöer du litar på: de delar PR:er och åtkomst till versionshantering."
+  "45d4f0d764bf8e6b": "Slå bara på miljöer du litar på: de delar PR:er och åtkomst till versionshantering.",
+  "1c5a03f7dfcaaa29": "Skapa en parkopplingslänk där: Inställningar → Delning och åtkomst.",
+  "be76776d7847f568": ["Skapa en parkopplingslänk på ", ["label"], ": Inställningar → Delning och åtkomst."],
+  "f2b74e51fa214c33": ["Agenter på ", ["environment"], " kan arbeta med trådar där."],
+  "c2b314b4088fd929": ["Andra datorer når inte ", ["label"], " på den sparade adressen. Ange en annan."],
+  "32d1930040b35523": ["Koden skickas till ", ["destination"], ". Kontrollera att det är din dator."],
+  "a25679ec22b49778": ["Agenter på ", ["environment"], " kan då arbeta med trådar där."]
 }

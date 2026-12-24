@@ -7998,8 +7998,6 @@
   "185bcce6f0b3b8d5": "Vincular um ambiente",
   "a8407ad2baaf4575": "Vincular",
   "3142a6397a47397d": "Escolha uma máquina",
-  "bde802179100013d": ["O código de pareamento é enviado para ", ["destination"], ". Confira se é a sua máquina."],
-  "ad38f2320a48cdbd": ["Agentes em ", ["environment"], " poderão iniciar threads lá, enviar mensagens e esperar por elas."],
   "01e73558dca53712": "Acesso",
   "4c3a326123ea9638": ["Esquecer ", ["label"], "?"],
   "1a0222ac33c01719": ["Agentes em ", ["environment"], " deixam de trabalhar lá."],
@@ -8009,12 +8007,15 @@
   "135dc50eb50cd920": "Não foi possível esquecer o vínculo",
   "080d893e7dea4aba": "Vincular novamente",
   "1c1929d5704758d3": "Ambientes vinculados",
-  "8c1e65a2013da81c": ["Agentes em ", ["environment"], " podem iniciar e conduzir threads em máquinas vinculadas."],
   "6ae265d3fb660da8": "Não foi possível carregar os ambientes vinculados",
   "e0817800dcff657b": "Carregando ambientes vinculados…",
   "ee59134e76452b6e": "Já vinculado. Vincular novamente renova com o acesso escolhido.",
   "8814083b2c0276ea": [["days", "plural", { "one": ["Expira em ", ["days"], " dia. Vincule novamente para renovar."], "other": ["Expira em ", ["days"], " dias. Vincule novamente para renovar."] }]],
-  "250ca362b79e9b25": "Crie um link de pareamento nessa máquina em Configurações → Compartilhamento e acesso e cole o código aqui.",
-  "cd16c8239db25fae": ["Crie um link de pareamento em ", ["label"], " em Configurações → Compartilhamento e acesso e cole o código aqui."],
-  "45d4f0d764bf8e6b": "Ative só ambientes confiáveis: eles compartilham PRs e acesso ao controle de código."
+  "45d4f0d764bf8e6b": "Ative só ambientes confiáveis: eles compartilham PRs e acesso ao controle de código.",
+  "1c5a03f7dfcaaa29": "Crie lá um link de pareamento: Configurações → Compartilhamento e acesso.",
+  "be76776d7847f568": ["Crie um link de pareamento em ", ["label"], ": Configurações → Compartilhamento e acesso."],
+  "f2b74e51fa214c33": ["Agentes em ", ["environment"], " podem trabalhar com threads lá."],
+  "c2b314b4088fd929": ["Outras máquinas não alcançam ", ["label"], " no endereço salvo. Informe outro."],
+  "32d1930040b35523": ["O código é enviado para ", ["destination"], ". Confirme que é a sua máquina."],
+  "a25679ec22b49778": ["Agentes em ", ["environment"], " poderão trabalhar com threads lá."]
 }

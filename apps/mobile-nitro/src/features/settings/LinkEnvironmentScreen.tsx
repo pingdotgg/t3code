@@ -187,14 +187,14 @@ export function LinkEnvironmentScreen() {
               ? m(msg("Already linked. Linking again renews it with the access you pick."))
               : machine !== null && needsAddress
                 ? m(
-                    msg`This app has no address for ${{ label: machine.label }} that another machine can reach. Enter its https or Tailscale address.`,
+                    msg`Other machines can't reach ${{ label: machine.label }} at its saved address. Enter another.`,
                   )
                 : needsAddress && draft.address.trim() !== ""
                   ? m(
-                      msg`The pairing code is sent to ${{ destination: linkDestination(draft.address) }}. Check that this is your machine.`,
+                      msg`The code is sent to ${{ destination: linkDestination(draft.address) }}. Check that it's your machine.`,
                     )
                   : m(
-                      msg`Agents on ${{ environment: sourceLabel }} can then launch, message and wait on threads there.`,
+                      msg`Agents on ${{ environment: sourceLabel }} can then work with threads there.`,
                     )
           }
         >
@@ -282,13 +282,9 @@ export function LinkEnvironmentScreen() {
             key="code"
             footer={
               machine === null
-                ? m(
-                    msg(
-                      "Create a pairing link on that machine in Settings → Sharing & access, then paste its code here.",
-                    ),
-                  )
+                ? m(msg("Create a pairing link there: Settings → Sharing & access."))
                 : m(
-                    msg`Create a pairing link on ${{ label: machine.label }} in Settings → Sharing & access, then paste its code here.`,
+                    msg`Create a pairing link on ${{ label: machine.label }}: Settings → Sharing & access.`,
                   )
             }
           >

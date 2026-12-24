@@ -183,10 +183,10 @@ export function SettingsLinkEnvironmentRouteScreen({
             machine?.linked
               ? gt`Already linked. Linking again renews it with the access you pick.`
               : machine !== null && needsAddress
-                ? gt`This app has no address for ${{ label: machine.label }} that another machine can reach. Enter its https or Tailscale address.`
+                ? gt`Other machines can't reach ${{ label: machine.label }} at its saved address. Enter another.`
                 : needsAddress && draft.address.trim() !== ""
-                  ? gt`The pairing code is sent to ${{ destination: linkDestination(draft.address) }}. Check that this is your machine.`
-                  : gt`Agents on ${{ environment: sourceLabel }} can then launch, message and wait on threads there.`
+                  ? gt`The code is sent to ${{ destination: linkDestination(draft.address) }}. Check that it's your machine.`
+                  : gt`Agents on ${{ environment: sourceLabel }} can then work with threads there.`
           }
         >
           <SettingsSelectRow
@@ -259,8 +259,8 @@ export function SettingsLinkEnvironmentRouteScreen({
           <SettingsSection
             footer={
               machine === null
-                ? gt`Create a pairing link on that machine in Settings → Sharing & access, then paste its code here.`
-                : gt`Create a pairing link on ${{ label: machine.label }} in Settings → Sharing & access, then paste its code here.`
+                ? gt`Create a pairing link there: Settings → Sharing & access.`
+                : gt`Create a pairing link on ${{ label: machine.label }}: Settings → Sharing & access.`
             }
           >
             <ListInputRow

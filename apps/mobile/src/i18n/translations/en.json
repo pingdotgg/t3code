@@ -7542,8 +7542,6 @@
   "185bcce6f0b3b8d5": "Link an environment",
   "a8407ad2baaf4575": "Link",
   "3142a6397a47397d": "Choose a machine",
-  "bde802179100013d": ["The pairing code is sent to ", ["destination"], ". Check that this is your machine."],
-  "ad38f2320a48cdbd": ["Agents on ", ["environment"], " can then launch, message and wait on threads there."],
   "01e73558dca53712": "Access",
   "4c3a326123ea9638": ["Forget ", ["label"], "?"],
   "1a0222ac33c01719": ["Agents on ", ["environment"], " stop working there."],
@@ -7553,12 +7551,15 @@
   "135dc50eb50cd920": "Could not forget the link",
   "080d893e7dea4aba": "Link again",
   "1c1929d5704758d3": "Linked environments",
-  "8c1e65a2013da81c": ["Agents on ", ["environment"], " can launch and drive threads on linked machines."],
   "6ae265d3fb660da8": "Could not load linked environments",
   "e0817800dcff657b": "Loading linked environments…",
   "ee59134e76452b6e": "Already linked. Linking again renews it with the access you pick.",
   "8814083b2c0276ea": [["days", "plural", { "one": ["Expires in ", ["days"], " day. Link it again to renew."], "other": ["Expires in ", ["days"], " days. Link it again to renew."] }]],
-  "250ca362b79e9b25": "Create a pairing link on that machine in Settings → Sharing & access, then paste its code here.",
-  "cd16c8239db25fae": ["Create a pairing link on ", ["label"], " in Settings → Sharing & access, then paste its code here."],
-  "45d4f0d764bf8e6b": "Only turn on environments you trust: they share PRs and source control access."
+  "45d4f0d764bf8e6b": "Only turn on environments you trust: they share PRs and source control access.",
+  "1c5a03f7dfcaaa29": "Create a pairing link there: Settings → Sharing & access.",
+  "be76776d7847f568": ["Create a pairing link on ", ["label"], ": Settings → Sharing & access."],
+  "f2b74e51fa214c33": ["Agents on ", ["environment"], " can work with threads there."],
+  "c2b314b4088fd929": ["Other machines can't reach ", ["label"], " at its saved address. Enter another."],
+  "32d1930040b35523": ["The code is sent to ", ["destination"], ". Check that it's your machine."],
+  "a25679ec22b49778": ["Agents on ", ["environment"], " can then work with threads there."]
 }
