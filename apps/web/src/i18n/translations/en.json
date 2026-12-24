@@ -12552,5 +12552,8 @@
   "17fa7b92208c0ff6": [["environment"], " will free ", ["size"], " and need to download it again to use it."],
   "fb51c0ccd7fcaaf6": "Keep fewer skipped runs?",
   "572e72a6e6a687b3": ["Each workflow on ", ["environments"], " keeps its last ", ["count"], ". Older skipped runs are deleted."],
-  "b89a51bc3293ddf9": "Delete"
+  "b89a51bc3293ddf9": "Delete",
+  "18c38d0acecbeb81": "T3 Connect can hold requests for up to 24 hours while this environment is offline.",
+  "6f931c9ab8fa5f6e": "Empty placeholders",
+  "e861546c2df47d46": "Reason"
 }

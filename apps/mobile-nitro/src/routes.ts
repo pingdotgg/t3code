@@ -1,4 +1,6 @@
 import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTaskWebhookDeliveryId } from "@t3tools/contracts/scheduledTask";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
@@ -434,6 +436,16 @@ export type SettingsRoutes = {
     readonly taskId: string | null;
     /** A new task prefilled from this example. */
     readonly templateId?: ScheduledTaskTemplate["id"];
+  };
+  /** Recent requests to a webhook task's URL. */
+  ScheduledTaskDeliveries: {
+    readonly environmentId: EnvironmentId;
+    readonly taskId: ScheduledTaskId;
+  };
+  ScheduledTaskDelivery: {
+    readonly environmentId: EnvironmentId;
+    readonly taskId: ScheduledTaskId;
+    readonly deliveryId: ScheduledTaskWebhookDeliveryId;
   };
   ScheduledTaskBranch: undefined;
   ScheduledTaskThread: undefined;

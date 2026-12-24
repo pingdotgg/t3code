@@ -9,6 +9,11 @@ export interface WebhookAddress {
   readonly note: string | null;
 }
 
+/** For a public URL, which T3 Connect forwards. Whether it holds requests is set per environment. */
+export const WEBHOOK_HOLD_NOTE = msg(
+  "T3 Connect can hold requests for up to 24 hours while this environment is offline.",
+);
+
 export function webhookAddress(
   endpoint: ScheduledTaskWebhookEndpoint,
   httpBaseUrl: string | null,

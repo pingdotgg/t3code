@@ -13086,5 +13086,8 @@
   "17fa7b92208c0ff6": ["Se liberarán ", ["size"], " en ", ["environment"], ". Para volver a usar el modelo, tendrás que descargarlo de nuevo."],
   "fb51c0ccd7fcaaf6": "¿Conservar menos ejecuciones omitidas?",
   "572e72a6e6a687b3": ["Cada flujo de trabajo en ", ["environments"], " conserva sus últimas ", ["count"], ". Las ejecuciones omitidas anteriores se eliminan."],
-  "b89a51bc3293ddf9": "Eliminar"
+  "b89a51bc3293ddf9": "Eliminar",
+  "18c38d0acecbeb81": "T3 Connect puede retener solicitudes hasta 24 horas mientras este entorno está sin conexión.",
+  "6f931c9ab8fa5f6e": "Marcadores vacíos",
+  "e861546c2df47d46": "Motivo"
 }

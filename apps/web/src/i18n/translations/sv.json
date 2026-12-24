@@ -12826,5 +12826,8 @@
   "17fa7b92208c0ff6": ["Det frigörs ", ["size"], " på ", ["environment"], ". Modellen måste hämtas igen för att kunna användas."],
   "fb51c0ccd7fcaaf6": "Behålla färre överhoppade körningar?",
   "572e72a6e6a687b3": ["Varje arbetsflöde på ", ["environments"], " behåller sina senaste ", ["count"], ". Äldre överhoppade körningar tas bort."],
-  "b89a51bc3293ddf9": "Ta bort"
+  "b89a51bc3293ddf9": "Ta bort",
+  "18c38d0acecbeb81": "T3 Connect kan hålla förfrågningar i upp till 24 timmar medan den här miljön är offline.",
+  "6f931c9ab8fa5f6e": "Tomma platshållare",
+  "e861546c2df47d46": "Orsak"
 }

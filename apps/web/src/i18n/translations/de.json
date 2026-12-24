@@ -13340,5 +13340,8 @@
   "17fa7b92208c0ff6": ["Auf ", ["environment"], " werden ", ["size"], " frei. Um das Modell wieder zu verwenden, muss es erneut heruntergeladen werden."],
   "fb51c0ccd7fcaaf6": "Weniger übersprungene Läufe behalten?",
   "572e72a6e6a687b3": ["Jeder Workflow auf ", ["environments"], " behält die letzten ", ["count"], ". Ältere übersprungene Läufe werden gelöscht."],
-  "b89a51bc3293ddf9": "Löschen"
+  "b89a51bc3293ddf9": "Löschen",
+  "18c38d0acecbeb81": "T3 Connect kann Anfragen bis zu 24 Stunden zurückhalten, solange diese Umgebung offline ist.",
+  "6f931c9ab8fa5f6e": "Leere Platzhalter",
+  "e861546c2df47d46": "Grund"
 }

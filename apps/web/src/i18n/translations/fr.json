@@ -13145,5 +13145,8 @@
   "17fa7b92208c0ff6": ["La suppression libérera ", ["size"], " sur ", ["environment"], ". Il faudra télécharger à nouveau le modèle pour le réutiliser."],
   "fb51c0ccd7fcaaf6": "Conserver moins d’exécutions ignorées ?",
   "572e72a6e6a687b3": ["Chaque workflow sur ", ["environments"], " conserve ses ", ["count"], " dernières. Les exécutions ignorées plus anciennes sont supprimées."],
-  "b89a51bc3293ddf9": "Supprimer"
+  "b89a51bc3293ddf9": "Supprimer",
+  "18c38d0acecbeb81": "T3 Connect peut conserver les requêtes jusqu’à 24 heures pendant que cet environnement est hors ligne.",
+  "6f931c9ab8fa5f6e": "Champs vides",
+  "e861546c2df47d46": "Raison"
 }

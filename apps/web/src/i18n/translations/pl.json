@@ -13879,5 +13879,8 @@
   "17fa7b92208c0ff6": ["W środowisku ", ["environment"], " zwolni się ", ["size"], " miejsca. Ponowne użycie modelu będzie wymagało ponownego pobrania."],
   "fb51c0ccd7fcaaf6": "Zachować mniej pominiętych uruchomień?",
   "572e72a6e6a687b3": ["Każdy przepływ pracy na ", ["environments"], " zachowuje ostatnie ", ["count"], ". Starsze pominięte uruchomienia są usuwane."],
-  "b89a51bc3293ddf9": "Usuń"
+  "b89a51bc3293ddf9": "Usuń",
+  "18c38d0acecbeb81": "T3 Connect może przechować żądania do 24 godzin, gdy to środowisko jest offline.",
+  "6f931c9ab8fa5f6e": "Puste symbole zastępcze",
+  "e861546c2df47d46": "Powód"
 }
