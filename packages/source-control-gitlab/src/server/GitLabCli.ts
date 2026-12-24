@@ -263,6 +263,28 @@ export class GitLabMergeRequestBodyReadError extends Schema.TaggedError<GitLabMe
   }
 }
 
+export class GitLabRepositoryAddressError extends Schema.TaggedError<GitLabRepositoryAddressError>()(
+  "GitLabRepositoryAddressError",
+  {
+    operation: Schema.Literal("getRepositoryCloneUrls"),
+    command: Schema.Literal("glab"),
+    cwd: Schema.String,
+    repository: Schema.String,
+  },
+) {
+  get detail(): string {
+    return `${this.repository} names no repository. Check the address and try again.`;
+  }
+
+  get userFacingDetail(): string {
+    return this.detail;
+  }
+
+  override get message(): string {
+    return `GitLab CLI failed in ${this.operation}: ${this.detail}`;
+  }
+}
+
 export const GitLabCliError = Schema.Union([
   GitLabCliUnavailableError,
   GitLabCliAuthenticationError,
@@ -274,6 +296,7 @@ export const GitLabCliError = Schema.Union([
   GitLabRepositoryDecodeError,
   GitLabNamespaceDecodeError,
   GitLabMergeRequestBodyReadError,
+  GitLabRepositoryAddressError,
 ]);
 export type GitLabCliError = typeof GitLabCliError.Type;
 
@@ -462,10 +485,11 @@ function parseRepositoryPath(repository: string): {
   return { namespacePath, projectPath };
 }
 
+/** Null when the repository is a web address that names no project. */
 function parseRepositoryLookup(repository: string): {
   readonly host: string | null;
   readonly projectPath: string;
-} {
+} | null {
   const trimmed = repository.trim();
   if (!/^https?:\/\//i.test(trimmed)) return { host: null, projectPath: repository };
   try {
@@ -474,11 +498,9 @@ function parseRepositoryLookup(repository: string): {
       .replace(/\/-(?:\/.*)?$/, "")
       .replace(/^\/+|\/+$/g, "")
       .replace(/\.git$/, "");
-    return projectPath.length === 0
-      ? { host: null, projectPath: repository }
-      : { host: url.host, projectPath };
+    return projectPath.length === 0 ? null : { host: url.host, projectPath };
   } catch {
-    return { host: null, projectPath: repository };
+    return null;
   }
 }
 
@@ -764,7 +786,20 @@ export const make = Effect.gen(function* () {
       );
     }),
     getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function (input) {
-      const { host, projectPath } = parseRepositoryLookup(input.repository);
+      const lookup = parseRepositoryLookup(input.repository);
+      if (lookup === null) {
+        return Effect.fail(
+          new GitLabRepositoryAddressError({
+            operation: "getRepositoryCloneUrls",
+            command: "glab",
+            cwd: input.cwd,
+            repository: SourceControlProvider.transportSafeSourceControlErrorValue(
+              input.repository,
+            ),
+          }),
+        );
+      }
+      const { host, projectPath } = lookup;
       return execute({
         cwd: input.cwd,
         ...(host === null ? {} : { callerNamedHost: host }),
