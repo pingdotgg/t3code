@@ -718,7 +718,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "speech-language",
     title: msg("Transcription language"),
     to: "/settings/voice",
-    searchTerms: [msg("speech voice translate english auto detect")],
+    searchTerms: [msg("Translate to English"), msg("speech voice translate english auto detect")],
   },
   {
     id: "speech-dictionary",
@@ -795,7 +795,11 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "speech-hardware",
     title: msg("Transcription hardware and model unloading"),
     to: "/settings/voice",
-    searchTerms: [msg("speech voice stt advanced gpu cpu acceleration memory unload idle")],
+    searchTerms: [
+      msg("Unload model"),
+      msg("Model memory"),
+      msg("speech voice stt advanced gpu cpu acceleration memory unload idle"),
+    ],
   },
   {
     id: "speech-streaming",
