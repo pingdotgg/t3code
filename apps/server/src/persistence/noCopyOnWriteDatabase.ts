@@ -54,6 +54,7 @@ export const replaceDatabaseFile = Effect.fn("replaceDatabaseFile")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const directory = path.dirname(dbPath);
   const close = (db: NodeSqlite.DatabaseSync) =>
     Effect.sync(() => {
       if (db.isOpen) db.close();
@@ -88,11 +89,21 @@ export const replaceDatabaseFile = Effect.fn("replaceDatabaseFile")(function* (
       catch: (cause) => new DatabaseRewriteError({ stage: "copy", dbPath, cause }),
     });
     yield* sync(copyPath, "r+");
-    // Mark the folder first: a crash after the rename must not leave new WALs copy-on-write.
-    yield* Effect.promise(() => markNoCopyOnWrite(path.dirname(dbPath)));
-    yield* fs.rename(copyPath, dbPath);
+    yield* Effect.gen(function* () {
+      yield* Effect.promise(() => markNoCopyOnWrite(directory));
+      // The WAL takes the folder's flag, and an update backup cannot clone files whose flags differ.
+      const [folder, copy] = yield* Effect.promise(() =>
+        Promise.all([isNoCopyOnWrite(directory), isNoCopyOnWrite(copyPath)]),
+      );
+      if (folder !== copy) return yield* new DatabaseRewriteError({ stage: "flag", dbPath });
+      yield* fs.rename(copyPath, dbPath);
+    }).pipe(
+      Effect.onError(() => Effect.promise(() => setNoCopyOnWrite(directory, false))),
+      // A stop during the rename must not unmark the folder of the new file.
+      Effect.uninterruptible,
+    );
     // Until the rename is durable, a crash could pair the old file with the new one's WAL.
-    yield* sync(path.dirname(dbPath), "r");
+    yield* sync(directory, "r");
   }).pipe(
     Effect.catchTags({
       PlatformError: (cause) =>
@@ -110,21 +121,26 @@ const rewrite = Effect.fn("rewriteNoCopyOnWriteDatabase")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const directory = path.dirname(dbPath);
   const copyPath = `${dbPath}.no-cow`;
   // An earlier attempt that was killed can have left a partial copy.
   yield* fs.remove(copyPath, { force: true });
   const { bavail, bsize } = yield* Effect.tryPromise({
-    try: () => NodeFSP.statfs(path.dirname(dbPath)),
+    try: () => NodeFSP.statfs(directory),
     catch: (cause) => new DatabaseRewriteError({ stage: "space", dbPath, cause }),
   });
   if (bavail * bsize < size + HEADROOM_BYTES) {
     return yield* new DatabaseRewriteError({ stage: "space", dbPath });
   }
   yield* Effect.gen(function* () {
-    yield* fs.writeFile(copyPath, new Uint8Array(), { flag: "wx", mode: 0o600 });
+    // The copy takes its flag from the folder. If the folder cannot be marked, every start would copy
+    // the database for nothing. It stays unmarked during the copy, in case that is killed.
+    yield* Effect.promise(() => markNoCopyOnWrite(directory)).pipe(
+      Effect.andThen(fs.writeFile(copyPath, new Uint8Array(), { flag: "wx", mode: 0o600 })),
+      Effect.ensuring(Effect.promise(() => setNoCopyOnWrite(directory, false))),
+      Effect.uninterruptible,
+    );
     yield* fs.chmod(copyPath, mode & 0o777);
-    yield* Effect.promise(() => setNoCopyOnWrite(copyPath, true));
-    // Without a working chattr every start would copy the database for nothing.
     if (!(yield* Effect.promise(() => isNoCopyOnWrite(copyPath)))) {
       return yield* new DatabaseRewriteError({ stage: "flag", dbPath });
     }
@@ -159,7 +175,6 @@ export const useNoCopyOnWriteDatabase = Effect.fn("useNoCopyOnWriteDatabase")(
     yield* Effect.log(formatDatabaseMigrationProgress(STEP)).pipe(
       Effect.annotateLogs({ step: "turn off btrfs copy-on-write for the database" }),
     );
-
     yield* rewrite(dbPath, Number(size), mode).pipe(
       Effect.ensuring(Ref.set(progress.value.current, null)),
       Effect.ensuring(

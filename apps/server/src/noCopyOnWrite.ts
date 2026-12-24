@@ -25,12 +25,14 @@ const run = (command: string, args: ReadonlyArray<string>) =>
  * ioctl, so this runs chattr. Btrfs refuses reflinks between No_COW and copy-on-write files.
  */
 export async function markNoCopyOnWrite(directory: string): Promise<void> {
-  if (await onBtrfs(directory)) await run("chattr", ["+C", directory]);
+  await setNoCopyOnWrite(directory, true);
 }
 
-/** Btrfs only changes the flag on empty files. */
+/** Btrfs only changes the flag on empty files and on directories. */
 export async function setNoCopyOnWrite(file: string, enabled: boolean): Promise<void> {
-  if (await onBtrfs(file)) await run("chattr", [enabled ? "+C" : "-C", file]);
+  if (!(await onBtrfs(file))) return;
+  // chattr refuses symlinks.
+  await run("chattr", [enabled ? "+C" : "-C", await NodeFSP.realpath(file).catch(() => file)]);
 }
 
 export async function isNoCopyOnWrite(file: string): Promise<boolean> {
