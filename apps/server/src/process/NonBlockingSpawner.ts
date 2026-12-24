@@ -303,7 +303,8 @@ const findExecutable = Effect.fnUntraced(function* (
       NodeFS.constants.X_OK,
       cwd,
     );
-  const search = candidates.join("\0");
+  // A script skipped on the way can have an interpreter relative to the cwd.
+  const search = [cwd ?? "", ...candidates].join("\0");
   const found = searches.get(search);
   if (found !== undefined) {
     if ((yield* checkCandidate(found)) === undefined) return;
