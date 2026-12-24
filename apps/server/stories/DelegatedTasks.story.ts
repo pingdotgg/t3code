@@ -1,7 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
+import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+
+const remoteChild = {
+  environmentId: EnvironmentId.make("box"),
+  threadId: Thread.ref("remote"),
+  label: "Box",
+};
 
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
@@ -93,7 +100,11 @@ describe("Spec: Delegated Completion Delivery", () => {
         // First child finishes while parent is running; provider declines live steer -> queues wake.
         Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
         Story.emit(Provider.turnCompleted(first)),
-        Story.call(Provider.steerTurn, { threadId: parent, text: taskReference }),
+        Story.call(Provider.steerTurn, {
+          threadId: parent,
+          text: taskReference,
+          delegatedCompletion: true,
+        }),
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
 
         // Second child finishes while wake is queued -> batched into the same queued wake.
@@ -155,6 +166,69 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.completionDelivery?.state, "disposed");
         }),
+      );
+    },
+  );
+
+  it.effect.each(["interrupt", "stop"] as const)(
+    "[#64596] a shared remote reply survives a turn interrupt but not Stop (%s)",
+    (action) => {
+      const parent = Thread.ref("shared-reply");
+      const answer = RunId.make("run:answer");
+      const stop = action === "stop";
+      return story(
+        Story.runningTurn(parent, "ask about docs"),
+        Story.when(Thread.delegate(parent, "docs", { remoteChild })),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.send(parent, "ask about tests")),
+        Story.turnStarts(parent),
+        Story.when(Thread.delegate(parent, "tests", { remoteChild })),
+
+        // Both follow-ups landed in one remote turn. The second caller claims its reply first.
+        Story.when(Thread.completeRemoteDelegated(parent, 1, answer, "BOTH_DONE")),
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.when(Thread.completeRemoteDelegated(parent, 0, answer, "BOTH_DONE")),
+        Story.when(Thread.interrupt(parent, { holdQueue: stop })),
+        Story.turnInterrupts(parent),
+        ...(stop
+          ? []
+          : [Story.turnStarts(parent, /BOTH_DONE/), Story.emit(Provider.turnCompleted(parent))]),
+        Story.projection(parent, ({ subagents }) => {
+          assert.deepEqual(
+            subagents.map((task) => task.completionDelivery?.state),
+            [stop ? "disposed" : "delivered", "disposed"],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#64596] an interrupted wake hands its shared remote reply back to its parent run",
+    () => {
+      const parent = Thread.ref("shared-wake-reply");
+      const answer = RunId.make("run:answer");
+      return story(
+        Story.runningTurn(parent, "ask about docs and build"),
+        Story.when(Thread.delegate(parent, "docs", { remoteChild })),
+        Story.when(Thread.delegate(parent, "build", { remoteChild })),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(
+          Thread.completeRemoteDelegated(parent, 1, RunId.make("run:build"), "BUILD_DONE"),
+        ),
+        Story.turnStarts(parent, /BUILD_DONE/),
+        Story.when(Thread.delegate(parent, "tests", { remoteChild })),
+
+        // The wake's own follow-up claims the reply that the first run also waits for.
+        Story.when(Thread.completeRemoteDelegated(parent, 2, answer, "BOTH_DONE")),
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.when(Thread.completeRemoteDelegated(parent, 0, answer, "BOTH_DONE")),
+        Story.when(Thread.interrupt(parent, { holdQueue: false })),
+        Story.turnInterrupts(parent),
+        Story.turnStarts(parent, /BOTH_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
       );
     },
   );

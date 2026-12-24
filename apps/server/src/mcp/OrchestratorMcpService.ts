@@ -59,6 +59,7 @@ import {
   type OrchestratorMcpThreadListInput,
   type OrchestratorMcpThreadListItem,
   type OrchestratorMcpThreadListResult,
+  type OrchestratorMcpThreadListRow,
   type OrchestratorMcpThreadReadInput,
   type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
@@ -86,7 +87,10 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts/server";
-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings as ServerSettingsValues,
+} from "@t3tools/contracts/settings";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   getProviderOptionCurrentValue,
@@ -173,6 +177,7 @@ import {
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
+  withoutAgentModePicks,
 } from "./delegatedTaskModes.ts";
 import {
   assertSendableThread,
@@ -600,6 +605,30 @@ function knownOptions(
   return options.filter((option) => descriptors.some((descriptor) => descriptor.id === option.id));
 }
 
+const selectsModel = (selection: ModelSelection, provider: ServerProvider, model: string) =>
+  selection.instanceId === provider.instanceId &&
+  (advertisedModel(provider, selection.model)?.slug ?? selection.model) ===
+    (advertisedModel(provider, model)?.slug ?? model);
+
+/**
+ * The options the user saved with their default or fallback model, when a delegated task runs that
+ * model. An agent's own mode is left out: a saved one must not widen what the task may do.
+ */
+export function savedModelOptions(
+  settings: Pick<ServerSettingsValues, "defaultModelSelection" | "fallbackModelSelection">,
+  provider: ServerProvider,
+  model: string,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  const saved = [settings.defaultModelSelection, settings.fallbackModelSelection].find(
+    (selection) => selection !== null && selectsModel(selection, provider, model),
+  );
+  const descriptors = advertisedModel(provider, model)?.capabilities?.optionDescriptors;
+  return withoutAgentModePicks(
+    knownOptions(withLegacyUltracodeEffort(descriptors, saved?.options), descriptors),
+    descriptors ?? [],
+  );
+}
+
 /** Skip checks without descriptors; reject duplicate IDs because consumers disagree on precedence. */
 function invalidOptionSelections(
   selections: ReadonlyArray<ProviderOptionSelection>,
@@ -682,6 +711,10 @@ function taskStatusForRun(
     case undefined:
       return "running";
   }
+}
+
+function workingTaskStatus(runStatus: OrchestrationV2Run["status"]) {
+  return runStatus === "queued" || runStatus === "starting" ? runStatus : "running";
 }
 
 function delegatedTaskRun(
@@ -1179,6 +1212,60 @@ function listItemFromShell(
   };
 }
 
+const withoutUnset = <T extends object>(fields: T) =>
+  Object.fromEntries(
+    Object.entries(fields).filter(
+      ([, value]) => Boolean(value) && !(Array.isArray(value) && value.length === 0),
+    ),
+  ) as Partial<T>;
+
+/**
+ * A listed thread for the caller. Only a thread's agent gets the short row: the CLI and linked
+ * environments can run an older version, whose schema needs every field.
+ */
+export function threadListRowFor(
+  scope: Pick<McpInvocationScope, "thread">,
+  listedProjectId: ProjectId | null,
+  item: OrchestratorMcpThreadListRow,
+): OrchestratorMcpThreadListRow {
+  if (scope.thread === undefined) return item;
+  const {
+    projectId,
+    latestRunId: _latestRunId,
+    interactionMode,
+    linkedPullRequest,
+    pullRequests,
+    pullRequestCount,
+    openPullRequestCount,
+    settled: _settled,
+    snoozed: _snoozed,
+    pinned,
+    blockedOnThreadWait,
+    pendingBackgroundTasks,
+    waitingForInput,
+    parentThreadId,
+    relationshipToParent,
+    ...row
+  } = item;
+  return {
+    ...row,
+    ...(projectId === listedProjectId ? {} : { projectId }),
+    ...(interactionMode === "default" ? {} : { interactionMode }),
+    ...withoutUnset({
+      linkedPullRequest,
+      pullRequests,
+      pullRequestCount,
+      openPullRequestCount,
+      pinned,
+      blockedOnThreadWait,
+      pendingBackgroundTasks,
+      waitingForInput,
+      parentThreadId,
+      relationshipToParent,
+    }),
+  };
+}
+
 function detailActiveRunId(
   shell: OrchestrationV2ThreadShell,
   projection: Pick<OrchestrationV2ThreadProjection, "runs">,
@@ -1610,7 +1697,7 @@ function timelineItemsWithinBudget(
  */
 function threadListRowsWithinBudget(
   envelope: Omit<OrchestratorMcpThreadListResult, "threads" | "nextCursor">,
-  rows: ReadonlyArray<OrchestratorMcpThreadListItem>,
+  rows: ReadonlyArray<OrchestratorMcpThreadListRow>,
 ): number {
   // The page ends with `null` or a cursor below `total`: count the wider of the two.
   let bytes = Math.max(
@@ -2197,16 +2284,22 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const inheritsOptions =
-      instanceId === inheritedSelection.instanceId &&
-      (advertised?.slug ?? model) ===
-        (advertisedModel(provider, inheritedSelection.model)?.slug ?? inheritedSelection.model);
-    let options = inheritsOptions
-      ? knownOptions(
-          withLegacyUltracodeEffort(descriptors, inheritedSelection.options),
-          descriptors,
-        )
-      : undefined;
+    let options: ReadonlyArray<ProviderOptionSelection> | undefined;
+    if (selectsModel(inheritedSelection, provider, model)) {
+      options = knownOptions(
+        withLegacyUltracodeEffort(descriptors, inheritedSelection.options),
+        descriptors,
+      );
+    } else if (input.skipProjectEnablementFilter !== true) {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      options = savedModelOptions(
+        resolveProjectSettings(settings, input.parent.thread.projectId).settings,
+        provider,
+        model,
+      );
+    }
     if (requestedOptions !== undefined || antigravityTarget !== undefined) {
       const selections = new Map(
         (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [
@@ -2360,9 +2453,7 @@ const make = Effect.gen(function* () {
             task.cancelledRunId !== undefined && runStatus === "completed"
             ? "interrupted"
             : runStatus
-          : runStatus === "queued" || runStatus === "starting"
-            ? runStatus
-            : "running";
+          : workingTaskStatus(runStatus);
     // Fetch assistant transcript records only when deriving an unstored result or a distinct follow-up summary.
     const summaryRun =
       task.result === null && isTerminalTaskStatus(status) ? taskResultRun : undefined;
@@ -2594,9 +2685,10 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
-        ? (yield* remoteDelegation.runStatus(scope, task)) === "starting"
-          ? "starting"
-          : "running"
+        ? workingTaskStatus(
+            (yield* remoteDelegation.runStatus(scope, task)) ??
+              (task.status === "pending" ? "queued" : "running"),
+          )
         : task.status === "completed" ||
             task.status === "failed" ||
             task.status === "cancelled" ||
@@ -4244,7 +4336,7 @@ const make = Effect.gen(function* () {
       const currentThreadId = parent?.thread.id ?? null;
       const progress = yield* childProgress(parent?.thread.id, page, nowMs);
       const rows = page.map((shell) => {
-        const row = listItemFromShell(scope, shell, nowMs);
+        const row = threadListRowFor(scope, projectId, listItemFromShell(scope, shell, nowMs));
         const delegatedTask = progress.get(shell.id);
         return delegatedTask === undefined ? row : { ...row, delegatedTask };
       });

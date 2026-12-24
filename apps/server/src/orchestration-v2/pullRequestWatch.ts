@@ -13,6 +13,8 @@ import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps evaluatePullRequestWatch pure.
+import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -80,8 +82,24 @@ const decodeCodexProgress = Schema.decodeUnknownOption(
   ),
 );
 
-function isReviewAcknowledgement(remark: PullRequestComment): boolean {
-  const login = remark.author?.login.toLowerCase().replace(/\[bot\]$/, "");
+const botLogin = (remark: PullRequestComment) =>
+  remark.author?.login.toLowerCase().replace(/\[bot\]$/, "");
+
+/** Identifies the failed pre-merge checks in a CodeRabbit summary; null when it lists none. */
+function preMergeFailuresDigest(body: string): string | null {
+  const start = body.indexOf("Failed checks");
+  if (start === -1) return null;
+  const end = body.indexOf("<!-- pre_merge_checks_walkthrough_end -->", start);
+  return NodeCrypto.createHash("sha256")
+    .update(body.slice(start, end === -1 ? undefined : end))
+    .digest("base64url");
+}
+
+function isReviewAcknowledgement(
+  remark: PullRequestComment,
+  reported: ThreadPullRequestWatch["reportedPreMergeFailures"],
+): boolean {
+  const login = botLogin(remark);
   if (login === "chatgpt-codex-connector" && remark.kind === "issue-comment") {
     const header = remark.body.slice(0, 2_000);
     const state =
@@ -94,12 +112,25 @@ function isReviewAcknowledgement(remark: PullRequestComment): boolean {
       Option.isSome(decodeCodexProgress(state))
     );
   }
-  return (
-    login === "coderabbitai" &&
+  if (login !== "coderabbitai") return false;
+  if (
     /<!-- This is an auto-generated reply by CodeRabbit -->[\s\S]*?<summary>[^\p{L}<]*Actions? performed<\/summary>\s*(?:<dl>\s*<dd>\s*<br>\s*)?(?:Full review|Review) triggered\./u.test(
       remark.body.slice(0, 1_000),
     )
-  );
+  ) {
+    return true;
+  }
+  // Other notices share this marker, such as "Too many files!", which the agent can act on.
+  if (
+    !/<!-- This is an auto-generated comment: rate limited by coderabbit\.ai -->\s*> \[!WARNING\]\s*> ## Review limit reached\s/.test(
+      remark.body.slice(0, 2_000),
+    )
+  ) {
+    return false;
+  }
+  // The notice sits above the last walkthrough, whose failed checks may not have been reported.
+  const failures = preMergeFailuresDigest(remark.body);
+  return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
 
 export function evaluatePullRequestWatch(
@@ -315,7 +346,16 @@ export function evaluatePullRequestWatch(
       remark.author?.login.toLowerCase() !== own
     );
   });
-  const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
+  let reportedPreMergeFailures = watch.reportedPreMergeFailures;
+  const actionable = fresh.filter(
+    (remark) => !isReviewAcknowledgement(remark, watch.reportedPreMergeFailures),
+  );
+  for (const remark of actionable) {
+    if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;
+    const digest = preMergeFailuresDigest(remark.body);
+    if (digest !== null) reportedPreMergeFailures = { remarkId: remark.id, digest };
+    else if (reportedPreMergeFailures?.remarkId === remark.id) reportedPreMergeFailures = undefined;
+  }
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
@@ -371,6 +411,7 @@ export function evaluatePullRequestWatch(
       awaitingApproval,
       remarksThrough,
       remarkIds,
+      ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
       conflicting,
       rebaseRequired,
       mergeQueueRemovalId,

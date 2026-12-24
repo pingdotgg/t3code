@@ -940,9 +940,42 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
   });
 
-  it("keeps other replies and outcomes actionable beside CodeRabbit review progress", () => {
+  it("reports a CodeRabbit limit notice only when its failed checks are news", () => {
+    const limit =
+      "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n\n> [!WARNING]\n> ## Review limit reached\n";
+    const docs = "Failed checks (1 warning)\n| Docstring Coverage |";
+    const title = "Failed checks (1 warning)\n| Title check |";
+    let watching = watch();
+    const wakes = [
+      docs,
+      limit + docs,
+      limit + title,
+      limit + title,
+      "All passed",
+      limit + title,
+    ].map((body, minute) => {
+      const report = evaluatePullRequestWatch(watching, detail(), [
+        {
+          ...remark("coderabbitai[bot]", "2026-10-02T12:05:00Z", body),
+          id: "summary",
+          kind: "issue-comment",
+          editedAt: `2026-10-02T12:1${minute}:00Z`,
+        },
+      ]);
+      watching = report.next;
+      return report.changes.length;
+    });
+    assert.deepEqual(wakes, [1, 0, 1, 0, 1, 1]);
+  });
+
+  it("keeps other replies and outcomes actionable beside CodeRabbit progress and limit notices", () => {
+    const limitMarker = "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->";
+    const limitNotice = `${limitMarker}\n\n> [!WARNING]\n> ## Review limit reached\n> \n> Wait.`;
     const bodies = [
       codeRabbitReply("Full review triggered.", "Actions performed"),
+      limitNotice,
+      `${limitNotice.padEnd(2_500)}\n<summary>❌ Failed checks (1 warning)</summary>`,
+      `${limitMarker}\n\n> [!IMPORTANT]\n> ## Review skipped\n> \n> Too many files!`,
       codeRabbitReply("Unable to review.", "Action not completed"),
       codeRabbitReply("Here is the answer to your question."),
       "Review triggered.",
@@ -960,7 +993,7 @@ describe("evaluatePullRequestWatch", () => {
       remark("reviewer", "2026-10-02T12:06:00Z", bodies[0]),
     ];
     const report = evaluatePullRequestWatch(watch(), detail(), comments);
-    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: comments.slice(1) }]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: comments.slice(2) }]);
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
