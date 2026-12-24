@@ -3734,6 +3734,7 @@ export function makeClaudeUserMessage(input: {
   readonly skills?: ReadonlyMap<string, ClaudeSkillTarget>;
   readonly skillMentionsFrom?: number;
   readonly uuid?: SDKUserMessage["uuid"];
+  readonly origin?: SDKUserMessage["origin"] | undefined;
 }): SDKUserMessage {
   // Claude expands a skill only when `/name` starts the last text block.
   // Keep the whole request before that block; see ClaudeSkillDispatch.
@@ -3761,7 +3762,19 @@ export function makeClaudeUserMessage(input: {
     parent_tool_use_id: null,
     ...(input.priority === undefined ? {} : { priority: input.priority }),
     ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
+    ...(input.origin === undefined ? {} : { origin: input.origin }),
   };
+}
+
+// Claude Code arms artifact comment auto-replies and the `ultracode` keyword only for human-origin prompts.
+// The mark covers the whole prompt, so one that also carries T3's notes or earlier history goes without it.
+function claudePromptOrigin(input: {
+  readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
+  readonly inlineContextLength?: number;
+}): SDKUserMessage["origin"] {
+  return input.message.typedByUser === true && input.inlineContextLength === undefined
+    ? { kind: "human" }
+    : undefined;
 }
 
 // Never decode streams just to enforce a provider limit. Only accept an explicit,
@@ -3980,8 +3993,10 @@ const withClaudeAppContext = (
   const bytes = Buffer.byteLength(encodeClaudeJson(contextBlocks));
   reservation.budget.pending.bytes += bytes;
   reservation.bytes += bytes;
+  // The notes are not the user's words, so the prompt loses its human mark.
+  const { origin: _origin, ...unmarked } = message;
   return {
-    ...message,
+    ...unmarked,
     message: {
       ...message.message,
       content: [
@@ -3997,6 +4012,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly priority?: SDKUserMessage["priority"];
   readonly uuid?: SDKUserMessage["uuid"];
+  readonly origin?: SDKUserMessage["origin"] | undefined;
   readonly attachmentsDir: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
@@ -4012,6 +4028,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
         : { skillMentionsFrom: input.skillMentionsFrom }),
       ...(input.priority === undefined ? {} : { priority: input.priority }),
       ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
+      ...(input.origin === undefined ? {} : { origin: input.origin }),
     });
     const bytes = Buffer.byteLength(encodeClaudeJson(message.message.content));
     input.pdfReservation.budget.pending.bytes += bytes;
@@ -4181,6 +4198,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
     parent_tool_use_id: null,
     ...(input.priority === undefined ? {} : { priority: input.priority }),
     ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
+    ...(input.origin === undefined ? {} : { origin: input.origin }),
   } satisfies SDKUserMessage;
 });
 
@@ -17086,6 +17104,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       pdfReservation,
                       ...(skills === undefined ? {} : { skills }),
                       uuid: promptUuid,
+                      origin: claudePromptOrigin(turnInput),
                     }).pipe(
                       Effect.map((message) => {
                         const withContext = withClaudeAppContext(
@@ -17715,6 +17734,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // "now" can interrupt a reply or a tool that cannot move to the background.
               priority: "next",
               uuid: steerUuid,
+              origin: claudePromptOrigin(turnInput),
               attachmentsDir,
               fileSystem,
               pdfReservation,

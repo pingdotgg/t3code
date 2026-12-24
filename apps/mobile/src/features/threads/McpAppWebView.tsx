@@ -7,6 +7,7 @@ import {
   type TurnItemId,
   CommandId,
   MessageId,
+  NOT_TYPED_MESSAGE_ID_PREFIX,
 } from "@t3tools/contracts/baseSchemas";
 import {
   makeMcpAppHost,
@@ -422,7 +423,7 @@ export function ThreadMcpApp(props: {
         await enqueueThreadOutboxMessage({
           environmentId: latest.current.props.environmentId,
           threadId: latest.current.props.conversationThreadId,
-          messageId: MessageId.make(uuidv4()),
+          messageId: MessageId.make(`${NOT_TYPED_MESSAGE_ID_PREFIX}${uuidv4()}`),
           commandId: CommandId.make(uuidv4()),
           text,
           attachments: [],

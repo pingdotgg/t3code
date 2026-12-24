@@ -15006,6 +15006,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
+    const editedSource =
+      command.creationSource === undefined ? {} : { creationSource: command.creationSource };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
     yield* emitEvent({
       type: "message.updated",
@@ -15018,6 +15020,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
         text: command.text,
         ...editedAttachments,
+        ...editedSource,
         ...(command.context ? { context: command.context } : {}),
         updatedAt: now,
       }),
@@ -15034,6 +15037,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...queuedTurnItem,
           text: command.text,
           ...editedAttachments,
+          ...editedSource,
           ...(command.context ? { context: command.context } : {}),
           updatedAt: now,
         }),

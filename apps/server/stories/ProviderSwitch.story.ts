@@ -71,6 +71,39 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   );
 
+  // regression: #24131 a provider may act on what the user typed, so T3's own text must not count
+  it.effect("tells the provider when a prompt carries more than the user typed", () => {
+    const t = Thread.ref("not-only-typed");
+    return story(
+      Story.runningTurn(t, "plan the release"),
+      Story.emit(askToDelete(t)),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(
+        Thread.respond(t, "ask", {
+          answers: { q: "Yes" },
+          createdBy: "user",
+          creationSource: "web",
+        }),
+      ),
+      // The answer repeats the agent's question.
+      Story.call(codex.startTurn, { text: "Delete these?\nYes", typedByUser: false }),
+      Story.succeed(codex.startTurn),
+      Story.emit(Provider.turnRunning(t)),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "continue on Claude", { modelSelection: claudeModel })),
+      Story.call(codex.unloadThread, { threadId: t }),
+      Story.succeed(codex.unloadThread),
+      Story.call(claude.startTurn, {
+        text: /plan the release[\s\S]*continue on Claude$/,
+        typedByUser: true,
+        inlineContext: true,
+      }),
+      Story.succeed(claude.startTurn),
+      Story.emit(Provider.turnRunning(t)),
+      Story.emit(Provider.turnCompleted(t)),
+    );
+  });
+
   it.effect("[#63583] the answer to a scheduled run's question does not quote a later run", () => {
     const t = Thread.ref("scheduled-ask-rerun");
     return story(
