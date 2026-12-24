@@ -223,7 +223,7 @@ export function secretValueSections(
 }
 
 /** Asks the server to resolve the saved reference, so a typo shows here and not at provider start. */
-function SecretCheckSection(props: {
+export function SecretCheckSection(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly secret: SecretReference;
@@ -277,7 +277,7 @@ function SecretCheckSection(props: {
   );
 }
 
-const canCheckSecrets = ({ serverConfig }: SettingsTarget) =>
+export const canCheckSecrets = ({ serverConfig }: SettingsTarget) =>
   serverConfig.environment.capabilities.secretSourceCheck === true;
 
 /** One secret of the provider, such as its API key, as a sheet over its page. */

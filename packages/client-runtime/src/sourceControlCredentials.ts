@@ -1,0 +1,144 @@
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { type M, mSource, msg } from "gt-i18n";
+
+import { deriveProviderSettingsFields } from "./providerSettingsForm.ts";
+import {
+  isBlankSecretDraft,
+  type SecretRequestSource,
+  type SecretSettingDraft,
+  secretSettingDraft,
+  secretSettingDraftValue,
+} from "./secretRequest.ts";
+import {
+  readHostCredentialSettings,
+  type SourceControlDefinition,
+} from "./sourceControlClients.ts";
+
+/** One saved login detail of a forge, edited in its own form: a host's token, or a named field. */
+export interface SourceControlCredential {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string | undefined;
+  readonly placeholder: string | undefined;
+  /** False for plain text, such as an account's email. */
+  readonly secret: boolean;
+  /** Only a reference or plain text; of a stored secret the client knows just that it is there. */
+  readonly saved: string | SecretReference | undefined;
+  readonly stored: boolean;
+  readonly acceptsReference: boolean;
+  /** An empty value clears it. */
+  readonly patch: (value: string | SecretReference) => ServerSettingsPatch;
+}
+
+type Settings = Pick<ServerSettings, "sourceControlHosts">;
+
+const savedParts = (value: unknown, secret: boolean) => ({
+  saved: isSecretReference(value)
+    ? value
+    : !secret && typeof value === "string"
+      ? value
+      : undefined,
+  stored: secret && typeof value === "string" && value !== "",
+});
+
+export function hostTokenCredential(
+  settings: Settings,
+  definition: SourceControlDefinition,
+  host: string,
+  resolve: M = mSource,
+): SourceControlCredential {
+  const { tokens } = readHostCredentialSettings(settings, definition.kind);
+  return {
+    id: host,
+    label: resolve(msg`${{ host }} token`),
+    description: undefined,
+    placeholder: undefined,
+    secret: true,
+    ...savedParts(Object.hasOwn(tokens, host) ? tokens[host] : undefined, true),
+    acceptsReference: true,
+    // The whole map; the other tokens' redaction markers keep their values.
+    patch: (value) => ({
+      sourceControlHosts: { [definition.kind]: { tokens: { ...tokens, [host]: value } } },
+    }),
+  };
+}
+
+/** The tokens saved for a forge's hosts, or the fields of one that names its own. */
+export function sourceControlCredentials(
+  settings: Settings,
+  definition: SourceControlDefinition,
+  resolve: M = mSource,
+): ReadonlyArray<SourceControlCredential> {
+  if (definition.credentials) {
+    return Object.keys(readHostCredentialSettings(settings, definition.kind).tokens)
+      .map((host) => hostTokenCredential(settings, definition, host, resolve))
+      .filter(isCredentialSet);
+  }
+  if (!definition.settings) return [];
+  const values: Readonly<Record<string, unknown>> =
+    settings.sourceControlHosts[definition.kind] ?? {};
+  return deriveProviderSettingsFields(
+    { settingsSchema: definition.settings },
+    undefined,
+    resolve,
+  ).map((field) => {
+    const secret = field.control === "password";
+    return {
+      id: field.key,
+      label: field.label,
+      description: field.description,
+      placeholder: field.placeholder,
+      secret,
+      ...savedParts(values[field.key], secret),
+      acceptsReference: field.acceptsSecretReference === true,
+      patch: (value: string | SecretReference) => ({
+        sourceControlHosts: { [definition.kind]: { [field.key]: value } },
+      }),
+    };
+  });
+}
+
+export const isCredentialSet = ({ saved, stored }: SourceControlCredential): boolean =>
+  stored || (saved !== undefined && saved !== "");
+
+/** What a credential's row shows: never a secret, only where it comes from. */
+export function credentialSummary(
+  credential: SourceControlCredential,
+  secretProviders: ServerSettings["secretProviders"],
+  resolve: M = mSource,
+): string {
+  const { saved } = credential;
+  if (isSecretReference(saved)) return secretProviders[saved.provider]?.label ?? saved.provider;
+  if (credential.stored) return resolve(msg({ context: "a secret that is stored" })`Saved`);
+  return saved || resolve(msg("Not set"));
+}
+
+export const credentialDraft = ({ saved, secret }: SourceControlCredential): SecretSettingDraft =>
+  secret
+    ? secretSettingDraft(saved)
+    : { sourceId: null, text: typeof saved === "string" ? saved : "" };
+
+/** What saving the form sends; `patch` is null when nothing was typed, which keeps what is stored. */
+export function settleCredential(
+  credential: SourceControlCredential,
+  draft: SecretSettingDraft,
+  sources: ReadonlyArray<SecretRequestSource>,
+  resolve: M = mSource,
+): { readonly patch: ServerSettingsPatch | null } | { readonly problem: string } {
+  if (credential.secret && isBlankSecretDraft(draft)) {
+    return isCredentialSet(credential)
+      ? { patch: null }
+      : { problem: resolve(msg("Enter a value.")) };
+  }
+  const value = secretSettingDraftValue(draft, sources);
+  if (value === undefined) {
+    return {
+      problem:
+        sources.find((source) => source.id === draft.sourceId)?.invalidReferenceMessage ??
+        resolve(msg("Enter a valid secret reference.")),
+    };
+  }
+  return { patch: credential.patch(typeof value === "string" ? value.trim() : value) };
+}

@@ -132,7 +132,7 @@ function ValueRow(props: {
 }
 
 /** Asks the server to resolve the saved reference, so a typo shows here and not at provider start. */
-function SecretCheckSection(props: {
+export function SecretCheckSection(props: {
   readonly environment: SettingsTarget;
   readonly label: string;
   readonly secret: SecretReference;

@@ -327,7 +327,8 @@
     "./workflow-history-setting": "./src/workflowHistorySetting.ts",
     "./scheduled-task-schedule": "./src/scheduledTaskSchedule.ts",
     "./scheduled-task-deliveries": "./src/scheduledTaskDeliveries.ts",
-    "./project-actions": "./src/projectActions.ts"
+    "./project-actions": "./src/projectActions.ts",
+    "./source-control-credentials": "./src/sourceControlCredentials.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

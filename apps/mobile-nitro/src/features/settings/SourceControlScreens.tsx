@@ -14,13 +14,10 @@ import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtim
 import {
   readHostCredentialSettings,
   sourceControlClients,
-  sourceControlHostSettingsFields,
   sourceControlProviderReady,
   sourceControlProviderSummary,
   type SourceControlAppSignIn,
   type SourceControlDefinition,
-  type SourceControlHostCredentials,
-  type SourceControlHostSettings,
 } from "@t3tools/client-runtime/source-control-clients";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -49,9 +46,10 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
-import { Note, SETTINGS_SECTION_GAP, SettingsPage, Switch, TextBlock } from "./controls.tsx";
+import { Note, SETTINGS_SECTION_GAP, SettingsPage, Switch } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { SourceControlAccountSections } from "./SourceControlAccounts.tsx";
+import { SourceControlCredentialsSection } from "./SourceControlCredentials.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
@@ -71,9 +69,6 @@ const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => 
   const error = squashAtomCommandFailure(result);
   return error instanceof Error ? error.message : mNow(msg("The settings could not be saved."));
 };
-
-const hasSecret = (value: unknown) =>
-  typeof value === "string" ? value.length > 0 : value !== undefined;
 
 const MARK_SIZE = 18;
 
@@ -463,27 +458,18 @@ export function SourceControlProviderScreen() {
           />
         </GroupedSection>
       ) : null}
-      {!credentials && definition.settings ? (
-        <SourceControlHostFieldsForm
+      {credentials || definition.settings ? (
+        <SourceControlCredentialsSection
           environment={environment}
           definition={definition}
-          settings={definition.settings}
-          disabled={disabled}
-          onSaved={discovery.refresh}
-        />
-      ) : null}
-      {credentials ? (
-        <SourceControlTokenForm
           title={
-            appSignIn
-              ? m(msg("Or use your own credentials"))
-              : m(msg({ context: "access token field" })`Token`)
+            !credentials
+              ? m(msg("Credentials"))
+              : appSignIn
+                ? m(msg("Or use your own credentials"))
+                : m(msg("Tokens"))
           }
-          environment={environment}
-          definition={definition}
-          credentials={credentials}
           disabled={disabled}
-          onSaved={discovery.refresh}
         />
       ) : null}
       {credentials && item?.status === "available" ? (
@@ -642,214 +628,6 @@ function AppSignInRow(props: {
       chevron
       {...(props.disabled ? { tint: theme.tertiary } : { onPress })}
     />
-  );
-}
-
-function SourceControlTokenForm(props: {
-  readonly title: string;
-  readonly environment: SettingsTarget;
-  readonly definition: SourceControlDefinition;
-  readonly credentials: SourceControlHostCredentials;
-  readonly disabled: boolean;
-  readonly onSaved: () => void;
-}) {
-  const m = useMessages();
-  const { definition, credentials } = props;
-  const { environmentId } = props.environment;
-  // Translates the GitHub definition's English `tokenAccess`, as apps/mobile does.
-  const tokenAccess =
-    definition.kind === "github"
-      ? m(msg("read and write access to pull requests and contents"))
-      : credentials.tokenAccess;
-  const { tokens } = readHostCredentialSettings(
-    props.environment.serverConfig.settings,
-    definition.kind,
-  );
-  const defaultHost = definition.publicHost ?? "";
-  const [host, setHost] = useState(defaultHost);
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const target = host.trim().toLowerCase();
-  const saved = hasSecret(tokens[target]);
-  const savedHosts = Object.entries(tokens)
-    .filter(([, value]) => hasSecret(value))
-    .map(([name]) => name);
-
-  const save = async (token: string) => {
-    if (!target) return;
-    setSaving(true);
-    setFailure(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      {
-        environmentId,
-        // Send the whole map; other tokens' redaction markers preserve their values.
-        input: {
-          patch: {
-            sourceControlHosts: { [definition.kind]: { tokens: { ...tokens, [target]: token } } },
-          },
-        },
-      },
-      { label: `save ${definition.label} token` },
-    );
-    setSaving(false);
-    if (result._tag !== "Success") {
-      setFailure(saveFailure(result));
-      return;
-    }
-    props.onSaved();
-  };
-  const locked = props.disabled || saving;
-  return (
-    <>
-      <GroupedSection title={props.title}>
-        <TextBlock
-          lines={[
-            m(
-              msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`,
-            ),
-          ]}
-        />
-        <LabeledField
-          label={m(msg({ context: "source control host name field" })`Host`)}
-          placeholder={defaultHost}
-          defaultValue={defaultHost}
-          onChange={setHost}
-        />
-        <SecretRow
-          title={m(msg`${{ provider: definition.label }} token`)}
-          {...(saved ? { subtitle: m(msg("Saved. Enter a new token to replace it")) } : {})}
-          placeholder={m(msg({ context: "access token field" })`Token`)}
-          confirmText={m(msg("Save"))}
-          disabled={locked || !target}
-          onEntered={(token) => void save(token)}
-        />
-        {target || defaultHost ? (
-          <ActionLine
-            icon="arrow.up.right"
-            title={m(msg("Create a token"))}
-            onPress={() => openUrl(credentials.newTokenUrl(target || defaultHost))}
-          />
-        ) : null}
-        {saved ? (
-          <ActionLine
-            icon="trash"
-            title={m(msg({ context: "verb, removes a saved token" })`Remove`)}
-            destructive
-            disabled={locked}
-            onPress={() => void save("")}
-          />
-        ) : null}
-      </GroupedSection>
-      <Note>
-        {saving
-          ? m(msg("Saving…"))
-          : savedHosts.length === 0
-            ? m(
-                msg`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`,
-              )
-            : m(msg`Saved for ${{ hosts: savedHosts.join(", ") }}.`)}
-      </Note>
-      {failure ? <Note tone="danger">{failure}</Note> : null}
-    </>
-  );
-}
-
-/** Credentials for a host that names its own fields rather than one token per host. */
-function SourceControlHostFieldsForm(props: {
-  readonly environment: SettingsTarget;
-  readonly definition: SourceControlDefinition;
-  readonly settings: SourceControlHostSettings;
-  readonly disabled: boolean;
-  readonly onSaved: () => void;
-}) {
-  const m = useMessages();
-  const { definition } = props;
-  const { environmentId } = props.environment;
-  const saved: Readonly<Record<string, unknown>> =
-    props.environment.serverConfig.settings.sourceControlHosts[definition.kind] ?? {};
-  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
-  const [generation, setGeneration] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const fields = sourceControlHostSettingsFields(props.settings);
-  const isSet = (key: string) => hasSecret(saved[key]);
-  const changed = Object.fromEntries(
-    Object.entries(drafts).flatMap(([key, value]) => (value.trim() ? [[key, value.trim()]] : [])),
-  );
-  const save = async (patch: Record<string, string>) => {
-    setSaving(true);
-    setFailure(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch: { sourceControlHosts: { [definition.kind]: patch } } } },
-      { label: `save ${definition.label} settings` },
-    );
-    setSaving(false);
-    if (result._tag !== "Success") {
-      setFailure(saveFailure(result));
-      return;
-    }
-    setDrafts({});
-    setGeneration((value) => value + 1);
-    props.onSaved();
-  };
-  const locked = props.disabled || saving;
-  return (
-    <>
-      <GroupedSection title={m(msg("Credentials"))}>
-        {fields.map((field) =>
-          field.secret ? (
-            <SecretRow
-              key={field.key}
-              title={field.label}
-              {...(drafts[field.key]
-                ? { subtitle: m(msg("Entered. Save to keep it")) }
-                : isSet(field.key)
-                  ? { subtitle: m(msg("Saved. Enter a new value to replace it")) }
-                  : field.description === undefined
-                    ? {}
-                    : { subtitle: field.description })}
-              placeholder={field.label}
-              confirmText={m(msg("OK"))}
-              disabled={locked}
-              onEntered={(value) => setDrafts({ ...drafts, [field.key]: value })}
-            />
-          ) : (
-            <LabeledField
-              key={`${field.key}-${generation}`}
-              label={field.label}
-              placeholder={
-                typeof saved[field.key] === "string" && saved[field.key] !== ""
-                  ? String(saved[field.key])
-                  : (field.placeholder ?? "")
-              }
-              defaultValue=""
-              description={field.description}
-              onChange={(value) => setDrafts({ ...drafts, [field.key]: value })}
-            />
-          ),
-        )}
-        <ActionLine
-          icon="checkmark.circle"
-          title={saving ? m(msg("Saving…")) : m(msg("Save"))}
-          disabled={locked || Object.keys(changed).length === 0}
-          onPress={() => void save(changed)}
-        />
-        {fields.some((field) => isSet(field.key)) ? (
-          <ActionLine
-            icon="trash"
-            title={m(msg({ context: "verb, removes saved credentials" })`Remove`)}
-            destructive
-            disabled={locked}
-            onPress={() => void save(Object.fromEntries(fields.map((field) => [field.key, ""])))}
-          />
-        ) : null}
-      </GroupedSection>
-      {failure ? <Note tone="danger">{failure}</Note> : null}
-    </>
   );
 }
 

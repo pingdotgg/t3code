@@ -124,6 +124,7 @@ export type SettingsLinkScreen =
         | "ProviderSecret"
         | "ProviderSessions"
         | "SecretProvider"
+        | "SourceControlCredential"
         | "ProviderVariable"
         | "UsageSource"
         | "AddUsageSource"
