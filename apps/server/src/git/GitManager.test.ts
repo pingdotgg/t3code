@@ -1411,15 +1411,25 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
 
       yield* runGit(repoDir, ["checkout", "-b", "feature/published-message"]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "published.txt"), "published\n");
-      yield* runGit(repoDir, ["add", "published.txt"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "published\nfile.txt"), "published\n");
+      yield* runGit(repoDir, ["add", "published\nfile.txt"]);
       yield* runGit(repoDir, ["commit", "-m", "Temporary message"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Empty published commit"]);
       yield* runGit(repoDir, ["push", "-u", "origin", "feature/published-message"]);
 
-      const { manager } = yield* makeManager();
+      const gitCommands: string[] = [];
+      const { manager } = yield* makeManager({ gitCommands });
       const candidates = yield* manager.listRewriteableCommits({ cwd: repoDir });
 
-      expect(candidates.commits.map((commit) => commit.subject)).toEqual(["Temporary message"]);
+      expect(candidates.commits.map((commit) => commit.subject)).toEqual([
+        "Temporary message",
+        "Empty published commit",
+      ]);
+      expect(candidates.commits.map((commit) => commit.files)).toEqual([
+        ["published\nfile.txt"],
+        [],
+      ]);
+      expect(gitCommands.filter((command) => command.includes("--name-only"))).toHaveLength(1);
     }),
   );
 
@@ -5176,6 +5186,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "invalid-plan",
     "invalid-fixup",
     "commit-failure",
+    "hook-failure",
+    "hook-edits",
+    "hooks-disabled",
   ] as const)("T3 owns logical commit installation and recovery: %s", (mode) =>
     Effect.gen(function* () {
       const rootDir = yield* makeTempDir("t3code-controlled-commits-");
@@ -5216,14 +5229,28 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "--",
         "README.md",
       ])).stdout;
-      if (mode === "commit-failure") {
-        const hook = NodePath.join(repoDir, ".git", "hooks", "pre-commit");
-        NodeFS.writeFileSync(
-          hook,
-          '#!/bin/sh\nif [ "$(git log -1 --format=%s)" = "Update concern 1" ]; then exit 1; fi\n',
-        );
-        NodeFS.chmodSync(hook, 0o755);
-      }
+      const hook = NodePath.join(rootDir, ".git", "hooks", "pre-commit");
+      NodeFS.writeFileSync(
+        hook,
+        [
+          "#!/bin/sh",
+          'echo run >> "$(git rev-parse --git-path action-hook-runs)"',
+          'git diff --cached --name-only > "$(git rev-parse --git-path action-hook-files)"',
+          ...(mode === "hook-failure" ? ["exit 1"] : []),
+          ...(mode === "hook-edits" ? ["echo formatted >> alpha.txt", "git add alpha.txt"] : []),
+          ...(mode === "commit-failure"
+            ? [
+                'rm -f "$(git rev-parse --git-path COMMIT_EDITMSG)"',
+                'mkdir "$(git rev-parse --git-path COMMIT_EDITMSG)"',
+              ]
+            : []),
+          "",
+        ].join("\n"),
+      );
+      NodeFS.chmodSync(hook, 0o755);
+      const messageHook = NodePath.join(rootDir, ".git", "hooks", "commit-msg");
+      NodeFS.writeFileSync(messageHook, "#!/bin/sh\nexit 1\n");
+      NodeFS.chmodSync(messageHook, 0o755);
       let plans = 0;
       const { manager } = yield* makeManager({
         textGeneration: {
@@ -5255,30 +5282,38 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             }),
         },
       });
-      const operation = manager.runCommitWorkflow({
-        request: {
-          commandId: CommandId.make("controlled-workflow"),
-          threadId: ThreadId.make("thread"),
-          cwd: repoDir,
-          expectedBranch: mode === "detached" ? null : "feature/test",
-          scope:
-            mode === "branch"
-              ? { type: "branch", baseRef: "main" }
-              : {
-                  type: "working_tree",
-                  filePaths: ["alpha.txt", "beta.txt"].map((file) =>
-                    mode === "nested-project" ? `project/${file}` : file,
-                  ),
-                },
-        },
-        modelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
-        style: DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
-      });
+      const operation = manager
+        .runCommitWorkflow({
+          request: {
+            commandId: CommandId.make("controlled-workflow"),
+            threadId: ThreadId.make("thread"),
+            cwd: repoDir,
+            expectedBranch: mode === "detached" ? null : "feature/test",
+            scope:
+              mode === "branch"
+                ? { type: "branch", baseRef: "main" }
+                : {
+                    type: "working_tree",
+                    filePaths: ["alpha.txt", "beta.txt"].map((file) =>
+                      mode === "nested-project" ? `project/${file}` : file,
+                    ),
+                  },
+          },
+          modelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+          style: DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+        })
+        .pipe(
+          Effect.provideService(GitVcsDriver.RepositoryHooks, {
+            _tag: mode === "hooks-disabled" ? "none" : "all",
+          }),
+        );
       if (
         mode.startsWith("concurrent") ||
         mode === "invalid-plan" ||
         mode === "invalid-fixup" ||
-        mode === "commit-failure"
+        mode === "commit-failure" ||
+        mode === "hook-failure" ||
+        mode === "hook-edits"
       ) {
         const error = yield* operation.pipe(Effect.flip);
         if (mode === "invalid-plan" || mode === "invalid-fixup") {
@@ -5297,14 +5332,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             snapshot?.steps
               .filter((step) => step.id.startsWith("commit:"))
               .map((step) => step.state),
-          ).toEqual(["skipped", "failed"]);
+          ).toEqual(["failed", "pending"]);
         }
         expect(error.message).toContain(
           mode === "invalid-plan"
             ? "omitted"
             : mode === "invalid-fixup"
               ? "Autosquash"
-              : mode === "commit-failure"
+              : mode === "commit-failure" || mode === "hook-failure"
                 ? "commit"
                 : "changed",
         );
@@ -5336,6 +5371,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         }
         expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe(
           mode === "detached" ? "" : "feature/test",
+        );
+      }
+      const runsFile = NodePath.join(rootDir, ".git", "action-hook-runs");
+      const hookRuns = NodeFS.existsSync(runsFile)
+        ? NodeFS.readFileSync(runsFile, "utf8").trim().split("\n")
+        : [];
+      expect(hookRuns).toHaveLength(
+        mode.startsWith("concurrent") || mode.startsWith("invalid") || mode === "hooks-disabled"
+          ? 0
+          : 1,
+      );
+      if (hookRuns.length > 0) {
+        expect(
+          NodeFS.readFileSync(NodePath.join(rootDir, ".git", "action-hook-files"), "utf8")
+            .trim()
+            .split("\n")
+            .toSorted(),
+        ).toEqual(
+          ["alpha.txt", "beta.txt"].map((file) =>
+            mode === "nested-project" ? `project/${file}` : file,
+          ),
         );
       }
       expect(plans).toBe(mode === "invalid-plan" || mode === "invalid-fixup" ? 2 : 1);

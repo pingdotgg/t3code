@@ -96,6 +96,11 @@ committing does not rebase the branch. Choose
 branch-naming rules. Use **Rewrite commits** to rebuild existing branch history; on web
 and desktop it also offers regenerating selected commit messages without changing code.
 
+Logical commits run the repository's pre-commit check once for the complete selection. A failed
+check stops the action. If the check changes staged content, review its edits and retry. The
+generated commits are created with hooks disabled, so other commit hooks do not run for them.
+Git versions older than 2.36 keep running hooks for each commit.
+
 Use the options button beside a generated action to add context for that invocation. It applies
 alongside your repository instructions. Plain pushes have no generation options; pushes that
 commit pending changes do.

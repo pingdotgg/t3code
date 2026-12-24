@@ -49,8 +49,6 @@ import {
   VcsStatusResult,
   ModelSelection,
   type ProjectId,
-  PROVIDER_DISPLAY_NAMES,
-  ProviderDriverKind,
   type PullRequestDetail,
   type PullRequestDiffResult,
   type PullRequestRef,
@@ -407,9 +405,6 @@ const PR_LOOKUP_GIT_STATE_TTL = Duration.minutes(5);
 // Turn end looks up the PR ~0.5 s after local status; older reads are read again.
 const LOCAL_STATUS_GIT_READS_HANDOFF_TTL = Duration.seconds(5);
 const SETTLED_PR_LOOKUP_RECHECK_INTERVAL = Duration.minutes(15);
-// Shared by every background caller (backfill, settlement, cleanup), so startup discovery
-// cannot fill the git and forge process slots that foreground work also needs.
-const BRANCH_PR_LOOKUP_CONCURRENCY = 4;
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitManagerError = Schema.is(GitManagerError);
 
@@ -1145,15 +1140,6 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => UNKNOWN_SOURCE_CONTROL_CLIENT.changeRequest),
     );
   });
-  const sourceControlProviderForStatus = Effect.fn("GitManager.sourceControlProviderForStatus")(
-    function* (cwd: string) {
-      const provider = yield* sourceControlProvider(cwd);
-      if (provider.kind === "unknown") {
-        return null;
-      }
-      return (yield* sourceControlProviders.isAvailable(provider.kind)) ? provider : null;
-    },
-  );
   const serverSettingsService = yield* ServerSettings.ServerSettingsService;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
@@ -3469,27 +3455,24 @@ export const make = Effect.gen(function* () {
         });
         if (head.exitCode === 0) {
           branchHistory = yield* resolveRewriteableCommitObjects(request.cwd).pipe(
-            Effect.flatMap((resolved) =>
-              Effect.forEach(
-                resolved.commits.filter(
+            Effect.flatMap(
+              Effect.fnUntraced(function* (resolved) {
+                const commits = resolved.commits.filter(
                   (commit) =>
                     commit.parentShas.length === 1 &&
                     !/^(?:fixup|squash|amend)!/.test(commit.message),
-                ),
-                (commit) =>
-                  listCommitFiles(request.cwd, commit).pipe(
-                    Effect.map((files) => {
-                      const message = parseCustomCommitMessage(commit.message);
-                      return {
-                        sha: commit.sha,
-                        subject: message?.subject ?? "",
-                        body: (message?.body ?? "").slice(0, 2_000),
-                        files: files.slice(0, 100),
-                      };
-                    }),
-                  ),
-                { concurrency: 4 },
-              ),
+                );
+                const filesByCommit = yield* listCommitFiles(request.cwd, commits);
+                return commits.map((commit) => {
+                  const message = parseCustomCommitMessage(commit.message);
+                  return {
+                    sha: commit.sha,
+                    subject: message?.subject ?? "",
+                    body: (message?.body ?? "").slice(0, 2_000),
+                    files: (filesByCommit.get(commit.sha) ?? []).slice(0, 100),
+                  };
+                });
+              }),
             ),
             // An unresolved stack boundary disables fixups without blocking ordinary commits.
             Effect.orElseSucceed(() => []),
@@ -5817,46 +5800,58 @@ export const make = Effect.gen(function* () {
 
   const listCommitFiles = Effect.fn("listCommitFiles")(function* (
     cwd: string,
-    commit: CommitObjectDetails,
+    commits: readonly CommitObjectDetails[],
   ) {
-    const firstParent = commit.parentShas[0];
-    const args = firstParent
-      ? ["diff", "--name-only", "-z", firstParent, commit.sha, "--"]
-      : ["ls-tree", "-r", "--name-only", "-z", commit.sha];
+    const filesByCommit = new Map<string, string[]>();
+    if (commits.length === 0) return filesByCommit;
     const result = yield* gitCore.execute({
       operation: "GitManager.listCommitFiles",
       cwd,
-      args,
-      maxOutputBytes: 1_000_000,
+      args: [
+        "log",
+        "--no-walk=unsorted",
+        "--root",
+        "--diff-merges=first-parent",
+        "--name-only",
+        "-z",
+        "--format=%x00%H",
+        ...commits.map((commit) => commit.sha),
+        "--",
+      ],
+      maxOutputBytes: commits.length * 1_000_000,
     });
-    return result.stdout.split("\0").filter((filePath) => filePath.length > 0);
+    // Empty filenames are impossible, so the extra NUL separates records without quoting paths.
+    for (const record of result.stdout.slice(1).split("\0\0")) {
+      const [sha, ...paths] = record.split("\0");
+      if (!sha) continue;
+      if (paths[0]?.startsWith("\n")) paths[0] = paths[0].slice(1);
+      filesByCommit.set(
+        sha,
+        paths.filter((filePath) => filePath.length > 0),
+      );
+    }
+    return filesByCommit;
   });
 
   const listRewriteableCommits: GitManager["Service"]["listRewriteableCommits"] = Effect.fn(
     "listRewriteableCommits",
   )(function* (input) {
     const resolved = yield* resolveRewriteableCommitObjects(input.cwd, input.baseRef);
-    const commits = yield* Effect.forEach(
-      resolved.commits,
-      (commit) =>
-        listCommitFiles(input.cwd, commit).pipe(
-          Effect.map((files) => {
-            const parsedMessage = parseCustomCommitMessage(commit.message);
-            const timestampSeconds = Number.parseInt(commit.authorDate.split(" ")[0] ?? "", 10);
-            return {
-              sha: commit.sha,
-              shortSha: commit.sha.slice(0, SHORT_SHA_LENGTH),
-              subject: parsedMessage?.subject ?? "(no commit message)",
-              body: parsedMessage?.body ?? "",
-              authoredAt: Number.isFinite(timestampSeconds)
-                ? DateTime.formatIso(DateTime.makeUnsafe(timestampSeconds * 1_000))
-                : DateTime.formatIso(DateTime.makeUnsafe(0)),
-              files,
-            };
-          }),
-        ),
-      { concurrency: 4 },
-    );
+    const filesByCommit = yield* listCommitFiles(input.cwd, resolved.commits);
+    const commits = resolved.commits.map((commit) => {
+      const parsedMessage = parseCustomCommitMessage(commit.message);
+      const timestampSeconds = Number.parseInt(commit.authorDate.split(" ")[0] ?? "", 10);
+      return {
+        sha: commit.sha,
+        shortSha: commit.sha.slice(0, SHORT_SHA_LENGTH),
+        subject: parsedMessage?.subject ?? "(no commit message)",
+        body: parsedMessage?.body ?? "",
+        authoredAt: Number.isFinite(timestampSeconds)
+          ? DateTime.formatIso(DateTime.makeUnsafe(timestampSeconds * 1_000))
+          : DateTime.formatIso(DateTime.makeUnsafe(0)),
+        files: filesByCommit.get(commit.sha) ?? [],
+      };
+    });
     return {
       branch: resolved.branch,
       headSha: resolved.headSha,
@@ -5957,20 +5952,16 @@ export const make = Effect.gen(function* () {
     }
 
     const settings = yield* projectSettingsFor(input).pipe(
-      Effect.flatMap(({ settings, projectId }) =>
-        providerRegistry.getProviders.pipe(
-          Effect.map((providers) => ({
-            modelSelection: ServerSettings.resolveSourceControlWriterModelSelection(
-              settings,
-              providers,
-              projectId,
-            ),
-            projectId,
-            style: settings.sourceControlWritingStyle,
-            ...(input.instructions ? { instructions: input.instructions } : {}),
-          })),
+      Effect.zipWith(providerRegistry.getProviders, ({ settings, projectId }, providers) => ({
+        modelSelection: ServerSettings.resolveSourceControlWriterModelSelection(
+          settings,
+          providers,
+          projectId,
         ),
-      ),
+        projectId,
+        style: settings.sourceControlWritingStyle,
+        ...(input.instructions ? { instructions: input.instructions } : {}),
+      })),
       Effect.mapError(
         (cause) =>
           new GitManagerError({

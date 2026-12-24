@@ -107,6 +107,10 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
     });
     const readHead = () => output(["rev-parse", "--verify", "HEAD"], { allowNonZeroExit: true });
     const head = yield* readHead();
+    const version = (yield* output(["version"])).match(/^git version (\d+)\.(\d+)/);
+    const canRunHook =
+      version !== null &&
+      (Number(version[1]) > 2 || (Number(version[1]) === 2 && Number(version[2]) >= 36));
     const initialTree =
       head || (yield* output(["hash-object", "-t", "tree", "-w", "--stdin"], { stdin: "" }));
     const branchRef = yield* readBranch();
@@ -350,6 +354,21 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
         yield* update(head, base);
         tip = base;
       }
+      if (canRunHook) {
+        yield* progress("Running pre-commit hook...");
+        yield* execute(["read-tree", targetTree]);
+        yield* git.execute({
+          operation: "LogicalCommitWorkflow.preCommit",
+          cwd,
+          args: ["hook", "run", "--ignore-missing", "pre-commit"],
+          timeoutMs: 10 * 60 * 1_000,
+          maxOutputBytes: METADATA_LIMIT,
+        });
+        if ((yield* output(["write-tree"])) !== targetTree)
+          return yield* fail(
+            "The pre-commit hook changed the staged changes. Review its edits and retry splitting commits.",
+          );
+      }
       for (const [index, commit] of generated.commits.entries()) {
         yield* progress(
           `Creating commit ${index + 1}/${generated.commits.length}: ${commit.subject.slice(0, 160)}`,
@@ -367,7 +386,13 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
         yield* execute(["apply", "--cached", "--recount", "--whitespace=nowarn", "-"], {
           stdin: buildPatchForLogicalChangeUnits(selected),
         });
-        const created = yield* git.commit(cwd, commit.subject, commit.body);
+        const created = yield* git
+          .commit(cwd, commit.subject, commit.body)
+          .pipe((effect) =>
+            canRunHook
+              ? Effect.provideService(effect, GitVcsDriver.RepositoryHooks, { _tag: "none" })
+              : effect,
+          );
         tip = created.commitSha;
         yield* execute(["update-ref", `${backupRoot}/candidate`, tip]);
         yield* progress(
