@@ -538,6 +538,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               candidate.effect_type = 'provider-turn.interrupt'
               AND active.effect_type = 'provider-turn.steer'
             )
+            -- A provider can ask while its turn is still starting (a Pi extension's dialog
+            -- during session restore); the start cannot finish until the answer arrives.
+            AND NOT (
+              candidate.effect_type = 'runtime-request.respond'
+              AND active.status = 'running'
+              AND active.effect_type IN ('provider-turn.start', 'provider-turn.restart')
+            )
         )
       `;
 

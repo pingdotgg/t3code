@@ -563,6 +563,46 @@ describe("PiAdapter", () => {
     }),
   );
 
+  piTest(
+    "hands work an extension starts during registration to the turn being started",
+    Effect.gen(function* () {
+      const { fake, harness, offers } = yield* openPiSession({ withOffers: true });
+      const reading = yield* Deferred.make<void>();
+      fake.deferNextState(reading);
+      const registering = yield* harness.ensureThread().pipe(Effect.forkChild);
+      yield* Deferred.await(reading);
+      yield* fake.emitAll(pi.agentStart, pi.assistantStart, pi.textDelta("Resumed goal"));
+      yield* fake.resolveDeferredState(recordedIdleState(FAKE_SESSION_FILE));
+      const thread = yield* Fiber.join(registering);
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+      const turn = yield* thread.startTurn("Hello pi");
+      assert.equal((yield* fake.takeRequest("prompt"))["streamingBehavior"], "steer");
+      yield* fake.emitAll(pi.promptAck(), pi.assistantEnd(), pi.settled());
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.equal(harness.assistantText(turn), "Resumed goal");
+      assert.notEqual(harness.session.providerSession.status, "error");
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      assert.equal(yield* Queue.size(offers), 0);
+    }),
+  );
+
+  piTest(
+    "stops work an extension starts during a registration that fails",
+    Effect.gen(function* () {
+      const { fake, harness } = yield* openPiSession({ withOffers: true });
+      const reading = yield* Deferred.make<void>();
+      fake.deferNextState(reading);
+      const registering = yield* harness.ensureThread().pipe(Effect.result, Effect.forkChild);
+      yield* Deferred.await(reading);
+      yield* fake.emit(pi.agentStart);
+      yield* fake.resolveDeferredState({ isStreaming: true });
+      assert.equal((yield* Fiber.join(registering))._tag, "Failure");
+      const session = yield* awaitSession(harness, "error");
+      assert.include(session.lastError, "outside an active T3 turn");
+    }),
+  );
+
   piEach(
     [false, true],
     "a user prompt takes the wake without premature settlement, native wake settled=%s",
