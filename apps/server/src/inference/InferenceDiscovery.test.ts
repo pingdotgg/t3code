@@ -54,7 +54,7 @@ function discover(
   inferenceServers: Record<string, { baseUrl: string; apiKey: string; enabled: boolean }>,
   host: { readonly platform?: NodeJS.Platform; readonly lsof?: string | null } = {},
 ) {
-  const seen: Array<{ url: string; auth: string | undefined }> = [];
+  const seen: Array<{ url: string; auth: string | undefined; body?: string | undefined }> = [];
   const commands: Array<string> = [];
   const processRunner = Layer.succeed(
     ProcessRunner.ProcessRunner,
@@ -88,7 +88,11 @@ function discover(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
       Effect.suspend(() => {
-        seen.push({ url: request.url, auth: request.headers["authorization"] });
+        const body =
+          request.body._tag === "Uint8Array" && request.body.body !== undefined
+            ? new TextDecoder().decode(request.body.body)
+            : undefined;
+        seen.push({ url: request.url, auth: request.headers["authorization"], body });
         const route = routes[request.url];
         if (route === undefined) {
           return Effect.fail(
@@ -156,6 +160,9 @@ describe("InferenceDiscovery", () => {
       expect(seen.some((request) => request.url.includes(":22/"))).toBe(false);
       expect(seen.some((request) => request.url === "http://localhost:5432/v1/models")).toBe(true);
       expect(seen.every((request) => request.auth === undefined)).toBe(true);
+      expect(
+        seen.find((request) => request.url === "http://localhost:8030/v1/chat/completions")?.body,
+      ).toBe("[]");
     }),
   );
 

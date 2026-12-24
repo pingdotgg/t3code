@@ -21,7 +21,12 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 import { parseLsofListeningPorts, parseProcNetTcp } from "../preview/PortScanner.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as Settings from "../serverSettings.ts";
-import { PROTOCOL_PATHS, parseBaseUrl, readModelList } from "./InferenceServerRegistry.ts";
+import {
+  PROTOCOL_PATHS,
+  parseBaseUrl,
+  probeProtocolServed,
+  readModelList,
+} from "./InferenceServerRegistry.ts";
 
 export class InferenceDiscovery extends Context.Service<
   InferenceDiscovery,
@@ -223,23 +228,8 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  // An empty POST costs no generation: a served route rejects it as invalid.
   const served = Effect.fnUntraced(function* (url: string) {
-    return yield* client
-      .execute(
-        HttpClientRequest.post(url).pipe(HttpClientRequest.bodyText("{}", "application/json")),
-      )
-      .pipe(
-        Effect.map(
-          (response) =>
-            response.status === 400 ||
-            response.status === 422 ||
-            (response.status >= 200 && response.status < 300),
-        ),
-        Effect.timeoutOption(PROBE_TIMEOUT),
-        Effect.map((result) => Option.getOrElse(result, () => false)),
-        Effect.orElseSucceed(() => false),
-      );
+    return yield* probeProtocolServed(client, url, { timeout: PROBE_TIMEOUT });
   });
 
   const probe = Effect.fnUntraced(function* (candidate: Candidate) {

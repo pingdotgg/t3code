@@ -27,12 +27,21 @@ type Routes = Readonly<Record<string, Route>>;
 const rtx = InferenceServerId.make("rtx");
 const HOST = "http://rtx.test:8888";
 
-const layerFakeHttp = (routes: Routes, seen: Array<{ url: string; auth: string | undefined }>) =>
+const requestBodyText = (body: { readonly _tag: string; readonly body?: Uint8Array }) =>
+  body._tag === "Uint8Array" && body.body !== undefined
+    ? new TextDecoder().decode(body.body)
+    : undefined;
+
+const layerFakeHttp = (
+  routes: Routes,
+  seen: Array<{ url: string; auth: string | undefined; body?: string | undefined }>,
+) =>
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
       Effect.suspend(() => {
-        seen.push({ url: request.url, auth: request.headers["authorization"] });
+        const body = requestBodyText(request.body);
+        seen.push({ url: request.url, auth: request.headers["authorization"], body });
         const route = routes[request.url];
         if (route === "unreachable" || route === "hang") {
           return route === "hang"
@@ -46,14 +55,16 @@ const layerFakeHttp = (routes: Routes, seen: Array<{ url: string; auth: string |
                 }),
               );
         }
+        const resolved = typeof route === "function" ? route(body) : route;
+        if (resolved === "hang") return Effect.never;
         const response =
-          route === undefined
+          resolved === undefined
             ? new Response("Not Found", { status: 404 })
-            : typeof route === "string"
-              ? new Response(route, { status: 200 })
-              : typeof route === "object" && route !== null && "statusCode" in route
-                ? new Response("", { status: (route as { statusCode: number }).statusCode })
-                : Response.json(route);
+            : typeof resolved === "string"
+              ? new Response(resolved, { status: 200 })
+              : typeof resolved === "object" && resolved !== null && "statusCode" in resolved
+                ? new Response("", { status: (resolved as { statusCode: number }).statusCode })
+                : Response.json(resolved);
         return Effect.succeed(HttpClientResponse.fromWeb(request, response));
       }),
     ),
@@ -63,7 +74,7 @@ const layerFakeHttp = (routes: Routes, seen: Array<{ url: string; auth: string |
 const probe = (
   routes: Routes,
   config: Partial<InferenceServerConfig> = {},
-  seen: Array<{ url: string; auth: string | undefined }> = [],
+  seen: Array<{ url: string; auth: string | undefined; body?: string | undefined }> = [],
   later: ReadonlyArray<Routes> = [],
 ) => {
   const live: Record<string, Route> = { ...routes };
@@ -186,6 +197,49 @@ describe("InferenceServerRegistry probes", () => {
       });
       expect(snapshot?.checkedAt).toBeTypeOf("string");
       expect(seen.every(({ auth }) => auth === "Bearer secret-key")).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "probes protocols with a non-object JSON payload so engines that default {} do not generate",
+    () =>
+      Effect.gen(function* () {
+        const seen: Array<{ url: string; auth: string | undefined; body?: string | undefined }> =
+          [];
+        const rejectNonObject = (body: string | undefined) =>
+          body === "{}" ? "hang" : { statusCode: 400 };
+        const snapshot = yield* probe(
+          {
+            [`${HOST}/v1/models`]: tensorFoldModels,
+            [`${HOST}/v1/chat/completions`]: rejectNonObject,
+            [`${HOST}/v1/messages`]: rejectNonObject,
+          },
+          {},
+          seen,
+        );
+        expect(snapshot?.apiProtocols).toEqual(["chat-completions", "messages"]);
+        const chatProbe = seen.find(({ url }) => url === `${HOST}/v1/chat/completions`);
+        expect(chatProbe?.body).toBe("[]");
+      }),
+  );
+
+  it.effect("falls back to {} when a server returns 500 on a non-object JSON probe", () =>
+    Effect.gen(function* () {
+      const seen: Array<{ url: string; auth: string | undefined; body?: string | undefined }> = [];
+      const snapshot = yield* probe(
+        {
+          [`${HOST}/v1/models`]: tensorFoldModels,
+          [`${HOST}/v1/chat/completions`]: (body: string | undefined) =>
+            body === "{}" ? { statusCode: 400 } : { statusCode: 500 },
+          [`${HOST}/v1/completions`]: { statusCode: 500 },
+        },
+        {},
+        seen,
+      );
+      expect(snapshot?.apiProtocols).toEqual(["chat-completions"]);
+      expect(
+        seen.filter(({ url }) => url === `${HOST}/v1/chat/completions`).map(({ body }) => body),
+      ).toEqual(["[]", "{}"]);
     }),
   );
 

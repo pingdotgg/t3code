@@ -324,6 +324,45 @@ export const PROTOCOL_PATHS: ReadonlyArray<readonly [InferenceApiProtocol, strin
   ["messages", "messages"],
 ];
 
+const isServedStatus = (status: number) =>
+  status === 400 || status === 422 || (status >= 200 && status < 300);
+
+/**
+ * Valid JSON so global body-parser middleware still routes missing paths to 404, but a non-object
+ * value so engines that default missing fields on `{}` reject it instead of starting generation.
+ * A 500 (e.g. a Python handler calling `.get()` on a list) falls back once to `{}`.
+ */
+export const probeProtocolServed = (
+  client: HttpClient.HttpClient,
+  url: string,
+  options: { readonly apiKey?: string; readonly timeout: Duration.Duration },
+) => {
+  const send = (body: string) =>
+    client
+      .execute(
+        HttpClientRequest.post(url).pipe(
+          HttpClientRequest.bodyText(body, "application/json"),
+          options.apiKey ? HttpClientRequest.bearerToken(options.apiKey) : (request) => request,
+        ),
+      )
+      .pipe(
+        Effect.map((response) => response.status),
+        Effect.timeoutOption(options.timeout),
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+  return send("[]").pipe(
+    Effect.flatMap((status) => {
+      if (status === undefined) return Effect.succeed(false);
+      if (isServedStatus(status)) return Effect.succeed(true);
+      if (status !== 500) return Effect.succeed(false);
+      return send("{}").pipe(
+        Effect.map((retryStatus) => retryStatus !== undefined && isServedStatus(retryStatus)),
+      );
+    }),
+  );
+};
+
 type Fetched =
   | { readonly _tag: "Response"; readonly status: number; readonly body: string }
   | { readonly _tag: "Unreachable"; readonly timedOut: boolean };
@@ -366,29 +405,11 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  /**
-   * An empty POST costs no generation: a served route rejects it as invalid (400/422), a missing
-   * one answers 404/405. Anything else proves nothing either way.
-   */
   const protocolServed = Effect.fn("InferenceServerRegistry.protocolServed")(function* (
     url: string,
     apiKey: string,
   ) {
-    const request = HttpClientRequest.post(url).pipe(
-      HttpClientRequest.bodyText("{}", "application/json"),
-      apiKey === "" ? (request) => request : HttpClientRequest.bearerToken(apiKey),
-    );
-    return yield* client.execute(request).pipe(
-      Effect.map(
-        (response) =>
-          response.status === 400 ||
-          response.status === 422 ||
-          (response.status >= 200 && response.status < 300),
-      ),
-      Effect.timeoutOption(ENRICHMENT_TIMEOUT),
-      Effect.map((result) => result._tag === "Some" && result.value),
-      Effect.orElseSucceed(() => false),
-    );
+    return yield* probeProtocolServed(client, url, { apiKey, timeout: ENRICHMENT_TIMEOUT });
   });
 
   const enrichmentJson = (url: string, apiKey: string) =>
