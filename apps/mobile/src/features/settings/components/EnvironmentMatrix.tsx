@@ -290,6 +290,7 @@ export function MatrixListRow(props: {
   readonly value?: string;
   /** The row's action, drawn as text: the whole row performs it. */
   readonly action?: string;
+  readonly actionTone?: "danger";
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly chevron?: boolean;
@@ -340,7 +341,10 @@ export function MatrixListRow(props: {
         </Text>
       )}
       {action === undefined ? null : (
-        <Text textRole="body" className="text-primary-text">
+        <Text
+          textRole="body"
+          className={props.actionTone === "danger" ? "text-danger-foreground" : "text-primary-text"}
+        >
           {action}
         </Text>
       )}

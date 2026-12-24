@@ -8,9 +8,11 @@ import {
   offlineAccessNote,
   pairingLinksDeniedNote,
   otherClientsTargets,
+  permissionDetails,
   permissionRows,
   permissionsSummary,
 } from "@t3tools/client-runtime/access-matrix";
+import type { MatrixRow } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
@@ -53,7 +55,8 @@ export function SettingsAccessRouteScreen({
   const messages = useMessages();
   const navigation = useNavigation();
   const menu = useSettingsEnvironmentMenu();
-  const { availableTargets, selectAll, selectOnly } = useSettingsEnvironmentFilter();
+  const { availableTargets, selectedTargets, selectAll, selectOnly } =
+    useSettingsEnvironmentFilter();
   const access = useAccessClients();
   const { environments } = access;
   const scope = route.params?.scope;
@@ -74,15 +77,19 @@ export function SettingsAccessRouteScreen({
     <AccessPage
       title={gt`Sharing & access`}
       subtitle={
-        environments.length === 1 && availableTargets.length > 1 ? environments[0]!.label : null
+        selectedTargets.length === 1 && availableTargets.length > 1
+          ? selectedTargets[0]!.label
+          : null
       }
       menus={[menu]}
     >
       {online.length === 0 ? (
         <Text className="px-2 text-base text-foreground-muted">
-          {offline === null || environments.length !== 1
-            ? gt`Use the filter above to select a connected environment.`
-            : messages(offline)}
+          {environments.length === 1 && offline !== null
+            ? messages(offline)
+            : availableTargets.length === 0
+              ? gt`No connected environments.`
+              : gt`Use the filter above to select a connected environment.`}
         </Text>
       ) : (
         <>
@@ -109,12 +116,15 @@ export function SettingsAccessPermissionsRouteScreen() {
   const gt = useGT();
   const messages = useMessages();
   const menu = useSettingsEnvironmentMenu();
+  const { availableTargets } = useSettingsEnvironmentFilter();
   const online = useAccessClients().environments.filter((environment) => environment.online);
   return (
     <AccessPage title={gt`Your permissions`} menus={[menu]}>
       {online.length === 0 ? (
         <Text className="px-2 text-base text-foreground-muted">
-          {gt`Use the filter above to select a connected environment.`}
+          {availableTargets.length === 0
+            ? gt`No connected environments.`
+            : gt`Use the filter above to select a connected environment.`}
         </Text>
       ) : (
         <EnvironmentMatrix
@@ -122,6 +132,12 @@ export function SettingsAccessPermissionsRouteScreen() {
           environments={online}
           renderIcon={() => null}
           note={() => null}
+          {...(online.length === 1
+            ? {}
+            : {
+                onOpen: (row: MatrixRow) =>
+                  Dialog.alert(row.name, permissionDetails(row, online, messages)),
+              })}
         />
       )}
     </AccessPage>

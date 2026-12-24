@@ -930,6 +930,19 @@ export const permissionRows = (
     };
   });
 
+/** One permission on every environment, for a row whose columns don't fit. */
+export const permissionDetails = (
+  row: MatrixRow,
+  environments: ReadonlyArray<AccessEnvironment>,
+  resolve: M,
+): string =>
+  environments
+    .map(
+      (environment) =>
+        `${environment.label}: ${resolve(matrixStateLabel(row.states.get(environment.environmentId) ?? { kind: "none" }))}`,
+    )
+    .join("\n");
+
 /** What a set of scopes amounts to, in a word. */
 export function grantedPermissionsLabel(scopes: ReadonlyArray<AuthEnvironmentScope>): string | Msg {
   const known = AUTH_SCOPE_OPTIONS.map(({ scope }) => scope);

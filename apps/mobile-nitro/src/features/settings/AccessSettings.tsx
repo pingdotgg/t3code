@@ -36,10 +36,12 @@ import { managedRelayQueries, relayEnvironmentDiscovery } from "../../state/clou
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
-import { GroupedRow } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { accessEnvironmentsAtom } from "./accessClients.ts";
 import { ScopedToggleRow } from "./controls.tsx";
+import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 const linkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
@@ -83,6 +85,7 @@ export function AccessSettingRows(props: {
   readonly environments: ReadonlyArray<AccessEnvironment>;
 }) {
   const m = useMessages();
+  const theme = useTheme();
   const all = useAtomValue(settingsAtom);
   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
   const settings = all.filter(({ environment }) =>
@@ -96,11 +99,11 @@ export function AccessSettingRows(props: {
         if (presence === "hidden") return null;
         if (account && !signedIn) {
           return id === "tunnel" ? (
-            <GroupedRow
+            <MatrixListRow
               key={id}
-              icon={ICONS[id]}
+              leading={<Icon name={ICONS[id]} size={22} color={theme.icon} />}
               title={m(label)}
-              detail={m(msg("Sign in"))}
+              value={m(msg("Sign in"))}
               chevron
               onPress={openAccount}
             />
@@ -117,22 +120,27 @@ export function AccessSettingRows(props: {
         );
       })}
       {tunnelProblems(settings, m).map((problem) => (
-        <GroupedRow
+        <MatrixListRow
           key={problem.environmentId}
-          icon="exclamationmark.triangle"
+          leading={<Icon name="exclamationmark.triangle" size={22} color={theme.icon} />}
+          oneLine
           title={m(msg("Tunnel not working"))}
-          subtitle={problem.label}
+          note={{ tone: "muted", text: problem.label }}
           chevron
           onPress={() => void explainProblem(problem)}
         />
       ))}
       {settings.map(({ environment: { environmentId, label }, linkFailure }) =>
         linkFailure === null ? null : (
-          <GroupedRow
+          <MatrixListRow
             key={environmentId}
-            icon="exclamationmark.triangle"
+            leading={<Icon name="exclamationmark.triangle" size={22} color={theme.icon} />}
+            oneLine
             title={m(msg("Couldn't check T3 Connect"))}
-            subtitle={linkFailure.retrying ? m(msg("Checking…")) : label}
+            note={{
+              tone: "muted",
+              text: linkFailure.retrying ? m(msg("Checking…")) : label,
+            }}
             disabled={linkFailure.retrying}
             chevron
             onPress={() => void explainFailure(environmentId, linkFailure.error)}

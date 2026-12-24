@@ -41,14 +41,13 @@ import {
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
-  useSettingsEnvironmentMenu,
+  SettingsFilterBar,
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
 import {
@@ -443,7 +442,6 @@ export function ServerSettingsScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const theme = useTheme();
   const m = useMessages();
-  const environmentMenu = useSettingsEnvironmentMenu();
   const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
     useSettingsScopeFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -547,13 +545,7 @@ export function ServerSettingsScreen() {
     });
   };
 
-  const navBar = (
-    <NavigationBar
-      itemStyle="standard"
-      title={{ text: m(SERVER_SETTINGS_TITLES[page]) }}
-      {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
-    />
-  );
+  const navBar = <SettingsFilterBar title={m(SERVER_SETTINGS_TITLES[page])} />;
 
   if (reference === null) {
     return (

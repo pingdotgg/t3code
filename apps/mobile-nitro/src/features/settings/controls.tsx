@@ -226,10 +226,13 @@ export function ToggleRow(props: {
 
 /** One switch for every environment in scope. Off while they differ, with a line that says where. */
 export function ScopedToggleRow(props: {
-  readonly icon: string;
+  readonly icon?: string;
   readonly title: string;
-  /** What the setting is for, in one line; the state's own note replaces it. */
-  readonly description: string;
+  /**
+   * What the setting is for, in one line; the state's own note replaces it. Longer text belongs in
+   * the section's footer.
+   */
+  readonly description?: string;
   readonly state: ScopedSwitch<MatrixEnvironment>;
   /** The value being saved, or saved and not reported back yet. */
   readonly pending: { readonly on: boolean; readonly busy: boolean } | null;
@@ -241,15 +244,14 @@ export function ScopedToggleRow(props: {
   const { details } = state;
   const on = pending?.on ?? state.value;
   const disabled = state.disabled || pending?.busy === true;
+  const description = pending?.busy
+    ? m(msg("Saving…"))
+    : ((pending === null ? state.note : null) ?? props.description);
   const body = (
     <RowBody
-      icon={props.icon}
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={title}
-      description={
-        pending?.busy
-          ? m(msg("Saving…"))
-          : ((pending === null ? state.note : null) ?? props.description)
-      }
+      {...(description === undefined ? {} : { description })}
       oneLine
       trailing={
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
