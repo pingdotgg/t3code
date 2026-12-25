@@ -37,6 +37,7 @@ const EXPORT_WORKSPACES = [
   "packages/provider-pi",
   "packages/provider-muse",
   "packages/provider-opencode",
+  "packages/provider-copilot",
   "packages/provider-cursor",
   "packages/provider-fx",
   "packages/provider-kiro",
@@ -62,14 +63,11 @@ const EXPORT_WORKSPACES = [
 const RESOLUTION_FILE =
   /(^|\/)(package\.json|tsconfig[^/]*\.json|knip\.jsonc?|\.gitignore|pnpm-lock\.yaml|pnpm-workspace\.yaml)$|^patches\//;
 
-// Knip's cache and the schema verdicts each trust the contents of the files
-// they read, so neither notices an unchanged import resolving elsewhere. Both
-// are kept only while this is unchanged: the file list, manifests, tsconfigs,
-// installed packages and these scripts. None (git failed) runs uncached.
-const fingerprint = Effect.fn("knipCheck.fingerprint")(function* (
-  cwd: string,
-  scripts: ReadonlyArray<string>,
-) {
+// Knip's cache trusts the contents of the files it read, so it does not notice
+// an unchanged import resolving elsewhere. It is kept only while this is
+// unchanged: the file list, manifests, tsconfigs, installed packages and this
+// script. None (git failed) runs uncached.
+const fingerprint = Effect.fn("knipCheck.fingerprint")(function* (cwd: string, script: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
@@ -102,7 +100,7 @@ const fingerprint = Effect.fn("knipCheck.fingerprint")(function* (
         .filter((file) => RESOLUTION_FILE.test(file))
         .map((file) => path.join(cwd, file)),
       path.join(cwd, "node_modules/.pnpm/lock.yaml"),
-      ...scripts,
+      script,
     ],
     (file) =>
       fs.readFile(file).pipe(
@@ -136,10 +134,7 @@ export const knipCheck = Effect.fn("knipCheck")(function* (input: {
   );
 
   const cacheDir = path.join(cwd, "node_modules/.cache/knip-check");
-  const current = yield* fingerprint(cwd, [
-    preprocessor,
-    yield* path.fromFileUrl(new URL(import.meta.url)),
-  ]);
+  const current = yield* fingerprint(cwd, yield* path.fromFileUrl(new URL(import.meta.url)));
   if (Option.isSome(current)) {
     const stamp = path.join(cacheDir, "fingerprint");
     const previous = yield* fs.readFileString(stamp).pipe(Effect.orElseSucceed(() => ""));
@@ -150,10 +145,7 @@ export const knipCheck = Effect.fn("knipCheck")(function* (input: {
     }
   }
 
-  const preprocessorOptions = yield* encodeJson({
-    exportWorkspaces: EXPORT_WORKSPACES,
-    ...(Option.isSome(current) ? { verdicts: path.join(cacheDir, "schemas.json") } : {}),
-  });
+  const preprocessorOptions = yield* encodeJson({ exportWorkspaces: EXPORT_WORKSPACES });
   const exitCode = yield* Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* spawner.spawn(
