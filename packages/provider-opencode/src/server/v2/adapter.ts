@@ -4409,10 +4409,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             for (const [index, part] of message.content.entries()) {
               if (part.type === "text" || part.type === "reasoning") {
                 const block = { assistantMessageID: message.id, ordinal: ordinals[part.type]++ };
-                // OpenCode saves a block's text only when the block ends, so the last block of a
-                // response still streaming stays open and keeps the text that already arrived.
+                // OpenCode saves a block's text only when the block ends, and several can be open at
+                // once, so one without saved text stays open and keeps the text that already arrived.
                 const open =
-                  message.time.streamed === undefined && index === message.content.length - 1;
+                  part.text === "" ||
+                  (message.time.streamed === undefined && index === message.content.length - 1);
                 yield* emitText(
                   state,
                   turn,
@@ -4545,7 +4546,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
-    const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* () {
+    const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* (serverExited: boolean) {
       // Read deepest sessions first; subagent turns end before their waiting parents.
       const running = [...threads]
         .filter(([, state]) => state.active !== undefined)
@@ -4581,11 +4582,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           .pipe(Effect.ignore({ log: true }));
       });
       const settleLost = Effect.fnUntraced(function* (state: ThreadState, ending?: ActiveTurn) {
+        const roster = state.providerThread.pendingBackgroundTasks ?? [];
+        const lost = new Set<string>();
         for (const call of runningCalls(state)) {
           // The ending turn settles its own foreground calls.
           if (!call.background && call.turn === ending) continue;
           const child = call.child?.sessionId;
           if (child === undefined || !(child in active)) {
+            lost.add(call.nativeId);
             yield* settleCall(call, "interrupted", LOST_BACKGROUND);
           }
         }
@@ -4595,6 +4599,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           session.reports.clear();
         }
         for (const session of sessions.toReversed()) yield* syncRoster(session);
+        return roster.filter((task) => lost.has(task.taskId));
+      });
+      const reportLost = Effect.fnUntraced(function* (
+        state: ThreadState,
+        tasks: ReadonlyArray<
+          import("@t3tools/contracts/orchestrationV2").OrchestrationV2PendingBackgroundTask
+        >,
+      ) {
+        // A server that only dropped its stream still reports a finished subagent to the agent.
+        if (!serverExited || tasks.length === 0) return;
+        yield* emit({
+          type: "background_work.lost",
+          driver,
+          threadId: state.providerThread.appThreadId ?? input.threadId,
+          providerThreadId: state.providerThread.id,
+          tasks,
+        });
       });
       for (const [sessionId, state] of running) {
         const turn = state.active;
@@ -4614,9 +4635,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (sessionId in active) {
               return yield* clearHeldEnd(turn);
             }
-            if (settlesLost) yield* settleLost(state, turn);
+            const lost = settlesLost ? yield* settleLost(state, turn) : [];
             if (ended?.outcome === "missing") {
-              return yield* finishTurn(state, { status: "interrupted" }, "broken");
+              yield* finishTurn(state, { status: "interrupted" }, "broken");
+              return yield* reportLost(state, lost);
             }
             const terminal: TurnTerminal =
               ended?.outcome === "succeeded"
@@ -4637,13 +4659,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               terminal,
               ended?.idleID === undefined ? undefined : { idleID: ended.idleID },
             );
+            yield* reportLost(state, lost);
           }),
         );
       }
       for (const state of threads.values()) yield* recoverJobs(state);
       yield* lock.withPermit(
         Effect.gen(function* () {
-          for (const state of background) yield* settleLost(state);
+          for (const state of background) yield* reportLost(state, yield* settleLost(state));
           // Stopped off the lock this reconcile holds; one still running waits for a Stop.
           for (const thread of new Set([...strays.values()].map(rootOf))) {
             yield* Effect.forkIn(stopStrays(thread), sessionScope);
@@ -4698,6 +4721,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return { next, stream: yield* whileAlive(next.processExit, events) };
       }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
       const previous = currentScope;
+      // The owner lends a new process only after the old one's exit resolved, so this never waits.
+      const serverExited =
+        connection.processExit !== undefined &&
+        (yield* connection.processExit.pipe(
+          Effect.as(true),
+          Effect.raceFirst(Effect.succeed(false)),
+        ));
       connection = next;
       client = next.client;
       nativeGoalSupport = supportsNativeGoals();
@@ -4733,8 +4763,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // An owned process's exit, rather than a read deadline, bounds recovery; the bounded retry
       // below then borrows a restarted server. HTTP waits stay outside the event lock so Stop can still settle.
       yield* next.processExit === undefined
-        ? reconcile().pipe(Effect.timeout(RECONCILE_TIMEOUT))
-        : whileAlive(next.processExit, reconcile());
+        ? reconcile(serverExited).pipe(Effect.timeout(RECONCILE_TIMEOUT))
+        : whileAlive(next.processExit, reconcile(serverExited));
       return stream;
     }).pipe(
       // Borrows and process exits stay bounded; only a live owned process is waited on above.
