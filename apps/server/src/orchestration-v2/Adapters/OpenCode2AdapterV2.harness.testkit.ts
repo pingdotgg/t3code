@@ -14,17 +14,17 @@ import {
 import { openCode2ReplayAdapter } from "./OpenCode2AdapterV2.testkit.ts";
 import { OPENCODE_PROVIDER } from "@t3tools/provider-opencode/testing";
 
-const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
+export const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
 
-const WORK = "/work/opencode2";
+export const WORK = "/work/opencode2";
 
 const TITLE = "Prime check";
 
-const PROMPT_ID = "msg_0eb735d41001NJee1EvVePJAK5";
+export const PROMPT_ID = "msg_0eb735d41001NJee1EvVePJAK5";
 
-const instanceId = ProviderInstanceId.make("opencode");
+export const instanceId = ProviderInstanceId.make("opencode");
 
-const threadId = ThreadId.make("thread:opencode2-adapter");
+export const threadId = ThreadId.make("thread:opencode2-adapter");
 
 export const STEER_MSG_ID = MessageId.make(`message:${threadId}:steer:1`);
 
@@ -48,7 +48,7 @@ const rule = (action: string, resource: string, effect: "allow" | "ask" | "deny"
   effect,
 });
 
-const out = (type: string, input?: unknown): ProviderReplayEntry => ({
+export const out = (type: string, input?: unknown): ProviderReplayEntry => ({
   type: "expect_outbound",
   frame: input === undefined ? { type } : { type, input },
 });
@@ -63,7 +63,7 @@ export const req = (op: string, input?: unknown, res: unknown = null) => [
   reply(op, res),
 ];
 
-const reqData = (op: string, input: unknown, data: unknown) => req(op, input, { data });
+export const reqData = (op: string, input: unknown, data: unknown) => req(op, input, { data });
 
 export const ev = (
   type: string,
@@ -115,7 +115,7 @@ const supervisedRules = [
   ...mcpRules,
 ];
 
-const sessionInfo = (ov: Record<string, unknown> = {}) => ({
+export const sessionInfo = (ov: Record<string, unknown> = {}) => ({
   id: SESSION,
   title: TITLE,
   permissions: t3Rules,
@@ -253,7 +253,7 @@ const openRequests = (
   ...reqData("session.form.list", { sessionID: sid }, forms),
 ];
 
-const dirResp = (data: unknown) => ({ location: { directory: WORK }, data });
+export const dirResp = (data: unknown) => ({ location: { directory: WORK }, data });
 
 export const emptyShells = req("shell.list", "<any>", dirResp([]));
 
