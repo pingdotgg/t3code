@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/workspaceFolders";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Cache from "effect/Cache";
@@ -534,11 +535,26 @@ export const mergeProjectFolders = (
   discovered: ReadonlyArray<ProjectTrackedFolder>,
   trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
 ): ReadonlyArray<ProjectTrackedFolder> => {
-  const found = new Set(discovered.map((folder) => folder.path));
-  const added = trackedFolders
-    .filter((folder) => folder.discovered !== true && !found.has(folder.path))
-    .slice(0, PROJECT_TRACKED_FOLDERS_MAX);
-  return [...discovered.slice(0, PROJECT_TRACKED_FOLDERS_MAX - added.length), ...added];
+  // Both lists already use resolved paths. Trimming would merge distinct folder names.
+  const key = ({ path }: ProjectTrackedFolder) =>
+    isWindowsAbsolutePath(path) ? path.toLowerCase() : path;
+  const added = new Map<string, ProjectTrackedFolder>();
+  for (const folder of trackedFolders) {
+    if (added.size === PROJECT_TRACKED_FOLDERS_MAX) break;
+    if (folder.discovered !== true && !added.has(key(folder))) added.set(key(folder), folder);
+  }
+
+  // Reserve each added folder's place until its discovered spelling actually fits.
+  const found: ProjectTrackedFolder[] = [];
+  let available = PROJECT_TRACKED_FOLDERS_MAX - added.size;
+  for (const folder of discovered) {
+    if (!added.delete(key(folder))) {
+      if (available === 0) break;
+      available--;
+    }
+    found.push(folder);
+  }
+  return [...found, ...added.values()];
 };
 
 /**
