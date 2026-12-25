@@ -3549,10 +3549,11 @@ it.effect.each(["failure", "defect", "interrupt-failure", "ownership-lost"] as c
         const error = written.find((item) => item.type === "error");
         assert.include(error?.failure.message ?? "", "(SQLITE_CANTOPEN)");
         const repaired = finalEvents.find((event) => event.type === "provider-turn.updated");
+        assert.equal(repaired?.payload.id, ids.rootProviderTurnId);
         if (failureMode === "interrupt-failure") {
-          assert.isUndefined(repaired);
+          assert.equal(repaired?.payload.status, "running");
+          assert.isNull(repaired?.payload.completedAt);
         } else {
-          assert.equal(repaired?.payload.id, ids.rootProviderTurnId);
           assert.equal(repaired?.payload.status, "interrupted");
           assert.isNotNull(repaired?.payload.completedAt);
         }
@@ -3566,7 +3567,7 @@ it.effect.each([
   { status: "completed", failure: "terminal-ingest", interrupt: "succeeds" },
   { status: "completed", failure: "terminal-ingest", interrupt: "fails" },
 ] as const)(
-  "stores a $status root provider turn snapshot after a $failure failure only if the interrupt succeeds (it $interrupt)",
+  "stores a $status root provider turn snapshot after a $failure failure (interrupt $interrupt)",
   ({ status, failure, interrupt }) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -3654,9 +3655,8 @@ it.effect.each([
       assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
       assert.isTrue(finalEvents.some((event) => event.type === "run.updated"));
       const durable = (yield* Ref.get(durableTurns)).get(ids.rootProviderTurnId);
-      // A failed interrupt keeps the stored turn running for the next start to retry.
-      assert.equal(durable?.status, interrupt === "fails" ? "running" : status);
-      assert.deepEqual(durable?.completedAt, interrupt === "fails" ? null : terminalAt);
+      assert.equal(durable?.status, status);
+      assert.deepEqual(durable?.completedAt, terminalAt);
     }),
 );
 

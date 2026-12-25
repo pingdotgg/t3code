@@ -456,7 +456,7 @@ describe("resolveAutoSettlementAt", () => {
       repository: "owner/repository",
       number,
       url: `https://example.test/owner/repository/pull/${number}`,
-      source: "agent" as const,
+      source: "created" as const,
       linkedAt: DateTime.formatIso(linkedAt),
       snapshot: {
         state: "merged" as const,

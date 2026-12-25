@@ -5362,8 +5362,9 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* startTurn(1, false);
         yield* TestClock.adjust("3 seconds");
         const turn1Tail = yield* until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Tail.at(-1);
         assert.equal(
-          turn1Tail.at(-1)?.type === "turn.terminal" ? turn1Tail.at(-1)?.status : null,
+          turn1Terminal?.type === "turn.terminal" ? turn1Terminal.status : null,
           "completed",
         );
         const parked = subagents().at(-1);
@@ -5411,8 +5412,9 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
         const wakeTail = yield* until((event) => event.type === "turn.terminal");
+        const wakeTerminal = wakeTail.at(-1);
         assert.equal(
-          wakeTail.at(-1)?.type === "turn.terminal" ? wakeTail.at(-1)?.status : null,
+          wakeTerminal?.type === "turn.terminal" ? wakeTerminal.status : null,
           "completed",
         );
         assert.deepInclude(subagents().at(-1), { status: "idle", parked: true });
@@ -5444,8 +5446,9 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* startTurn(3, true);
         yield* TestClock.adjust("3 seconds");
         const quickTail = yield* until((event) => event.type === "turn.terminal");
+        const quickTerminal = quickTail.at(-1);
         assert.equal(
-          quickTail.at(-1)?.type === "turn.terminal" ? quickTail.at(-1)?.status : null,
+          quickTerminal?.type === "turn.terminal" ? quickTerminal.status : null,
           "completed",
         );
         const third = allEvents.flatMap((event) =>

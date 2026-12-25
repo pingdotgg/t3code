@@ -5662,6 +5662,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       // Older pages and timeline pages read the rows near the page, not the whole history. A
       // full index that another read left cached gives the same page.
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET type = 'command_execution', payload_json = json_set(payload_json, '$.type', 'command_execution')
+        WHERE thread_id = ${threadId} AND ordinal = 1
+      `;
       const pageStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
       const recordPageStatements = <A, E, R>(read: Effect.Effect<A, E, R>) =>
         committed(
@@ -5798,6 +5803,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         [990, 912],
       );
       yield* setOldRunStatus("completed");
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET type = 'user_message', payload_json = json_set(payload_json, '$.type', 'user_message')
+        WHERE thread_id = ${threadId} AND ordinal = 1
+      `;
 
       const retainedRequestPlan = yield* sql<{ readonly detail: string }>`
         EXPLAIN QUERY PLAN
@@ -8585,7 +8595,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       // The lookup that follows the search is the sort it no longer needs.
       assert.notInclude(plan[lastExecutedIndex + 1] ?? "", "USE TEMP B-TREE");
 
-      const countQueries = statements.filter((statement) => statement.includes("item_count"));
+      const countQueries = statements.filter((statement) =>
+        statement.includes("orchestration_v2_projection_thread_item_counts"),
+      );
       assert.isNotEmpty(countQueries);
       for (const countQuery of countQueries) {
         for (const detail of yield* planOf(countQuery)) {

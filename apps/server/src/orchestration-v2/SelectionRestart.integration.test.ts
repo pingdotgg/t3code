@@ -1262,7 +1262,9 @@ it.live("keeps the preceding scheduled question through a refused reply until ac
                   refuseNextYes = false;
                   return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
                     driver,
+                    threadId: input.threadId,
                     providerThreadId: input.providerThread.id,
+                    runId: input.runId,
                     cause: "rate limit exceeded",
                     refusedBeforePrompt: true,
                   });
@@ -1330,6 +1332,10 @@ it.live("keeps the preceding scheduled question through a refused reply until ac
               }),
             steerTurn: () => Effect.void,
             interruptTurn: () => Effect.void,
+            respondToRuntimeRequest: () => Effect.die("unused respondToRuntimeRequest"),
+            readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
+            rollbackThread: () => Effect.die("unused rollbackThread"),
+            forkThread: () => Effect.die("unused forkThread"),
           };
         }),
     };

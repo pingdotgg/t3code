@@ -380,7 +380,7 @@ describe("resolveSidebarRowStatus", () => {
   it("does not show a quiet scheduled check as an unseen completion", () => {
     const quiet = {
       ...failed,
-      runtime: { ...failedRuntime, status: "ready" as const, lastError: null },
+      runtime: { ...failedRuntime, status: "completed" as const, lastError: null },
       latestRun: { ...makeLatestRun(), status: "completed" as const },
       lastVisitedAt: "2026-03-09T10:01:00.000Z",
       source: { latestRunQuiet: true },

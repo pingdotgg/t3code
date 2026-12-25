@@ -1353,11 +1353,8 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
       text: "",
       textOmitted: true,
     });
-    // The live buffer sizes each shared item once, not once per subscriber.
-    assert.lengthOf(
-      stringify.mock.calls.filter(([value]) => value?.kind === "event"),
-      live.length,
-    );
+    // The live buffer estimates size without JSON.stringify.
+    assert.isEmpty(stringify.mock.calls.filter(([value]) => value?.kind === "event"));
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 

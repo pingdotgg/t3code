@@ -27,8 +27,8 @@ import {
 import {
   reviewBody,
   type GitHubRepositoryAccess,
-  GitHubViewerAccess,
-  GitHubWorkflowRunApproval,
+  type GitHubViewerAccess,
+  type GitHubWorkflowRunApproval,
 } from "./gitHubPullRequestJson.ts";
 import { definition } from "../shared/definition.ts";
 

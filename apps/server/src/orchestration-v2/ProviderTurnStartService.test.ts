@@ -1568,13 +1568,39 @@ function makeLocalCommandHarness(input: {
             } as never),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
+          getForkSourceRunIds: () =>
+            getThreadRecords(parentThreadId, ["runs"]).pipe(
+              Effect.map(({ runs }) =>
+                runs.filter((source) => source.status !== "rolled_back").map((source) => source.id),
+              ),
+            ),
           getThreadRecords,
           getTurnStartContext,
           getTurnItem: () => Effect.succeed(null),
           getInheritedBackgroundTurnItems,
           getThread,
           getRun,
+          getHandoffItems: (targetThreadId, runIds) =>
+            input.recoveryAfterRollback === true ||
+            input.sideChat !== undefined ||
+            input.previousTurn !== undefined
+              ? getThreadRecords(targetThreadId, ["turnItems"]).pipe(
+                  Effect.map(({ turnItems }) =>
+                    runIds === undefined
+                      ? turnItems
+                      : turnItems.filter((item) => runIds.includes(item.runId)),
+                  ),
+                )
+              : Effect.fail(
+                  new ProjectionStore.ProjectionStoreReadError({
+                    threadId: targetThreadId,
+                    cause: input.historyReadFailureAfterFallback,
+                  }),
+                ),
+          sumTurnStartHistory: (targetThreadId, cost) =>
+            getThreadRecords(targetThreadId, ["turnItems"]).pipe(
+              Effect.map(({ turnItems }) => turnItems.reduce((sum, item) => sum + cost(item), 0)),
+            ),
           getTurnStartHistory: () =>
             input.recoveryAfterRollback === true
               ? Effect.succeed(recoveryHistoryItems)

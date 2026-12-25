@@ -5844,7 +5844,9 @@ it.effect.each([
             ...(normalizeThreadLoadModelSelection === undefined
               ? {}
               : { normalizeThreadLoadModelSelection }),
-            portDiscoveryLayer: PortScanner.layerTestWith({
+            portDiscoveryLayer: Layer.mock(PortScanner.PortDiscovery)({
+              trackAgent: () => () => undefined,
+              watchAgentCommandStops: () => Effect.void,
               hasAgentServerForThreads: () => Ref.get(listening),
             }),
             serverSettingsLayer: ServerSettings.layerTest(),

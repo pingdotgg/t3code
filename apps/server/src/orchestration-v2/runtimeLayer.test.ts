@@ -7970,7 +7970,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         dispatchMode: { type: "start_immediately" },
       });
       const wakeMessageId = MessageId.make(`${threadId}-wake`);
-      const recordedWatch = { ...watch, headSha: "abc123", wakes: 1 };
+      const recordedWatch = { ...watch, headSha: "abc123", checksPending: false, wakes: 1 };
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.sync",
         commandId: CommandId.make(`${threadId}-wake`),
@@ -13183,7 +13183,9 @@ it.layer(
         assert.nestedPropertyVal(
           outcome,
           "result.detail",
-          restart === "retry settled" ? "failed" : "it was not done after 1m",
+          restart === "retry settled"
+            ? "failed: Provider start timed out."
+            : "it was not done after 1m",
         );
       }),
   );

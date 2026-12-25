@@ -4,17 +4,22 @@ import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointScopeId,
+  EventId,
+  NodeId,
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -23,6 +28,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import { ProjectionStoreV2, type ProjectionCheckpointRollbackContext } from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
@@ -131,6 +137,11 @@ it.effect.each([
                 checkpoints: [],
                 checkpointScopes: [],
               }),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () =>
+              Effect.succeed(
+                owner === "provider" ? new Map([[otherId, [{ cwd: nested }]]]) : new Map(),
+              ),
             getThreadProviderContext: () =>
               Effect.succeed({
                 thread: otherThread as never,
@@ -210,6 +221,8 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
         path,
         projections: {
           getShellSnapshot: () => Effect.succeed({ threads: [], archivedThreads: [] }),
+          getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+          getLiveSessionCwds: () => Effect.succeed(new Map()),
         } as never,
         projects: {} as never,
       },
@@ -257,6 +270,8 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
           projections: {
             getShellSnapshot: () => Effect.succeed({ threads: [other], archivedThreads: [] }),
             getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] }),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
           } as never,
           projects: {} as never,
@@ -268,11 +283,27 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("counts another thread's checkpoint scope folders as shared", () =>
-  Effect.gen(function* () {
+it.effect("counts another thread's checkpoint scope folders as shared", () => {
+  const databaseLayer = SqlitePersistence.layerMemory;
+  const projectionLayer = ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provideMerge(databaseLayer),
+  );
+  const projectLayer = ProjectStore.layer.pipe(Layer.provide(databaseLayer));
+  const storeLayer = Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layerSecureRandom,
+    databaseLayer,
+    projectionLayer,
+    projectLayer,
+  );
+  const now = DateTime.makeUnsafe("2026-09-20T00:00:00.000Z");
+  const instanceId = ProviderInstanceId.make("codex");
+  return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projects = yield* ProjectStore.ProjectStoreV2;
     const parent = yield* fileSystem.realPath(
       yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-scope-cwd-" }),
     );
@@ -281,32 +312,68 @@ it.effect("counts another thread's checkpoint scope folders as shared", () =>
     yield* fileSystem.makeDirectory(restored);
     yield* fileSystem.makeDirectory(otherWorktree);
     const otherId = ThreadId.make("restore-scope-cwd-other");
-    yield* projections.apply(
-      threadCreatedEvent(
-        "seed:scope-cwd:other",
-        makeThread(otherId, NOW, {
-          projectId: ProjectId.make("restore-project"),
-          worktreePath: otherWorktree,
-        }),
-      ),
-    );
-    const check = checkIsolated(
+    const providerThreadId = ProviderThreadId.make("restore-scope-cwd-provider-thread");
+    yield* projections.apply({
+      id: EventId.make("seed:scope-cwd:other"),
+      type: "thread.created",
+      threadId: otherId,
+      providerInstanceId: instanceId,
+      occurredAt: now,
+      payload: {
+        id: otherId,
+        createdBy: "user",
+        creationSource: "web",
+        projectId: ProjectId.make("restore-project"),
+        title: "Other thread",
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: otherWorktree,
+        activeProviderThreadId: providerThreadId,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: otherId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+    });
+    const check = isCheckpointRestoreIsolated(
       { id: ThreadId.make("restore-scope-cwd"), worktreePath: restored },
       { cwd: restored },
+      null,
+      { fileSystem, path, projections, projects },
     );
 
     assert.isTrue(yield* check);
-    yield* projections.apply(
-      checkpointScopeCreatedEvent(
-        "seed:scope-cwd:other:scope",
-        makeCheckpointScope(otherId, CheckpointScopeId.make("restore-scope-cwd-other"), NOW, {
-          cwd: restored,
-        }),
-      ),
-    );
+    yield* projections.apply({
+      id: EventId.make("seed:scope-cwd:other:scope"),
+      type: "checkpoint-scope.created",
+      threadId: otherId,
+      providerInstanceId: instanceId,
+      occurredAt: now,
+      payload: {
+        id: CheckpointScopeId.make("restore-scope-cwd-other"),
+        threadId: otherId,
+        runId: RunId.make("restore-scope-cwd-run"),
+        nodeId: NodeId.make("restore-scope-cwd-node"),
+        parentScopeId: null,
+        providerThreadId,
+        kind: "manual",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: false,
+        cwd: restored,
+        createdAt: now,
+      },
+    });
     assert.isFalse(yield* check);
-  }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
-);
+  }).pipe(Effect.scoped, Effect.provide(storeLayer));
+});
 
 it.effect.each([
   { sideChat: "answering questions", running: false, toolItems: 0, isolated: true },
@@ -349,6 +416,8 @@ it.effect.each([
                 turnItems: Array.from({ length: toolItems }, () => ({ type: "command_execution" })),
               }),
             getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] }),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
           } as never,
           projects: {} as never,
@@ -453,6 +522,8 @@ it.effect.each([
           checkpointScopes: [],
           runs: name === "held queue" ? [{ status: "queued" }] : [],
         }),
+      getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+      getLiveSessionCwds: () => Effect.succeed(new Map()),
       getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
       getThreadRecords: (
         _threadId: unknown,
@@ -616,6 +687,8 @@ it.effect(
                 }),
               getCheckpointContext: () =>
                 Effect.succeed({ runs: [], checkpoints: [], checkpointScopes: [] }),
+              getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+              getLiveSessionCwds: () => Effect.succeed(new Map()),
               getThreadProviderContext: () =>
                 Effect.succeed({
                   thread: projection.thread as never,
