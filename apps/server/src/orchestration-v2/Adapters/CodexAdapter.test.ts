@@ -1681,7 +1681,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect("a skill named only in quoted assistant text does not stop a steer", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
-      const { thread, controller } = yield* openCodexHarness({
+      const { adapter, thread, controller } = yield* openCodexHarness({
         scenario: "steer-cited-skill-mention",
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
@@ -1713,7 +1713,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const turn = yield* thread.startTurn("Work.");
       yield* turn.awaitStarted();
       // The provider receives a citation expanded, with the quote inside the message text.
-      const quoted = expandAssistantCitationsForProvider(
+      const cite = (comment: string) =>
         serializeAssistantCitation({
           version: 1,
           environmentId: EnvironmentId.make("environment-1"),
@@ -1722,16 +1722,28 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           text: "My attempt to invoke $zebra-probe was blocked.",
           start: 0,
           end: 46,
-          prefix: "",
-          suffix: "",
-          comment: "Why was it blocked?",
-        }),
-      );
+          prefix: "Use $zebra-probe now. ",
+          suffix: " Then $zebra-probe again.",
+          comment,
+        });
+      const quoted = expandAssistantCitationsForProvider(cite("Why was it blocked?"));
       const steered = yield* turn.steer(quoted).pipe(Effect.result);
+      const commented = yield* turn
+        .steer(expandAssistantCitationsForProvider(cite("$zebra-probe again")))
+        .pipe(Effect.result);
+      // Send now asks about the stored text, where the citation is still a link.
+      const needsOwnTurn = (text: string) =>
+        adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
+      assert.isFalse(yield* needsOwnTurn(cite("Why was it blocked?")));
+      assert.isTrue(yield* needsOwnTurn(cite("$zebra-probe again")));
       yield* Deferred.succeed(release, undefined);
       yield* turn.awaitTerminal();
 
       assert.equal(steered._tag, "Success");
+      assert.equal(
+        commented._tag === "Failure" ? commented.failure._tag : commented._tag,
+        "ProviderAdapterSteerDeclinedError",
+      );
       assert.lengthOf(
         controller.requests().filter((request) => request.method === "turn/steer"),
         1,

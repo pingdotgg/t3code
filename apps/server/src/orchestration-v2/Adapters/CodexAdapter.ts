@@ -101,6 +101,10 @@ import {
   CodexSettings,
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import {
+  expandAssistantCitationsForProvider,
+  userTextOfExpandedCitations,
+} from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -2654,7 +2658,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     }),
     needsOwnTurn: Effect.fn("CodexAdapter.needsOwnTurn")(function ({ text, providerThreadId }) {
       const skillNames = skillNamesByCwd.get(threadCwds.get(providerThreadId) ?? "");
-      return Effect.succeed(skillNames !== undefined && mentionsCodexSkill(text, skillNames));
+      // `text` still holds citations as links; `steerTurn` gets them expanded.
+      return Effect.succeed(
+        skillNames !== undefined &&
+          mentionsCodexSkill(
+            userTextOfExpandedCitations(expandAssistantCitationsForProvider(text)),
+            skillNames,
+          ),
+      );
     }),
     openSession: Effect.fn("CodexAdapter.openSession")(
       function* (input) {
@@ -10549,12 +10560,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
 
               // Codex loads skills only from turn/start; turn/steer ignores even a typed skill item.
-              // Declining runs the message as the next turn.
+              // Declining runs the message as the next turn. A skill named in a quote is not invoked.
+              const userText = userTextOfExpandedCitations(turnInput.message.text);
               if (
-                turnInput.message.text.search(SKILL_MENTION_PATTERN) !== -1 &&
+                userText.search(SKILL_MENTION_PATTERN) !== -1 &&
                 mentionsCodexSkill(
-                  turnInput.message.text,
-                  yield* readSkillNames(activeTurn.input.runtimePolicy.cwd, turnInput.message.text),
+                  userText,
+                  yield* readSkillNames(activeTurn.input.runtimePolicy.cwd, userText),
                 )
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
