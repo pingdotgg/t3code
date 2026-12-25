@@ -145,7 +145,6 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     GENERATED_FILES.has(name.toLowerCase()) ||
     GENERATED_NAME.test(name) ||
     name === "wire_gen.go" ||
-    MIGRATION_SNAPSHOT_PATH.test(path) ||
     inDir(GENERATED_DIRS)
   )
     return "generated";
@@ -167,6 +166,8 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     isCppTest(name, dirs)
   )
     return "tests";
+  // After mocks and tests, so a snapshot in a fixture folder stays test support.
+  if (MIGRATION_SNAPSHOT_PATH.test(path)) return "generated";
   if (
     (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name)) &&
     !NOT_DOCS_NAME.test(name) &&
