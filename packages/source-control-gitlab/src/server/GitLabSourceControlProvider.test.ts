@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -123,6 +124,54 @@ it.effect.each([
       });
       if (expectedProvider === "github") assert.strictEqual(authCalls, 0);
     }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
+);
+
+// regression: #20226
+it.effect.each([
+  {
+    name: "names an SSH checkout as its project's web address does",
+    path: "team/repo",
+    webUrl: "https://code.example.test/gitlab/team/repo",
+    refined: {
+      displayName: "gitlab/team/repo",
+      webUrl: "https://code.example.test/gitlab/team/repo",
+    },
+  },
+  {
+    name: "keeps the name in the remote of a project that has moved",
+    path: "team/platform/repo",
+    webUrl: "https://code.example.test/team/platform/repo",
+    refined: {},
+  },
+  {
+    name: "keeps an SSH checkout on its own host when the web server has another",
+    path: "team/repo",
+    webUrl: "https://web.example.test/team/repo",
+    refined: {},
+  },
+])("$name", ({ path, webUrl, refined }) =>
+  Effect.gen(function* () {
+    const provider = yield* makeProvider({
+      projectOfSshRemote: () => Effect.succeed({ path, webUrl: new URL(webUrl) }),
+    });
+    const identity: RepositoryIdentity = {
+      canonicalKey: "code.example.test/team/repo",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "git@code.example.test:team/repo.git",
+      },
+      displayName: "team/repo",
+      provider: SourceControlProviderKind.make("gitlab"),
+    };
+    assert.deepStrictEqual(
+      yield* provider.refineRepositoryIdentity!({
+        identity,
+        resolveContext: () => Effect.succeed(null),
+      }),
+      { ...identity, ...refined },
+    );
+  }),
 );
 
 it.effect.each(["merge_requests"])(

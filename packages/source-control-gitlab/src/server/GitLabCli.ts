@@ -1,5 +1,9 @@
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
@@ -29,6 +33,9 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
+const PROJECT_LOOKUP_TIMEOUT_MS = 5_000;
+/** An API route below a project named by its encoded path rather than its id. */
+const PROJECT_ROUTE = /^projects\/([^/?]+%2F[^/?]+)/iu;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -281,6 +288,19 @@ export const GitLabCliError = Schema.Union([
 ]);
 export type GitLabCliError = typeof GitLabCliError.Type;
 
+class ProjectLookup extends Data.Class<{
+  readonly host: string;
+  readonly path: string;
+  /** Whether `path` comes from a web address rather than from the API or an SSH remote. */
+  readonly isWebPath: boolean;
+}> {}
+
+export interface GitLabProject {
+  /** The name GitLab's API uses. */
+  readonly path: string;
+  readonly webUrl: URL;
+}
+
 export interface GitLabMergeRequestSummary {
   readonly number: number;
   readonly title: string;
@@ -318,6 +338,18 @@ export class GitLabCli extends Context.Service<
       readonly stdin?: string;
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
+
+    /** `repository`, named as in its web address, as the API names it. */
+    readonly apiProjectPath: (input: {
+      readonly host?: string | undefined;
+      readonly repository: string;
+    }) => Effect.Effect<string>;
+
+    /** The project an SSH remote names; null when the server gives no answer. */
+    readonly projectOfSshRemote: (input: {
+      readonly host: string;
+      readonly path: string;
+    }) => Effect.Effect<GitLabProject | null>;
 
     readonly listMergeRequests: (input: {
       readonly cwd: string;
@@ -391,6 +423,12 @@ const decodeGitLabMergeRequestProject = Schema.decodeEffect(
 
 const decodeGitLabProjectPath = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ path_with_namespace: TrimmedNonEmptyString })),
+);
+
+const decodeGitLabProject = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ path_with_namespace: TrimmedNonEmptyString, web_url: Schema.URLFromString }),
+  ),
 );
 
 const RawGitLabNamespaceSchema = Schema.Struct({
@@ -539,6 +577,7 @@ export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* HostProcess.Environment;
+  const workingDirectory = yield* HostProcess.WorkingDirectory;
   const defaultGitLabHost = defaultHost(environment);
   const defaultHostname = defaultGitLabHost.replace(/:\d+$/, "");
 
@@ -610,13 +649,74 @@ export const make = Effect.gen(function* () {
       );
   });
 
-  const execute: GitLabCli["Service"]["execute"] = (input) =>
+  const runCommand: GitLabCli["Service"]["execute"] = (input) =>
     run(input, (error) =>
       GitLabCliCommandError.fromVcsError(
         { operation: "execute", command: "glab", cwd: input.cwd },
         error,
       ),
     );
+
+  // Only glab knows whether a web address starts with a path its server is mounted below, so it is
+  // given the whole address and GitLab's answer names the project.
+  const projects = yield* Cache.makeWith(
+    ({ host, path, isWebPath }: ProjectLookup) =>
+      runCommand({
+        cwd: workingDirectory,
+        host,
+        args: isWebPath
+          ? ["repo", "view", `https://${host}/${path}`, "--output", "json"]
+          : ["api", `projects/${encodeURIComponent(path)}`],
+        timeoutMs: PROJECT_LOOKUP_TIMEOUT_MS,
+      }).pipe(
+        Effect.flatMap((result) => decodeGitLabProject(result.stdout)),
+        Effect.map((project) => ({ path: project.path_with_namespace, webUrl: project.web_url })),
+        Effect.option,
+      ),
+    {
+      capacity: 512,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && Option.isSome(exit.value) ? Duration.hours(1) : Duration.minutes(1),
+    },
+  );
+
+  const apiProjectPath: GitLabCli["Service"]["apiProjectPath"] = ({ host, repository }) => {
+    const path = repository.trim();
+    // gitlab.com is not mounted below a path, and a name below one has at least three parts.
+    if (host === undefined || host === "gitlab.com" || path.split("/").length < 3)
+      return Effect.succeed(path);
+    return Cache.get(projects, new ProjectLookup({ host, path, isWebPath: true })).pipe(
+      Effect.map(Option.match({ onNone: () => path, onSome: (project) => project.path })),
+    );
+  };
+
+  const projectOfSshRemote: GitLabCli["Service"]["projectOfSshRemote"] = Effect.fn(
+    "GitLabCli.projectOfSshRemote",
+  )(function* ({ host, path }) {
+    const project = yield* Cache.get(projects, new ProjectLookup({ host, path, isWebPath: false }));
+    // The same answer serves the project's web address, which is not looked up again.
+    if (Option.isSome(project)) {
+      const webPath = project.value.webUrl.pathname.slice(1);
+      yield* Cache.set(
+        projects,
+        new ProjectLookup({ host, path: webPath, isWebPath: true }),
+        project,
+      );
+    }
+    return Option.getOrNull(project);
+  });
+
+  const execute: GitLabCli["Service"]["execute"] = (input) => {
+    if (input.args[0] !== "api") return runCommand(input);
+    const host = input.host ?? input.callerNamedHost;
+    return Effect.forEach(input.args, (arg) => {
+      const route = PROJECT_ROUTE.exec(arg);
+      if (route === null) return Effect.succeed(arg);
+      return apiProjectPath({ host, repository: decodeURIComponent(route[1]!) }).pipe(
+        Effect.map((path) => `projects/${encodeURIComponent(path)}${arg.slice(route[0].length)}`),
+      );
+    }).pipe(Effect.flatMap((args) => runCommand({ ...input, args })));
+  };
 
   const executeMergeRequest = (input: {
     readonly cwd: string;
@@ -671,6 +771,8 @@ export const make = Effect.gen(function* () {
 
   return GitLabCli.of({
     execute,
+    apiProjectPath,
+    projectOfSshRemote,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
       let pageSize = limit;

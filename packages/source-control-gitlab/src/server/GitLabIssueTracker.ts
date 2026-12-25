@@ -434,22 +434,21 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       readonly operation: string;
       readonly cursor?: string | undefined;
     }) =>
-      read({
-        cwd: input.cwd,
-        host: input.host,
-        operation: input.operation,
-        path: "graphql",
-        method: "POST",
-        body: {
-          query: ISSUE_AWARD_EMOJI_GRAPHQL_QUERY,
-          variables: {
-            fullPath: input.scope.trim(),
-            iid: String(input.number),
-            cursor: input.cursor ?? null,
-          },
-        },
-        decode: decodeAwardEmojiJson,
-      }).pipe(
+      gitlab.apiProjectPath({ host: input.host, repository: input.scope }).pipe(
+        Effect.flatMap((fullPath) =>
+          read({
+            cwd: input.cwd,
+            host: input.host,
+            operation: input.operation,
+            path: "graphql",
+            method: "POST",
+            body: {
+              query: ISSUE_AWARD_EMOJI_GRAPHQL_QUERY,
+              variables: { fullPath, iid: String(input.number), cursor: input.cursor ?? null },
+            },
+            decode: decodeAwardEmojiJson,
+          }),
+        ),
         // GitLab before 16.1 has no `Note.awardEmoji`; comments then load without reactions.
         Effect.catchIf(
           (error) => error.reason === "failed",
@@ -633,6 +632,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   path: paged(`${path}/award_emoji`, 1),
                   decode: decodeAwardListJson,
                 }),
+                gitlab.apiProjectPath({ host: input.host, repository: input.scope }),
               ],
               { concurrency: 4 },
             ),
@@ -649,6 +649,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               related,
               awardPage,
               issueAwards,
+              apiPath,
             ]) => {
               const closingKeys = new Set(
                 closing.map((link) => `${link.repository}!${link.number}`),
@@ -666,7 +667,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                 commentsCursor: commentsCursor(notes.nextCursor, awardPage?.nextCursor ?? null),
                 events: [
                   ...systemEvents.map((event) =>
-                    withMentionReference(event, issue.url, input.scope),
+                    withMentionReference(event, issue.url, apiPath, input.scope),
                   ),
                   ...labelEvents,
                   ...stateEvents,

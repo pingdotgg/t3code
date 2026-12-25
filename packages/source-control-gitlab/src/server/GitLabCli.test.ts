@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -292,14 +293,14 @@ layer("GitLabCli.layer", (it) => {
     },
   ])("looks up $repository by its project path", ({ repository, args, env }) =>
     Effect.gen(function* () {
-      mockedRun.mockReturnValueOnce(
+      mockedRun.mockReturnValue(
         Effect.succeed(
           processOutput(
             JSON.stringify({
-              path_with_namespace: "group/project",
-              web_url: "https://sourcecontrol.example.com/group/project",
-              http_url_to_repo: "https://sourcecontrol.example.com/group/project.git",
-              ssh_url_to_repo: "git@sourcecontrol.example.com:group/project.git",
+              path_with_namespace: "group/sub/project",
+              web_url: "https://sourcecontrol.example.com/group/sub/project",
+              http_url_to_repo: "https://sourcecontrol.example.com/group/sub/project.git",
+              ssh_url_to_repo: "git@sourcecontrol.example.com:group/sub/project.git",
             }),
           ),
         ),
@@ -373,3 +374,84 @@ layer("GitLabCli.layer", (it) => {
       }),
   );
 });
+
+/** glab against `https://code.example.com/gitlab`, which has `team/app` and `gitlab/team/app`. */
+const makeMountedCli = Effect.gen(function* () {
+  const calls: Array<string> = [];
+  const project = (path: string) =>
+    processOutput(
+      JSON.stringify({
+        path_with_namespace: path,
+        web_url: `https://code.example.com/gitlab/${path}`,
+      }),
+    );
+  const glab = yield* GitLabCli.make.pipe(
+    Effect.provide(
+      Layer.merge(
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) => {
+              calls.push(input.args.join(" "));
+              switch (input.args.join(" ")) {
+                case "repo view https://code.example.com/gitlab/team/app --output json":
+                  return Effect.succeed(project("team/app"));
+                case "api projects/gitlab%2Fteam%2Fapp":
+                  return Effect.succeed(project("gitlab/team/app"));
+              }
+              return input.args[0] === "repo"
+                ? Effect.fail(
+                    new VcsProcessExitError({
+                      operation: input.operation,
+                      command: input.command,
+                      cwd: input.cwd,
+                      exitCode: 1,
+                      detail: "404 Not Found.",
+                      failureKind: "not-found",
+                    }),
+                  )
+                : Effect.succeed(processOutput("{}"));
+            },
+          },
+        }),
+        FileSystem.layerNoop({}),
+      ),
+    ),
+  );
+  const execute = (...args: ReadonlyArray<string>) =>
+    glab.execute({ cwd: "/repo", host: "code.example.com", args });
+  return { glab, calls, execute };
+});
+
+// regression: #20226
+it.effect("names a project as GitLab answers for its whole web address, asked once", () =>
+  Effect.gen(function* () {
+    const { calls, execute } = yield* makeMountedCli;
+    yield* execute("api", "projects/gitlab%2Fteam%2Fapp/merge_requests/9?per_page=1");
+    yield* execute("api", "projects/gitlab%2Fteam%2Fapp/issues");
+    // A name GitLab does not find that way stays as it is.
+    yield* execute("api", "projects/team%2Fsub%2Fapi/issues/1");
+    assert.deepStrictEqual(calls, [
+      "repo view https://code.example.com/gitlab/team/app --output json",
+      "api projects/team%2Fapp/merge_requests/9?per_page=1",
+      "api projects/team%2Fapp/issues",
+      "repo view https://code.example.com/team/sub/api --output json",
+      "api projects/team%2Fsub%2Fapi/issues/1",
+    ]);
+  }),
+);
+
+it.effect("tells a group called like the server's path from the path itself", () =>
+  Effect.gen(function* () {
+    const { glab, calls, execute } = yield* makeMountedCli;
+    const project = yield* glab.projectOfSshRemote({
+      host: "code.example.com",
+      path: "gitlab/team/app",
+    });
+    assert.strictEqual(project?.webUrl.href, "https://code.example.com/gitlab/gitlab/team/app");
+    yield* execute("api", "projects/gitlab%2Fgitlab%2Fteam%2Fapp/merge_requests/9");
+    assert.deepStrictEqual(calls, [
+      "api projects/gitlab%2Fteam%2Fapp",
+      "api projects/gitlab%2Fteam%2Fapp/merge_requests/9",
+    ]);
+  }),
+);

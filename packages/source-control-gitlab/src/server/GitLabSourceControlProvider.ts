@@ -3,11 +3,13 @@ import {
   SourceControlProviderError,
   type ChangeRequest,
 } from "@t3tools/contracts/sourceControl";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import {
   parseGitRemoteHost,
+  projectChangeRequestHost,
   unknownRemoteProvider as unknownHostProvider,
 } from "@t3tools/source-control-core/shared/definition";
 
@@ -130,9 +132,9 @@ function unknownRemoteProvider(remoteUrl: string) {
 }
 
 // A glab login confirms a self-hosted GitLab whose hostname does not identify its provider.
-const refineRepositoryIdentity: NonNullable<
+const confirmGitLabIdentity: NonNullable<
   SourceControlProvider.SourceControlProvider["Service"]["refineRepositoryIdentity"]
-> = Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(function* ({
+> = Effect.fn("GitLabSourceControlProvider.confirmGitLabIdentity")(function* ({
   identity,
   resolveContext,
 }) {
@@ -298,7 +300,23 @@ export const make = Effect.gen(function* () {
         return GitLabChangeRequestTemplate.detect(cwd, treeish, git.execute);
       },
     ),
-    refineRepositoryIdentity,
+    // An SSH remote does not name the project as its web address does, which every link uses.
+    refineRepositoryIdentity: Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(
+      function* (input) {
+        const identity = yield* confirmGitLabIdentity(input);
+        const { displayName: path, locator, provider } = identity;
+        const host = projectChangeRequestHost(identity, "gitlab.com");
+        if (provider !== "gitlab" || host === "gitlab.com" || !path) return identity;
+        if (!isSshRemoteUrl(locator.remoteUrl)) return identity;
+        const project = yield* gitlab.projectOfSshRemote({ host, path });
+        // Links find their project by host, so a server with another web host keeps its own.
+        if (project?.webUrl.hostname !== host) return identity;
+        // GitLab still answers to a moved project's old name, which its issues here are filed under.
+        if (project.path.toLowerCase() !== path.toLowerCase()) return identity;
+        const { href: webUrl, pathname } = project.webUrl;
+        return { ...identity, displayName: pathname.slice(1), webUrl };
+      },
+    ),
     resolveLink: (input) => {
       // Automatic enrichment must not send ambient CLI credentials to a host from message text.
       if (input.url.host !== "gitlab.com") return undefined;

@@ -272,14 +272,14 @@ export class GitLabMutationRefusedError extends Schema.TaggedError<GitLabMutatio
   }
 }
 
-const SET_SELF_AS_REVIEWER_MUTATION = `mutation($projectPath: ID!, $iid: String!, $reviewers: [String!]!) {
+const SET_SELF_AS_REVIEWER_MUTATION = `mutation($fullPath: ID!, $iid: String!, $reviewers: [String!]!) {
   mergeRequestSetReviewers(
-    input: { projectPath: $projectPath, iid: $iid, reviewerUsernames: $reviewers, operationMode: APPEND }
+    input: { projectPath: $fullPath, iid: $iid, reviewerUsernames: $reviewers, operationMode: APPEND }
   ) { errors }
 }`;
 
-const REQUEST_CHANGES_MUTATION = `mutation($projectPath: ID!, $iid: String!) {
-  mergeRequestRequestChanges(input: { projectPath: $projectPath, iid: $iid }) { errors }
+const REQUEST_CHANGES_MUTATION = `mutation($fullPath: ID!, $iid: String!) {
+  mergeRequestRequestChanges(input: { projectPath: $fullPath, iid: $iid }) { errors }
 }`;
 
 export class GitLabBranchDeletionRefusedError extends Schema.TaggedError<GitLabBranchDeletionRefusedError>()(
@@ -916,7 +916,10 @@ function graphqlListQuery(input: {
   readonly filters?: PullRequestListFilters | undefined;
   readonly first: number;
   readonly after: string | undefined;
-}): { readonly query: string; readonly variables: Record<string, unknown> } {
+}): {
+  readonly query: string;
+  readonly variables: { readonly fullPath: string; readonly [name: string]: unknown };
+} {
   const filters = input.filters ?? {};
   const { required, excluded } = listableLabels(filters);
   const search = input.query?.trim() ?? "";
@@ -1873,16 +1876,28 @@ export const make = Effect.gen(function* () {
     readonly host?: string | undefined;
     readonly operation: string;
     readonly query: string;
-    readonly variables: Record<string, unknown>;
+    readonly variables: { readonly fullPath?: string; readonly [name: string]: unknown };
     readonly decode: (raw: string) => Result.Result<A, unknown>;
-  }) =>
-    api({
-      cwd: input.cwd,
-      host: input.host,
-      path: "graphql",
-      method: "POST",
-      stdin: JSON.stringify({ query: input.query, variables: input.variables }),
-    }).pipe(
+  }) => {
+    const { fullPath } = input.variables;
+    // GraphQL names the project in a variable, out of reach of `gitlab.execute`.
+    const project: Effect.Effect<string | undefined> =
+      fullPath === undefined
+        ? Effect.undefined
+        : gitlab.apiProjectPath({ host: input.host, repository: fullPath });
+    return project.pipe(
+      Effect.flatMap((name) =>
+        api({
+          cwd: input.cwd,
+          host: input.host,
+          path: "graphql",
+          method: "POST",
+          stdin: JSON.stringify({
+            query: input.query,
+            variables: { ...input.variables, fullPath: name },
+          }),
+        }),
+      ),
       Effect.flatMap((result) => {
         const decoded = input.decode(result.stdout.trim());
         return Result.isSuccess(decoded)
@@ -1897,6 +1912,7 @@ export const make = Effect.gen(function* () {
             );
       }),
     );
+  };
 
   // A read GitLab could not answer (an older host, a field it rejects) is not worth failing the
   // surrounding operation for. An unusable CLI or account still reaches the caller.
@@ -1977,7 +1993,7 @@ export const make = Effect.gen(function* () {
     readonly host?: string | undefined;
     readonly operation: string;
     readonly query: string;
-    readonly variables: Record<string, unknown>;
+    readonly variables: { readonly fullPath: string; readonly [name: string]: unknown };
   }) =>
     graphqlRead({ ...input, decode: decodeMutationErrorsJson }).pipe(
       Effect.flatMap((reasons) =>
@@ -2112,10 +2128,10 @@ export const make = Effect.gen(function* () {
       }
       if (source.open) return yield* refuse("open");
       if (!source.canDelete) return yield* refuse("not-allowed");
-      if (source.sourceProject === null || source.headSha === null) {
+      if (source.sourceProjectId === null || source.headSha === null) {
         return yield* refuse("source-unavailable");
       }
-      const path = `projects/${projectPath(source.sourceProject)}/repository/branches/${encodeURIComponent(source.branch)}`;
+      const path = `projects/${source.sourceProjectId}/repository/branches/${encodeURIComponent(source.branch)}`;
       const branch = yield* api({ cwd: input.cwd, host: input.host, path }).pipe(
         Effect.flatMap((result) => {
           const decoded = decodeBranchJson(result.stdout.trim());
@@ -2220,32 +2236,14 @@ export const make = Effect.gen(function* () {
     readonly ref: string;
     readonly paths: ReadonlyArray<string>;
   }): Effect.Effect<ReadonlyMap<string, string> | null, GitLabPullRequestCliError> =>
-    api({
+    graphqlRead({
       cwd: input.cwd,
       host: input.host,
-      path: "graphql",
-      method: "POST",
-      stdin: JSON.stringify({
-        query: REPOSITORY_BLOBS_GRAPHQL_QUERY,
-        variables: { fullPath: input.repository, ref: input.ref, paths: input.paths },
-      }),
-    }).pipe(
-      Effect.flatMap(
-        (result): Effect.Effect<ReadonlyMap<string, string> | null, GitLabPullRequestCliError> => {
-          const decoded = decodeRepositoryBlobsJson(result.stdout.trim());
-          return Result.isSuccess(decoded)
-            ? Effect.succeed(decoded.success)
-            : Effect.fail(
-                new GitLabMergeRequestReadError({
-                  command: "glab",
-                  cwd: input.cwd,
-                  operation: "getFileRevisions",
-                  cause: decoded.failure,
-                }),
-              );
-        },
-      ),
-    );
+      operation: "getFileRevisions",
+      query: REPOSITORY_BLOBS_GRAPHQL_QUERY,
+      variables: { fullPath: input.repository, ref: input.ref, paths: input.paths },
+      decode: decodeRepositoryBlobsJson,
+    });
 
   const fileRevisions = (input: {
     readonly cwd: string;
@@ -3038,7 +3036,16 @@ export const make = Effect.gen(function* () {
           gitlab.execute({
             cwd: input.cwd,
             host: input.host,
-            args: ["mr", subcommand, String(input.number), "--repo", input.repository, ...flags],
+            args: [
+              "mr",
+              subcommand,
+              String(input.number),
+              "--repo",
+              input.host === undefined
+                ? input.repository
+                : `https://${input.host}/${input.repository}`,
+              ...flags,
+            ],
           });
         const [subcommand, ...flags] = actionArgs(
           input.action,
@@ -3168,7 +3175,7 @@ export const make = Effect.gen(function* () {
       if (input.verdict === "request-changes") {
         // GitLab keeps the verdict on the reviewer, so the viewer joins the reviewers first.
         const viewer = yield* viewerUsername(input);
-        const target = { projectPath: input.repository, iid: String(input.number) };
+        const target = { fullPath: input.repository, iid: String(input.number) };
         yield* graphqlMutation({
           cwd: input.cwd,
           host: input.host,
