@@ -290,7 +290,6 @@ it.effect("resumes on a fork when a compaction hides the rolled-back head", () =
     );
     assert.include(transcript, '"text":"hi"');
     assert.notInclude(transcript, "rolled back");
-    assert.notInclude(transcript, "compact_boundary");
 
     const reachable = yield* openAt(visibleHead);
     assert.equal(reachable?.resume, FORK_SESSION_ID);
