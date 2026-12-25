@@ -564,4 +564,45 @@ describe("JiraIssueTracker", () => {
         expect(scopeErr.detail).toBe("Unauthorized; scope does not match");
       }),
   );
+
+  it.effect("switches a scoped token to the gateway when the site answers it anonymously", () =>
+    Effect.gen(function* () {
+      const scoped: IssueTrackerCredential = {
+        token: "tok_scoped",
+        fields: { site: "acme", email: "julius@acme.test" },
+      };
+      const site = "https://acme.atlassian.net";
+      const gateway = "https://api.atlassian.com/ex/jira/12345678-abcd-1234-abcd-123456789abc";
+      // A site refuses a scoped token on `myself`, but answers its search and project list as
+      // it would an anonymous visitor: 200 and nothing in it.
+      const answers = {
+        [`GET ${site}/rest/api/3/myself`]: () => new Response(null, { status: 401 }),
+        [`GET ${site}/rest/api/3/project/search`]: () => ({ values: [] }),
+        [`POST ${site}/rest/api/3/search/jql`]: () => ({ issues: [] }),
+        [`GET ${site}/_edge/tenant_info`]: () => ({
+          cloudId: "12345678-abcd-1234-abcd-123456789abc",
+        }),
+        [`GET ${gateway}/rest/api/3/myself`]: () => JULIUS,
+        [`GET ${gateway}/rest/api/3/project/search`]: () => ({
+          values: [{ key: "ENG", name: "Engineering" }],
+        }),
+        [`POST ${gateway}/rest/api/3/search/jql`]: () => ({
+          issues: [issue("ENG-2")],
+          nextPageToken: null,
+        }),
+      };
+
+      // Listing is the first request a restarted server makes.
+      const restarted = yield* fakeJira(answers, scoped).tracker;
+      expect((yield* restarted.listIssues(listInput)).items.map((item) => item.key)).toEqual([
+        "ENG-2",
+      ]);
+
+      // Connecting reports the projects the token can see.
+      const connecting = yield* fakeJira(answers, scoped).tracker;
+      expect((yield* connecting.probeCredential(scoped)).scopes).toEqual([
+        { key: "ENG", name: "Engineering" },
+      ]);
+    }),
+  );
 });
