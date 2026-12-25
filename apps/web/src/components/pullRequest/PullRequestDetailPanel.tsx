@@ -18,18 +18,20 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type PullRequestAction,
-  type PullRequestDetail,
-  type PullRequestMergeMethod,
-  type PullRequestListEntry,
-  type PullRequestUpdateMethod,
-  type PullRequestRef,
-  type PullRequestReviewGuideStop,
-  type PullRequestSummary,
-  resolveEnvironmentMachineKind,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  PullRequestAction,
+  PullRequestDetail,
+  PullRequestMergeMethod,
+  PullRequestListEntry,
+  PullRequestUpdateMethod,
+  PullRequestRef,
+  PullRequestSummary,
+} from "@t3tools/contracts/pullRequest";
+import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   ArrowDownUpIcon,
   ArrowLeftIcon,
@@ -109,6 +111,7 @@ import {
 import { PullRequestDetailGhost, PullRequestTimelineGhost } from "./PullRequestGhosts";
 import { PullRequestCopyableCode } from "./PullRequestCopyableCode";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   internPullRequestReference,
@@ -174,6 +177,8 @@ import {
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
+  PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
+  PullRequestCommentOrderSchema,
 } from "./pullRequestDetail.logic";
 import {
   allowedPullRequestMergeMethods,
@@ -357,6 +362,7 @@ function pullRequestMarkdownContext(
   url: string | null,
   repository: string | null,
   threadRef: ScopedThreadRef | null,
+  projectId: ProjectId,
 ) {
   return {
     extensions: pullRequestMarkdownExtensions(
@@ -365,6 +371,7 @@ function pullRequestMarkdownContext(
     lineBreaks: sourceControlClients.find(provider ?? "")?.hardLineBreaks ?? false,
     threadRef,
     repository,
+    projectId,
   };
 }
 
@@ -557,7 +564,11 @@ export function PullRequestDetailPanel({
     else setTab(next);
     onTabChange?.(next);
   };
-  const [timelineOrder, setTimelineOrder] = useState<"newest" | "oldest">("newest");
+  const [timelineOrder, setTimelineOrder] = useLocalStorage(
+    PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
+    "newest",
+    PullRequestCommentOrderSchema,
+  );
   const [codeCommitScope, setCodeCommitScope] = useState<{
     readonly pullRequestKey: string;
     readonly oid: string | null;
@@ -772,6 +783,7 @@ export function PullRequestDetailPanel({
     detail?.url ?? null,
     detail?.repository ?? null,
     threadRef,
+    reference.projectId,
   );
   const authorProfileUrl =
     detail?.author && repositoryUrl !== null
@@ -1664,6 +1676,7 @@ export function PullRequestDetailPanel({
     !queue &&
     canMergeSinglePullRequest &&
     (primaryAction === "enable-auto-merge" || primaryAction === "auto-merge-armed") &&
+    !detail?.unresolvedThreadsBlockMerge &&
     can("merge");
   const showsMergeMethods = !queue && can("merge") && allowedMergeMethods.length > 1;
   const statePresentation = detail
@@ -1696,8 +1709,10 @@ export function PullRequestDetailPanel({
       ? summarizePullRequestChecks(detail.checks, resolve)
       : null;
   const reviewOutcomes =
-    detail && activity !== null && !detail.commentsTruncated
-      ? latestPullRequestReviewOutcomes(detail.comments, detail.commits)
+    detail &&
+    activity !== null &&
+    (!detail.commentsTruncated || detail.currentApprovers !== undefined)
+      ? latestPullRequestReviewOutcomes(detail)
       : null;
   const approvalCount =
     reviewOutcomes?.filter((entry) => entry.outcome === "approved" && !entry.stale).length ?? 0;
@@ -1870,7 +1885,12 @@ export function PullRequestDetailPanel({
                 />
               ) : null}
               <PullRequestPrimaryAction
-                mergeBlockedReason={mergeBlockedReason}
+                mergeBlockedReason={
+                  mergeBlockedReason ??
+                  (primaryAction === "merge" && detail.unresolvedThreadsBlockMerge
+                    ? gt`Resolve all threads before merging`
+                    : null)
+                }
                 pullRequestKey={pullRequestKey}
                 primaryAction={primaryAction}
                 autoMergeArmed={autoMergeArmed}
@@ -2011,7 +2031,7 @@ export function PullRequestDetailPanel({
                           <MiddleTruncate value={detail.headBranch} showTitle={false} />
                         </code>
                       }
-                      label={detail.headBranch}
+                      label={<bdi dir="ltr">{detail.headBranch}</bdi>}
                     />
                   </span>
                   <span className="ml-auto inline-flex shrink-0 items-baseline justify-end gap-2 text-2xs">
@@ -2449,6 +2469,7 @@ export function PullRequestDetailPanel({
                   environmentId={environmentId}
                   reference={reference}
                   active={tab === "guide"}
+                  getShortcutContext={getShortcutContext}
                   title={detail.title}
                   workspaceRoot={detail.workspaceRoot}
                   canComment={

@@ -1,3 +1,4 @@
+import { graphemeBounds } from "@t3tools/shared/graphemes";
 import { type ClipboardEvent, type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
@@ -146,7 +147,6 @@ const DEFAULT_TAIL = 10;
 const MAX_SEGMENT_TAIL = 16;
 const MIN_WORD_TAIL = 4;
 const WORD_BREAK = /[-_./]/;
-let graphemes: Intl.Segmenter | undefined;
 
 export function splitForMiddleTruncate(
   value: string,
@@ -192,12 +192,5 @@ export function splitForMiddleTruncate(
 function snapToGraphemeStart(text: string, index: number) {
   // Printable ASCII has no multi-character clusters, so skip the segmenter for it.
   if (!/[^\x20-\x7E]/.test(text)) return index;
-  graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  const segments = graphemes.segment(text);
-  let boundary = segments.containing(index)!.index;
-  // Segmenter splits some dependent vowel signs (Myanmar ာ) off their letter; move before the letter.
-  while (boundary > 0 && /^\p{M}/u.test(text.slice(boundary, boundary + 2))) {
-    boundary = segments.containing(boundary - 1)!.index;
-  }
-  return boundary;
+  return graphemeBounds(text, index).start;
 }

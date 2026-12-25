@@ -32,7 +32,8 @@ import {
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { msg } from "gt-i18n";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -437,6 +438,7 @@ export function ThreadRowsScreen() {
                     ),
                     context: {
                       project: sample.project,
+                      projectDisplayName: sample.project.title,
                       projectIconFallbacks: undefined,
                       environmentLabel: showsEnvironments
                         ? sample.remote

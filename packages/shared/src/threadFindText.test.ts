@@ -343,12 +343,51 @@ it.each([
   ],
   ["See [docs](x) now", ["See docs now"], ["See docs now"]],
   ["See [docs] now\n\n[docs]: x", ["See docs now"], ["See docs now"]],
-])("keeps literal brackets in %j and still parses links", (text, user, assistant) => {
-  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
-  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
-    assistant,
-  );
-});
+  ['Try :codex-followup[Run]{prompt="retry"}', ["Try Run"], ["Try Run"]],
+])(
+  "keeps literal brackets in %j and still parses links and directives",
+  (text, user, assistant) => {
+    expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+    expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+      assistant,
+    );
+  },
+);
+
+it.each([
+  ["+12 ms\n-3 ms", ["+12 ms", " -3 ms"], ["+12 ms -3 ms"]],
+  ["- 1 item\n+ 2 item", ["1 item", "2 item"], ["1 item", "2 item"]],
+  ["-1\n---", ["-1"], ["-1"]],
+  ["Total\n-\n5", ["Total", "5"], ["Total", "5"]],
+])(
+  "keeps signed numbers in %j as text and still parses list and heading markers",
+  (text, user, assistant) => {
+    expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+    expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+      assistant,
+    );
+  },
+);
+
+it.each([
+  [
+    "err: a -> b\nwarn: c | d && e",
+    ["err: a -> b", " warn: c | d && e"],
+    ["err: a -> b warn: c | d && e"],
+  ],
+  ["a|b\n-|-\n1|2", ["a", "b", "1", "2"], ["a", "b", "1", "2"]],
+  ["a | b\n| --- | --- |\n| 1 | 2 |", ["a", "b", "1", "2"], ["a", "b", "1", "2"]],
+  ["a\n> quote", ["a", "quote"], ["a", "quote"]],
+  ["a &amp; b", ["a & b"], ["a & b"]],
+])(
+  "keeps shell operators in %j as text and still parses tables, quotes and entities",
+  (text, user, assistant) => {
+    expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+    expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+      assistant,
+    );
+  },
+);
 
 it("skips the hidden delimiter row of a one-column table without pipes", () => {
   expect(

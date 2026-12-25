@@ -1,9 +1,11 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_SELECTION_PARAM,
   htmlRenderFileName,
-  htmlRenderFrameHeight,
+  htmlRenderFitHeight,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
@@ -19,6 +21,7 @@ import {
 } from "react";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
+import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import { textDirection } from "~/textDirection";
@@ -26,27 +29,24 @@ import { textDirection } from "~/textDirection";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { PortalContainerContext, usePortalContainer } from "../ui/portal-container";
+import { readRenderHeights, rememberRenderHeight, renderHeightKey } from "./htmlRenderHeights";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-const MAX_MEASURED_CONTENT_HEIGHTS = 200;
 
 // Without the Popover API (Safari 16.4, Firefox 114) full screen is a fixed overlay above the app instead.
 const popoverSupported = typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
 
-// The height each render's page last reported, so a remounted frame opens at it before its page loads.
-const measuredContentHeights = new Map<string, number>();
-
-function rememberContentHeight(attachmentId: string, height: number) {
-  measuredContentHeights.delete(attachmentId);
-  measuredContentHeights.set(attachmentId, height);
-  if (measuredContentHeights.size > MAX_MEASURED_CONTENT_HEIGHTS) {
-    const oldest = measuredContentHeights.keys().next().value;
-    if (oldest !== undefined) measuredContentHeights.delete(oldest);
-  }
+/** Full screen shows the same document, so it loads with the server's Escape bridge from the start. */
+function previewSrc(url: string) {
+  const src = new URL(url, window.location.href);
+  src.searchParams.set(HTML_RENDER_SELECTION_PARAM, "");
+  src.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+  return src.href;
 }
 
 export function HtmlRenderFrame(props: {
+  readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef: ScopedThreadRef | undefined;
@@ -63,11 +63,11 @@ export function HtmlRenderFrame(props: {
       if (entry) setWidth(entry.contentRect.width);
     });
   };
-  // Client fonts can exceed the server-measured height and cause nested scrolling.
-  const [contentHeight, setContentHeight] = useState(() =>
-    measuredContentHeights.get(attachmentId),
-  );
-  const height = htmlRenderFrameHeight(props.htmlRender, width, contentHeight);
+  const [contentHeight, setContentHeight] = useState<number>();
+  const [remembered] = useState(readRenderHeights);
+  const knownHeight =
+    contentHeight ?? remembered.get(renderHeightKey(props.environmentId, attachmentId, width));
+  const height = htmlRenderFitHeight(props.htmlRender, width, knownHeight);
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -80,14 +80,26 @@ export function HtmlRenderFrame(props: {
   const [src, setSrc] = useState<string | null>(null);
   const assetUrl = useLongLivedAssetUrl(src === null ? props.environmentId : null, resource);
   if (src === null && assetUrl._tag === "Success") {
-    // Full screen reuses this document, so it loads with the server's Escape bridge.
-    const url = new URL(assetUrl.url, window.location.href);
-    url.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
-    setSrc(url.href);
+    setSrc(previewSrc(assetUrl.url));
   }
   const failed = src === null && assetUrl._tag === "Failure";
 
   const [expanded, setExpanded] = useState(false);
+  const [completeSrc, setCompleteSrc] = useState<string | null>(null);
+  const unfinished = src !== null && src !== completeSrc;
+  const open = useOpenAssetUrlState(unfinished ? props.environmentId : null, resource);
+  const [loadedReconnects, setLoadedReconnects] = useState(0);
+  // Full screen loads a page again when a dropped connection left it unfinished. A finished page
+  // stays, since loading it again would drop what the reader entered.
+  if (
+    expanded &&
+    unfinished &&
+    open.reconnects !== loadedReconnects &&
+    open.assetUrl._tag === "Success"
+  ) {
+    setLoadedReconnects(open.reconnects);
+    setSrc(previewSrc(open.assetUrl.url));
+  }
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [zoom, setZoom] = useState(1);
@@ -99,7 +111,7 @@ export function HtmlRenderFrame(props: {
     });
   };
   // The card fits the page's inline height; a taller page scrolls itself inside the card.
-  const expandedHeight = htmlRenderFrameHeight(props.htmlRender, cardWidth / zoom, contentHeight);
+  const expandedHeight = htmlRenderFitHeight(props.htmlRender, cardWidth / zoom, knownHeight);
   const { onFullscreenChange } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the parent's fullscreen pin while expanded and releases it on collapse or unmount
   useEffect(() => {
@@ -224,29 +236,47 @@ export function HtmlRenderFrame(props: {
                   }
                 >
                   {/* Zoom divides the page's layout width, so the page reflows to fill the card at every level. */}
-                  <div className="size-full" style={expanded ? { zoom } : undefined}>
+                  <div className="relative size-full" style={expanded ? { zoom } : undefined}>
                     {/* The page's image viewer must open inside the top layer, above full screen. */}
                     <PortalContainerContext
                       value={expanded && box !== null ? box : portalContainer}
                     >
                       <HtmlRenderDocument
+                        key={src}
                         frameRef={frameRef}
                         src={src}
                         title={title}
                         threadRef={props.threadRef}
+                        onAskInSideChat={props.onAskInSideChat}
+                        onCite={props.onCite}
                         className="block size-full outline-none"
                         containScroll
+                        awaitingHeight={!expanded && knownHeight === undefined}
+                        onComplete={() => setCompleteSrc(src)}
                         // Full screen heights skip the inline row, so the timeline does not jump, and
                         // skip its loop detection, which would otherwise hold a full screen height.
                         {...(expanded
                           ? {}
                           : {
-                              onContentHeight: (reported: number) => {
-                                rememberContentHeight(attachmentId, reported);
-                                setContentHeight(reported);
+                              onContentHeight: (displayHeight, measured) => {
+                                // Older published pages only send a height.
+                                rememberRenderHeight(
+                                  renderHeightKey(
+                                    props.environmentId,
+                                    attachmentId,
+                                    measured.width ?? width,
+                                  ),
+                                  measured.height,
+                                );
+                                setContentHeight(displayHeight);
                               },
                             })}
-                        {...(expanded ? { onUnhandledEscape: () => setExpanded(false) } : {})}
+                        {...(expanded
+                          ? {
+                              onSelectionHandled: () => setExpanded(false),
+                              onUnhandledEscape: () => setExpanded(false),
+                            }
+                          : {})}
                         // Closing the page's image viewer must not release the pin full screen still holds.
                         onFullscreenChange={(fullscreen) =>
                           onFullscreenChange?.(expanded || fullscreen)

@@ -1,4 +1,5 @@
-import type { ApplicationStoredEvent, ThreadId } from "@t3tools/contracts";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import {
   isSubagentTranscriptEvent,
