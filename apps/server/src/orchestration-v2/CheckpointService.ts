@@ -307,8 +307,9 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: 
 });
 
 // Marks a repository turn whose start was over the size limit; its capture can follow a restart.
+// Storage cleanup knows the name: a mark left behind would keep a deleted thread's snapshot.
 const refusedStartRef = (scopeId: CheckpointScopeId, turnOrdinal: number) =>
-  scopeRef(scopeId, `refused-start/${turnOrdinal}`);
+  scopeRef(scopeId, `ordinal/${turnOrdinal}-refused-start`);
 
 export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdinal")(
   (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
