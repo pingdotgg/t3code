@@ -605,13 +605,12 @@ it.effect("an endpoint without usage windows holds delegates for a cooldown, not
     const endpoint = provider("endpoint", { status: "unknown", endpoint: origin });
     const cooling = provider("cooling", { status: "unknown", endpoint: origin });
     const direct = provider("direct", { status: "authenticated", email: "user@example.test" });
-    const retried = provider("retried", { status: "unknown", endpoint: origin });
     const layerReports = Layer.effect(
       ProviderRegistry.ProviderRegistry,
       Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
         ProviderRegistry.ProviderRegistry.of({
           ...empty,
-          getProviders: Effect.succeed([endpoint, cooling, direct, retried]),
+          getProviders: Effect.succeed([endpoint, cooling, direct]),
         }),
       ),
     ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
@@ -622,10 +621,8 @@ it.effect("an endpoint without usage windows holds delegates for a cooldown, not
         [endpoint, { days: 3 }],
         [cooling, { minutes: 1 }],
         [direct, { days: 3 }],
-        [retried, { days: 3 }],
       ] as const) {
-        const context = { timedRetries: new Map<string, number>(), model: "limited" };
-        const failed = {
+        yield* launches.observe(instanceId, {
           id: TurnItemId.make(instanceId),
           providerThreadId,
           startedAt: now,
@@ -638,13 +635,7 @@ it.effect("an endpoint without usage windows holds delegates for a cooldown, not
             retryable: false,
             resetAt: DateTime.formatIso(DateTime.add(now, reset)),
           },
-          ...(instanceId === retried.instanceId && {
-            retry: { attempt: 1, maxAttempts: null, retryDelayMs: 1_000 },
-          }),
-        } as const;
-        if (failed.retry)
-          yield* launches.observe(instanceId, { ...failed, status: "running" }, context);
-        yield* launches.observe(instanceId, failed, context);
+        });
         yield* launches
           .acquire(
             instanceId,
@@ -660,22 +651,18 @@ it.effect("an endpoint without usage windows holds delegates for a cooldown, not
             Effect.forkScoped,
           );
       }
-      yield* TestClock.adjust(999);
+      yield* TestClock.adjust(1_999);
       assert.deepEqual(started, []);
       yield* TestClock.adjust(1);
-      assert.deepEqual(started, ["retried"]);
-      yield* TestClock.adjust(999);
-      assert.deepEqual(started, ["retried"]);
-      yield* TestClock.adjust(1);
-      assert.deepEqual(started, ["retried", "endpoint"]);
+      assert.deepEqual(started, ["endpoint"]);
       yield* TestClock.adjust(60_000 - 2_000 - 1);
-      assert.deepEqual(started, ["retried", "endpoint"]);
+      assert.deepEqual(started, ["endpoint"]);
       yield* TestClock.adjust(1);
-      assert.deepEqual(started, ["retried", "endpoint", "cooling"]);
+      assert.deepEqual(started, ["endpoint", "cooling"]);
       yield* TestClock.adjust(3 * 86_400_000 - 60_000 - 1);
-      assert.deepEqual(started, ["retried", "endpoint", "cooling"]);
+      assert.deepEqual(started, ["endpoint", "cooling"]);
       yield* TestClock.adjust(1);
-      assert.deepEqual(started, ["retried", "endpoint", "cooling", "direct"]);
+      assert.deepEqual(started, ["endpoint", "cooling", "direct"]);
     }).pipe(
       Effect.provide(
         DelegateLaunches.layer.pipe(

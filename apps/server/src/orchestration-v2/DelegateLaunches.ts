@@ -93,8 +93,7 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<str
     }
     if (timedRetries?.get(key) === item.retry.attempt) return { at, reset, until: at };
   }
-  const backoff = at + BACKOFF_MS;
-  return { at, reset, until: reset > at ? at : backoff, backoff };
+  return { at, reset, until: reset > at ? at : at + BACKOFF_MS };
 }
 
 function transition(
@@ -224,12 +223,11 @@ function reconcileQuota(
   // next turn from another account. Wait out a cooldown, but retry the rest as undated.
   if (
     model === undefined &&
-    hold.reset &&
     hold.reset - hold.at > 5 * 60_000 &&
     reports.length &&
     reports.every(({ auth, usageLimits }) => auth.endpoint && usageLimits?.windows.length === 0)
   )
-    return;
+    return { ...hold, reset: hold.at + BACKOFF_MS };
   for (const provider of reports) {
     const { auth, usageLimits } = provider;
     if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
@@ -887,7 +885,7 @@ const make = Effect.gen(function* () {
       const timing = retryAt(item, context?.rateLimited === true, context?.timedRetries);
       if (!timing) return;
       const modelCooldown = context?.modelCooldown;
-      const { at, until, backoff = until } = timing;
+      const { at, until } = timing;
       const reset = modelCooldown
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0
         : timing.reset;
@@ -960,8 +958,7 @@ const make = Effect.gen(function* () {
           };
         }
       }
-      if (!restoring || quota?.reset)
-        limit(account, now, reset > now && !quota?.reset ? backoff : until);
+      if (!restoring || quota?.reset) limit(account, now, until);
       else if (quota) account.pressure = transition(account.pressure, now, { type: "probe" });
       yield* signal;
     }),
