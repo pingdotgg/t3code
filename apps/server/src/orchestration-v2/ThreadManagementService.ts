@@ -114,6 +114,20 @@ function withOwnLostWork(
       };
 }
 
+/** A wake for the provider's own background work, not one of T3 Code's notices. */
+function reportsBackgroundWork(
+  message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
+): boolean {
+  const kind = message.notification?.source.kind;
+  // Pull request watches are monitors too, but only a provider's own wake is created by it.
+  return (
+    message.creationSource === "provider" ||
+    kind === "command" ||
+    kind === "subagent" ||
+    kind === "background_task"
+  );
+}
+
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
 export interface ThreadManagementProvenance {
@@ -1550,8 +1564,7 @@ const make = Effect.gen(function* () {
         if (
           wakes.length > 0 ||
           own.some((message) => message.notification === undefined) ||
-          (wakesAreOthers &&
-            own.some((message) => message.notification?.source.kind === "background_task"))
+          (wakesAreOthers && own.some(reportsBackgroundWork))
         )
           dropped.add(run.id);
       }

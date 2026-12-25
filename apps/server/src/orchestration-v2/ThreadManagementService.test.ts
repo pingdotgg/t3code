@@ -1026,7 +1026,7 @@ it.effect(
               role: "user",
               runId: wake.id,
               notification: {
-                source: { kind: "background_task" },
+                source: { kind: "command", commandCount: 1 },
                 outcome: "completed",
                 summary: "Build finished",
               },
