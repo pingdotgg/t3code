@@ -140,6 +140,7 @@ export function WrappedPage() {
   const live = useWrapped();
   // The story keeps the report it started with, whatever connects while it plays.
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
+  const [cast, setCast] = useState("");
   const [threadTitles, setThreadTitles] = useState<Readonly<Record<string, string>>>({});
   const [askedForUsage, setAskedForUsage] = useState(false);
   const [connecting, setConnecting] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
@@ -171,6 +172,12 @@ export function WrappedPage() {
   };
 
   const machines = deduplicateWrappedEnvironments(live.environments);
+  // Only the machines the story started with may still add what their other tools cost.
+  const readyIds = live.environments
+    .filter(({ status }) => status === "ready")
+    .map(({ environmentId }) => environmentId)
+    .join(" ");
+  const isSameCast = live.report !== null && readyIds === cast;
   const addable = connectableWrappedEnvironments(live.environments, relay.environments.values());
   const isBusy =
     live.isPending || connecting.size > 0 || (machines.length === 0 && relay.refreshing);
@@ -200,6 +207,7 @@ export function WrappedPage() {
   const start = () => {
     if (!live.report) return;
     setPlaying(live.report);
+    setCast(readyIds);
     nameThreads(live.report);
   };
 
@@ -283,7 +291,7 @@ export function WrappedPage() {
         />
       ) : (
         <WrappedStory
-          report={{ ...playing, ...(live.report ? { machines: live.report.machines } : {}) }}
+          report={{ ...playing, ...(isSameCast ? { machines: live.report?.machines } : {}) }}
           threadTitles={threadTitles}
           appearance={resolvedTheme === "light" ? "light" : "dark"}
           onClose={close}

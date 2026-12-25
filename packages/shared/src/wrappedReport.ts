@@ -26,6 +26,17 @@ const DRIVER_FAMILY: Readonly<Record<string, WrappedFamily>> = {
   fx: "fx",
 };
 
+/**
+ * What to call the models of providers with no public list to check a name against. An account can
+ * list early-access ones, and people share Wrapped, so these go by the provider's own name.
+ */
+export const WRAPPED_VENDOR_NAMES: Readonly<Record<string, string>> = {
+  cursor: "Grok Build",
+  grok: "Grok Build",
+  kiro: "Kiro",
+  muse: "Muse Code",
+};
+
 export function wrappedFamilyOf(driver: string | null, model: string): WrappedFamily {
   if (/claude/i.test(model)) return "claude";
   if (/gemini/i.test(model)) return "gemini";
@@ -193,6 +204,8 @@ export interface WrappedReport {
   readonly spend?: {
     /** Earliest priced day (`YYYY-MM-DD`). */
     readonly since: string;
+    /** Latest priced day. Agents can go on after the last prompt. */
+    readonly until: string;
     readonly totalUsd: number;
     /** Top priced models (up to 3), most first. */
     readonly models: ReadonlyArray<{ readonly model: WrappedModel; readonly usd: number }>;
@@ -786,6 +799,7 @@ function spendReport(
 
   return {
     since: dayOf(sinceAt),
+    until: Array.from(dailySpend.keys()).reduce((a, b) => (b > a ? b : a), dayOf(sinceAt)),
     recentUsd,
     ...(place !== null && place <= 10 ? { topPercent: place } : {}),
     totalUsd,

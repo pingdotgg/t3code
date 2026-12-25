@@ -19,7 +19,7 @@ export interface WrappedMachine {
   /** API-price USD in every tool, or T3 Code's alone when nothing else could be read. */
   readonly usd: number;
   readonly countsOtherTools: boolean;
-  /** False when a provider T3 Code used there was not read, so more was spent and the share is off. */
+  /** False when more was spent there than could be counted, which also makes the share wrong. */
   readonly isComplete: boolean;
 }
 
@@ -29,6 +29,8 @@ export interface WrappedMachines {
   readonly t3Usd: number;
   readonly usd: number;
   readonly countsOtherTools: boolean;
+  /** False when a machine is missing here or has more than could be counted. */
+  readonly isComplete: boolean;
 }
 
 export interface WrappedMachineSource {
@@ -38,9 +40,18 @@ export interface WrappedMachineSource {
   readonly history: WrappedHistory;
   /** Null when its usage was not read. */
   readonly usage: UsageSummary | null;
+  /** At least one agent there may not be read, by an answer or for want of one. */
+  readonly hasUnreadAgents: boolean;
 }
 
+/** What T3 Code ran as the history shows it, or all of it for a provider whose sessions have no known id. */
+const knownUsd = (spend: { readonly usd: number; readonly t3Usd: number } | undefined) =>
+  spend === undefined ? 0 : spend.t3Usd > 0 ? spend.t3Usd : spend.usd;
+
 const NOT_READ: ComputerUsage["spend"] = new Map();
+
+/** Prices and rounding differ a little between a turn's counts and the history on disk. */
+const LEAST_KNOWN_SHARE = 0.9;
 
 const isUsageProvider = Schema.is(UsageProviderKind);
 
@@ -119,8 +130,16 @@ export function wrappedMachines(
         countsOtherTools: spend.size > 0,
         isComplete:
           spend.size > 0 &&
+          !sources.some(
+            ({ environmentId, hasUnreadAgents }) =>
+              hasUnreadAgents && environmentIds.includes(environmentId),
+          ) &&
+          // History that lacks what T3 Code itself ran was deleted or not read, and so may be the rest.
           Array.from(inT3).every(
-            ([provider, usd]) => provider === null || spend.has(provider) || usd < 1,
+            ([provider, ran]) =>
+              provider === null ||
+              ran < 1 ||
+              knownUsd(spend.get(provider)) >= ran * LEAST_KNOWN_SHARE,
           ),
       };
     })
@@ -132,5 +151,9 @@ export function wrappedMachines(
     t3Usd: list.reduce((total, { t3Usd }) => total + t3Usd, 0),
     usd: list.reduce((total, { usd }) => total + usd, 0),
     countsOtherTools: list.some(({ countsOtherTools }) => countsOtherTools),
+    // An older T3 Code cannot say what its turns cost.
+    isComplete:
+      list.every(({ isComplete }) => isComplete) &&
+      sources.every(({ history }) => history.spend !== undefined),
   };
 }

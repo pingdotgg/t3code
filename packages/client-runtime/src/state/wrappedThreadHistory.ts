@@ -10,7 +10,11 @@ import {
   WRAPPED_FROM,
   WRAPPED_UNTIL,
 } from "@t3tools/shared/wrappedEveryone";
-import { wrappedFamilyOf, wrappedModelName } from "@t3tools/shared/wrappedReport";
+import {
+  WRAPPED_VENDOR_NAMES,
+  wrappedFamilyOf,
+  wrappedModelName,
+} from "@t3tools/shared/wrappedReport";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -26,8 +30,6 @@ const THREADS_AT_ONCE = 32;
 /** Clients give a prompt a bare UUID. Ids the server or an agent makes start with what they are. */
 const CLIENT_MESSAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh|max)$/u;
-// Their model lists come from the vendor. Any other list can hold names its owner chose.
-const VENDOR_LISTS: ReadonlySet<string> = new Set(["cursor", "kiro", "muse"]);
 
 const millis = (at: DateTime.DateTime | null | undefined) =>
   at ? DateTime.toEpochMillis(at) : null;
@@ -78,9 +80,10 @@ function makeModels(providers: ServerConfig["providers"]) {
   const names = new Map<string, string>();
   for (const { driver, models } of providers) {
     for (const { slug, name, isCustom } of models) {
-      if (!isCustom && (slug in EVERYONE.launched || VENDOR_LISTS.has(driver))) {
-        names.set(slug, wrappedModelName(name));
-      }
+      if (isCustom) continue;
+      const shown =
+        slug in EVERYONE.launched ? wrappedModelName(name) : WRAPPED_VENDOR_NAMES[driver];
+      if (shown !== undefined) names.set(slug, shown);
     }
   }
   const models: WrappedModel[] = [];

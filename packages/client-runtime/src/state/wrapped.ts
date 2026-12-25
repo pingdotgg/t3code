@@ -1,4 +1,9 @@
-import { AuthProvidersManageScope, sessionGrantsScope } from "@t3tools/contracts/auth";
+import {
+  AuthDiagnosticsReadScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+  sessionGrantsScope,
+} from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -9,15 +14,34 @@ import {
   wrappedMachines,
   wrappedSpendSince,
 } from "@t3tools/shared/wrappedMachines";
-import { buildWrappedReport, type WrappedReport } from "@t3tools/shared/wrappedReport";
+import {
+  buildWrappedReport,
+  WRAPPED_MIN_PROMPTS,
+  type WrappedReport,
+} from "@t3tools/shared/wrappedReport";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { isUnknownRequestTag } from "./server.ts";
+import { type createServerEnvironmentAtoms, isUnknownRequestTag } from "./server.ts";
+import type { createEnvironmentSessionAtoms } from "./session.ts";
 import { type UsageAccessPrompt, unansweredUsageAccessRequests } from "./usageAccess.ts";
-import { canReadWrapped, type WrappedAtomOptions } from "./wrappedPreload.ts";
+
+export interface WrappedAtomOptions {
+  readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
+  readonly sessionStateAtom: ReturnType<typeof createEnvironmentSessionAtoms>["sessionStateAtom"];
+  readonly server: Pick<
+    ReturnType<typeof createServerEnvironmentAtoms>,
+    "configValueAtom" | "usageSummary" | "wrappedHistory"
+  >;
+}
+
+type SessionState = Atom.Type<ReturnType<WrappedAtomOptions["sessionStateAtom"]>>;
+
+const canReadWrapped = (session: Extract<SessionState, { readonly _tag: "Success" }>) =>
+  sessionGrantsScope(session.value, AuthDiagnosticsReadScope) &&
+  sessionGrantsScope(session.value, AuthOrchestrationReadScope);
 
 /**
  * What a machine can add to Wrapped. `outdated` runs a T3 Code from before Wrapped, and `denied`
@@ -147,7 +171,7 @@ export interface WrappedView {
 }
 
 /** How long the start page waits for every machine before it offers to start without the rest. */
-const PATIENCE = "2 seconds";
+const PATIENCE = "5 seconds";
 
 /** A first scan of every agent's history can take minutes. The story starts without it after this. */
 const USAGE_PATIENCE = "8 seconds";
@@ -181,6 +205,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
             kind: resolveEnvironmentMachineKind(serverConfig),
             history: result.value,
             usage: null,
+            hasUnreadAgents: false,
           });
           return "ready";
         }
@@ -206,11 +231,24 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
       const isReading =
         environments.some(({ status }) => status === "loading") &&
         (sources.length === 0 || get(patienceAtom)._tag !== "Success");
-      const since = isReading ? null : wrappedSpendSince(sources.map(({ history }) => history));
+      const report =
+        isReading || sources.length === 0
+          ? null
+          : buildWrappedReport(
+              sources.map(({ history }) => history),
+              timeZone,
+            );
+      // Without a story, or a Spend slide to compare with, there is nothing to ask permission for.
+      const since =
+        report?.spend && report.prompts >= WRAPPED_MIN_PROMPTS
+          ? wrappedSpendSince(sources.map(({ history }) => history))
+          : null;
       const accessPrompts: UsageAccessPrompt[] = [];
       let isCounting = false;
       const readUsage = (source: WrappedMachineSource, sinceAt: number): UsageSummary | null => {
         const { environmentId, label } = source;
+        // Servers that old can read every agent's history without asking first.
+        if (source.history.fromThreads === 1) return null;
         const session = get(options.sessionStateAtom(environmentId));
         if (session._tag === "Success" && !canReadWrapped(session)) return null;
         // As with its history, a machine that is offline counts what was read from it before.
@@ -242,7 +280,22 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
       const counted =
         since === null
           ? sources
-          : sources.map((source) => ({ ...source, usage: readUsage(source, since) }));
+          : sources.map((source) => {
+              const { environmentId } = source;
+              const config = get(options.server.configValueAtom(environmentId));
+              const usage = readUsage(source, since);
+              return {
+                ...source,
+                usage,
+                hasUnreadAgents:
+                  accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
+                  config?.providers.some(
+                    ({ instanceId, enabled }) =>
+                      enabled &&
+                      config.settings.providerInstances[instanceId]?.usageAccess === "denied",
+                  ) === true,
+              };
+            });
       const isPending =
         isReading ||
         (isCounting && get(usagePatienceAtom(accessPrompts.length))._tag !== "Success");
@@ -252,15 +305,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         isPending,
         accessPrompts,
         report:
-          isPending || sources.length === 0
-            ? null
-            : {
-                ...buildWrappedReport(
-                  sources.map(({ history }) => history),
-                  timeZone,
-                ),
-                ...(machines ? { machines } : {}),
-              },
+          isPending || report === null ? null : { ...report, ...(machines ? { machines } : {}) },
       };
     }).pipe(Atom.withLabel(`wrapped:${timeZone}`));
   });

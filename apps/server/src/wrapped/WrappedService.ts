@@ -96,6 +96,8 @@ const make = Effect.gen(function* () {
       AND message.created_at >= ${WRAPPED_FROM}
       AND message.created_at < ${WRAPPED_UNTIL}
       AND json_extract(message.payload_json, '$.createdBy') = 'user'
+      -- A scheduled task sends its prompt as the person who made it.
+      AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
       -- Imported history was typed in another app or on another computer.
       AND NOT (
         run.run_id IS NULL

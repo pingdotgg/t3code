@@ -213,7 +213,7 @@ function machinesStory({
   spend,
 }: WrappedReport): "share" | "atLeast" | "place" | "most" | null {
   if (!machines || !spend) return null;
-  if (machines.list.every(({ isComplete }) => isComplete)) return "share";
+  if (machines.isComplete) return "share";
   if (machines.countsOtherTools) return "atLeast";
   if (spend.topPercent !== undefined) return "place";
   return machines.list.length > 1 ? "most" : null;
@@ -1545,9 +1545,9 @@ export function SpendSlide({ report, vp }: SlideProps) {
   ];
   const maxUsd = Math.max(1, ...columns.map((column) => column.usd));
   const maxLayers = vp.portrait ? 18 : 26;
-  const lastDay = report.daily.at(-1)?.day;
+  const lastDay = spend.until;
   const periodLabel =
-    lastDay && lastDay !== spend.since
+    lastDay > spend.since
       ? format.longDays(spend.since, lastDay, locale)
       : format.longDay(spend.since, locale);
 

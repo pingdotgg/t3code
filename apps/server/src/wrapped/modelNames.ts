@@ -1,6 +1,6 @@
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { EVERYONE } from "@t3tools/shared/wrappedEveryone";
-import { wrappedModelName } from "@t3tools/shared/wrappedReport";
+import { WRAPPED_VENDOR_NAMES, wrappedModelName } from "@t3tools/shared/wrappedReport";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
 import { listsVendorModels, modelIdCandidates } from "../telemetry/ProviderDimensions.ts";
@@ -28,23 +28,24 @@ const MANIFEST_MODELS = byId(
 );
 
 /**
- * Names a stored model id from the user's own aliases, the manifest, or a vendor's own list. Any
- * other id has no name: people share Wrapped, and it can be private or unreleased.
+ * Names a stored model id from the user's own aliases or the manifest. A model only its vendor
+ * lists goes by the provider's name, and any other id has none: people share Wrapped, and it can be
+ * private or unreleased.
  */
 export function makeModelResolver(
   aliases: ReadonlyMap<string, string>,
   providers: ReadonlyArray<ServerProvider>,
 ): (id: string) => NamedModel | null {
   const listed = byId(
-    providers.filter(listsVendorModels).flatMap((provider) =>
-      provider.models.filter(
-        (model) =>
-          !model.isCustom &&
-          // The manifest has these labs' public models. A sign-in can also list early-access ones.
-          (model.slug in EVERYONE.launched ||
-            BUNDLED_MODEL_MANIFEST.providers?.[provider.driver] === undefined),
-      ),
-    ),
+    providers.filter(listsVendorModels).flatMap(({ driver, models }) => {
+      const vendor = WRAPPED_VENDOR_NAMES[driver];
+      return models.flatMap((model) => {
+        if (model.isCustom) return [];
+        // The manifest has these labs' public models. A sign-in can also list early-access ones.
+        if (model.slug in EVERYONE.launched) return [model];
+        return vendor === undefined ? [] : [{ ...model, name: vendor }];
+      });
+    }),
   );
   const resolved = new Map<string, NamedModel | null>();
   return (id) => {

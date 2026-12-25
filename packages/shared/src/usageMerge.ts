@@ -384,7 +384,12 @@ export function usageByComputer(
     const read = environment.summary.sources.filter(({ status }) => status !== "failed");
     const computer = {
       environmentIds: [environment.environmentId],
-      folders: new Set(read.map(({ fingerprint }) => sourceKey(fingerprint))),
+      // Cursor's usage belongs to an account, which several computers can share.
+      folders: new Set(
+        read.flatMap(({ fingerprint }) =>
+          fingerprint.provider === "cursor" ? [] : [sourceKey(fingerprint)],
+        ),
+      ),
       spend: new Map<UsageProviderKind, ProviderSpend>(
         read.map(({ fingerprint }) => [fingerprint.provider, { usd: 0, t3Usd: 0 }]),
       ),

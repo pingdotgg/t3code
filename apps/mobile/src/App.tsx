@@ -108,7 +108,6 @@ import {
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
-import { startWrappedPreload } from "./state/wrappedPreload";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
@@ -424,9 +423,6 @@ function AppContent() {
       "T3NativeControls",
     ).setNavigationBarStyle(themeAppearance === "light");
   }, [themeAppearance]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the year for Wrapped once the app has been open a while
-  useEffect(startWrappedPreload, []);
 
   return (
     <>
