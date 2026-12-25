@@ -11,6 +11,8 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Command from "effect/ui/Command";
 import * as UiAtom from "effect/ui/UiAtom";
 
+import { mergeTabRecord } from "@t3tools/shared/tabRecordMerge";
+
 import { storedAtom, storedAtomSnapshot } from "../../lib/storage.ts";
 import { DeviceTabTarget, deviceTabId } from "../device/deviceTarget.ts";
 import {
@@ -34,17 +36,43 @@ const emptyStore = (): StoreFile => ({
   version: STORE_VERSION,
 });
 
+const savedStoreAtom = storedAtom(STORE_KEY, StoredRecord, emptyStore);
+
+/** The store as saved now, for code outside the component tree and its `reads`. */
+export const rightPanelNow = storedAtomSnapshot(STORE_KEY, StoredRecord, emptyStore);
+
+/**
+ * `next` with the entries this tab left as they were taken from what other tabs saved since, as
+ * apps/web's `createTabMergedStorage`, so a write here keeps another tab's panels.
+ */
+const keepOtherTabs = (stored: StoreFile, next: StoreFile, baseline: StoreFile): StoreFile => {
+  if (stored.version !== next.version || !isRecord(next.state)) return next;
+  const storedState = recordOf(stored.state);
+  const baselineState = recordOf(baseline.state);
+  const state: Record<string, unknown> = { ...next.state };
+  for (const [field, local] of Object.entries(next.state)) {
+    if (!isRecord(local)) continue;
+    state[field] = mergeTabRecord(
+      recordOf(storedState[field]),
+      local,
+      recordOf(baselineState[field]),
+    );
+  }
+  return { ...next, state };
+};
+
 /** The right-panel store's atom, which a subscription can follow as the panel changes. */
-export const rightPanelStoreAtom = storedAtom(STORE_KEY, StoredRecord, emptyStore);
+export const rightPanelStoreAtom = Atom.writable(
+  (get) => get(savedStoreAtom),
+  (ctx, next: StoreFile) =>
+    ctx.set(savedStoreAtom, keepOtherTabs(rightPanelNow(), next, ctx.get(savedStoreAtom))),
+).pipe(Atom.keepAlive);
 
 /** The right-panel store, whole: read it in `reads`; `set` replaces it. */
 export const RightPanelStore = UiAtom.share(rightPanelStoreAtom, {
   name: "RightPanelStore",
   schema: StoredRecord,
 });
-
-/** The store as saved now, for code outside the component tree and its `reads`. */
-export const rightPanelNow = storedAtomSnapshot(STORE_KEY, StoredRecord, emptyStore);
 
 const OptionalString = Schema.optional(Schema.String);
 
