@@ -1411,9 +1411,10 @@ function ChatsContent() {
   const submittedGap = useRef(0);
   const openShelves = `${workingShelfExpanded} ${snoozedShelfExpanded} ${settledShelfExpanded}`;
   const submittedShelves = useRef(openShelves);
-  // Opening or closing a shelf changes the gap one measurement after its rows are submitted. That
-  // change slides the headers; any other gap change is applied at once.
-  const slideNextGap = useRef(false);
+  // Opening or closing a shelf changes the gap after its rows are submitted, and again if a row
+  // mounts at another height than estimated. Those changes slide the headers until the gap settles;
+  // any other gap change is applied at once.
+  const slideGap = useRef(false);
   const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
@@ -1426,7 +1427,7 @@ function ChatsContent() {
         const current = submittedGap.current;
         // Without a gap, a row that is not mounted means the list does not fit.
         const next = allMounted || current > 0 ? space : 0;
-        if (space === current) slideNextGap.current = false;
+        if (space === current && (allMounted || space === 0)) slideGap.current = false;
         setShelfGap(next);
       }),
     [spacing],
@@ -1632,11 +1633,11 @@ function ChatsContent() {
     const submit = () => {
       if (openShelves !== submittedShelves.current) {
         submittedShelves.current = openShelves;
-        slideNextGap.current = changed;
+        slideGap.current = changed;
       }
       if (changed) {
-        const slides = slideNextGap.current && gap !== submittedGap.current;
-        if (slides || !canFit) slideNextGap.current = false;
+        const slides = slideGap.current && gap !== submittedGap.current;
+        if (!canFit) slideGap.current = false;
         submittedGap.current = gap;
         rows.replaceData(next, slides);
       }
