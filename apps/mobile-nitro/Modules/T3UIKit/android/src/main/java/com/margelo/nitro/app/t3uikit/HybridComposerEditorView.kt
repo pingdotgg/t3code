@@ -195,7 +195,6 @@ private constructor(
   private var lastHeight = -1.0
   private var lastLineWidth = -1.0
   private var lastViewWidth = -1.0
-  private var lastReportedValue = ""
   private var lastReportedSelectionStart = 0
   private var lastReportedSelectionEnd = 0
 
@@ -203,7 +202,6 @@ private constructor(
     nativeState.bind(this)
     editor.onTextChanged = {
       val state = readDocument()
-      lastReportedValue = state.text
       lastReportedSelectionStart = state.selectionStart.toInt()
       lastReportedSelectionEnd = state.selectionEnd.toInt()
       onChange?.callAndForget(state)
@@ -213,11 +211,9 @@ private constructor(
       val state = readDocument()
       val selStart = state.selectionStart.toInt()
       val selEnd = state.selectionEnd.toInt()
-      val selectionChanged =
-        selStart != lastReportedSelectionStart || selEnd != lastReportedSelectionEnd
       // Android reports the edit's caret right after afterTextChanged, which already
       // sent it; skip that duplicate so only pure caret moves emit here.
-      if (selectionChanged && state.text == lastReportedValue) {
+      if (selStart != lastReportedSelectionStart || selEnd != lastReportedSelectionEnd) {
         lastReportedSelectionStart = selStart
         lastReportedSelectionEnd = selEnd
         onSelectionChange?.callAndForget(state)
@@ -322,10 +318,8 @@ private constructor(
     val safeEnd = state.selectionEnd.toInt().coerceIn(0, length)
     editor.setSelection(safeStart, safeEnd)
     editor.applying = false
-    lastReportedValue = state.text
     lastReportedSelectionStart = safeStart
     lastReportedSelectionEnd = safeEnd
-    editor.lastCommittedText = state.text
     reportContentSize()
   }
 
@@ -508,7 +502,6 @@ class ComposerEditText(context: Context) : EditText(context) {
   var applying = false
   var placeholderText = ""
   var placeholderHintText = ""
-  var lastCommittedText = ""
   var textPasteThresholdBytes = 0
   var maxInputChars = 0
   var hasImagePasteHandler = false
@@ -554,9 +547,11 @@ class ComposerEditText(context: Context) : EditText(context) {
     addTextChangedListener(
       object : TextWatcher {
         private var pendingAtomicDelete: Pair<Int, Int>? = null
+        private var wasEmpty = true
 
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
           if (applying) return
+          wasEmpty = s.isNullOrEmpty()
           pendingAtomicDelete = null
           if (s !is Spanned || count <= 0 || after != 0) return
           // Atomic deletion across a chip removes only the remaining chip fragment(s).
@@ -606,7 +601,7 @@ class ComposerEditText(context: Context) : EditText(context) {
             }
           }
           val fallbackSuggestion =
-            if (s != null && lastCommittedText.isEmpty()) suggestedPromptForLeadingSpace(s) else null
+            if (s != null && wasEmpty) suggestedPromptForLeadingSpace(s) else null
           if (fallbackSuggestion != null && s != null) {
             applying = true
             try {
@@ -624,7 +619,6 @@ class ComposerEditText(context: Context) : EditText(context) {
               -1,
             )
           }
-          lastCommittedText = s?.toString() ?: ""
           onTextChanged?.invoke()
         }
       },
@@ -649,15 +643,8 @@ class ComposerEditText(context: Context) : EditText(context) {
         null
       }
     if (suggestion != null) {
-      val editable = editableText
-      if (editable != null) {
-        editable.replace(0, editable.length, suggestion)
-      } else {
-        setText(suggestion)
-      }
-      if (selectionStart != suggestion.length || selectionEnd != suggestion.length) {
-        setSelection(suggestion.length)
-      }
+      editableText.replace(0, length(), suggestion)
+      setSelection(suggestion.length)
     }
     return suggestion != null
   }

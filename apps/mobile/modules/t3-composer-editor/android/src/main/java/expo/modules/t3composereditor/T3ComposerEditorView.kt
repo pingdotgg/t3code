@@ -660,7 +660,6 @@ internal class ComposerEditTracker(
 ) {
   var applyingNativeValue = false
     private set
-  private var lastReportedValue = ""
   private var lastReportedSelectionStart = 0
   private var lastReportedSelectionEnd = 0
 
@@ -672,7 +671,7 @@ internal class ComposerEditTracker(
         safeStart != lastReportedSelectionStart || safeEnd != lastReportedSelectionEnd
       // Android reports the edit's caret right after afterTextChanged, which already
       // sent it; skip that duplicate so only pure caret moves emit here.
-      if (!applyingNativeValue && selectionChanged && editor.text.toString() == lastReportedValue) {
+      if (!applyingNativeValue && selectionChanged) {
         lastReportedSelectionStart = safeStart
         lastReportedSelectionEnd = safeEnd
         onSelectionMove(safeStart, safeEnd)
@@ -680,19 +679,23 @@ internal class ComposerEditTracker(
     }
     editor.addTextChangedListener(
       object : TextWatcher {
+        private var wasEmpty = true
+
         override fun beforeTextChanged(
           text: CharSequence?,
           start: Int,
           count: Int,
           after: Int
-        ) = Unit
+        ) {
+          wasEmpty = text.isNullOrEmpty()
+        }
 
         override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
 
         override fun afterTextChanged(editable: Editable?) {
           if (applyingNativeValue) return
           val fallback =
-            if (editable != null && lastReportedValue.isEmpty()) {
+            if (editable != null && wasEmpty) {
               editor.suggestedPromptForLeadingSpace(editable)
             } else {
               null
@@ -704,8 +707,8 @@ internal class ComposerEditTracker(
             }
             updateImeSelection(fallback.length, fallback.length)
           }
-          syncLastReportedState()
-          onTextChange(lastReportedValue, lastReportedSelectionStart, lastReportedSelectionEnd)
+          syncLastReportedSelection()
+          onTextChange(editable.toString(), lastReportedSelectionStart, lastReportedSelectionEnd)
         }
       },
     )
@@ -715,14 +718,13 @@ internal class ComposerEditTracker(
     applyingNativeValue = true
     try {
       block()
-      syncLastReportedState()
+      syncLastReportedSelection()
     } finally {
       applyingNativeValue = false
     }
   }
 
-  private fun syncLastReportedState() {
-    lastReportedValue = editor.text?.toString().orEmpty()
+  private fun syncLastReportedSelection() {
     val start = editor.selectionStart
     val end = editor.selectionEnd
     lastReportedSelectionStart = minOf(start, end).coerceAtLeast(0)
@@ -884,15 +886,8 @@ internal class SelectionAwareEditText(
         null
       }
     if (suggestion != null) {
-      val editable = editableText
-      if (editable != null) {
-        editable.replace(0, editable.length, suggestion)
-      } else {
-        setText(suggestion)
-      }
-      if (selectionStart != suggestion.length || selectionEnd != suggestion.length) {
-        setSelection(suggestion.length)
-      }
+      editableText.replace(0, length(), suggestion)
+      setSelection(suggestion.length)
     }
     return suggestion != null
   }

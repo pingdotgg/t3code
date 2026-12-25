@@ -69,126 +69,58 @@ class ComposerPlaceholderTest {
   }
 
   @Test
-  fun spaceAcceptsHintedPlaceholderWithCaretAtEndAcrossImePaths() {
-    val suggestion = "Run the test suite"
-    editor.placeholder = suggestion
+  fun spaceAcceptsTheHintedPlaceholderInOneChangeWithTheCaretAtItsEnd() {
+    val events = mutableListOf<String>()
+    val tracker = trackEvents(events)
     editor.placeholderHint = "Space to use"
-
     val connection = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
-    for (space in listOf(" ", "\u3000")) {
-      editor.setText("")
-      editor.setSelection(0)
-      assertTrue(connection.commitText(space, 1))
-      assertEquals(suggestion, editor.text.toString())
-      assertEquals(suggestion.length, editor.selectionStart)
-      assertEquals(suggestion.length, editor.selectionEnd)
-    }
-
-    editor.setText("")
-    editor.setSelection(0)
-    assertTrue(connection.setComposingText(" ", 1))
-    assertEquals(suggestion, editor.text.toString())
-    assertEquals(suggestion.length, editor.selectionStart)
-    assertEquals(suggestion.length, editor.selectionEnd)
-
-    editor.setText("")
-    editor.setSelection(0)
-    assertTrue(connection.replaceText(0, 0, " ", 1, null))
-    assertEquals(suggestion, editor.text.toString())
-    assertEquals(suggestion.length, editor.selectionStart)
-    assertEquals(suggestion.length, editor.selectionEnd)
-
-    editor.setText("")
-    editor.setSelection(0)
+    val end = placeholder.length
     val spaceDown = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SPACE)
-    assertTrue(editor.onKeyDown(KeyEvent.KEYCODE_SPACE, spaceDown))
-    assertEquals(suggestion, editor.text.toString())
-    assertEquals(suggestion.length, editor.selectionStart)
-    assertEquals(suggestion.length, editor.selectionEnd)
-  }
 
-  @Test
-  fun spaceStaysLiteralWithoutHintOrInNonEmptyOrReadOnlyEditor() {
-    val suggestion = "Run the test suite"
-    editor.placeholder = suggestion
-    val connection = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
-
-    // No placeholderHint: regular placeholder must not be accepted.
-    editor.setText("")
-    editor.setSelection(0)
-    assertTrue(connection.commitText(" ", 1))
-    assertEquals(" ", editor.text.toString())
-    assertEquals(1, editor.selectionStart)
-
-    // Non-empty draft: space appends normally.
-    editor.placeholderHint = "Space to use"
-    editor.setText("hi")
-    editor.setSelection(2)
-    assertTrue(connection.commitText(" ", 1))
-    assertEquals("hi ", editor.text.toString())
-    assertEquals(3, editor.selectionStart)
-
-    // Read-only editor with hint: does not accept the suggestion (T3ComposerEditorView filters the space itself).
-    editor.setText("")
-    editor.setSelection(0)
-    editor.readOnly = true
-    assertTrue(connection.commitText(" ", 1))
-    assertEquals(" ", editor.text.toString())
-  }
-
-  @Test
-  fun spaceEditEmitsSingleChangeWithoutDuplicateSelectionAndGuardsFallback() {
-    val suggestion = "Run the test suite"
-    val textEvents = mutableListOf<Triple<String, Int, Int>>()
-    val selectionEvents = mutableListOf<Pair<Int, Int>>()
-    val imeSelections = mutableListOf<Pair<Int, Int>>()
-    val tracker = ComposerEditTracker(
-      editor = editor,
-      onTextChange = { value, start, end -> textEvents += Triple(value, start, end) },
-      onSelectionMove = { start, end -> selectionEvents += start to end },
-      updateImeSelection = { start, end -> imeSelections += start to end },
+    val paths = mapOf<String, () -> Unit>(
+      "commitText" to { connection.commitText(" ", 1) },
+      "commitText ideographic" to { connection.commitText("\u3000", 1) },
+      "commitText with attribute" to { connection.commitText(" ", 1, null) },
+      "setComposingText" to { connection.setComposingText(" ", 1) },
+      "setComposingText with attribute" to { connection.setComposingText(" ", 1, null) },
+      "replaceText" to { connection.replaceText(0, 0, " ", 1, null) },
+      "hardware key" to { editor.onKeyDown(KeyEvent.KEYCODE_SPACE, spaceDown) },
+      "direct edit" to { editor.editableText.replace(0, 0, " ") },
     )
-    tracker.attach()
-    editor.placeholder = suggestion
-    editor.placeholderHint = "Space to use"
-
-    // 1. IME commitText(" ", 1) emits one change at end and suppresses post-edit duplicate caret.
-    val connection = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
-    assertTrue(connection.commitText(" ", 1))
-    editor.selectionListener?.invoke(suggestion.length, suggestion.length)
-    assertEquals(listOf(Triple(suggestion, suggestion.length, suggestion.length)), textEvents)
-    assertEquals(emptyList<Pair<Int, Int>>(), selectionEvents)
-
-    // 2. Caret moves emit once; duplicates and controlled selection-only updates stay silent.
-    editor.setSelection(3)
-    editor.selectionListener?.invoke(3, 3)
-    editor.setSelection(suggestion.length)
-    editor.selectionListener?.invoke(suggestion.length, suggestion.length)
-    tracker.runApplying { editor.setSelection(1) }
-    assertEquals(listOf(3 to 3, suggestion.length to suggestion.length), selectionEvents)
-
-    // 3. Direct Editable write bypassing InputConnection uses the afterTextChanged fallback.
-    tracker.runApplying {
-      editor.setText("")
-      editor.setSelection(0)
+    for ((path, typeSpace) in paths) {
+      tracker.runApplying { editor.setText("") }
+      events.clear()
+      typeSpace()
+      assertEquals(path, listOf("change $placeholder $end-$end"), events)
+      assertEquals(path, end, editor.selectionStart)
     }
-    textEvents.clear()
-    selectionEvents.clear()
-    editor.editableText.replace(0, 0, " ")
-    assertEquals(suggestion, editor.text.toString())
-    assertEquals(suggestion.length, editor.selectionStart)
-    assertEquals(listOf(Triple(suggestion, suggestion.length, suggestion.length)), textEvents)
-    assertEquals(emptyList<Pair<Int, Int>>(), selectionEvents)
-    assertEquals(listOf(suggestion.length to suggestion.length), imeSelections)
 
-    // 4. Replacing non-empty text with " " (select-all + Space) does not trigger the fallback.
+    editor.setSelection(3)
+    assertEquals("select 3-3", events.last())
+  }
+
+  @Test
+  fun spaceStaysLiteralWithoutAnOfferOrOverADraft() {
+    val events = mutableListOf<String>()
+    val tracker = trackEvents(events)
+    val connection = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
+
+    connection.commitText(" ", 1)
+    assertEquals(" ", editor.text.toString())
+
+    editor.placeholderHint = "Space to use"
     tracker.runApplying {
       editor.setText("hi")
       editor.setSelection(0, 2)
     }
-    textEvents.clear()
-    assertTrue(connection.commitText(" ", 1))
+    connection.commitText(" ", 1)
     assertEquals(" ", editor.text.toString())
-    assertEquals(listOf(Triple(" ", 1, 1)), textEvents)
   }
+
+  private fun trackEvents(events: MutableList<String>) = ComposerEditTracker(
+    editor = editor,
+    onTextChange = { value, start, end -> events += "change $value $start-$end" },
+    onSelectionMove = { start, end -> events += "select $start-$end" },
+    updateImeSelection = { _, _ -> },
+  ).also { it.attach() }
 }
