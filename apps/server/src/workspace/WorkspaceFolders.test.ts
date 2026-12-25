@@ -2,7 +2,11 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
+import {
+  PROJECT_TRACKED_FOLDERS_MAX,
+  ProjectId,
+  type ProjectTrackedFolder,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -72,6 +76,25 @@ it("matches reopened submodule sections by their decoded, case-sensitive names",
 [submodule "Legacy"] path = another
 `;
   assert.deepEqual(WorkspaceFolders.parseGitmodulesPaths(gitmodules), ["real", "another"]);
+});
+
+it("keeps a tracked Windows repository once even when discovery uses different casing", () => {
+  const found = { path: "C:\\work\\Api", name: "Api", discovered: true };
+  const tracked = { path: "c:\\work\\api", name: "Backend" };
+  assert.deepEqual(WorkspaceFolders.mergeProjectFolders([found], [tracked]), [found]);
+
+  const others = Array.from({ length: PROJECT_TRACKED_FOLDERS_MAX }, (_, i) => ({
+    path: `C:\\work\\repo${i}`,
+    name: `repo${i}`,
+    discovered: true,
+  }));
+  assert.deepEqual(
+    WorkspaceFolders.mergeProjectFolders(
+      [...others, found],
+      [tracked, { ...found, discovered: false }],
+    ),
+    [...others.slice(0, -1), tracked],
+  );
 });
 
 it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
