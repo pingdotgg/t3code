@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { recordRoundTrip } from "@t3tools/client-runtime/clock";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ImagePickerAsset } from "expo-image-picker";
 
@@ -240,10 +241,10 @@ describe("composer file attachments", () => {
         canceled: false,
         assets: [{ ...photo, fileName: "photo.jpg", mimeType: "image/jpeg" }],
       });
-      recordRoundTrip(700);
+      recordRoundTrip(EnvironmentId.make("slow"), 700);
       const shrunk = await pickComposerImages({ existingCount: 0 });
       const kept = await pickComposerImages({ existingCount: 0, resizeImages: false });
-      recordRoundTrip(0);
+      recordRoundTrip(EnvironmentId.make("slow"), 0);
       expect(shrunk.images).toMatchObject([{ name: "photo.webp", mimeType: "image/webp" }]);
       expect(kept.images).toMatchObject([{ name: "photo.jpg", mimeType: "image/jpeg" }]);
     });

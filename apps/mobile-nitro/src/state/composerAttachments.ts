@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { linkLooksSlow } from "@t3tools/client-runtime/clock";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
@@ -614,6 +615,8 @@ let picker: T3UIKit | undefined;
 // Native T3UIKit treats non-positive maxImageEdge as 0 on iOS and falls back to 2048 on Android;
 // 1,000,000 preserves original dimensions on both without changing the native bridge.
 const UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE = 1_000_000;
+// The native picker has no quality setting.
+const SLOW_LINK_IMAGE_MAX_EDGE = 1_000;
 
 function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
   const includeVideos = maxVideoBytes > 0;
@@ -622,7 +625,9 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
     includeVideos,
     maxImageBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
     maxImageEdge: readPreferences().resizeImageAttachments
-      ? IMAGE_ATTACHMENT_MAX_EDGE
+      ? linkLooksSlow()
+        ? SLOW_LINK_IMAGE_MAX_EDGE
+        : IMAGE_ATTACHMENT_MAX_EDGE
       : UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
     imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
     maxVideoBytes,

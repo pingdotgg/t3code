@@ -1,4 +1,5 @@
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { inlineAssetImage } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import type {
   AssetImageDimensions,
@@ -237,6 +238,8 @@ const CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME = cn(
  */
 export function ChatMarkdownImage(props: {
   readonly src: string | null;
+  /** A smaller copy to draw in place; opening and saving use `src`. */
+  readonly previewSrc?: string | undefined;
   readonly sourceFailed?: boolean | undefined;
   readonly unavailableDetail?: string | undefined;
   readonly alt: string;
@@ -289,7 +292,7 @@ export function ChatMarkdownImage(props: {
         <img
           {...props.imageProps}
           ref={markLoadedIfComplete}
-          src={src}
+          src={props.previewSrc ?? src}
           alt={props.alt}
           data-markdown-copy={props.copyMarkdown}
           decoding="async"
@@ -346,7 +349,7 @@ export function ChatMarkdownImage(props: {
         ) : src !== null ? (
           <img
             ref={markLoadedIfComplete}
-            src={src}
+            src={props.previewSrc ?? src}
             alt={props.alt}
             decoding="async"
             loading="lazy"
@@ -546,6 +549,11 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       : fallbackSrc === undefined
         ? null
         : fallbackSrc + (props.srcFragment ?? "");
+  const previewSrc =
+    assetUrl._tag === "Success"
+      ? inlineAssetImage(props.environmentId, resource, assetUrl.url, assetUrl.fileRevision).uri +
+        (props.srcFragment ?? "")
+      : undefined;
   const knownSize =
     (assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined) ?? props.knownSize;
   const maxHeightRem = props.maxHeightRem ?? 30;
@@ -593,6 +601,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     <ChatMarkdownImage
       key={JSON.stringify([props.environmentId, props.resource, props.srcFragment])}
       src={src}
+      previewSrc={previewSrc}
       sourceFailed={unavailable}
       unavailableDetail={unavailableDetail}
       alt={props.alt}

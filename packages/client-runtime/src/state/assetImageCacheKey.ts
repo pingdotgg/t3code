@@ -1,6 +1,7 @@
 import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
+import { linkLooksSlow } from "../clock.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 
 /**
@@ -37,4 +38,28 @@ export function assetImageCacheKey(
     default:
       return undefined;
   }
+}
+
+const drawnInFull = new Set<string>();
+
+/**
+ * An image to draw in a chat. The server makes a small copy of a PNG for a slow link. It is cached
+ * apart from the original, and not asked for once the original was drawn.
+ */
+export function inlineAssetImage(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  uri: string,
+  fileRevision?: string,
+): { readonly uri: string; readonly cacheKey?: string } {
+  const cacheKey = assetImageCacheKey(environmentId, resource, fileRevision);
+  const key = cacheKey ?? uri;
+  if (linkLooksSlow(environmentId) && /\.png$/i.test(uri) && !drawnInFull.has(key)) {
+    return {
+      uri: `${uri}?preview`,
+      ...(cacheKey === undefined ? {} : { cacheKey: `${cacheKey}?preview` }),
+    };
+  }
+  drawnInFull.add(key);
+  return { uri, ...(cacheKey === undefined ? {} : { cacheKey }) };
 }

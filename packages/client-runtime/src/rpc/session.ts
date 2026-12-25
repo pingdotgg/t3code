@@ -960,7 +960,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 receivedAtMs,
               });
               // A busy host can be slow to answer one of the two; a slow link slows both.
-              recordRoundTrip(Math.min(openedInMs, receivedAtMs - configRequestedAtMs));
+              recordRoundTrip(
+                connection.environmentId,
+                Math.min(openedInMs, receivedAtMs - configRequestedAtMs),
+              );
             }
             yield* Deferred.succeed(initialConfigDeferred, event.config);
           }

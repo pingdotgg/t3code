@@ -103,13 +103,21 @@ export const minuteTick: ClockStore<string> = makeTickStore(
 // How far each environment's clock runs ahead of this one. Timers read it on
 // every tick, so a reconnect's new reading lands without a re-render.
 const serverClockOffsets = new Map<EnvironmentId, number>();
-let roundTripMs = 0;
+const roundTripsMs = new Map<EnvironmentId, number>();
 
 /** Measured once per connection, so a picture keeps the size it was first drawn in. */
-export const recordRoundTrip = (millis: number) => {
-  roundTripMs = millis;
+export const recordRoundTrip = (environmentId: EnvironmentId, millis: number) => {
+  roundTripsMs.set(environmentId, millis);
 };
-export const linkLooksSlow = () => roundTripMs >= 400;
+
+/** Without an environment: whether the best connection of this client is slow. */
+export const linkLooksSlow = (environmentId?: EnvironmentId) => {
+  const millis =
+    environmentId === undefined
+      ? Math.min(...roundTripsMs.values())
+      : (roundTripsMs.get(environmentId) ?? 0);
+  return Number.isFinite(millis) && millis >= 400;
+};
 
 /**
  * The host stamped `serverTimeMs` between the request and its reply, so the

@@ -74,12 +74,12 @@ describe("assetImageSource", () => {
     const image = (attachmentId: string, file: string) =>
       assetImageSource(environmentId, { _tag: "attachment", attachmentId }, `https://host/${file}`);
     const full = image("seen", "seen.png");
-    recordRoundTrip(700);
+    recordRoundTrip(environmentId, 700);
     const small = image("new", "new.png");
     expect(small.uri).toBe("https://host/new.png?preview");
     expect(image("seen", "seen.png")).toStrictEqual(full);
     expect(image("photo", "photo.jpg").uri).toBe("https://host/photo.jpg");
-    recordRoundTrip(0);
+    recordRoundTrip(environmentId, 0);
     expect(image("new", "new.png").cacheKey).not.toBe(small.cacheKey);
   });
 });
