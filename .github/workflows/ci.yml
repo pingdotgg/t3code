@@ -843,6 +843,8 @@ jobs:
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 10
     steps:
+      # The excluded paths hold no Swift or Kotlin that lint:mobile checks. Manifests and
+      # vendored deps stay: the lockfile check needs every workspace package.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -886,17 +888,14 @@ jobs:
           (
             set +e
             brew bundle install --file apps/mobile/Brewfile
-            status=$?
-            printf '%s\n' "$status" > "$RUNNER_TEMP/brew-status.tmp"
-            mv "$RUNNER_TEMP/brew-status.tmp" "$RUNNER_TEMP/brew-status"
+            echo "$?" > "$RUNNER_TEMP/brew-status"
           ) > "$RUNNER_TEMP/brew.log" 2>&1 < /dev/null &
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/scripts...
-          # setup-ci-deps already skips PR saves; on main, the cold install is hidden
-          # inside brew, so saving a filtered macOS store adds ~9s for no speedup.
+          # The uncached install finishes while brew runs, so a save adds ~9s for nothing.
           save-pnpm-store: false
 
       - name: Finish installing mobile native static analysis tools
