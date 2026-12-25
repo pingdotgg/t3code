@@ -1980,7 +1980,8 @@ function ComposerPromptEditorTiptapInner(
             !event.altKey &&
             fenced &&
             fenced.doc === view.state.doc &&
-            fenced.selection.eq(view.state.selection)
+            // The same object, not an equal one: a caret moved away and back has a new one.
+            fenced.selection === view.state.selection
           ) {
             typedFence.current = null;
             event.preventDefault();

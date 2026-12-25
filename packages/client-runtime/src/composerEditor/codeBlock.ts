@@ -204,6 +204,8 @@ interface FencePair extends Fence {
   readonly to: number;
   readonly code: string;
   readonly closeLine: string;
+  /** The body is one empty line, which `close` has to carry: an empty block has none. */
+  readonly emptyLine: boolean;
   /** Lines that followed the closer inside a block the parser left unclosed. */
   readonly rest: readonly string[];
 }
@@ -226,12 +228,12 @@ function findFencePair(
     const node = state.doc.child(index);
     const to = from + node.nodeSize;
     const unclosed = node.type.name === "codeBlock" && !node.attrs.close;
-    const bare = unclosed && node.content.size === 0 && !node.attrs.language;
+    const bare = unclosed && node.content.size === 0 && !String(node.attrs.language).trim();
     const line =
       node.type.name === "paragraph"
         ? serializeSelection(state.doc, from + 1, to - 1)
-        : bare || (open && unclosed && !node.attrs.language)
-          ? `${node.attrs.indent}${node.attrs.fence}`
+        : bare || (open && unclosed && !String(node.attrs.language).trim())
+          ? `${node.attrs.indent}${node.attrs.fence}${node.attrs.language}`
           : null;
     if (open && line !== null && isClosingFence(line, open.fence)) {
       if (wanted(open.index, index)) {
@@ -241,8 +243,9 @@ function findFencePair(
         const code = [open.body || null, between].filter((part) => part !== null).join("\n");
         const rest = unclosed && node.content.size > 0 ? node.textContent.split("\n") : [];
         // As in `exitCodeBlockOnClosingFence`, a single empty line lives in the closer.
-        const closeLine = between === "" && !open.body ? `\n${line}` : line;
-        return { ...open, opener: open.index, closer: index, to, code, closeLine, rest };
+        const emptyLine = between === "" && !open.body;
+        const closer = { closeLine: line, emptyLine, rest };
+        return { ...open, ...closer, opener: open.index, closer: index, to, code };
       }
       open = null;
     } else if (unclosed) {
@@ -266,9 +269,9 @@ function pairingTransaction(
   caret: "inside" | "after" | "keep",
 ): Transaction {
   const { schema } = state;
-  const { indent, fence, language, code, closeLine, from, to } = pair;
+  const { indent, fence, language, code, closeLine, emptyLine, from, to } = pair;
   const block = schema.nodes.codeBlock!.create(
-    { language, fence, indent, close: `\n${closeLine}` },
+    { language, fence, indent, close: `${emptyLine ? "\n" : ""}\n${closeLine}` },
     code ? schema.text(code) : null,
   );
   const rest = pair.rest.map((line) =>

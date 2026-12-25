@@ -52,8 +52,9 @@ function Composer({
 
 async function mount(value = "", modes: Modes = { richText: true, literalText: false }) {
   const sent: string[] = [];
-  const screen = await render(
-    <Composer value={value} modes={modes} onSend={(prompt) => sent.push(prompt)} />,
+  await using stack = new AsyncDisposableStack();
+  const screen = stack.use(
+    await render(<Composer value={value} modes={modes} onSend={(prompt) => sent.push(prompt)} />),
   );
   const element = screen.container.querySelector<HTMLElement & { editor: Editor }>(".tiptap")!;
   const { editor } = element;
@@ -61,7 +62,8 @@ async function mount(value = "", modes: Modes = { richText: true, literalText: f
     editor.commands.focus("end");
   });
   await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
-  return { editor, sent, [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
+  const owned = stack.move();
+  return { editor, sent, [Symbol.asyncDispose]: () => owned[Symbol.asyncDispose]() };
 }
 
 /**
@@ -456,5 +458,44 @@ describe("review findings", () => {
     await caretAtEndOf(editor, 0);
     await type("```");
     expect(blocks(editor)).toEqual(["```", "one", "```"]);
+  });
+});
+
+describe("second review findings", () => {
+  it("pairs a typed closing fence straight away when one empty line is between", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("\n\n");
+    await caretAtEndOf(editor, 0);
+    await type("```");
+    await caretAtEndOf(editor, 2);
+    await type("```");
+    expect(blocks(editor)[0]).toBe("code():");
+    expect(value(editor).startsWith("```\n\n```")).toBe(true);
+  });
+
+  it("pairs a pasted closing fence that has trailing spaces, and keeps them", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await literalOpening(editor, "one\n");
+    await caretAtEnd(editor);
+    await paste(editor, "```  ");
+    expect(blocks(editor)[0]).toBe("code():one");
+    expect(value(editor).startsWith("```\none\n```  ")).toBe(true);
+  });
+
+  it("sends on Enter once the caret has been moved after a typed closer", async () => {
+    await using screen = await mount();
+    const { editor, sent } = screen;
+    await type("```\none\n```");
+    const caret = editor.state.selection.from;
+    await act(async () => {
+      editor.commands.setTextSelection(2);
+    });
+    await act(async () => {
+      editor.commands.setTextSelection(caret);
+    });
+    await enter();
+    expect(sent).toHaveLength(1);
   });
 });
