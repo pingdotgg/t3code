@@ -33,6 +33,7 @@ import {
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -62,6 +63,7 @@ import {
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { draftSendState } from "~/components/chat/chatViewSend";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -683,18 +685,74 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
-it("a send leaves a queued message alone that was opened for an edit before it ended", async () => {
-  const history = threadWithHistory("rejected-send-edit", 1);
+function threadWithQueuedMessage(name: string, queueHeld = false) {
+  const history = threadWithHistory(name, 1);
   const queuedRun = {
     ...history.runs[0]!,
     id: RunId.make("queued-run"),
     ordinal: 2,
     userMessageId: MessageId.make("queued-user"),
     status: "queued" as const,
+    queueHeld,
     startedAt: null,
     completedAt: null,
   };
-  const thread = { ...history, runs: [...history.runs, queuedRun] };
+  return { ...history, runs: [...history.runs, queuedRun] };
+}
+
+async function typeCodeBlock() {
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("```ts");
+  await userEvent.keyboard("{Enter}");
+  await insertText("const x = 1;");
+  return editor;
+}
+
+it("Mod+Enter in a code block sends the code and stays in the current thread", async () => {
+  const thread = threadWithHistory("send-code", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  const path = `/${ENVIRONMENT_ID}/${thread.id}`;
+  await using app = await openApp(path);
+  await typeCodeBlock();
+  await userEvent.keyboard(
+    isMacPlatform(navigator.platform) ? "{Meta>}{Enter}{/Meta}" : "{Control>}{Enter}{/Control}",
+  );
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: thread.id,
+        text: "```ts\nconst x = 1;\n```",
+      }),
+    ),
+  );
+  const { sendInFlight } = draftSendState(
+    scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id)),
+  );
+  await vi.waitFor(() => expect(sendInFlight.current).toBe(false));
+  expect(app.router.history.location.pathname).toBe(path);
+});
+
+it("Ctrl+Enter in a code block sends the queued message and keeps the draft", async () => {
+  const thread = threadWithQueuedMessage("queued-code", true);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByLabelText("Edit queued message")).toBeVisible();
+  const editor = await typeCodeBlock();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "queued-run.start", runId: "queued-run" }),
+    ),
+  );
+  expect(editor.element().querySelector("pre")?.textContent).toContain("const x = 1;");
+});
+
+it("a send leaves a queued message alone that was opened for an edit before it ended", async () => {
+  const thread = threadWithQueuedMessage("rejected-send-edit");
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
