@@ -1985,7 +1985,7 @@ export const Composer = memo(function Composer(props: {
             RUNTIME_MODE_CHOICES.find((choice) => choice.mode === picks.pendingRuntimeMode)
               ?.label ?? picks.pendingRuntimeMode,
           )}
-          detail={m(msg("Applies from the next turn"))}
+          detail={m(msg("Applies when the current work ends"))}
         />
       )}
       {usageOpenedAt === null ? null : (

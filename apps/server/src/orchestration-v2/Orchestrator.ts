@@ -3143,7 +3143,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly userStarted?: boolean;
       },
     ) {
-      if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
+      if (!(yield* projectionStore.canStartQueuedRun(threadId))) {
+        yield* applyPendingRuntimeMode(threadId);
+        return;
+      }
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
@@ -3151,6 +3154,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       };
       let projection = yield* readCommandProjection(threadId, recentRuns);
+      if (projection.thread.pendingRuntimeMode != null) {
+        yield* applyPendingRuntimeMode(threadId);
+        projection = yield* readCommandProjection(threadId, recentRuns);
+      }
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -4153,8 +4160,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // A second pass starts the first run exempt from the provider failure hold.
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    applyPendingRuntimeMode(args[0]).pipe(
-      Effect.andThen(startNextQueuedRunOnce(...args)),
+    startNextQueuedRunOnce(...args).pipe(
       Effect.flatMap((runLeftUnheld) =>
         runLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
       ),

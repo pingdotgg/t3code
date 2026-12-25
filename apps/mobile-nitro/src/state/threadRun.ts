@@ -192,6 +192,9 @@ export async function resumeThreadRun(
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   if (thread === null) return null;
   const { projection } = thread;
+  if (runtimeModePick === nextRuntimeMode(projection.thread)) {
+    releaseSavedRuntimeModePick(ref, runtimeModePick);
+  }
   const runtime = deriveThreadRuntime(projection);
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
   const command =

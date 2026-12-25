@@ -13,7 +13,7 @@ export function PendingRuntimeModeNotice(props: { readonly mode: RuntimeMode }) 
     <View className="px-4 pb-3">
       <Notice
         title={messages(label) ?? props.mode}
-        message={gt`Applies from the next turn`}
+        message={gt`Applies when the current work ends`}
         icon="clock"
         floating
       />

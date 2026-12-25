@@ -56,7 +56,7 @@ export function pendingRuntimeModeBannerItem(
     variant: "info",
     icon: createElement(icon),
     title: resolve(label),
-    description: resolve(msg("Applies from the next turn")),
+    description: resolve(msg("Applies when the current work ends")),
   };
 }
 

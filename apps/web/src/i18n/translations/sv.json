@@ -12734,5 +12734,5 @@
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
   "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
-  "34753ad26a1ee194": "Gäller från nästa omgång"
+  "c2e404b80eaba40e": "Gäller när det pågående arbetet är klart"
 }
