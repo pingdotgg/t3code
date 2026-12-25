@@ -24,8 +24,16 @@ import * as LiveActivities from "./LiveActivities.ts";
 import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as FcmClient from "./FcmClient.ts";
 import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
-import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
+import {
+  aggregateRowForState,
+  makeAggregateState,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
+import {
+  isExpiredAgentActivityState,
+  notificationForActivity,
+  sanitizeAgentActivityAggregateRow,
+} from "./agentActivityPayloads.ts";
 import {
   alertForActivityRows,
   androidAlertBaseline,
@@ -209,6 +217,7 @@ const make = Effect.gen(function* () {
           ? { activities: [] }
           : null;
       let baseline = aggregate;
+      let alertedRows: ReadonlyArray<RelayAgentActivityAggregateRow> = [];
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForRows> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
@@ -266,7 +275,8 @@ const make = Effect.gen(function* () {
             preferences: preferences.value,
             nowMs: now.epochMilliseconds,
           });
-          alert = androidAlertForRows(delivery.rows);
+          alertedRows = delivery.rows;
+          alert = androidAlertForRows(alertedRows);
           baseline = delivery.baseline;
         } else if (
           deliveryUser?.notificationsEnabled &&
@@ -275,6 +285,9 @@ const make = Effect.gen(function* () {
           !isExpiredAgentActivityState(state, now.epochMilliseconds)
         ) {
           alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
+          if (alert && aggregate) {
+            alertedRows = [sanitizeAgentActivityAggregateRow(aggregateRowForState(state))];
+          }
         }
       }
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
@@ -323,6 +336,7 @@ const make = Effect.gen(function* () {
           kind: active ? "live_activity_update" : "live_activity_end",
           aggregate: baseline,
           expectedBaseline: target,
+          alertedRows,
           deliveredAt: DateTime.formatIso(now),
         });
       }

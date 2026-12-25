@@ -64,6 +64,27 @@ function rowKey(row: RelayAgentActivityAggregateRow): string {
   return JSON.stringify([row.environmentId, row.threadId]);
 }
 
+// A concurrent card update won the write after FCM accepted our alert. Merge
+// only the rows we alerted for, without rolling back a newer turn on the same thread.
+export function reconcileAndroidAlerts(
+  current: RelayAgentActivityAggregateState,
+  alertedRows: ReadonlyArray<RelayAgentActivityAggregateRow>,
+): RelayAgentActivityAggregateState {
+  const rows = new Map(current.activities.map((row) => [rowKey(row), row]));
+  for (const row of alertedRows) {
+    const key = rowKey(row);
+    const previous = rows.get(key);
+    if (previous && previous.updatedAt > row.updatedAt) continue;
+    if (
+      previous?.updatedAt === row.updatedAt &&
+      (previous.phase === "completed" || previous.phase === "failed")
+    )
+      continue;
+    rows.set(key, row);
+  }
+  return { ...current, activities: [...rows.values()] };
+}
+
 export function rowPhasesChanged(
   previousAggregate: RelayAgentActivityAggregateState,
   nextAggregate: RelayAgentActivityAggregateState,

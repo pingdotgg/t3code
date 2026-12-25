@@ -6,6 +6,7 @@ import {
   androidAlertBaseline,
   androidAlertDelivery,
   attentionTransitionRows,
+  reconcileAndroidAlerts,
   terminalTransitionRows,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
@@ -91,6 +92,25 @@ describe("shared agent activity policy", () => {
       nextAggregate: aggregate(states.slice(1)),
     });
     expect(refresh.rows).toEqual([]);
+  });
+
+  it("keeps overlapping Android alerts out of the next completion group", () => {
+    const finished: RelayAgentActivityState = { ...state, phase: "completed" };
+    const other = { ...finished, threadId: ThreadId.make("other") };
+    const next = { ...finished, threadId: ThreadId.make("next") };
+    const sent = aggregate([finished]).activities;
+    const previousAggregate = reconcileAndroidAlerts(aggregate([state, other]), sent);
+    const delivery = androidAlertDelivery({
+      previousAggregate,
+      nextAggregate: aggregate([finished, other, next]),
+      preferences,
+      nowMs: 0,
+      allowedEnvironments: new Set([state.environmentId]),
+    });
+    expect(delivery.rows).toMatchObject([{ threadId: next.threadId }]);
+
+    const restarted = aggregate([{ ...state, updatedAt: "1970-01-01T00:00:01.000Z" }]);
+    expect(reconcileAndroidAlerts(restarted, sent)).toEqual(restarted);
   });
 
   it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {
