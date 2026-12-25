@@ -885,6 +885,23 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("returns to the thread's agent after a slash command switches it", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...commandSeq("planit"),
+        ...activeSeq({ [SESSION]: { type: "running" } }),
+        ev("session.agent.selected", { sessionID: SESSION, agent: "plan" }),
+        execStart(),
+        execOk(),
+        ...req("session.switchAgent", { sessionID: SESSION, agent: "build" }),
+        ...promptSeq(),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("/planit")).terminal.status, "completed");
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
+  );
+
   it.effect("omits unlisted catalog variants and preserves first-line prompt indentation", () =>
     Effect.gen(function* () {
       const fragment = '    if ready:\n        print("go")';
