@@ -1908,11 +1908,14 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("approves Devin's plan without choosing a bypass option it lists first", () =>
+  it.effect.each([
+    { source: "registry", settings: "devin" },
+    { source: "local", settings: { source: "local", commandPath: "C:\\tools\\Devin.exe" } },
+  ] as const)("approves Devin's plan without choosing bypass ($source)", ({ settings }) =>
     Effect.gen(function* () {
       let recordedOutcome: unknown;
       const reg = yield* openRegistryHarness({
-        settings: "devin",
+        settings,
         continuationEnabled: false,
         runtime: {
           initializeResult: defaultAcpInitializeResult({
