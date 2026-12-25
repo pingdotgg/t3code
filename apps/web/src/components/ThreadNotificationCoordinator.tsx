@@ -111,15 +111,10 @@ export function startThreadNotifications(
   const badged = new Set<string>();
   const macDesktop = window.desktopBridge?.getClientPlatform() === "darwin";
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
-  const bridge = window.desktopBridge;
   const nativeNotifications =
-    bridge?.getClientPlatform() === "win32" &&
-    bridge.showThreadNotification &&
-    bridge.closeThreadNotification &&
-    bridge.setThreadNotificationReady &&
-    bridge.onThreadNotificationActivated
-      ? bridge
-      : null;
+    window.desktopBridge?.getClientPlatform() === "win32"
+      ? window.desktopBridge.threadNotifications
+      : undefined;
   let notificationSequence = 0;
   let scopedProjectKeys: ReadonlySet<string> | null = null;
   const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
@@ -249,13 +244,13 @@ export function startThreadNotifications(
   const clearPending = () => {
     for (const { notification } of pending.values()) notification.close();
     pending.clear();
-    void nativeNotifications?.closeThreadNotification?.(null).catch(() => undefined);
+    void nativeNotifications?.close(null).catch(() => undefined);
     clearBadge();
   };
   // macOS can focus T3 before Notification Center finishes delivery. Withdrawing then
   // leaves an empty banner with no click target. Let the user open or dismiss it.
   const clearOnFocus = macDesktop ? clearBadge : clearPending;
-  const stopNativeActivations = nativeNotifications?.onThreadNotificationActivated?.((target) => {
+  const stopNativeActivations = nativeNotifications?.onActivated((target) => {
     const threadRef = { environmentId: target.environmentId, threadId: target.threadId };
     const tag = threadNotificationTag(target.environmentId, target.threadId);
     const entry = pending.get(tag);
@@ -268,7 +263,7 @@ export function startThreadNotifications(
       params: resolveThreadOpenRoute(threadRef, thread, false),
     });
   });
-  void nativeNotifications?.setThreadNotificationReady?.(true).catch(() => undefined);
+  void nativeNotifications?.setReady(true).catch(() => undefined);
 
   const present = (
     environmentId: EnvironmentId,
@@ -392,7 +387,7 @@ export function startThreadNotifications(
       const id = randomUUID();
       const notification = {
         close: () => {
-          void nativeNotifications.closeThreadNotification?.(id).catch(() => undefined);
+          void nativeNotifications.close(id).catch(() => undefined);
         },
       };
       trackNotification(environmentId, thread, notification);
@@ -402,7 +397,7 @@ export function startThreadNotifications(
         forgetNotification(tag, notification);
       };
       void nativeNotifications
-        .showThreadNotification?.({
+        .show({
           id,
           tag,
           environmentId,
@@ -676,7 +671,7 @@ export function startThreadNotifications(
 
   return () => {
     stopNativeActivations?.();
-    void nativeNotifications?.setThreadNotificationReady?.(false).catch(() => undefined);
+    void nativeNotifications?.setReady(false).catch(() => undefined);
     unsubscribeSettings();
     unsubscribeProjectScope();
     for (const unsubscribe of unsubscribeProjects) unsubscribe();

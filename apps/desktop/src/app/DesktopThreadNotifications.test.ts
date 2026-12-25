@@ -10,6 +10,7 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronNotification from "../electron/ElectronNotification.ts";
 
 import * as DesktopThreadNotifications from "./DesktopThreadNotifications.ts";
 
@@ -47,22 +48,6 @@ function setup(initial: Electron.ActivationArguments | null = null) {
     activate: null as null | ((details: Electron.ActivationArguments) => void),
     showLater: false,
   };
-  const nativeNotifications: DesktopThreadNotifications.NativeNotifications = {
-    isSupported: () => true,
-    create: (options) => {
-      const notification = new NativeNotification(options);
-      notification.showLater = native.showLater;
-      notifications.push(notification);
-      return notification as unknown as Electron.Notification;
-    },
-    handleActivation: (callback) => {
-      native.activate = callback;
-      if (initial === null) return;
-      const first = initial;
-      initial = null;
-      callback(first);
-    },
-  };
   const sent: Array<unknown> = [];
   const app = new NodeEvents.EventEmitter();
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
@@ -73,16 +58,28 @@ function setup(initial: Electron.ActivationArguments | null = null) {
     },
   });
   const window = { webContents } as unknown as Electron.BrowserWindow;
-  const layer = Layer.effect(
-    DesktopThreadNotifications.DesktopThreadNotifications,
-    DesktopThreadNotifications.makeWith(nativeNotifications),
-  ).pipe(
+  const layer = DesktopThreadNotifications.layer.pipe(
     Layer.provide([
+      Layer.succeed(ElectronNotification.ElectronNotification, {
+        isSupported: Effect.succeed(true),
+        create: (options) =>
+          Effect.sync(() => {
+            const notification = new NativeNotification(options);
+            notification.showLater = native.showLater;
+            notifications.push(notification);
+            return notification as unknown as Electron.Notification;
+          }),
+        onActivation: (listener) =>
+          Effect.sync(() => {
+            native.activate = listener;
+            if (initial) listener(initial);
+          }),
+      }),
       Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "win32",
       } as DesktopEnvironment.DesktopEnvironment["Service"]),
       Layer.succeed(ElectronWindow.ElectronWindow, {
-        currentMainOrFirst: Effect.succeedSome(window),
+        main: Effect.succeedSome(window),
       } as ElectronWindow.ElectronWindow["Service"]),
       Layer.succeed(DesktopWindow.DesktopWindow, {
         activate: Effect.void,

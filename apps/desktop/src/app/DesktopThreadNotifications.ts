@@ -2,7 +2,6 @@ import {
   DesktopThreadNotificationTarget,
   type DesktopThreadNotification,
 } from "@t3tools/contracts/ipc";
-import * as Electron from "electron";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,11 +9,15 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
+import type * as Electron from "electron";
+
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronNotification from "../electron/ElectronNotification.ts";
 import { THREAD_NOTIFICATION_ACTIVATED_CHANNEL } from "../ipc/channels.ts";
+import { makeComponentLogger } from "./DesktopObservability.ts";
 
 const PREFIX = "t3-thread-v1:";
 const MAX_NOTIFICATIONS = 128;
@@ -48,13 +51,6 @@ interface PendingNotification {
   shown: boolean;
 }
 
-/** The parts of Electron's Notification this service uses. */
-export interface NativeNotifications {
-  readonly isSupported: () => boolean;
-  readonly create: (options: Electron.NotificationConstructorOptions) => Electron.Notification;
-  readonly handleActivation: (callback: (details: Electron.ActivationArguments) => void) => void;
-}
-
 export class DesktopThreadNotifications extends Context.Service<
   DesktopThreadNotifications,
   {
@@ -65,13 +61,14 @@ export class DesktopThreadNotifications extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopThreadNotifications") {}
 
-export const makeWith = Effect.fn("DesktopThreadNotifications.make")(function* (
-  native: NativeNotifications,
-) {
+const { logWarning } = makeComponentLogger("desktop-thread-notifications");
+
+const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const windows = yield* ElectronWindow.ElectronWindow;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const app = yield* ElectronApp.ElectronApp;
+  const notifications = yield* ElectronNotification.ElectronNotification;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const pending = new Map<string, PendingNotification>();
   const activated = new Set<string>();
@@ -99,29 +96,28 @@ export const makeWith = Effect.fn("DesktopThreadNotifications.make")(function* (
       else entry.notification.once("show", () => entry.notification.close());
     }
   };
-  const flush = Effect.gen(function* () {
+  const flush = Effect.sync(() => {
     if (!queued || !listening) return;
-    const window = yield* windows.currentMainOrFirst;
-    if (Option.isNone(window) || window.value.webContents !== listening || listening.isDestroyed())
-      return;
-    const target = queued;
+    listening.send(THREAD_NOTIFICATION_ACTIVATED_CHANNEL, queued);
     queued = null;
-    listening.send(THREAD_NOTIFICATION_ACTIVATED_CHANNEL, target);
   });
   const activate = (target: DesktopThreadNotificationTarget) => {
     if (activated.has(target.id)) return;
     remember(target.id);
     close(target.id);
     queued = target;
-    void runPromise(desktopWindow.activate.pipe(Effect.ignore, Effect.andThen(flush))).catch(
-      () => undefined,
+    void runPromise(
+      desktopWindow.activate.pipe(
+        Effect.catchCause((cause) => logWarning("failed to focus the desktop window", { cause })),
+        Effect.andThen(flush),
+      ),
     );
   };
 
   return DesktopThreadNotifications.of({
     register: Effect.gen(function* () {
-      if (environment.platform !== "win32" || !native.isSupported()) return;
-      native.handleActivation((details) => {
+      if (environment.platform !== "win32" || !(yield* notifications.isSupported)) return;
+      yield* notifications.onActivation((details) => {
         if (details.type !== "click") return;
         const target = readActivation(details.arguments);
         if (target) activate(target);
@@ -132,79 +128,68 @@ export const makeWith = Effect.fn("DesktopThreadNotifications.make")(function* (
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           stopListening();
-          native.handleActivation(() => undefined);
           // Timed-out notices stay in Action Center and carry their own restart destination.
           for (const entry of pending.values()) entry.settle(false);
           pending.clear();
         }),
       );
     }),
-    show: Effect.fn("DesktopThreadNotifications.show")(function (input) {
-      if (quitting || environment.platform !== "win32" || !native.isSupported()) {
-        return Effect.succeed(false);
+    show: Effect.fn("DesktopThreadNotifications.show")(function* (input) {
+      if (quitting || environment.platform !== "win32" || !(yield* notifications.isSupported)) {
+        return false;
       }
-      return Effect.promise(
-        () =>
-          new Promise<boolean>((resolve) => {
-            const previous = pending.get(input.tag);
-            if (previous) {
-              remember(previous.target.id);
-              close(previous.target.id);
-            }
-            if (pending.size >= MAX_NOTIFICATIONS) {
-              const evicted = pending.values().next().value!;
-              remember(evicted.target.id);
-              close(evicted.target.id);
-            }
-            const target = {
-              id: input.id,
-              environmentId: input.environmentId,
-              threadId: input.threadId,
-            };
-            const args =
-              PREFIX +
-              new URLSearchParams({
-                id: target.id,
-                environment: target.environmentId,
-                thread: target.threadId,
-              }).toString();
-            try {
-              const notification = native.create({
-                // Windows closes a toast that reuses a shown toast's ID, so each gets its own.
-                id: input.id,
-                groupId: "t3-threads",
-                timeoutType: "default",
-                silent: true,
-                toastXml: `<toast launch="${xmlText(args)}"><visual><binding template="ToastGeneric"><text>${xmlText(input.title)}</text><text>${xmlText(input.body)}</text></binding></visual><audio silent="true"/></toast>`,
-              });
-              const forget = () => {
-                if (pending.get(input.tag)?.target.id === input.id) pending.delete(input.tag);
-              };
-              const entry = { target, notification, settle: resolve, shown: false };
-              pending.set(input.tag, entry);
-              notification.once("show", () => {
-                entry.shown = true;
-                resolve(true);
-              });
-              notification.once("failed", () => {
-                forget();
-                resolve(false);
-              });
-              // Live WinRT body clicks can bypass handleActivation; both paths share the nonce.
-              notification.on("click", () => activate(target));
-              notification.on("close", (event) => {
-                if (event.reason === "timedOut") return;
-                if (event.reason === "userCanceled") remember(target.id);
-                forget();
-                resolve(false);
-              });
-              notification.show();
-            } catch {
-              if (pending.get(input.tag)?.target.id === input.id) pending.delete(input.tag);
-              resolve(false);
-            }
-          }),
-      );
+      const replaced =
+        pending.get(input.tag) ??
+        (pending.size >= MAX_NOTIFICATIONS ? pending.values().next().value : undefined);
+      if (replaced) {
+        remember(replaced.target.id);
+        close(replaced.target.id);
+      }
+      const target = {
+        id: input.id,
+        environmentId: input.environmentId,
+        threadId: input.threadId,
+      };
+      const launch =
+        PREFIX +
+        new URLSearchParams({
+          id: target.id,
+          environment: target.environmentId,
+          thread: target.threadId,
+        }).toString();
+      const notification = yield* notifications.create({
+        // Windows closes a toast that reuses a shown toast's ID, so each gets its own.
+        id: input.id,
+        groupId: "t3-threads",
+        timeoutType: "default",
+        silent: true,
+        toastXml: `<toast launch="${xmlText(launch)}"><visual><binding template="ToastGeneric"><text>${xmlText(input.title)}</text><text>${xmlText(input.body)}</text></binding></visual><audio silent="true"/></toast>`,
+      });
+      return yield* Effect.callback<boolean>((resume) => {
+        const settle = (shown: boolean) => resume(Effect.succeed(shown));
+        const forget = () => {
+          if (pending.get(input.tag)?.target.id === input.id) pending.delete(input.tag);
+        };
+        const entry: PendingNotification = { target, notification, settle, shown: false };
+        pending.set(input.tag, entry);
+        notification.once("show", () => {
+          entry.shown = true;
+          settle(true);
+        });
+        notification.once("failed", () => {
+          forget();
+          settle(false);
+        });
+        // Live WinRT body clicks can bypass the activation handler; both paths share the id.
+        notification.on("click", () => activate(target));
+        notification.on("close", (event) => {
+          if (event.reason === "timedOut") return;
+          if (event.reason === "userCanceled") remember(target.id);
+          forget();
+          settle(false);
+        });
+        notification.show();
+      });
     }),
     close: Effect.fn("DesktopThreadNotifications.close")((id: string | null) =>
       Effect.sync(() => {
@@ -218,7 +203,7 @@ export const makeWith = Effect.fn("DesktopThreadNotifications.make")(function* (
         stopListening();
         return;
       }
-      const window = yield* windows.currentMainOrFirst;
+      const window = yield* windows.main;
       if (Option.isNone(window) || window.value.webContents.isDestroyed()) return;
       const contents = window.value.webContents;
       if (contents !== listening) {
@@ -243,11 +228,4 @@ export const makeWith = Effect.fn("DesktopThreadNotifications.make")(function* (
   });
 });
 
-export const layer = Layer.effect(
-  DesktopThreadNotifications,
-  makeWith({
-    isSupported: () => Electron.Notification.isSupported(),
-    create: (options) => new Electron.Notification(options),
-    handleActivation: (callback) => Electron.Notification.handleActivation(callback),
-  }),
-);
+export const layer = Layer.effect(DesktopThreadNotifications, make);

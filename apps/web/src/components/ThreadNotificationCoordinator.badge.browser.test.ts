@@ -145,16 +145,6 @@ class TestNotification extends EventTarget {
   }
 }
 
-function pendingDelivery() {
-  let resolve!: (shown: boolean) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<boolean>((onResolve, onReject) => {
-    resolve = onResolve;
-    reject = onReject;
-  });
-  return { promise, resolve, reject };
-}
-
 const thread = {
   id: "thread",
   title: "Test thread",
@@ -352,20 +342,17 @@ it("uses native Windows completion notifications without a persistent browser ba
   const show = vi.fn<(notification: DesktopThreadNotification) => Promise<boolean>>(
     async () => true,
   );
-  const close = vi.fn(async () => undefined);
   let activate: ((target: DesktopThreadNotificationTarget) => void) | undefined;
   using _bridge = stubGlobal("desktopBridge", {
     getClientPlatform: () => "win32",
-    showThreadNotification: show,
-    closeThreadNotification: close,
-    setThreadNotificationReady: async () => true,
-    onThreadNotificationActivated: (
-      listener: (target: DesktopThreadNotificationTarget) => void,
-    ) => {
-      activate = listener;
-      return () => {
-        activate = undefined;
-      };
+    threadNotifications: {
+      show,
+      close: async () => undefined,
+      setReady: async () => undefined,
+      onActivated: (listener: (target: DesktopThreadNotificationTarget) => void) => {
+        activate = listener;
+        return () => undefined;
+      },
     },
     onNotificationBadgeClear: () => () => undefined,
   });
@@ -399,17 +386,18 @@ it("uses native Windows completion notifications without a persistent browser ba
 it("falls back to a tracked browser notification when native delivery fails", async () => {
   await using app = setup();
   state.mode = "notifications-and-sound";
-  const delivery = pendingDelivery();
   const show = vi.fn<(notification: DesktopThreadNotification) => Promise<boolean>>(
-    () => delivery.promise,
+    async () => false,
   );
   const close = vi.fn(async () => undefined);
   using _bridge = stubGlobal("desktopBridge", {
     getClientPlatform: () => "win32",
-    showThreadNotification: show,
-    closeThreadNotification: close,
-    setThreadNotificationReady: async () => true,
-    onThreadNotificationActivated: () => () => undefined,
+    threadNotifications: {
+      show,
+      close,
+      setReady: async () => undefined,
+      onActivated: () => () => undefined,
+    },
     onNotificationBadgeClear: () => () => undefined,
     revealWindow: async () => undefined,
   });
@@ -418,10 +406,7 @@ it("falls back to a tracked browser notification when native delivery fails", as
   state.shells.set("one", shell({ hasPendingApprovals: true }));
   await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
   const shown = show.mock.calls[0]![0];
-  delivery.resolve(false);
-  await delivery.promise.catch(() => undefined);
-
-  expect(TestNotification.sent).toHaveLength(1);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   const notification = TestNotification.sent[0]!;
   expect(notification.title).toBe("Approval needed");
   expect(notification.options).toMatchObject({
@@ -441,39 +426,6 @@ it("falls back to a tracked browser notification when native delivery fails", as
   app.changeSettings();
   expect(notification.close).toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(0);
-});
-
-it("does not let a replaced native delivery failure replace the newer notification", async () => {
-  await using app = setup();
-  const delivery = pendingDelivery();
-  const show = vi
-    .fn<(notification: DesktopThreadNotification) => Promise<boolean>>(async () => true)
-    .mockReturnValueOnce(delivery.promise);
-  const close = vi.fn(async () => undefined);
-  using _bridge = stubGlobal("desktopBridge", {
-    getClientPlatform: () => "win32",
-    showThreadNotification: show,
-    closeThreadNotification: close,
-    setThreadNotificationReady: async () => true,
-    onThreadNotificationActivated: () => () => undefined,
-    onNotificationBadgeClear: () => () => undefined,
-  });
-  app.start();
-  state.shells.set("one", shell({ hasPendingApprovals: true }));
-  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "request-2" }));
-  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
-  const replaced = show.mock.calls[0]![0];
-  const current = show.mock.calls[1]![0];
-  delivery.reject(new Error("old delivery failed"));
-  await delivery.promise.catch(() => undefined);
-
-  expect(TestNotification.sent).toEqual([]);
-  expect(close).toHaveBeenCalledWith(replaced.id);
-  expect(close).not.toHaveBeenCalledWith(current.id);
-  expect(state.badge).toHaveBeenLastCalledWith(1);
-  state.mode = "off";
-  app.changeSettings();
-  expect(close).toHaveBeenCalledWith(current.id);
 });
 
 it.each([false])(
