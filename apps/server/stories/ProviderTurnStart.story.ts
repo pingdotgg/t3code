@@ -6,6 +6,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as NodeV8 from "node:v8";
+import * as NodeVM from "node:vm";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -295,7 +297,137 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
     assert.equal(turnItems.findLast((item) => item.type === "error")?.title, title);
   });
 
+NodeV8.setFlagsFromString("--expose-gc");
+const collectGarbage = NodeVM.runInNewContext("gc") as () => void;
+
+/** Hands a dropped first prompt to the first native session, then moves to a second session. */
+const replacedNativeSession = (thread: ThreadId) =>
+  [
+    Story.runningTurn(thread, "First request"),
+    Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+    Story.when(Thread.send(thread, "Second request")),
+    Story.turnStarts(thread, /First request[\s\S]*Second request$/),
+    Story.emit(Provider.turnCompleted(thread)),
+    Story.emit(Provider.streamEnded(thread)),
+    Story.when(Thread.send(thread, "Third request")),
+    Story.call(Provider.resumeThread, { threadId: thread }),
+    Story.fail(
+      Provider.resumeThread,
+      ({ driver, providerThreadId }) =>
+        new ProviderAdapter.ProviderAdapterResumeThreadError({
+          driver,
+          providerThreadId,
+          providerSessionId: ProviderSessionId.make("missing"),
+        }),
+    ),
+    Story.turnStarts(thread, /First request[\s\S]*Third request$/),
+    Story.emit(Provider.turnCompleted(thread)),
+  ].flat();
+
 describe("Regressions: Provider turn startup", () => {
+  it.effect("a started turn lets go of the handoffs of earlier native sessions", () => {
+    const thread = Thread.ref("released-handoffs");
+    let loaded: ReadonlyArray<WeakRef<object>> = [];
+    return Story.make({
+      name: "released-handoffs",
+      providers: { codex: { scriptResumeThread: true } },
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getTurnStartContext: (threadId, runId) =>
+          store.getTurnStartContext(threadId, runId).pipe(
+            Effect.tap(({ contextHandoffs }) =>
+              Effect.sync(() => {
+                loaded = contextHandoffs
+                  .filter(
+                    (handoff) => handoff.delivery?.nativeThreadId === `native:codex:${thread}`,
+                  )
+                  .map((handoff) => new WeakRef(handoff));
+              }),
+            ),
+          ),
+      }),
+    })(
+      replacedNativeSession(thread),
+      Story.when(Thread.send(thread, "Fourth request")),
+      Story.turnStarts(thread, "Fourth request"),
+      Story.projection(thread, ({ runs }) => {
+        assert.equal(runs.at(-1)?.status, "running");
+        assert.lengthOf(loaded, 1);
+        collectGarbage();
+        assert.isUndefined(loaded[0]?.deref());
+      }),
+    );
+  });
+
+  it.effect("a turn started after a provider switch lets go of earlier handoffs", () => {
+    const thread = Thread.ref("switch-back-release");
+    const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const claudeModel = {
+      instanceId: ProviderInstanceId.make("claude"),
+      model: "claude-sonnet-4-6",
+    };
+    let loaded: ReadonlyArray<WeakRef<object>> = [];
+    let loadedEveryRun = false;
+    const switchStory = Story.make({
+      name: "switch-back-release",
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getTurnStartContext: (threadId, runId) =>
+          store.getTurnStartContext(threadId, runId).pipe(
+            Effect.tap((context) =>
+              Effect.sync(() => {
+                loadedEveryRun = !context.omittedCompletedRuns;
+                loaded = context.contextHandoffs
+                  .filter((handoff) => handoff.delivery !== undefined)
+                  .map((handoff) => new WeakRef(handoff));
+              }),
+            ),
+          ),
+      }),
+    });
+    const { codex, claude } = switchStory.providers;
+    return switchStory(
+      Story.runningTurn(thread, "First request"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.switchProvider(thread, claudeModel)),
+      Story.when(Thread.send(thread, "Second request")),
+      Story.call(codex.unloadThread, { threadId: thread }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(thread, /Second request/, { provider: claude, model: claudeModel.model }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.switchProvider(thread, codexModel)),
+      Story.when(Thread.send(thread, "Third request")),
+      Story.call(claude.unloadThread, { threadId: thread }),
+      Story.succeed(claude.unloadThread),
+      Story.turnStarts(thread, /Third request/, { provider: codex, model: codexModel.model }),
+      Story.projection(thread, ({ runs }) => {
+        assert.equal(runs.at(-1)?.status, "running");
+        // Only a start that loads every run can reuse the loaded context for its run records.
+        assert.isTrue(loadedEveryRun);
+        assert.lengthOf(loaded, 1);
+        collectGarbage();
+        assert.isUndefined(loaded[0]?.deref());
+      }),
+    );
+  });
+
+  it.effect("does not resend a request to an earlier native session that already took it", () => {
+    const thread = Thread.ref("resumed-older-session");
+    return Story.make({
+      name: "resumed-older-session",
+      providers: { codex: { scriptResumeThread: true } },
+    })(
+      replacedNativeSession(thread),
+      Story.emit(Provider.streamEnded(thread)),
+      Story.when(Thread.send(thread, "Fourth request")),
+      Story.call(Provider.resumeThread, { threadId: thread }),
+      Story.succeed(Provider.resumeThread, `native:codex:${thread}`),
+      Story.turnStarts(thread, /^(?![\s\S]*First request)[\s\S]*Fourth request$/),
+    );
+  });
+
   it.effect(
     "[#59997] a failed native resume restores prompts before the latest completed run",
     () => {
