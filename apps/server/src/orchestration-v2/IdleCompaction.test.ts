@@ -846,7 +846,13 @@ describe("IdleCompactionService", () => {
       seed: scheduledFreshRunAfterConversation,
       command: undefined,
     },
-  ] as const)("drops an idle compaction that reaches a thread $label", (test) =>
+    // Losing this override lets a merged PR settle the thread over an open question.
+    {
+      label: "the user un-settled",
+      seed: records,
+      command: { type: "thread.unsettle", reason: "user" },
+    },
+  ] as const)("does not undo the state of a thread $label with an idle compaction", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const settings = { idleCompaction: "beforeCacheExpires" } as const;
@@ -895,6 +901,11 @@ describe("IdleCompactionService", () => {
           dispatchMode: { type: "start_immediately" },
         });
         const after = yield* projections.getThreadProjection(threadId);
+        if (test.command?.type === "thread.unsettle") {
+          expect(after.runs).toHaveLength(data.runs.length + 1);
+          expect(after.thread.settledOverride).toBe("active");
+          return;
+        }
         expect(after.runs.map((run) => run.id)).toEqual(data.runs.map((run) => run.id));
         if (test.command?.type === "thread.snooze") {
           expect(after.thread.snoozedUntil).not.toBeNull();
