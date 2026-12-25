@@ -8190,6 +8190,53 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("counts the commits of a first push when no remote branch exists", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* git(remote, ["init", "--bare"]);
+        yield* initRepoWithCommit(cwd);
+        const commit = git(cwd, ["commit", "--allow-empty", "-m", "next"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const expectCounts = Effect.fnUntraced(function* (branch: string | null, counts: string) {
+          const full = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+          const poll = yield* driver.readStatusPoll(cwd, branch, false);
+          assert.deepEqual(
+            [full, poll?.details].map(
+              (read) => `${read?.aheadCount} ahead, ${read?.aheadOfDefaultCount} of default`,
+            ),
+            [counts, counts],
+          );
+        });
+
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["checkout", "-b", "feature"]);
+        yield* commit;
+        yield* commit;
+        yield* expectCounts("feature", "2 ahead, 2 of default");
+
+        yield* git(cwd, ["checkout", "main"]);
+        yield* git(cwd, ["branch", "-D", "feature"]);
+        yield* commit;
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* writeTextFile(cwd, "HEAD", "");
+        yield* expectCounts("main", "2 ahead, 0 of default");
+        yield* git(cwd, ["branch", "-m", "trunk"]);
+        yield* expectCounts("trunk", "2 ahead, 0 of default");
+        yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone"]);
+        yield* expectCounts("trunk", "2 ahead, 0 of default");
+        yield* git(cwd, ["checkout", "--detach"]);
+        yield* expectCounts(null, "0 ahead, 0 of default");
+        yield* git(cwd, ["checkout", "trunk"]);
+
+        yield* git(cwd, ["push", "origin", "trunk"]);
+        yield* commit;
+        yield* expectCounts("trunk", "1 ahead, 0 of default");
+        yield* git(cwd, ["branch", "--set-upstream-to=origin/trunk"]);
+        yield* expectCounts("trunk", "1 ahead, 0 of default");
+      }),
+    );
+
     it.effect("reports combined staged and unstaged edits to the same file", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

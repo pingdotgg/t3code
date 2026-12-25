@@ -4268,7 +4268,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ) {
     const base = yield* resolveBaseBranchForNoUpstream(cwd, refName);
     if (!base) {
-      return 0;
+      return null;
     }
 
     const result = yield* executeGit(
@@ -4284,6 +4284,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const parsed = Number.parseInt(result.stdout.trim(), 10);
     return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
   });
+
+  const countCommitsOnNoRemote = (cwd: string, head: string) =>
+    executeGit(
+      "GitVcsDriver.countCommitsOnNoRemote",
+      cwd,
+      ["rev-list", "--count", head, "--not", "--remotes", "--"],
+      { allowNonZeroExit: true },
+    ).pipe(
+      Effect.map((result) => (result.exitCode === 0 ? Number(result.stdout.trim()) : 0)),
+      Effect.orElseSucceed(() => 0),
+    );
 
   const readStatusDetailsRemote = Effect.fn("readStatusDetailsRemote")(function* (
     cwd: string,
@@ -4368,7 +4379,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (currentUpstreamRef?.startsWith("/")) {
       upstreamRef = (yield* resolveCurrentUpstream(cwd, currentUpstreamRef))?.upstreamRef ?? null;
     }
+    const hasPrimaryRemote = yield* hasAnyRemote(cwd);
     let aheadCount = 0;
+    let baseCount: number | null = null;
     let behindCount = 0;
 
     if (upstreamRef) {
@@ -4402,14 +4415,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
     } else if (branch && (includeAheadOfDefault || forPush)) {
       // Pushing without an upstream still needs this count to tell whether there is anything to push.
-      aheadCount = yield* computeAheadCountAgainstBase(
-        cwd,
-        branch,
-        statusBranch ? headRef : "HEAD",
-      ).pipe(Effect.orElseSucceed(() => 0));
+      const head = statusBranch ? headRef : "HEAD";
+      baseCount = yield* computeAheadCountAgainstBase(cwd, branch, head).pipe(
+        Effect.orElseSucceed(() => 0),
+      );
+      aheadCount = baseCount ?? (hasPrimaryRemote ? yield* countCommitsOnNoRemote(cwd, head) : 0);
     }
 
-    const hasPrimaryRemote = yield* hasAnyRemote(cwd);
     const defaultBranch = hasPrimaryRemote
       ? yield* resolvePrimaryDefaultBranchName(cwd, [], originDefault)
       : null;
@@ -4419,9 +4431,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (defaultBranch === null && (branch === "main" || branch === "master")));
     const aheadOfDefaultCount =
       branch && !isDefaultBranch && includeAheadOfDefault
-        ? upstreamRef === null
-          ? aheadCount
-          : yield* computeAheadCountAgainstBase(cwd, branch).pipe(Effect.orElseSucceed(() => 0))
+        ? ((upstreamRef === null
+            ? baseCount
+            : yield* computeAheadCountAgainstBase(cwd, branch).pipe(
+                Effect.orElseSucceed(() => 0),
+              )) ?? 0)
         : 0;
 
     return {
@@ -4783,7 +4797,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         refsGeneration: inputs.refsGeneration,
         details: {
           ...details,
-          aheadCount: details.hasUpstream ? details.aheadCount : baseAheadCount,
+          aheadCount: details.hasUpstream
+            ? details.aheadCount
+            : remoteBase === null && details.branch !== null && details.hasPrimaryRemote
+              ? yield* countCommitsOnNoRemote(cwd, "HEAD")
+              : baseAheadCount,
           aheadOfDefaultCount: details.isDefaultBranch ? 0 : baseAheadCount,
         },
       };
@@ -5583,11 +5601,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
     if (needsFallbackAhead) {
-      aheadCount = baseAheadCount;
+      aheadCount = baseAheadCount ?? 0;
       behindCount = 0;
     }
     if (needsAheadOfDefault) {
-      aheadOfDefaultCount = baseAheadCount;
+      aheadOfDefaultCount = baseAheadCount ?? 0;
     }
 
     for (const filePath of changedFilesWithoutNumstat) {
