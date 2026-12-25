@@ -179,6 +179,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`access`,
     msg({ context: "settings search keyword" })`response streaming`,
     msg({ context: "settings search keyword" })`preview browser`,
+    msg("Agent browser access"),
     msg({ context: "settings search keyword" })`browser access`,
     msg({ context: "settings search keyword" })`suggest next prompt`,
     msg({ context: "settings search keyword" })`tab complete`,
