@@ -52,6 +52,8 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { inheritedModelSelection } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -2053,6 +2055,19 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ServerSettingsService, make);
+
+/** What a thread started from another takes: Ultracode only if the project's saved default has it. */
+export const selectionToInherit = (
+  settings: ServerSettingsService["Service"],
+  thread: { readonly modelSelection: ModelSelection; readonly projectId: ProjectId },
+) =>
+  settings.getSettings.pipe(
+    Effect.map(
+      (current) => resolveProjectSettings(current, thread.projectId).settings.defaultModelSelection,
+    ),
+    Effect.orElseSucceed(() => null),
+    Effect.map((savedDefault) => inheritedModelSelection(thread.modelSelection, savedDefault)),
+  );
 
 /**
  * Whether the user turned off `server`'s MCP sign-in notice on this environment, or turned the

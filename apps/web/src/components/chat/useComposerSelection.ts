@@ -5,7 +5,11 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
-import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
+import {
+  createModelSelection,
+  normalizeSelectionOptions,
+  withoutUltracode,
+} from "@t3tools/shared/model";
 import { useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
@@ -213,7 +217,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
               threadSelection,
               { instanceId, model: resolvedModel },
             )
-          ? threadSelection.options
+          ? withoutUltracode(threadSelection.options)
           : undefined;
     const nextModelSelection = normalizeSelectionOptions(
       createModelSelection(instanceId, resolvedModel, pickOptions),

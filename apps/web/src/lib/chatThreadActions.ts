@@ -1,4 +1,5 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { inheritedModelSelection } from "@t3tools/shared/model";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
@@ -49,7 +50,9 @@ export function resolveNewThreadModelSelectionOverride(input: {
 }): ModelSelection | null {
   return (
     input.projectDefaultSelection ??
-    (input.carrySourceDraftId === input.destinationDraftId ? null : input.carrySelection)
+    (input.carrySourceDraftId === input.destinationDraftId
+      ? null
+      : input.carrySelection && inheritedModelSelection(input.carrySelection))
   );
 }
 

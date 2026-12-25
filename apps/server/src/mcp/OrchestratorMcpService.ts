@@ -2183,7 +2183,10 @@ const make = Effect.gen(function* () {
       );
     }
 
-    const inheritedSelection = input.parent.thread.modelSelection;
+    const inheritedSelection = yield* ServerSettings.selectionToInherit(
+      serverSettings,
+      input.parent.thread,
+    );
     const requestedModel = input.target?.model;
     const antigravityTarget =
       requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
@@ -2919,7 +2922,12 @@ const make = Effect.gen(function* () {
         );
       }
       const modelSelection =
-        parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
+        parent === undefined
+          ? yield* projectDefaultModelSelection(project)
+          : yield* ServerSettings.selectionToInherit(serverSettings, {
+              ...parent.thread,
+              projectId,
+            });
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
@@ -3391,7 +3399,8 @@ const make = Effect.gen(function* () {
         toScan.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
-      const inherited = parent?.thread.modelSelection;
+      const inherited =
+        parent && (yield* ServerSettings.selectionToInherit(serverSettings, parent.thread));
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);

@@ -7549,7 +7549,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
     const { targetThread, transfer } = yield* threadForkService
       .plan({
-        sourceProjection,
+        sourceProjection: {
+          ...sourceProjection,
+          thread: {
+            ...sourceProjection.thread,
+            modelSelection: yield* ServerSettings.selectionToInherit(
+              serverSettings,
+              sourceProjection.thread,
+            ),
+          },
+        },
         sourceRun,
         sourceProviderThread,
         sourceTokenUsage:

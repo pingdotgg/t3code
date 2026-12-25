@@ -56,7 +56,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
-import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { draftModelPickMatchesThread, inheritedModelSelection } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import {
@@ -980,7 +980,11 @@ export function decodePersistedComposerState(value: unknown): {
         .filter(([key]) => !isQueuedEditDraftKey(key)),
     ),
     unreadableDrafts: live.unreadableDrafts.filter(({ key }) => !isQueuedEditDraftKey(key)),
-    stickyModelSelection: Option.getOrNull(decodeModelSelection(parsed.stickyModelSelection)),
+    stickyModelSelection: Option.getOrNull(
+      Option.map(decodeModelSelection(parsed.stickyModelSelection), (selection) =>
+        inheritedModelSelection(selection),
+      ),
+    ),
     modelOptionMemory: Option.getOrElse(
       decodeModelOptionMemory(parsed.modelOptionMemory),
       (): ModelOptionMemoryState => ({}),
@@ -1623,7 +1627,7 @@ function updateComposerDrafts(
 }
 
 export function setStickyComposerModelSelection(modelSelection: ModelSelection): void {
-  appAtomRegistry.set(stickyComposerModelSelectionAtom, modelSelection);
+  appAtomRegistry.set(stickyComposerModelSelectionAtom, inheritedModelSelection(modelSelection));
   schedulePersistComposerState();
 }
 

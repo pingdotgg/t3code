@@ -556,6 +556,33 @@ export function createModelSelection(
   return selections.length > 0 ? { ...base, options: selections } : base;
 }
 
+/** Ultracode is opted into per thread, so options kept for other threads leave it out. */
+export function withoutUltracode<
+  Options extends ReadonlyArray<ProviderOptionSelection> | undefined,
+>(options: Options): Options | Array<ProviderOptionSelection> {
+  const legacy = getRawSelectionValueById(options, "effort") === "ultracode";
+  if ((getRawSelectionValueById(options, "ultracode") ?? legacy) !== true) return options;
+  return (options ?? [])
+    .filter(({ id }) => id !== "ultracode")
+    .map((option) =>
+      legacy && option.id === "effort" ? { id: "effort", value: "xhigh" } : option,
+    );
+}
+
+/** What one thread's selection seeds another with: Ultracode only if `chosen` has it on for that model. */
+export function inheritedModelSelection(
+  selection: ModelSelection,
+  chosen?: ModelSelection | null,
+): ModelSelection {
+  const options = withoutUltracode(selection.options);
+  return options === selection.options ||
+    (chosen?.instanceId === selection.instanceId &&
+      chosen.model === selection.model &&
+      withoutUltracode(chosen.options) !== chosen.options)
+    ? selection
+    : createModelSelection(selection.instanceId, selection.model, options);
+}
+
 // A queued turn keeps its other explicit choices even if the catalog changed while offline.
 export function normalizeQueuedCodexEffort(
   selection: ModelSelection,

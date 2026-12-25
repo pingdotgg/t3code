@@ -31,6 +31,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { inheritedModelSelection } from "@t3tools/shared/model";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import * as Atom from "effect/reactivity/Atom";
@@ -342,7 +343,14 @@ export async function startSideChat(
           attachments: input.attachments,
           ...(input.context === undefined ? {} : { context: input.context }),
         },
-        ...(input.modelSelection === null ? {} : { modelSelection: input.modelSelection }),
+        ...(input.modelSelection === null
+          ? {}
+          : {
+              modelSelection: inheritedModelSelection(
+                input.modelSelection,
+                sideChat.modelSelection,
+              ),
+            }),
         titleSeed: deriveThreadTitleSeed(
           {
             text: stripAttachmentOnlyBootstrapPrompt(input.prompt),

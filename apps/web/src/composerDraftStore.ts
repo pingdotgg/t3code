@@ -67,8 +67,10 @@ import * as Types from "effect/Types";
 import {
   createModelSelection,
   draftModelPickMatchesThread,
+  inheritedModelSelection,
   normalizeCustomModelSlug,
   normalizeModelSlug,
+  withoutUltracode,
 } from "@t3tools/shared/model";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -943,11 +945,12 @@ function cloneModelSelection(selection: ModelSelection): Types.DeepMutable<Model
 
 function compactModelSelectionByProvider(
   selections: Partial<Record<ProviderInstanceId, ModelSelection>>,
+  keep = (selection: ModelSelection) => selection,
 ): Types.DeepMutable<Record<ProviderInstanceId, ModelSelection>> {
   const entries: Array<[string, Types.DeepMutable<ModelSelection>]> = [];
   for (const [provider, selection] of Object.entries(selections)) {
     if (selection !== undefined) {
-      entries.push([provider, cloneModelSelection(selection)]);
+      entries.push([provider, cloneModelSelection(keep(selection))]);
     }
   }
   return Object.fromEntries(entries) as Types.DeepMutable<
@@ -960,7 +963,8 @@ function compactStickyOptionsByModel(
 ): NonNullable<PersistedComposerDraftStoreState["stickyOptionsByModelByProvider"]> {
   const result: Record<string, Record<string, ReadonlyArray<ProviderOptionSelection>>> = {};
   for (const [instanceId, optionsByModel] of Object.entries(optionsByModelByProvider)) {
-    for (const [modelSlug, options] of Object.entries(optionsByModel ?? {})) {
+    for (const [modelSlug, saved] of Object.entries(optionsByModel ?? {})) {
+      const options = withoutUltracode(saved);
       if (options === undefined || options.length === 0) continue;
       result[instanceId] ??= {};
       result[instanceId][modelSlug] = options;
@@ -2785,11 +2789,14 @@ function normalizeCurrentPersistedComposerDraftStoreState(
     ),
     draftThreadsByThreadKey,
     logicalProjectDraftThreadKeyByLogicalProjectKey,
-    stickyModelSelectionByProvider: compactModelSelectionByProvider(stickyModelSelectionByProvider),
-    stickyOptionsByModelByProvider:
-      normalizedPersistedState.stickyOptionsByModelByProvider === undefined
-        ? seedStickyOptionsByModel(stickyModelSelectionByProvider)
-        : compactStickyOptionsByModel(normalizedPersistedState.stickyOptionsByModelByProvider),
+    stickyModelSelectionByProvider: compactModelSelectionByProvider(
+      stickyModelSelectionByProvider,
+      inheritedModelSelection,
+    ),
+    stickyOptionsByModelByProvider: compactStickyOptionsByModel(
+      normalizedPersistedState.stickyOptionsByModelByProvider ??
+        seedStickyOptionsByModel(stickyModelSelectionByProvider),
+    ),
     stickyActiveProvider,
   };
 }
@@ -3730,19 +3737,20 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               // Traits for another shown model belong in per-model memory only;
               // the sticky selection keeps its own model's traits.
               const appliesToSticky = rememberedModel === stickyBase.model;
-              if (providerOpts) {
+              const rememberedOpts = withoutUltracode(providerOpts);
+              if (rememberedOpts?.length) {
                 if (appliesToSticky) {
                   nextStickyMap[instanceKey] = createModelSelection(
                     instanceKey,
                     stickyBase.model,
-                    providerOpts,
+                    rememberedOpts,
                   );
                 }
                 nextOptionsByModel = {
                   ...state.stickyOptionsByModelByProvider,
                   [instanceKey]: {
                     ...state.stickyOptionsByModelByProvider[instanceKey],
-                    [rememberedModel]: providerOpts,
+                    [rememberedModel]: rememberedOpts,
                   },
                 };
               } else {

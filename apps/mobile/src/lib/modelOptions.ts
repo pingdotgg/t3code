@@ -14,7 +14,7 @@ import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
-import { normalizeSelectionOptions } from "@t3tools/shared/model";
+import { inheritedModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -338,7 +338,7 @@ export function withStoredThreadModelOptions(
     !selection.options?.length &&
     selection.instanceId === stored.instanceId &&
     selection.model === stored.model
-      ? stored
+      ? inheritedModelSelection(stored)
       : selection;
   return normalizeSelectionOptions(pick, option.providerDriver, option.capabilities);
 }
