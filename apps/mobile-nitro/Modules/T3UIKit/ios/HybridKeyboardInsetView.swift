@@ -37,50 +37,124 @@ final class KeyboardInsetHostView: UIView {
   private var composerPositionObservation: NSKeyValueObservation?
   /// apps/mobile's scroll-to-end control: a glass chevron above the composer, shown once a chat
   /// list is scrolled away from its newest row. Native, so scrolling never round-trips through JS.
+  /// Beside the message dock it becomes a trailing down-to-line button that stays and disables.
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
-  private let promptButtons = UIStackView()
+  /// Previous message of yours, position, next: one pill above the composer's leading side.
+  private let dock = UIVisualEffectView()
+  private let previousButton = KeyboardInsetHostView.makeDockButton("chevron.up")
+  private let positionButton = KeyboardInsetHostView.makeDockButton(nil)
+  private let nextButton = KeyboardInsetHostView.makeDockButton("chevron.down")
+  private var contentSizeObservation: NSKeyValueObservation?
+  private var docked = false
   private var promptRows: [Int] = []
   private var previousPrompt: Int?
   private var nextPrompt: Int?
+  /// The message last jumped to, until the list gets there, so a rapid second tap advances from it.
+  private var pendingPrompt: Int?
+  private var selectPrompt: ((Int) -> Void)?
 
   func setPromptRows(_ indices: [Int], _ titles: [String], _ previous: String, _ next: String,
                      _ onSelect: (any Callback<(Double), Void>)?) {
-    promptRows = indices
-    for button in promptButtons.arrangedSubviews { button.removeFromSuperview() }
-    promptButtons.isHidden = true
-    guard !indices.isEmpty, let onSelect else { return }
-    for up in [true, false] {
-      let button = Self.makeScrollToEndButton()
-      button.accessibilityLabel = up ? previous : next
-      button.configuration?.image = UIImage(systemName: up ? "arrow.up" : "arrow.down")
-      button.addAction(UIAction { [weak self] _ in
-        guard let index = up ? self?.previousPrompt : self?.nextPrompt else { return }
-        onSelect.callAndForget(Double(index))
-      }, for: .touchUpInside)
-      button.menu = UIMenu(children: [UIDeferredMenuElement { completion in
-        completion(titles.enumerated().map { index, title in
-          UIAction(title: title) { _ in onSelect.callAndForget(Double(index)) }
-        })
-      }])
-      promptButtons.addArrangedSubview(button)
+    promptRows = onSelect == nil ? [] : indices
+    pendingPrompt = nil
+    selectPrompt = { [weak self] index in
+      self?.pendingPrompt = index
+      onSelect?.callAndForget(Double(index))
+      self?.updateScrollToEnd()
+    }
+    previousButton.accessibilityLabel = previous
+    nextButton.accessibilityLabel = next
+    let menu = UIMenu(children: titles.enumerated().map { index, title in
+      UIAction(title: title) { [weak self] _ in self?.selectPrompt?(index) }
+    })
+    for button in [previousButton, positionButton, nextButton] {
+      button.menu = menu
+      button.preferredMenuElementOrder = .fixed
     }
     setNeedsLayout()
   }
 
-  private func updatePromptTargets() {
-    guard !promptRows.isEmpty, let list = insetScrollView as? UICollectionView else { return }
-    let top = list.contentOffset.y + list.adjustedContentInset.top
-    guard let row = list.indexPathsForVisibleItems.filter({
-      (list.layoutAttributesForItem(at: $0)?.frame.maxY ?? 0) > top
-    }).min(), let frame = list.layoutAttributesForItem(at: row)?.frame else { return }
-    previousPrompt = promptRows.lastIndex { $0 < row.item || ($0 == row.item && frame.minY < top - 4) }
-    nextPrompt = list.contentOffset.y + list.bounds.height >= list.contentSize.height + list.adjustedContentInset.bottom - 2 ? nil : promptRows.firstIndex { $0 > row.item || ($0 == row.item && frame.minY > top + 12) }
-    promptButtons.isHidden = previousPrompt == nil && nextPrompt == nil
-    (promptButtons.arrangedSubviews.first as? UIButton)?.isEnabled = previousPrompt != nil
-    (promptButtons.arrangedSubviews.last as? UIButton)?.isEnabled = nextPrompt != nil
+  private func setUpDock() {
+    if #available(iOS 26.0, *) {
+      let glass = UIGlassEffect()
+      glass.isInteractive = true
+      dock.effect = glass
+      dock.cornerConfiguration = .capsule()
+    } else {
+      dock.backgroundColor = .secondarySystemBackground
+      dock.layer.cornerRadius = KeyboardInsetHostView.dockHeight / 2
+      dock.clipsToBounds = true
+    }
+    positionButton.showsMenuAsPrimaryAction = true
+    previousButton.addAction(UIAction { [weak self] _ in
+      if let index = self?.previousPrompt { self?.selectPrompt?(index) }
+    }, for: .touchUpInside)
+    nextButton.addAction(UIAction { [weak self] _ in
+      if let index = self?.nextPrompt { self?.selectPrompt?(index) }
+    }, for: .touchUpInside)
+    let side = KeyboardInsetHostView.dockHeight
+    var x: CGFloat = 0
+    for (button, width) in [(previousButton, side), (positionButton, 52), (nextButton, side)] {
+      button.frame = CGRect(x: x, y: 0, width: width, height: side)
+      dock.contentView.addSubview(button)
+      x += width
+    }
+    dock.bounds.size = CGSize(width: x, height: side)
+    dock.isHidden = true
+    addSubview(dock)
   }
+
+  /// Returns whether the dock shows. Runs on every scroll frame, so it only writes what changed.
+  private func updateDock(_ scrollView: UIScrollView, atEnd: Bool) -> Bool {
+    guard !promptRows.isEmpty, let list = scrollView as? UICollectionView,
+      list.numberOfSections > 0
+    else { return false }
+    let rowCount = list.numberOfItems(inSection: 0)
+    func top(_ prompt: Int) -> CGFloat {
+      guard promptRows[prompt] < rowCount,
+        let frame = list.layoutAttributesForItem(at: IndexPath(item: promptRows[prompt], section: 0))?.frame
+      else { return .greatestFiniteMagnitude }
+      return frame.minY
+    }
+    let readingTop = list.contentOffset.y + list.adjustedContentInset.top
+    // A jump lands a message just under the list's top padding, hence the wider lower bound.
+    let lower = readingTop + 20
+    let upper = readingTop - 8
+    if let pending = pendingPrompt,
+      list.isDragging || pending >= promptRows.count
+        || (top(pending) <= lower && top(pending) >= upper)
+        || (atEnd && top(pending) >= upper)
+    {
+      pendingPrompt = nil
+    }
+    var low = 0
+    var high = promptRows.count
+    while low < high {
+      let mid = (low + high) / 2
+      if top(mid) <= lower { low = mid + 1 } else { high = mid }
+    }
+    let current: Int
+    if let pending = pendingPrompt {
+      current = pending + 1
+      previousPrompt = pending > 0 ? pending - 1 : nil
+      nextPrompt = pending + 1 < promptRows.count ? pending + 1 : nil
+    } else {
+      current = max(1, low)
+      let previous = low - (low > 0 && top(low - 1) >= upper ? 2 : 1)
+      previousPrompt = previous >= 0 ? previous : nil
+      nextPrompt = !atEnd && low < promptRows.count ? low : nil
+    }
+    previousButton.isEnabled = previousPrompt != nil
+    nextButton.isEnabled = nextPrompt != nil
+    let position = "\(current)/\(promptRows.count)"
+    if positionButton.configuration?.title != position {
+      positionButton.configuration?.title = position
+    }
+    return true
+  }
+
   /// The list painted with an ancestor's color so a theme change can repaint it.
   private weak var edgeFilledScrollView: UIScrollView?
 
@@ -110,10 +184,7 @@ final class KeyboardInsetHostView: UIView {
     scrollToEnd.isHidden = true
     scrollToEnd.addAction(
       UIAction { [weak self] _ in self?.scrollToNewest() }, for: .primaryActionTriggered)
-    promptButtons.axis = .vertical
-    promptButtons.distribution = .fillEqually
-    promptButtons.isHidden = true
-    addSubview(promptButtons)
+    setUpDock()
     addSubview(scrollToEnd)
     keyboardLayoutGuide.usesBottomSafeArea = false
     NSLayoutConstraint.activate([
@@ -162,7 +233,7 @@ final class KeyboardInsetHostView: UIView {
     lastBottomSafeArea = safeAreaInsets.bottom
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
-    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd && $0 !== promptButtons }
+    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd && $0 !== dock }
     let composer = children.last
     let targetTransform = CGAffineTransform(
       translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
@@ -180,18 +251,25 @@ final class KeyboardInsetHostView: UIView {
     if composerChanged {
       disableNestedScrollInsets(in: composer)
     }
-    let side = KeyboardInsetHostView.scrollToEndSize
     let composerTop = composer?.frame.minY ?? bounds.maxY - safeAreaInsets.bottom
     let safeLeft = safeAreaInsets.left
     let safeWidth = max(0, bounds.width - safeLeft - safeAreaInsets.right)
+    // With the dock, latest moves to the trailing side; alone it stays centered.
+    let side = docked ? KeyboardInsetHostView.dockHeight : KeyboardInsetHostView.scrollToEndSize
     let scrollToEndFrame = CGRect(
-      x: safeLeft + (safeWidth - side) / 2, y: composerTop - side - 10, width: side, height: side)
+      x: safeLeft + (docked ? safeWidth - side - 12 : (safeWidth - side) / 2),
+      y: composerTop - side - 10, width: side, height: side)
     if scrollToEnd.frame != scrollToEndFrame {
       scrollToEnd.frame = scrollToEndFrame
     }
-    promptButtons.frame = CGRect(x: safeLeft + safeWidth - 56, y: composerTop - 98, width: 44, height: 88)
+    let dockFrame = CGRect(
+      origin: CGPoint(x: safeLeft + 12, y: composerTop - KeyboardInsetHostView.dockHeight - 10),
+      size: dock.bounds.size)
+    if dock.frame != dockFrame {
+      dock.frame = dockFrame
+    }
     if subviews.last !== scrollToEnd {
-      bringSubviewToFront(promptButtons)
+      bringSubviewToFront(dock)
       bringSubviewToFront(scrollToEnd)
     }
     // Measure exact coverage from the composer's actual top edge (including its bottom margin,
@@ -210,7 +288,7 @@ final class KeyboardInsetHostView: UIView {
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
-    updatePromptTargets()
+    updateScrollToEnd()
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
@@ -259,8 +337,13 @@ final class KeyboardInsetHostView: UIView {
       offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
         self?.updateScrollToEnd()
       }
+      // Rows arriving while scrolled away move the end without moving the offset.
+      contentSizeObservation = scrollView.observe(\.contentSize) { [weak self] _, _ in
+        self?.updateScrollToEnd()
+      }
     } else if !anchorsToEnd {
       offsetObservation = nil
+      contentSizeObservation = nil
     }
   }
 
@@ -286,6 +369,7 @@ final class KeyboardInsetHostView: UIView {
       insetScrollView?.panGestureRecognizer.removeTarget(self, action: #selector(listPanned(_:)))
       insetScrollView = nil
       offsetObservation = nil
+      contentSizeObservation = nil
       if let scrollView = children.lazy.compactMap({ self.firstScrollView(in: $0) }).first {
         insetScrollView = scrollView
         scrollView.keyboardDismissMode = .interactive
@@ -342,8 +426,28 @@ final class KeyboardInsetHostView: UIView {
   }
 
   private static let scrollToEndSize: CGFloat = 40
+  private static let dockHeight: CGFloat = 44
   // About half a screen of history before the control appears, like apps/mobile.
   private static let scrollToEndThreshold: CGFloat = 320
+
+  private static func symbol(_ name: String) -> UIImage? {
+    UIImage(
+      systemName: name,
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+  }
+
+  private static func makeDockButton(_ symbolName: String?) -> UIButton {
+    var configuration = UIButton.Configuration.plain()
+    configuration.image = symbolName.flatMap(symbol)
+    configuration.baseForegroundColor = .label
+    configuration.contentInsets = .zero
+    configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+      var attributes = attributes
+      attributes.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+      return attributes
+    }
+    return UIButton(configuration: configuration)
+  }
 
   private static func makeScrollToEndButton() -> UIButton {
     var configuration: UIButton.Configuration
@@ -353,9 +457,7 @@ final class KeyboardInsetHostView: UIView {
       configuration = .filled()
       configuration.baseBackgroundColor = .secondarySystemBackground
     }
-    configuration.image = UIImage(
-      systemName: "chevron.down",
-      withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+    configuration.image = symbol("chevron.down")
     configuration.baseForegroundColor = .label
     configuration.cornerStyle = .capsule
     let button = UIButton(configuration: configuration)
@@ -364,10 +466,24 @@ final class KeyboardInsetHostView: UIView {
   }
 
   private func updateScrollToEnd() {
-    guard anchorsToEnd, let scrollView = insetScrollView else { return }
+    guard anchorsToEnd, let scrollView = insetScrollView else {
+      dock.isHidden = true
+      return
+    }
     let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
-    let show = end - scrollView.contentOffset.y > KeyboardInsetHostView.scrollToEndThreshold
-    updatePromptTargets()
+    let distance = end - scrollView.contentOffset.y
+    let hasDock = updateDock(scrollView, atEnd: distance <= 2)
+    dock.isHidden = !hasDock
+    if hasDock != docked {
+      docked = hasDock
+      scrollToEnd.configuration?.image = KeyboardInsetHostView.symbol(
+        hasDock ? "arrow.down.to.line" : "chevron.down")
+      setNeedsLayout()
+    }
+    // Beside the dock the button keeps its place and disables at the end instead of hiding.
+    let enabled = !hasDock || distance > 2
+    if scrollToEnd.isEnabled != enabled { scrollToEnd.isEnabled = enabled }
+    let show = hasDock || distance > KeyboardInsetHostView.scrollToEndThreshold
     guard show != scrollToEndShown else { return }
     scrollToEndShown = show
     if show { scrollToEnd.isHidden = false }

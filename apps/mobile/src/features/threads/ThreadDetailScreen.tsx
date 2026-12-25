@@ -237,6 +237,8 @@ import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
 import {
   FLOATING_WORKING_CONTROL_COVERAGE,
   FloatingWorkingControl,
+  type ThreadPromptNavigation,
+  type ThreadPromptSummary,
 } from "./floating-working-control";
 import {
   connectionFloatingStatus,
@@ -690,6 +692,8 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
+  const promptNavigationRef = useRef<ThreadPromptNavigation>(null);
+  const [promptSummary, setPromptSummary] = useState<ThreadPromptSummary | null>(null);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
     null,
   );
@@ -1107,8 +1111,15 @@ function ThreadDetailBody(
     return null;
   })();
   const showWorkingControl = floatingStatus !== null;
+  const promptDock =
+    !props.draftMode &&
+    contentPresentationKind === "ready" &&
+    promptSummary?.threadKey === selectedThreadKey
+      ? promptSummary
+      : null;
   const showFloatingStatus =
     showWorkingControl ||
+    promptDock !== null ||
     queuedCount > 0 ||
     agentsSegment !== null ||
     devicePreviewCount > 0 ||
@@ -1881,6 +1892,8 @@ function ThreadDetailBody(
     usesAutomaticContentInsets: props.usesAutomaticContentInsets,
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: setIsAtEnd,
+    promptNavigationRef,
+    onPromptSummaryChange: setPromptSummary,
     skills: selectedProviderSkills,
     canCiteInThread,
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
@@ -2048,6 +2061,13 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    dock={
+                      promptDock && {
+                        ...promptDock,
+                        jump: (direction) => promptNavigationRef.current?.jump(direction),
+                        openList: () => promptNavigationRef.current?.openList(),
+                      }
+                    }
                     agents={agentsSegment}
                     onOpenAgents={() => {
                       Keyboard.dismiss();

@@ -161,6 +161,7 @@ import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3too
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import type { ThreadPromptNavigation, ThreadPromptSummary } from "./floating-working-control";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
@@ -173,6 +174,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -182,6 +184,7 @@ import {
   type ComponentPropsWithRef,
   type Dispatch,
   type ReactNode,
+  type Ref,
   type RefObject,
   type SetStateAction,
 } from "react";
@@ -229,12 +232,7 @@ import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
-import Animated, {
-  FadeIn,
-  FadeInDown,
-  type SharedValue,
-  useAnimatedStyle,
-} from "react-native-reanimated";
+import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
@@ -555,6 +553,8 @@ export interface ThreadFeedProps {
   readonly usesAutomaticContentInsets?: boolean;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
+  readonly promptNavigationRef?: Ref<ThreadPromptNavigation>;
+  readonly onPromptSummaryChange?: (summary: ThreadPromptSummary | null) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly canCiteInThread?: boolean;
@@ -4621,7 +4621,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [promptIndexOpen, setPromptIndexOpen] = useState(false);
-  const [promptDirections, setPromptDirections] = useState(0);
+  // The message last jumped to, until that jump lands, so a rapid second tap advances from it.
+  const pendingPromptRef = useRef<MessageId | null>(null);
+  const reportedPromptsRef = useRef("null");
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -4637,9 +4639,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
-    const targets = promptTargets();
-    const directions = (targets.previous ? 1 : 0) | (targets.next ? 2 : 0);
-    if (directions !== promptDirections) setPromptDirections(directions);
+    reportPrompts();
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
@@ -4730,7 +4730,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   function promptTargets() {
     const state = listRef.current?.getState();
-    if (!state || state.dataKey !== feedThreadKey) return {};
+    if (!state || state.dataKey !== feedThreadKey || prompts.length === 0) return null;
+    const pending = prompts.findIndex((prompt) => prompt.id === pendingPromptRef.current);
+    if (pending >= 0) {
+      return { current: pending + 1, previous: prompts[pending - 1], next: prompts[pending + 1] };
+    }
     // LegendList row positions exclude the list header and container padding.
     const top =
       state.scroll +
@@ -4738,18 +4742,48 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       CHAT_LIST_ANCHOR_OFFSET -
       headerSizeRef.current -
       FEED_PADDING_TOP;
+    // How many prompts start at or above the reading top.
     let low = 0;
     let high = prompts.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
-      if (state.positionAtIndex(prompts[mid]!.index) < top - 4) low = mid + 1;
+      if (state.positionAtIndex(prompts[mid]!.index) <= top + 8) low = mid + 1;
       else high = mid;
     }
-    const previous = prompts[low - 1];
-    const current = prompts[low];
-    if (current && state.positionAtIndex(current.index) <= top + 4) low++;
-    return { previous, next: state.distanceFromEnd <= 2 ? undefined : prompts[low] };
+    const atTop = low > 0 && state.positionAtIndex(prompts[low - 1]!.index) >= top - 8;
+    return {
+      current: Math.max(1, low),
+      previous: prompts[low - (atTop ? 2 : 1)],
+      next: state.distanceFromEnd <= 2 ? undefined : prompts[low],
+    };
   }
+  function reportPrompts() {
+    const targets = promptTargets();
+    if (!targets && prompts.length > 0) return;
+    const summary = targets && {
+      threadKey: feedThreadKey,
+      current: targets.current,
+      total: prompts.length,
+      hasPrevious: targets.previous !== undefined,
+      hasNext: targets.next !== undefined,
+    };
+    const key = JSON.stringify(summary);
+    if (key === reportedPromptsRef.current) return;
+    reportedPromptsRef.current = key;
+    props.onPromptSummaryChange?.(summary);
+  }
+  function jumpToPrompt(id: MessageId) {
+    pendingPromptRef.current = id;
+    setOpenAnchorMessageId(id);
+    reportPrompts();
+  }
+  useImperativeHandle(props.promptNavigationRef, () => ({
+    jump: (direction) => {
+      const target = promptTargets()?.[direction];
+      if (target) jumpToPrompt(target.id);
+    },
+    openList: () => setPromptIndexOpen(true),
+  }));
   const jumpRunId =
     jumpReady &&
     !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
@@ -4834,9 +4868,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ))
       : null;
   const { contentInsetEndAdjustment } = props;
-  const promptControlsStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -contentInsetEndAdjustment.value }],
-  }));
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
     const bottom = contentInsetEndAdjustment.get();
@@ -4866,6 +4897,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           );
     void Promise.resolve(positioning).then(() => {
       if (cancelled || listRef.current !== list) return;
+      if (!jumpsToOpenAnchor || pendingPromptRef.current === jumpToMessageId) {
+        pendingPromptRef.current = null;
+        reportPrompts();
+      }
       if (jumpsToOpenAnchor) {
         setOpenAnchorMessageId(null);
         setLandedListKey(feedThreadKey);
@@ -5669,6 +5704,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
+              pendingPromptRef.current = null;
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
                   ? event.nativeEvent.contentOffset.y
@@ -5744,42 +5780,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
           />
         </View>
-        {prompts.length > 0 &&
-        promptDirections !== 0 &&
-        !settling &&
-        props.contentPresentation.kind === "ready" ? (
-          <Animated.View
-            className="absolute rounded-full border border-border bg-card"
-            style={[{ right: contentRightInset + 12, bottom: 10 }, promptControlsStyle]}
-          >
-            {(["previous", "next"] as const).map((direction) => {
-              const previous = direction === "previous";
-              const disabled = !(promptDirections & (previous ? 1 : 2));
-              return (
-                <Pressable
-                  key={direction}
-                  accessibilityRole="button"
-                  accessibilityLabel={previous ? gt`Previous turn` : gt`Next turn`}
-                  disabled={disabled}
-                  accessibilityState={{ disabled }}
-                  onLongPress={() => setPromptIndexOpen(true)}
-                  onPress={() => {
-                    const target = promptTargets()[direction];
-                    if (target) setOpenAnchorMessageId(target.id);
-                  }}
-                  className="size-11 items-center justify-center"
-                  style={{ opacity: disabled ? 0.35 : 1 }}
-                >
-                  <SymbolView
-                    name={previous ? "arrow.up" : "arrow.down"}
-                    size={17}
-                    tintColorClassName="accent-foreground"
-                  />
-                </Pressable>
-              );
-            })}
-          </Animated.View>
-        ) : null}
         {promptIndexOpen ? (
           <Sheet title={gt`Your messages`} onClose={() => setPromptIndexOpen(false)}>
             <ScrollView
@@ -5793,7 +5793,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     label={prompt.text || gt`User message`}
                     onPress={() => {
                       setPromptIndexOpen(false);
-                      setOpenAnchorMessageId(prompt.id);
+                      jumpToPrompt(prompt.id);
                     }}
                   />
                 ))}

@@ -3,13 +3,16 @@ package com.margelo.nitro.app.t3uikit
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.margelo.nitro.core.Callback
@@ -64,55 +67,137 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private val density = context.resources.displayMetrics.density
   private val scrollToEndSizePx = (40 * density).roundToInt()
   private val scrollToEndThresholdPx = (320 * density).roundToInt()
-  private val scrollToEndMarginPx = (16 * density).roundToInt()
+  private val dockMarginPx = (12 * density).roundToInt()
   private val scrollToEndButton = makeScrollToEndButton(context)
-  private val previousPrompt = makeScrollToEndButton(context).apply { rotation = 180f }
-  private val nextPrompt = makeScrollToEndButton(context)
-  private var promptRows = DoubleArray(0)
+  // Previous message of yours, position, next: one pill above the composer's leading side.
+  private val dockButtonPx = (44 * density).roundToInt()
+  private val dockCounterPx = (52 * density).roundToInt()
+  private val dockWidthPx = 2 * dockButtonPx + dockCounterPx
+  private val previousButton = makeDockButton("ic_t3_chevron_down").apply { rotation = 180f }
+  private val positionButton = TextView(context).apply {
+    gravity = Gravity.CENTER
+    textSize = 12f
+    fontFeatureSettings = "tnum"
+    setTextColor(foregroundColor())
+  }
+  private val nextButton = makeDockButton("ic_t3_chevron_down")
+  private val dock = LinearLayout(context).apply {
+    background = surface(GradientDrawable.RECTANGLE).apply { cornerRadius = 22 * density }
+    elevation = 6f * density
+    visibility = View.GONE
+    addView(previousButton, LinearLayout.LayoutParams(dockButtonPx, dockButtonPx))
+    addView(positionButton, LinearLayout.LayoutParams(dockCounterPx, dockButtonPx))
+    addView(nextButton, LinearLayout.LayoutParams(dockButtonPx, dockButtonPx))
+  }
+  private var docked = false
+  private var promptRows = IntArray(0)
+  private var previousPrompt: Int? = null
+  private var nextPrompt: Int? = null
+  // The message last jumped to, until the list gets there, so a rapid second tap advances from it.
+  private var pendingPrompt: Int? = null
   private var timeline: RecyclerView? = null
-  private fun isControl(child: View?) = child === scrollToEndButton || child === previousPrompt || child === nextPrompt
+  private fun isControl(child: View?) = child === scrollToEndButton || child === dock
 
   fun setPromptRows(indices: DoubleArray, titles: Array<String>, previous: String, next: String, onSelect: Callback<(index: Double) -> Unit>?) {
-    promptRows = indices
-    previousPrompt.contentDescription = previous
-    nextPrompt.contentDescription = next
-    for (button in listOf(previousPrompt, nextPrompt)) {
-      button.visibility = View.GONE
-      button.setOnClickListener {
-        val index = button.tag as? Int ?: return@setOnClickListener
-        onSelect?.callAndForget(index.toDouble())
-      }
-      button.setOnLongClickListener {
-        PopupMenu(context, button).apply {
-          titles.forEachIndexed { index, title -> menu.add(0, index, index, title) }
-          setOnMenuItemClickListener { item ->
-            onSelect?.callAndForget(item.itemId.toDouble())
-            true
-          }
-          show()
-        }
-        true
-      }
+    promptRows = if (onSelect == null) IntArray(0) else IntArray(indices.size) { indices[it].toInt() }
+    pendingPrompt = null
+    previousButton.contentDescription = previous
+    nextButton.contentDescription = next
+    fun select(index: Int) {
+      pendingPrompt = index
+      onSelect?.callAndForget(index.toDouble())
+      updateDock()
     }
-    post { updatePromptTargets() }
+    fun showList(anchor: View): Boolean {
+      PopupMenu(context, anchor).apply {
+        titles.forEachIndexed { index, title -> menu.add(0, index, index, title) }
+        setOnMenuItemClickListener { item ->
+          select(item.itemId)
+          true
+        }
+        show()
+      }
+      return true
+    }
+    previousButton.setOnClickListener { previousPrompt?.let(::select) }
+    nextButton.setOnClickListener { nextPrompt?.let(::select) }
+    previousButton.setOnLongClickListener(::showList)
+    nextButton.setOnLongClickListener(::showList)
+    positionButton.setOnClickListener { showList(it) }
+    post { updateDock() }
   }
 
-  private fun updatePromptTargets() {
-    if (promptRows.isEmpty()) return
-    val list = timeline ?: return
-    val layout = list.layoutManager as? LinearLayoutManager ?: return
-    val row = layout.findFirstVisibleItemPosition()
-    val top = (layout.findViewByPosition(row)?.top ?: return) - list.paddingTop
-    val previous = promptRows.indexOfLast { it < row || (it.toInt() == row && top < -4 * density) }
-    val next = if (list.canScrollVertically(1)) promptRows.indexOfFirst { it > row || (it.toInt() == row && top > 4 * density) } else -1
-    fun update(button: ImageButton, index: Int) {
-      button.tag = index
-      button.visibility = if (previous < 0 && next < 0) View.GONE else View.VISIBLE
-      button.isEnabled = index >= 0
-      button.alpha = if (index >= 0) 1f else 0.35f
+  // Runs on every scroll frame, so it only writes what changed.
+  private fun updateDock() {
+    val list = timeline
+    val layout = list?.layoutManager as? LinearLayoutManager
+    val first = layout?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
+    val hasDock = anchorsToEnd && promptRows.isNotEmpty() && first != RecyclerView.NO_POSITION
+    setDocked(hasDock)
+    if (!hasDock || list == null || layout == null) return
+    // A jump lands a message just under the list's top padding, hence the wider lower bound.
+    val lower = list.paddingTop + (20 * density).roundToInt()
+    val upper = list.paddingTop - (8 * density).roundToInt()
+    fun top(row: Int) = layout.findViewByPosition(row)?.let(layout::getDecoratedTop)
+    val atEnd = !list.canScrollVertically(1)
+    pendingPrompt?.let { pending ->
+      val landed = pending >= promptRows.size ||
+        top(promptRows[pending])?.let { it >= upper && (it <= lower || atEnd) } == true
+      if (landed || list.scrollState == RecyclerView.SCROLL_STATE_DRAGGING) pendingPrompt = null
     }
-    update(previousPrompt, previous)
-    update(nextPrompt, next)
+    // The last row starting at or above the reading top; the first visible row may start below it.
+    var topRow = first - 1
+    var row = first
+    while (true) {
+      val rowTop = top(row) ?: break
+      if (rowTop > lower) break
+      topRow = row
+      row++
+    }
+    val count = promptRows.indexOfLast { it <= topRow } + 1
+    val pending = pendingPrompt
+    val current: Int
+    if (pending != null) {
+      current = pending + 1
+      previousPrompt = (pending - 1).takeIf { it >= 0 }
+      nextPrompt = (pending + 1).takeIf { it < promptRows.size }
+    } else {
+      current = count.coerceAtLeast(1)
+      val atTop = count > 0 && top(promptRows[count - 1])?.let { it >= upper } == true
+      previousPrompt = (count - if (atTop) 2 else 1).takeIf { it >= 0 }
+      nextPrompt = count.takeIf { !atEnd && it < promptRows.size }
+    }
+    setEnabled(previousButton, previousPrompt != null)
+    setEnabled(nextButton, nextPrompt != null)
+    setEnabled(scrollToEndButton, !atEnd)
+    val position = "$current/${promptRows.size}"
+    if (positionButton.text.toString() != position) positionButton.text = position
+  }
+
+  private fun setEnabled(button: View, enabled: Boolean) {
+    if (button.isEnabled == enabled) return
+    button.isEnabled = enabled
+    button.alpha = if (enabled) 1f else 0.3f
+  }
+
+  // With the dock, latest moves to the trailing side and stays; alone it is centered and fades.
+  private fun setDocked(value: Boolean) {
+    if (docked == value) return
+    docked = value
+    dock.visibility = if (value) View.VISIBLE else View.GONE
+    scrollToEndButton.animate().cancel()
+    scrollToEndButton.setImageDrawable(
+      icon(if (value) "ic_t3_to_latest" else "ic_t3_arrow_down"),
+    )
+    if (value) {
+      scrollToEndButton.visibility = View.VISIBLE
+      scrollToEndButton.alpha = 1f
+    } else {
+      scrollToEndButton.isEnabled = true
+      scrollToEndButton.alpha = if (scrollToEndShown) 1f else 0f
+      scrollToEndButton.visibility = if (scrollToEndShown) View.VISIBLE else View.GONE
+    }
+    post { applyInsetsToChildren() }
   }
 
   private var scrollToEndShown = false
@@ -128,7 +213,10 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       if (field == value) return
       field = value
       boundList?.anchorsToEnd = value
-      if (!value) setScrollToEndVisible(false)
+      if (!value) {
+        setDocked(false)
+        setScrollToEndVisible(false)
+      }
       applyInsetsToChildren()
     }
 
@@ -140,8 +228,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
 
   init {
-    addView(previousPrompt)
-    addView(nextPrompt)
+    addView(dock)
     addView(scrollToEndButton)
     scrollToEndButton.setOnClickListener {
       boundList?.scrollToEnd(animated = true)
@@ -166,34 +253,46 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     )
   }
 
+  private fun isDark() =
+    (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+      Configuration.UI_MODE_NIGHT_YES
+
+  private fun foregroundColor() = if (isDark()) 0xFFFAFAFA.toInt() else 0xFF18181B.toInt()
+
+  private fun surface(kind: Int) = GradientDrawable().apply {
+    shape = kind
+    setColor(if (isDark()) 0xFF1F1F23.toInt() else 0xFFFFFFFF.toInt())
+    setStroke((1 * density).roundToInt().coerceAtLeast(1), if (isDark()) 0xFF3F3F46.toInt() else 0xFFE4E4E7.toInt())
+  }
+
+  private fun icon(name: String): Drawable? {
+    val iconRes = context.resources.getIdentifier(name, "drawable", context.packageName)
+    if (iconRes == 0) return null
+    return context.resources.getDrawable(iconRes, context.theme)?.mutate()?.apply { setTint(foregroundColor()) }
+  }
+
+  private fun makeDockButton(name: String) = ImageButton(context).apply {
+    background = null
+    scaleType = ImageView.ScaleType.CENTER_INSIDE
+    setImageDrawable(icon(name))
+  }
+
   private fun makeScrollToEndButton(context: Context): ImageButton {
-    val isDark =
-      (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-        Configuration.UI_MODE_NIGHT_YES
-    val bg = GradientDrawable().apply {
-      shape = GradientDrawable.OVAL
-      setColor(if (isDark) 0xFF1F1F23.toInt() else 0xFFFFFFFF.toInt())
-      setStroke((1 * density).roundToInt().coerceAtLeast(1), if (isDark) 0xFF3F3F46.toInt() else 0xFFE4E4E7.toInt())
-    }
     return ImageButton(context).apply {
-      background = bg
+      background = surface(GradientDrawable.OVAL)
       scaleType = ImageView.ScaleType.CENTER_INSIDE
       elevation = 6f * density
       alpha = 0f
       visibility = View.GONE
       contentDescription = "Scroll to bottom"
-      val iconRes = context.resources.getIdentifier("ic_t3_arrow_down", "drawable", context.packageName)
-      if (iconRes != 0) {
-        val drawable = context.resources.getDrawable(iconRes, context.theme)?.mutate()
-        drawable?.setTint(if (isDark) 0xFFFAFAFA.toInt() else 0xFF18181B.toInt())
-        setImageDrawable(drawable)
-      }
+      setImageDrawable(icon("ic_t3_arrow_down"))
     }
   }
 
   private fun setScrollToEndVisible(show: Boolean) {
     if (scrollToEndShown == show) return
     scrollToEndShown = show
+    if (docked) return
     scrollToEndButton.animate().cancel()
     if (show) {
       scrollToEndButton.visibility = View.VISIBLE
@@ -263,7 +362,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       if (found != null) {
         found.anchorsToEnd = anchorsToEnd
         found.setOnScrollDistanceFromEndChanged { distPx ->
-          updatePromptTargets()
+          updateDock()
           setScrollToEndVisible(anchorsToEnd && distPx > scrollToEndThresholdPx)
         }
       }
@@ -319,23 +418,29 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
 
   private fun positionScrollToEndButton(overlayHeight: Int) {
     if (width <= 0 || height <= 0) return
-    val left = width - scrollToEndSizePx - scrollToEndMarginPx
     val bottomClearance = overlayHeight + imeBottomPx + (12 * density).roundToInt()
-    val top = (height - bottomClearance - scrollToEndSizePx).coerceAtLeast(0)
+    val size = if (docked) dockButtonPx else scrollToEndSizePx
+    val top = (height - bottomClearance - size).coerceAtLeast(0)
     scrollToEndButton.measure(
-      MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),
-      MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY),
     )
-    val center = (width - scrollToEndSizePx) / 2
-    scrollToEndButton.layout(center, top, center + scrollToEndSizePx, top + scrollToEndSizePx)
-    previousPrompt.layout(left, top - scrollToEndSizePx, left + scrollToEndSizePx, top)
-    nextPrompt.layout(left, top, left + scrollToEndSizePx, top + scrollToEndSizePx)
-    updatePromptTargets()
+    val left = if (docked) width - size - dockMarginPx else (width - size) / 2
+    scrollToEndButton.layout(left, top, left + size, top + size)
+    measureDock()
+    dock.layout(dockMarginPx, top, dockMarginPx + dockWidthPx, top + dockButtonPx)
+    updateDock()
     if (indexOfChild(scrollToEndButton) != childCount - 1) {
-      previousPrompt.bringToFront()
-      nextPrompt.bringToFront()
+      dock.bringToFront()
       scrollToEndButton.bringToFront()
     }
+  }
+
+  private fun measureDock() {
+    dock.measure(
+      MeasureSpec.makeMeasureSpec(dockWidthPx, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(dockButtonPx, MeasureSpec.EXACTLY),
+    )
   }
 
   override fun onAttachedToWindow() {
@@ -366,7 +471,11 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     setMeasuredDimension(w, h)
     for (index in 0 until childCount) {
       val child = getChildAt(index)
-      if (isControl(child)) {
+      if (child === dock) {
+        measureDock()
+        continue
+      }
+      if (child === scrollToEndButton) {
         child.measure(
           MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),
           MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),

@@ -40,6 +40,9 @@ const CONTROL_TIMING = {
 const SCROLL_BUTTON_WIDTH = 44;
 const CONTROL_ROW_GAP = 16;
 const CONTROL_SEPARATION = (CONTROL_ROW_GAP + SCROLL_BUTTON_WIDTH) / 2;
+const DOCK_BUTTON_WIDTH = 44;
+// Side padding, both arrows with the pill's border, the latest button, and the two gaps.
+const DOCK_RESERVED_WIDTH = 24 + (2 * DOCK_BUTTON_WIDTH + 2) + SCROLL_BUTTON_WIDTH + 16;
 const LABEL_ENTERING = FadeIn.duration(160).delay(80).reduceMotion(ReduceMotion.System);
 const LABEL_EXITING = FadeOut.duration(100).reduceMotion(ReduceMotion.System);
 
@@ -60,7 +63,23 @@ function settleWidth(next: number) {
 const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_INSET;
 export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
 
+/** Where the reader is among their own messages; drives the previous/next dock. */
+export interface ThreadPromptSummary {
+  readonly threadKey: string;
+  readonly current: number;
+  readonly total: number;
+  readonly hasPrevious: boolean;
+  readonly hasNext: boolean;
+}
+
+export interface ThreadPromptNavigation {
+  readonly jump: (direction: "previous" | "next") => void;
+  readonly openList: () => void;
+}
+
 export function FloatingWorkingControl(props: {
+  /** Null without messages of the user's own to jump between. */
+  readonly dock: (ThreadPromptSummary & ThreadPromptNavigation) | null;
   readonly colorScheme: "light" | "dark";
   readonly status: FloatingWorkingStatus | null;
   readonly extensionStatus?: { readonly label: string; readonly onPress: () => void } | null;
@@ -97,7 +116,12 @@ export function FloatingWorkingControl(props: {
   const agents = props.agents;
   const hasAgents = agents !== null;
   // Only reserve the scroll button's slot while it is visible; otherwise match the composer's side inset.
-  const reservedWidth = props.showScrollToEnd ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24 : 24;
+  const dock = props.dock;
+  const reservedWidth = dock
+    ? DOCK_RESERVED_WIDTH
+    : props.showScrollToEnd
+      ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24
+      : 24;
   const availableLabelWidth = Math.max(
     0,
     Math.min(overlayWidth, windowWidth) -
@@ -159,7 +183,7 @@ export function FloatingWorkingControl(props: {
 
   // Pressing "Scroll to end" hides it, so it must act on release, not press-in: React Native's
   // responder stays on a view removed mid-touch, and the next tap (often Send) is lost.
-  if (!hasCapsule && !props.showScrollToEnd) {
+  if (!hasCapsule && !props.showScrollToEnd && !dock) {
     return null;
   }
 
@@ -311,6 +335,67 @@ export function FloatingWorkingControl(props: {
     </View>
   );
 
+  if (dock) {
+    return (
+      <Animated.View
+        pointerEvents="box-none"
+        className="absolute left-0 right-0 z-20 flex-row items-center gap-2 px-3"
+        style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
+        onLayout={(event) => setOverlayWidth(event.nativeEvent.layout.width)}
+      >
+        <DockSurface glass={NATIVE_LIQUID_GLASS_SUPPORTED} colorScheme={props.colorScheme}>
+          <DockButton
+            accessibilityLabel={gt`Previous turn`}
+            icon="chevron.up"
+            disabled={!dock.hasPrevious}
+            onPress={() => dock.jump("previous")}
+            onLongPress={dock.openList}
+          />
+          {/* A status capsule takes the counter's room. */}
+          {hasCapsule ? null : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Your messages`}
+              accessibilityValue={{ text: `${dock.current}/${dock.total}` }}
+              onPress={dock.openList}
+              className="h-11 min-w-11 items-center justify-center border-x border-border px-1.5 active:opacity-70"
+            >
+              <Text className="font-t3-medium text-xs tabular-nums text-foreground">
+                {`${dock.current}/${dock.total}`}
+              </Text>
+            </Pressable>
+          )}
+          <DockButton
+            accessibilityLabel={gt`Next turn`}
+            icon="chevron.down"
+            disabled={!dock.hasNext}
+            onPress={() => dock.jump("next")}
+            onLongPress={dock.openList}
+          />
+        </DockSurface>
+        <View pointerEvents="box-none" className="flex-1 items-center">
+          {hasCapsule ? (
+            <DockSurface
+              glass={useGlass}
+              colorScheme={props.colorScheme}
+              interactive={capsuleInteractive}
+            >
+              {capsuleContent}
+            </DockSurface>
+          ) : null}
+        </View>
+        <DockSurface glass={NATIVE_LIQUID_GLASS_SUPPORTED} colorScheme={props.colorScheme}>
+          <DockButton
+            accessibilityLabel={gt`Scroll to end`}
+            icon="arrow.down.to.line"
+            disabled={!props.showScrollToEnd}
+            onPress={props.onScrollToEnd}
+          />
+        </DockSurface>
+      </Animated.View>
+    );
+  }
+
   return (
     <Animated.View
       pointerEvents="box-none"
@@ -396,6 +481,57 @@ export function FloatingWorkingControl(props: {
         />
       )}
     </Animated.View>
+  );
+}
+
+/** One pill of the docked control row, glass where the device has it. */
+function DockSurface(props: {
+  readonly glass: boolean;
+  readonly colorScheme: "light" | "dark";
+  readonly interactive?: boolean;
+  readonly children: ReactNode;
+}) {
+  const interactive = props.interactive ?? true;
+  const pointerEvents = interactive ? "box-none" : "none";
+  return props.glass ? (
+    <UniwindGlassView
+      colorScheme={props.colorScheme}
+      glassEffectStyle="regular"
+      isInteractive={interactive}
+      pointerEvents={pointerEvents}
+      className="h-11 flex-row items-center justify-center rounded-full"
+    >
+      {props.children}
+    </UniwindGlassView>
+  ) : (
+    <View
+      pointerEvents={pointerEvents}
+      className="h-11 flex-row items-center justify-center overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10"
+    >
+      {props.children}
+    </View>
+  );
+}
+
+function DockButton(props: {
+  readonly accessibilityLabel: string;
+  readonly icon: "chevron.up" | "chevron.down" | "arrow.down.to.line";
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+  readonly onLongPress?: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={{ disabled: props.disabled }}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      onLongPress={props.onLongPress}
+      className={`h-11 w-11 items-center justify-center active:opacity-70 ${props.disabled ? "opacity-30" : ""}`}
+    >
+      <SymbolView name={props.icon} size={17} tintColorClassName="accent-foreground" />
+    </Pressable>
   );
 }
 
