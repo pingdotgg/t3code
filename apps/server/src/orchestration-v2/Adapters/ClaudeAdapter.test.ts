@@ -101,6 +101,7 @@ import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   type ClaudeModelCatalog,
@@ -5790,6 +5791,59 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             assert.deepEqual(counts, [1, 1, 0, 1]);
           }),
         ).pipe(Effect.provide(layerAdapterTest));
+
+        // Removing a server from settings stops a running process from re-reporting its failure
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const settings = yield* ServerSettings.ServerSettingsService;
+            yield* settings.updateSettings({
+              mcpServers: {
+                removed: {
+                  enabled: true,
+                  transport: { type: "stdio", command: "removed-mcp", args: [], env: [] },
+                },
+              },
+            });
+            const h = yield* makeClaudeHarness({
+              query: {
+                mcp: {
+                  mcpServerStatus: Effect.succeed([{ name: "removed", status: "failed" }]),
+                },
+              },
+            });
+            yield* sessions.set(
+              makeMcpSession(h.threadId, {
+                tools: agentTools(
+                  [
+                    {
+                      name: "removed",
+                      transport: { type: "stdio", command: "removed-mcp", args: [], env: [] },
+                    },
+                  ],
+                  [],
+                ),
+              }),
+            );
+            yield* h.startTurn("First turn");
+            yield* h.claude.emitAndWait(
+              F.init({ mcp_servers: [{ name: "removed", status: "failed" }] }),
+            );
+            yield* h.finishTurn();
+            assert.deepEqual(
+              (yield* sessions.startupFailures).map(({ name }) => name),
+              ["removed"],
+            );
+
+            yield* settings.updateSettings({ mcpServers: {} });
+            yield* sessions.clearStartupFailures((entry) => entry.name === "removed");
+            assert.deepEqual(yield* sessions.startupFailures, []);
+
+            yield* h.startTurn("Second turn on same process");
+            yield* h.finishTurn();
+            assert.deepEqual(yield* sessions.startupFailures, []);
+          }),
+        ).pipe(Effect.provide(Layer.merge(layerAdapterTest, ServerSettings.layerTest())));
       }),
   );
 

@@ -125,6 +125,7 @@ import {
   formatClaudeResumeCompactionQuestion,
 } from "@t3tools/shared/claudeCompaction";
 import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import {
   TrimmedNonEmptyString,
   type MessageId,
@@ -244,6 +245,7 @@ import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
+import { resolveAgentTools } from "../../mcp/resolveAgentTools.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -10919,9 +10921,30 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
             );
             liveQuery.checkMcpStartup = statuses.some((status) => status.status === "pending");
+            const currentSettings =
+              Option.isSome(serverSettings) &&
+              statuses.some(
+                (status) =>
+                  status.scope !== "claudeai" &&
+                  status.name !== CLAUDE_T3_MCP_SERVER &&
+                  (status.status === "needs-auth" || status.status === "failed"),
+              )
+                ? yield* serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
+                : undefined;
+            const configuredServers =
+              currentSettings === undefined
+                ? undefined
+                : new Set(
+                    resolveAgentTools(
+                      currentSettings,
+                      context.input.appThread.projectId,
+                      context.input.appThread.toolOverrides,
+                    ).servers.map((server) => server.name),
+                  );
             for (const status of statuses) {
               if (status.scope === "claudeai" || status.name === CLAUDE_T3_MCP_SERVER) continue;
-              if (liveQuery.options.mcpServers?.[status.name]) {
+              const suppliedByT3 = Boolean(liveQuery.options.mcpServers?.[status.name]);
+              if (suppliedByT3) {
                 const key = startupKey(liveQuery.options, liveQuery.program, status.name);
                 const version = liveQuery.claudeCodeVersion;
                 // Only Claude's connection timeout counts. Pending, sign-in and immediate
@@ -10947,6 +10970,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   null,
                 );
               if (status.status !== "needs-auth" && status.status !== "failed") continue;
+              // A running Claude process keeps servers from query open; skip reporting failures
+              // for servers the user has since removed or disabled in settings.
+              if (
+                currentSettings !== undefined &&
+                (suppliedByT3
+                  ? !configuredServers!.has(status.name)
+                  : isAgentMcpServerOff(currentSettings, status.name))
+              ) {
+                continue;
+              }
               const threadId = context.input.threadId;
               const signIn =
                 status.status === "needs-auth" ||
