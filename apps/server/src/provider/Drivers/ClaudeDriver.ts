@@ -241,6 +241,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
       ),
     );
+    const resetCredits = yield* ClaudeResetCredits.makeClaudeResetCreditsReader;
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -320,7 +321,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                 usageAccess.pipe(
                   Effect.flatMap((allowed) =>
                     allowed
-                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+                      ? resetCredits.read({ configDir, accountConfigPath, version })
                       : Effect.undefined,
                   ),
                   Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -394,12 +395,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         checkedAt: capabilities.usageCheckedAt ?? checkedAt,
       });
       // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
-      const resetCredits =
+      const credits =
         usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
-          ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+          ? yield* resetCredits.read({ configDir, accountConfigPath, version })
           : undefined;
       return {
-        usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
+        usageLimits: credits ? { ...usageLimits, resetCredits: credits } : usageLimits,
         ...(auth ? { auth } : {}),
       };
     }).pipe(
@@ -509,6 +510,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             cause,
           }),
       ),
+      Effect.tap((outcome) => (outcome === "nothingToReset" ? Effect.void : resetCredits.forget)),
       Effect.tap((outcome) =>
         ResetCreditCoordinator.refreshAfterRedemption({
           outcome,
