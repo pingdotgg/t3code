@@ -231,6 +231,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (remaining <= 0) resuming.delete(runId);
     else resuming.set(runId, remaining);
   };
+  // Runs whose resume the engine could not take yet: it records a failed step only once every step
+  // beside it has ended. The sweep resumes them then.
+  const resumeOwed = new Set<string>();
   // The engine would replay a paused run for the wake and run its failed step again unasked. The
   // claim keeps the value, and the resume sends it.
   const wake = Effect.fnUntraced(function* (wait: WorkflowStore.WaitRow, value: typeof Woke.Type) {
@@ -866,13 +869,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       }
       // The step marks its run paused from inside the engine, a moment before the engine records
       // the failure. Resuming in that moment would do nothing, so the record is waited for.
-      yield* withEngine(engine.poll(runId)).pipe(
+      const recorded = yield* withEngine(engine.poll(runId)).pipe(
         Effect.repeat({
           until: (result) => Option.isSome(result) && result.value._tag === "Suspended",
           schedule: Schedule.spaced(RESUME_LOOK_EVERY),
           times: RESUME_LOOKS,
         }),
       );
+      if (Option.isSome(recorded)) resumeOwed.delete(runId);
+      else resumeOwed.add(runId);
       yield* withEngine(engine.resume(runId));
       yield* store.runUnheld(runId);
       return true;
@@ -903,6 +908,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
     if (resuming.has(row.run_id) || (yield* store.placesPending(row.run_id))) return;
+    if (resumeOwed.has(row.run_id)) return yield* Effect.ignore(resumeRun(row.run_id));
     const cause = result.value.cause;
     // Held as it was: a run that waited for a person still does.
     const paused = yield* store.runPaused(
@@ -1076,6 +1082,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     for (const runId of possiblyEnded) {
       const row = yield* store.run(runId);
       if (row === undefined || row.ended_at !== null) dispatched.delete(runId);
+    }
+    for (const runId of resumeOwed) {
+      const row = yield* store.run(runId);
+      if (row === undefined || row.ended_at !== null) resumeOwed.delete(runId);
     }
     yield* prune(at);
   }).pipe(Effect.withSpan("Workflows.sweep"));

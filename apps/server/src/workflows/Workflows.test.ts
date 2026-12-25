@@ -185,6 +185,39 @@ const definitions = (
         ([bad, sib]) => `${bad} ${Option.getOrElse(sib, () => "none")}`,
       ),
     ),
+    /** Fails `bad` beside a step that is still going, as long as `failures` says. */
+    workflow("beside", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+      Effect.map(
+        Effect.all(
+          [
+            step(
+              "bad",
+              { returns: Schema.Number, ...once },
+              Effect.andThen(
+                Effect.andThen(Deferred.await(latch.bad), count("bad tries")),
+                Effect.flatMap(
+                  Ref.getAndUpdate(failures, (left) => Math.max(0, left - 1)),
+                  (left) => (left > 0 ? Effect.fail("the dependency is down") : count("bad")),
+                ),
+              ),
+            ),
+            step(
+              "long",
+              { returns: Schema.Number, ...once },
+              Effect.andThen(
+                Effect.andThen(
+                  Deferred.succeed(latch.entered, undefined),
+                  Deferred.await(latch.release),
+                ),
+                count("long"),
+              ),
+            ),
+          ],
+          { concurrency: 2 },
+        ),
+        ([bad, long]) => `${bad} ${long}`,
+      ),
+    ),
     /** Fails `bad` beside an open question, as long as `failures` says. */
     workflow("doubting", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
       Effect.map(
@@ -1319,6 +1352,29 @@ it.effect("a signal to a paused run is kept for the resume and does not run the 
     );
     assert.deepStrictEqual(yield* Ref.get(counts), { "bad tries": 3, bad: 1 });
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a resume while a step beside the failed one is still going runs the failed step again",
+  () =>
+    Effect.gen(function* () {
+      const { counts, failures, latch, boot } = yield* harness();
+      yield* Ref.set(failures, 1);
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start("beside", {}, { idempotencyKey: "beside" });
+          yield* Deferred.await(latch.entered);
+          yield* Deferred.succeed(latch.bad, undefined);
+          yield* workflows.waitFor(runId, status("paused"));
+          yield* workflows.resume(runId);
+          yield* Deferred.succeed(latch.release, undefined);
+          const done = yield* workflows.waitFor(runId, status("completed", "paused"));
+          assert.deepStrictEqual([done.status, done.result], ["completed", "1 1"]);
+        }),
+      );
+      assert.deepStrictEqual(yield* Ref.get(counts), { "bad tries": 2, bad: 1, long: 1 });
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("a wait survives a restart, checks what it is signalled with, and steps run once", () =>
