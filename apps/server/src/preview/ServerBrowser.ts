@@ -1811,7 +1811,7 @@ const make = Effect.gen(function* () {
         open.chooser.isMultiple() ? [...input.files] : input.files.slice(0, 1),
       );
     }
-    if (tab.fileChooser === open) closeFileChooser(tab);
+    if (tab.fileChooser?.chooser === open.chooser) closeFileChooser(tab);
     return true;
   };
   const uploadFiles = async (tab: ServerTab, input: PreviewAutomationUploadInput) => {
@@ -1838,7 +1838,7 @@ const make = Effect.gen(function* () {
       await open.chooser.setFiles([...input.paths], {
         timeout: input.timeoutMs ?? NAVIGATION_TIMEOUT_MS,
       });
-    if (tab.fileChooser === open) closeFileChooser(tab);
+    if (tab.fileChooser?.chooser === open.chooser) closeFileChooser(tab);
     return undefined;
   };
 
