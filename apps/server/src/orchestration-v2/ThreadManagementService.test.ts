@@ -969,6 +969,63 @@ it.effect(
 );
 
 it.effect(
+  "waitForThread names the reporting run when a delegated completion wake says nothing",
+  () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:silent-completion-wake"), now);
+      const parent = makeRun(thread.id, RunId.make("parent"), now);
+      const wake = makeRun(thread.id, RunId.make("wake"), now, { ordinal: 2 });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("thread", thread),
+          runEvent("run:parent", "run.created", parent),
+          messageUpdatedEvent(
+            "message:parent",
+            makeMessage(thread.id, parent.userMessageId, now, { role: "user", runId: parent.id }),
+          ),
+          turnItemUpdatedEvent(
+            "reply:parent",
+            makeTurnItem(thread.id, TurnItemId.make("reply:parent"), now, {
+              type: "assistant_message",
+              messageId: MessageId.make("answer:parent"),
+              runId: parent.id,
+              text: "FINAL",
+              streaming: false,
+            }),
+          ),
+          runEvent("run:wake", "run.created", wake),
+          messageUpdatedEvent(
+            "message:wake",
+            makeMessage(thread.id, wake.userMessageId, now, {
+              role: "user",
+              runId: wake.id,
+              delegatedCompletion: {
+                parentRunId: parent.id,
+                generation: 1,
+                taskIds: [NodeId.make("task")],
+              },
+            }),
+          ),
+        ],
+      });
+      const wait = (runId?: RunId) =>
+        threads
+          .waitForThread({
+            threadId: thread.id,
+            projectId: thread.projectId,
+            ...(runId === undefined ? {} : { runId }),
+            untilDelegatedWorkSettled: true,
+            timeoutMs: 1000,
+          })
+          .pipe(Effect.map(({ resultRun }) => resultRun?.id));
+      expect([yield* wait(parent.id), yield* wait()]).toEqual([parent.id, parent.id]);
+    }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
   "waitForThread answers for a finished run while a restart reruns an earlier run's command",
   () =>
     Effect.gen(function* () {

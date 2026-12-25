@@ -1167,6 +1167,7 @@
   "1a8f0bc03dd8f2cc": ["Tu cuenta no puede fusionar esta ", ["term", "select", { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }], "."],
   "7fc0162beda1b257": "Marca este borrador como listo para revisión antes de fusionar.",
   "9d31e7cd446b847f": "Resuelve los conflictos de la rama antes de fusionar.",
+  "99944d312e54b4b7": "Resuelve todas las conversaciones antes de fusionar.",
   "c89d8c9ab933775f": "Este repositorio no tiene métodos de merge disponibles.",
   "205d0815dc742152": "Se solicitó tu revisión",
   "5b773c314d28d6ea": "No se pudo cargar la pila.",
