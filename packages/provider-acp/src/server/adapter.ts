@@ -7449,7 +7449,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* clearOwner;
                     return Option.none();
                   }
-                  if ((yield* Ref.get(continuationGeneration)) !== generation) {
+                  if (handedOff || (yield* Ref.get(continuationGeneration)) !== generation) {
                     return Option.none();
                   }
                   if (!(yield* Ref.get(continuationRequested))) return Option.none();
@@ -9270,10 +9270,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return { outcome: { outcome: "cancelled" } } as const;
               }
               const trackedTurn = yield* Ref.get(activeTurn);
-              if (handedOff && trackedTurn === null) {
-                yield* cancelHandedOffWake;
-                return { outcome: { outcome: "cancelled" } } as const;
-              }
               const params =
                 trackedTurn !== null && nativeParams.sessionId === (yield* Ref.get(activeSessionId))
                   ? withTrackedPermissionToolCall(
@@ -9343,6 +9339,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const admitted = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.gen(function* () {
+                  if (handedOff && (yield* Ref.get(activeTurn)) === null) {
+                    yield* cancelHandedOffWake;
+                    return { _tag: "Immediate" as const, response: permissionOutcome(undefined) };
+                  }
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
