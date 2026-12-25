@@ -41,7 +41,6 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
   const speech = createSystemSpeech({
     text,
     voice: JSON.stringify([settings.voice, settings.language]),
-    reportsWords: Platform.OS === "ios",
     speakPiece: (piece, { onWord, onDone, onError }) =>
       Speech.speak(piece, {
         ...(settings.voice ? { voice: settings.voice } : {}),

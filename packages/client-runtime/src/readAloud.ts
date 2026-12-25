@@ -106,8 +106,6 @@ export function createSystemSpeech(input: {
   readonly text: string;
   /** Identifies the voice among those of this device. */
   readonly voice: string;
-  /** Whether the platform reports words for every voice. */
-  readonly reportsWords?: boolean;
   readonly speakPiece: (
     text: string,
     events: {
@@ -127,10 +125,9 @@ export function createSystemSpeech(input: {
     speak: () => {
       const current = ++generation;
       let queuedTo = offset;
-      const ends =
-        input.reportsWords || wordReportingVoices.has(voice)
-          ? [text.length]
-          : readAloudSentenceEnds(text).filter((end) => end > offset);
+      const ends = wordReportingVoices.has(voice)
+        ? [text.length]
+        : readAloudSentenceEnds(text).filter((end) => end > offset);
       const queue = (end: number) => {
         const start = queuedTo;
         queuedTo = end;
