@@ -8,6 +8,7 @@ import {
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
   parseMarkdownFileLink,
+  markdownWithFileLinkLabelPositions,
 } from "@t3tools/shared/markdownLinks";
 import {
   markdownWithNativeAutolinks,
@@ -545,7 +546,9 @@ export function markdownWithInlineFileLinks(
   fileLink: RegExp,
   documentChecks?: FileLinkChecks,
 ): string {
-  return transformNativeMarkdown(markdown, fileLink, false, true, documentChecks);
+  return markdownWithFileLinkLabelPositions(
+    transformNativeMarkdown(markdown, fileLink, false, true, documentChecks),
+  );
 }
 
 function transformNativeMarkdown(
@@ -796,12 +799,14 @@ export function markdownForNativeRendering(
   fileLink: RegExp | undefined,
   documentChecks?: FileLinkChecks,
 ): string {
-  return transformNativeMarkdown(
-    markdownForNativeParsing(markdown),
-    fileLink,
-    true,
-    true,
-    documentChecks,
+  return markdownWithFileLinkLabelPositions(
+    transformNativeMarkdown(
+      markdownForNativeParsing(markdown),
+      fileLink,
+      true,
+      true,
+      documentChecks,
+    ),
   );
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
+  markdownWithFileLinkLabelPositions,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   resolveMarkdownFileLinkTarget,
@@ -508,5 +509,36 @@ describe("absoluteFilePathMatches", () => {
     ["see file:////host/share/a.md now", []],
   ])("skips a path with `#`, `?` or `*` in a name in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
+  });
+});
+
+describe("file link label positions", () => {
+  it.each(["#L141", ":141"])("ignores a position-only label %s", (label) => {
+    expect(isMarkdownFileLinkLabel(label, "/repo/src/example.ts")).toBe(false);
+  });
+
+  it.each([
+    [
+      "see [example.ts:141](/repo/src/example.ts).",
+      "see [example.ts:141](/repo/src/example.ts:141).",
+    ],
+    [
+      "[`example.ts#L141`](</repo/a b/example.ts>)",
+      "[`example.ts#L141`](</repo/a b/example.ts:141>)",
+    ],
+    ["[example.ts:141:5](src/example.ts)", "[example.ts:141:5](src/example.ts:141:5)"],
+  ])("writes the label position into %s", (source, expected) => {
+    expect(markdownWithFileLinkLabelPositions(source)).toBe(expected);
+  });
+
+  it.each([
+    "[example.ts:141](/repo/src/example.ts:7)",
+    "[other.ts:141](/repo/src/example.ts)",
+    "[#L141](/repo/src/example.ts)",
+    "[example.ts:141](https://example.com/example.ts)",
+    "`[example.ts:141](/repo/src/example.ts)`",
+    "```\n[example.ts:141](/repo/src/example.ts)\n```",
+  ])("leaves %s alone", (source) => {
+    expect(markdownWithFileLinkLabelPositions(source)).toBe(source);
   });
 });

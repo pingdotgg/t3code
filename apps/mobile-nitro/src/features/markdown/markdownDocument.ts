@@ -9,6 +9,7 @@ import {
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
   maskMultilineCodeSpans,
+  markdownWithFileLinkLabelPositions,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
   visitMarkdownLines,
@@ -126,10 +127,16 @@ export function markdownWithMultilineFileLinks(
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
   let compute = multilineFileLinksByPattern.get(fileLink);
   if (compute === undefined) {
-    compute = cached((text) => multilineFileLinks(text, fileLink).markdown);
+    compute = cached((text) => preparedFileLinks(text, fileLink).markdown);
     multilineFileLinksByPattern.set(fileLink, compute);
   }
   return compute(markdown);
+}
+
+/** The multiline rewrite, then the label positions the native view would otherwise drop. */
+function preparedFileLinks(markdown: string, fileLink: RegExp) {
+  const prepared = multilineFileLinks(markdown, fileLink);
+  return { ...prepared, markdown: markdownWithFileLinkLabelPositions(prepared.markdown) };
 }
 
 /**
@@ -248,7 +255,7 @@ function linkTargets(prepared: string) {
 // The document's destinations come before its code spans, whichever block holds them.
 const foldLinkTargets = createMarkdownBlockFold(
   (block) => {
-    const prepared = multilineFileLinks(block, INLINE_CODE_FILE_LINK_REGEX);
+    const prepared = preparedFileLinks(block, INLINE_CODE_FILE_LINK_REGEX);
     return prepared.closed ? linkTargets(prepared.markdown) : null;
   },
   (blocks) => {
@@ -264,7 +271,7 @@ const foldLinkTargets = createMarkdownBlockFold(
 function linkUrls(markdown: string): ReadonlySet<string> {
   const blocks = foldLinkTargets(markdown);
   const tail = linkTargets(
-    multilineFileLinks(blocks?.tail ?? markdown, INLINE_CODE_FILE_LINK_REGEX).markdown,
+    preparedFileLinks(blocks?.tail ?? markdown, INLINE_CODE_FILE_LINK_REGEX).markdown,
   );
   if (blocks === null) return new Set([...tail.hrefs, ...tail.codeSpans]);
   const { hrefs, urls } = blocks.finished;
@@ -1079,7 +1086,7 @@ export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean)
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
   const prepared = (block: string) =>
-    multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
+    preparedFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
     (source) => {

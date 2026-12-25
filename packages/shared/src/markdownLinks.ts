@@ -514,19 +514,12 @@ function matchingMarkdownFileLinkLabelPosition(
     ? normalize(destination.path).toLowerCase()
     : normalize(destination.path);
   const matchesLabelPosition = (labelPosition: FilePathPosition): boolean => {
-    if (
-      (labelPosition.line !== undefined &&
-        destination.line !== undefined &&
-        labelPosition.line !== destination.line) ||
-      (labelPosition.column !== undefined &&
-        destination.column !== undefined &&
-        labelPosition.column !== destination.column) ||
-      (labelPosition.endLine !== undefined &&
-        destination.endLine !== undefined &&
-        labelPosition.endLine !== destination.endLine)
-    ) {
-      return false;
-    }
+    // Only a label that names a file may add a detail the destination omits, unlike `#L141`.
+    const agrees = (key: "line" | "column" | "endLine") =>
+      labelPosition[key] === undefined ||
+      labelPosition[key] === destination[key] ||
+      (destination[key] === undefined && labelPosition.path !== "");
+    if (!agrees("line") || !agrees("column") || !agrees("endLine")) return false;
     let labelPath = normalize(labelPosition.path);
     if (labelPath.length === 0) return true;
     if (isWindowsDestination) {
@@ -1234,6 +1227,36 @@ function visitLinkTails(
       visit?.(href, match.index + 1, destination.end, opener.start, image);
     }
   }
+}
+
+// A link label ending in `:12` or `#L12`, the only kind that can add to its destination.
+const POSITIONED_LABEL_END = /(?::\d+|#L\d+(?:C\d+)?(?:-L?\d+)?)[`*]*\]\(/i;
+
+/**
+ * Writes a file link label's position into a destination that has none, for renderers that hand
+ * the app only the URL, as the mobile clients' native views do.
+ */
+export function markdownWithFileLinkLabelPositions(markdown: string): string {
+  if (!POSITIONED_LABEL_END.test(markdown)) return markdown;
+  const source = normalizeLoneCarriageReturns(markdown);
+  const insertions: Array<{ at: number; suffix: string }> = [];
+  visitLinkTails(source, (href, from, to, start, image) => {
+    if (image || !href || /[?#]/.test(href)) return;
+    const label = source
+      .slice(start + 1, from - 1)
+      .replace(/^[`*]+|[`*]+$/g, "")
+      .replace(/\\([!-/:-@[-`{-~])/g, "$1");
+    const position = resolveMarkdownFileLinkPosition(href, label);
+    if (position?.line === undefined || parseMarkdownFileLink(href)?.line !== undefined) return;
+    const suffix = formatFilePathPosition({ ...position, path: "" });
+    insertions.push({ at: from + source.slice(from, to).indexOf(href) + href.length, suffix });
+  });
+  let result = markdown;
+  // From the end, so earlier offsets stay valid.
+  for (const { at, suffix } of insertions.sort((a, b) => b.at - a.at)) {
+    result = result.slice(0, at) + suffix + result.slice(at);
+  }
+  return result;
 }
 
 /** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */
