@@ -1751,6 +1751,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             "WAKE_OK",
             "FOREGROUND_OK",
           ]);
+          // Fork and rollback cut before the wake, whose output this turn shows.
+          const turns = fx.harness.providerTurns();
+          assert.equal(
+            openCodeBoundaryAfterProviderTurn(turns, turns[0]!.id),
+            "msg_background_result",
+          );
           assert.deepEqual(fx.aborted, []);
           assert.isTrue(Option.isNone(yield* fx.dispatchOffer()));
         }),
@@ -2765,7 +2771,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     }),
   );
 
-  it.effect("filters reverted snapshot messages and preserves steer agent/variant/system", () =>
+  it.effect("filters reverted snapshot messages and preserves steer settings and app notes", () =>
     Effect.gen(function* () {
       const msg = (id: string, role: "user" | "assistant", text: string, created: number) => ({
         info: {
@@ -2800,20 +2806,38 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       );
       assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, "user-kept");
 
-      const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
+      interface PromptInput {
+        agent?: string;
+        variant?: string;
+        system?: string;
+        parts?: ReadonlyArray<{ text?: string }>;
+      }
+      const promptInputs: Array<PromptInput> = [];
       const b = yield* openHarness({
         suffix: "steer-agent",
         options: [{ id: "variant", value: "high" }],
         interactionMode: "plan",
         session: {
-          promptAsync: async (i: { agent?: string; variant?: string; system?: string }) => (
-            promptInputs.push(i),
-            ok(true)
-          ),
+          promptAsync: async (i: PromptInput) => (promptInputs.push(i), ok(true)),
         },
       });
-      yield* (yield* b.thread.startTurn("hello")).steer("also cover README");
+      const blue = { key: "mcp_app_item-1", text: "The user picked BLUE" };
+      const red = { key: "mcp_app_item-2", text: "The user picked RED" };
+      yield* (yield* b.thread.startTurn("hello", { appContext: [blue] })).steer(
+        "also cover README",
+        { appContext: [blue, red] },
+      );
       const [start, steer] = promptInputs;
+      assert.deepEqual(
+        promptInputs.map((prompt) => prompt.parts?.map((part) => part.text)),
+        [
+          ["<external_mcp_app_item-1>The user picked BLUE</external_mcp_app_item-1>", "hello"],
+          [
+            "<external_mcp_app_item-2>The user picked RED</external_mcp_app_item-2>",
+            "also cover README",
+          ],
+        ],
+      );
       assert.deepInclude(start, { agent: "plan", variant: "high" });
       assert.include(start?.system ?? "", "OpenCode");
       assert.deepEqual(
@@ -3121,6 +3145,62 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         assert.equal(minted.nativeThreadRef?.nativeId, "ses_native_2");
         for (const input of createInputs) assert.notProperty(input, "title");
       }),
+  );
+
+  it.effect("rewinding a native fork to its start keeps the inherited conversation", () =>
+    Effect.gen(function* () {
+      const history = [
+        nUser("parent", "remember this"),
+        nAsst("reply", [{ type: "text", text: "remembered" }]),
+        nUser("child", "edit this"),
+      ];
+      let retained = history;
+      const { session, thread } = yield* openHarness({
+        session: {
+          messages: async ({ sessionID }: { sessionID: string }) =>
+            ok(sessionID === "rewound" ? retained : history),
+          fork: async ({ messageID }: { messageID?: string }) => {
+            if (messageID === undefined) return ok(sess("fork"));
+            retained = history.slice(
+              0,
+              history.findIndex(({ info }) => info.id === messageID),
+            );
+            return ok(sess("rewound"));
+          },
+        },
+      });
+      const providerThread = yield* session.forkThread({
+        sourceProviderThread: thread.currentProviderThread(),
+        targetThreadId: ThreadId.make("child-thread"),
+      });
+      const dropped = { ...pTurn("dropped-turn", 1, "never-sent"), promptDropped: true as const };
+      const rewind = (...turns: ReadonlyArray<OrchestrationV2ProviderTurn>) =>
+        session.rollbackThread({
+          providerThread,
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("child-start"),
+            appRunOrdinal: 0,
+          },
+          providerThreadTurns: turns.map((turn) => ({
+            ...turn,
+            providerThreadId: providerThread.id,
+          })),
+        });
+      const result = yield* rewind(dropped, pTurn("child-turn", 2, "child"));
+      assert.deepEqual(
+        result.messages.map((message) => message.text),
+        ["remember this", "remembered"],
+      );
+      assert.equal(
+        (yield* rewind(pTurn("child-turn", 1, null)).pipe(Effect.flip))._tag,
+        "ProviderAdapterRollbackThreadError",
+      );
+      assert.equal(
+        (yield* rewind(dropped)).providerThread.nativeThreadRef?.nativeId,
+        providerThread.nativeThreadRef?.nativeId,
+      );
+    }),
   );
 
   it.effect.each([false, true])(
