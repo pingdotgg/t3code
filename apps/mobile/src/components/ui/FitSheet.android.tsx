@@ -11,7 +11,8 @@ export type { FitSheetProps } from "./FitSheet.types";
 export function FitSheet({
   header,
   footer,
-  avoidsKeyboard,
+  // The window never resizes for the keyboard, so every Android fit sheet makes room itself.
+  avoidsKeyboard = true,
   children,
   contentContainerClassName = "gap-2 p-2",
   contentContainerStyle,

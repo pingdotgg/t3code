@@ -45,6 +45,11 @@ Platform splits live in layers 1, 2 and 4, as `.ios` and `.android` files.
 
 ## Traps
 
+- The Android window never resizes for the keyboard.
+  [`KeyboardScreenBody`](../../apps/mobile/src/components/ui/KeyboardScreenBody.android.tsx) keeps
+  a page's body above it: `SettingsScreen` and `FitSheet` already make room, and any other screen
+  with an input wraps its body. Form sheets rise natively, as far as there is room above them. On
+  iOS the scroll view needs `automaticallyAdjustKeyboardInsets`.
 - Composer popovers use the in-window `OverlayPortal` to preserve keyboard focus. Modal entries
   hide the background from screen readers through `OverlayPortalHost`; keep its background
   mounted when entries open or close so navigation and draft state survive.

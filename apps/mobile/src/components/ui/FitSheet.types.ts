@@ -10,7 +10,7 @@ export interface FitSheetProps extends Omit<
   readonly children: ReactNode;
   /** Submit actions, kept reachable below the form. */
   readonly footer?: ReactNode;
-  /** Lifts the sheet above the keyboard, for forms whose inputs sit low. */
+  /** Lifts the sheet above the keyboard, for forms whose inputs sit low. Android defaults to it. */
   readonly avoidsKeyboard?: boolean;
 }
 

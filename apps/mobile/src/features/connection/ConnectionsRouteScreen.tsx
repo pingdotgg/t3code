@@ -8,6 +8,7 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { KeyboardScreenBody } from "../../components/ui/KeyboardScreenBody";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { LocalEnvironmentList } from "./LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
@@ -44,41 +45,43 @@ export function ConnectionsRouteScreen() {
           },
         ]}
       />
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        showsVerticalScrollIndicator={false}
-        className="flex-1"
-        contentContainerStyle={{
-          paddingBottom: Math.max(insets.bottom, 18) + 18,
-          paddingHorizontal: 20,
-          paddingTop: 16,
-        }}
-      >
-        <LocalEnvironmentList
-          environments={connectedEnvironments}
-          expandedId={expandedId}
-          onToggle={handleToggle}
-          onReconnect={onReconnectEnvironment}
-          onRemove={onRemoveEnvironmentPress}
-          onSetEnabled={onSetEnvironmentEnabled}
-          onUpdate={onUpdateEnvironment}
-        />
-        {connectedEnvironments
-          .filter((environment) => environment.connectionState === "connected")
-          .map((environment) => (
-            <Fragment key={environment.environmentId}>
-              <LinkedEnvironmentsSection
-                environmentId={environment.environmentId}
-                environmentLabel={environment.environmentLabel}
-              />
-              <LinkSeveralEnvironmentsAction
-                environmentId={environment.environmentId}
-                environmentLabel={environment.environmentLabel}
-              />
-            </Fragment>
-          ))}
-        <PullRequestRoutingSettings />
-      </ScrollView>
+      <KeyboardScreenBody>
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          showsVerticalScrollIndicator={false}
+          className="flex-1"
+          contentContainerStyle={{
+            paddingBottom: Math.max(insets.bottom, 18) + 18,
+            paddingHorizontal: 20,
+            paddingTop: 16,
+          }}
+        >
+          <LocalEnvironmentList
+            environments={connectedEnvironments}
+            expandedId={expandedId}
+            onToggle={handleToggle}
+            onReconnect={onReconnectEnvironment}
+            onRemove={onRemoveEnvironmentPress}
+            onSetEnabled={onSetEnvironmentEnabled}
+            onUpdate={onUpdateEnvironment}
+          />
+          {connectedEnvironments
+            .filter((environment) => environment.connectionState === "connected")
+            .map((environment) => (
+              <Fragment key={environment.environmentId}>
+                <LinkedEnvironmentsSection
+                  environmentId={environment.environmentId}
+                  environmentLabel={environment.environmentLabel}
+                />
+                <LinkSeveralEnvironmentsAction
+                  environmentId={environment.environmentId}
+                  environmentLabel={environment.environmentLabel}
+                />
+              </Fragment>
+            ))}
+          <PullRequestRoutingSettings />
+        </ScrollView>
+      </KeyboardScreenBody>
     </View>
   );
 }
