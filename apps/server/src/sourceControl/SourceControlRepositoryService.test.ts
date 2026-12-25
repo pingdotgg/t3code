@@ -3,6 +3,7 @@ import {
   SourceControlProviderKind,
   SourceControlProviderError,
   type SourceControlCloneRepositoryInput,
+  type SourceControlPublishRepositoryInput,
 } from "@t3tools/contracts/sourceControl";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -659,6 +660,159 @@ it.effect("switches an auto-selected remote to HTTPS when the SSH push is refuse
     ),
   );
 });
+
+interface PublishState {
+  created: boolean;
+  urls: ReadonlyArray<string>;
+  pushUrls: ReadonlyArray<string>;
+}
+
+// regression: #37540 every retry failed on the name the first try had taken
+function publishTwice(
+  retry: Partial<SourceControlPublishRepositoryInput>,
+  betweenTries: (state: PublishState) => void = () => {},
+) {
+  const state: PublishState = { created: false, urls: [], pushUrls: [] };
+  const pushAddresses = () => (state.pushUrls.length > 0 ? state.pushUrls : state.urls);
+  const pushedUrls: Array<string> = [];
+  const first = {
+    cwd: "/workspace",
+    provider: SourceControlProviderKind.make("github"),
+    repository: "octocat/t3code",
+    visibility: "private",
+    protocol: "ssh",
+  } satisfies SourceControlPublishRepositoryInput;
+  return Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    yield* Effect.flip(service.publishRepository(first));
+    betweenTries(state);
+    const before = pushAddresses();
+    const result = yield* Effect.result(service.publishRepository({ ...first, ...retry }));
+    return { result, pushedUrls, before, after: pushAddresses() };
+  }).pipe(
+    Effect.provide(
+      layer({
+        provider: makeProvider({
+          createRepository: ({ cwd }) =>
+            Effect.suspend(() => {
+              if (!state.created) {
+                state.created = true;
+                return Effect.succeed(CLONE_URLS);
+              }
+              return Effect.fail(
+                new SourceControlProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "createRepository",
+                  cwd,
+                  detail: "name already exists on this account",
+                  // Bitbucket Data Center explains every error to the user, a taken name included.
+                  cause: { userFacingDetail: "name already exists on this account" },
+                }),
+              );
+            }),
+        }),
+        git: {
+          ensureRemote: ({ url }) =>
+            Effect.sync(() => {
+              if (state.urls.length === 0) state.urls = [url];
+              return "origin";
+            }),
+          execute: ({ args, cwd }) =>
+            Effect.suspend(() => {
+              if (args.includes("--delete")) {
+                state.pushUrls = [];
+              } else if (args[1] === "set-url") {
+                if (state.urls.length > 1) {
+                  return Effect.fail(
+                    new GitCommandError({
+                      operation: "setProtocol",
+                      command: "git remote set-url",
+                      cwd,
+                      detail: "remote.origin.url has multiple values",
+                    }),
+                  );
+                }
+                state.urls = [args.at(-1) ?? ""];
+              }
+              if (args[1] !== "get-url") return Effect.succeed(processOutput());
+              const listed = args.includes("--all") ? pushAddresses() : pushAddresses().slice(0, 1);
+              return Effect.succeed({ ...processOutput(), stdout: `${listed.join("\n")}\n` });
+            }),
+          pushCurrentBranch: (cwd) =>
+            Effect.suspend(() => {
+              const pushed = pushAddresses();
+              pushedUrls.push(...pushed);
+              return pushed.includes(CLONE_URLS.sshUrl)
+                ? Effect.fail(
+                    new GitCommandError({
+                      operation: "pushCurrentBranch",
+                      command: "git push",
+                      cwd,
+                      reason: "authentication_failed",
+                      detail: "Git command exited with a non-zero status.",
+                    }),
+                  )
+                : Effect.succeed({
+                    status: "pushed" as const,
+                    branch: "main",
+                    upstreamBranch: "origin/main",
+                    setUpstream: true,
+                  });
+            }),
+        },
+      }),
+    ),
+  );
+}
+
+it.effect("a retried publish pushes to the repository the first try created", () =>
+  Effect.gen(function* () {
+    // A push address of its own would keep the push on SSH.
+    const { result, pushedUrls } = yield* publishTwice({ protocol: "https" }, (state) => {
+      state.pushUrls = [CLONE_URLS.sshUrl];
+    });
+
+    assert.strictEqual(result._tag, "Success");
+    assert.deepStrictEqual(pushedUrls, [CLONE_URLS.sshUrl, CLONE_URLS.url]);
+  }),
+);
+
+const FOREIGN_URL = "https://github.com/someone-else/t3code";
+
+it.effect.each([
+  ["it was created with another visibility", { visibility: "public" }, {}, "name already exists"],
+  [
+    "the remote has a second push address",
+    {},
+    { pushUrls: [CLONE_URLS.url, FOREIGN_URL] },
+    "Nothing was pushed",
+  ],
+  [
+    "it was deleted and the remote pushes elsewhere",
+    {},
+    { created: false, pushUrls: [FOREIGN_URL] },
+    "Nothing was pushed",
+  ],
+  [
+    "only a push address keeps the remote's second URL out",
+    {},
+    { urls: [CLONE_URLS.sshUrl, FOREIGN_URL], pushUrls: [CLONE_URLS.sshUrl] },
+    "Nothing was pushed",
+  ],
+] as const)("a retried publish does not push when %s", ([, retry, change, detail]) =>
+  Effect.gen(function* () {
+    const { result, pushedUrls, before, after } = yield* publishTwice(
+      { protocol: "https", ...retry },
+      (state) => Object.assign(state, change),
+    );
+
+    assert(result._tag === "Failure");
+    assert.include(result.failure.detail, detail);
+    assert.deepStrictEqual(pushedUrls, [CLONE_URLS.sshUrl]);
+    // T3's own Push sends to these next.
+    assert.deepStrictEqual(after, before);
+  }),
+);
 
 it.effect("publish succeeds with status remote_added when the local repo has no commits", () => {
   let pushCalls = 0;

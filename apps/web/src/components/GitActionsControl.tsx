@@ -15,7 +15,6 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { GitStackedAction, VcsStatusResult } from "@t3tools/contracts/git";
 import {
   SourceControlProviderKind,
-  type SourceControlCloneProtocol,
   type SourceControlProviderDiscoveryItem,
   type SourceControlPublishRepositoryResult,
   type SourceControlRepositoryVisibility,
@@ -464,7 +463,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const [publishVisibility, setPublishVisibility] =
     useState<SourceControlRepositoryVisibility>("private");
   const [publishRemoteName, setPublishRemoteName] = useState("origin");
-  const [publishProtocol, setPublishProtocol] = useState<SourceControlCloneProtocol>("ssh");
+  const [publishProtocol, setPublishProtocol] = useState<"ssh" | "https">("ssh");
   const [publishWizardStep, setPublishWizardStep] = useState(0);
   const repositoryInputRef = useRef<HTMLInputElement>(null);
   const openingRef = useRef(0);
@@ -584,7 +583,8 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
         visibility: publishVisibility,
         ...(definitionPublishHost === null && publishHost ? { expectedHost: publishHost } : {}),
         remoteName: publishRemoteName.trim() || "origin",
-        protocol: publishProtocol,
+        // The server tries SSH first and changes to HTTPS when SSH is refused.
+        protocol: publishProtocol === "ssh" ? "auto" : "https",
       });
       // A dismissed attempt must not leak its outcome into the next opening.
       if (opening !== openingRef.current) return;
