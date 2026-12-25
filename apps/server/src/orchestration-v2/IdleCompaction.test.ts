@@ -671,6 +671,13 @@ describe("IdleCompactionService", () => {
       dispatches: 1,
     },
     {
+      label: "unknown because a webhook starts it, though another task runs after expiry",
+      nextRunInMs: 60 * MINUTE_MS,
+      webhook: true,
+      otherTaskNextRunInMs: 6 * 60 * MINUTE_MS,
+      dispatches: 0,
+    },
+    {
       label: "absent after the only one-time task finishes",
       nextRunInMs: 60 * MINUTE_MS,
       once: "removed",
@@ -763,6 +770,13 @@ describe("IdleCompactionService", () => {
           nextRunAt: null,
         });
         if (test.once === "removed") tasks.delete(taskId);
+      }
+      if ("webhook" in test) {
+        tasks.set(taskId, {
+          ...task,
+          schedule: { type: "webhook", signature: null },
+          nextRunAt: null,
+        });
       }
       const runtimeLayer = makeIdleCompactionRuntime({
         settings: { idleCompaction: "onReturn" },

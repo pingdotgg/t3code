@@ -45,7 +45,7 @@ export const make = Effect.gen(function* () {
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
-  /** The scheduled task run behind this message, or null when none continued the thread. */
+  /** When the task behind this message next continues the thread, or null to not compact for it. */
   const scheduledContinuation = Effect.fn("IdleCompactionService.scheduledContinuation")(function* (
     threadId: ThreadId,
     userMessageId: MessageId,
@@ -57,9 +57,10 @@ export const make = Effect.gen(function* () {
     const task = yield* scheduledTasks.findSettled(message.scheduledTaskId);
     // A one-time task can already be gone when its turn completes.
     if (task === null) return { nextRunMs: null };
-    return continuesThread(task, threadId)
-      ? { nextRunMs: nextRunInThreadMs(task, threadId) }
-      : null;
+    if (!continuesThread(task, threadId)) return null;
+    const nextRunMs = nextRunInThreadMs(task, threadId);
+    // Only a one-time task is finished without a next run; a webhook can fire again at any time.
+    return nextRunMs === null && task.schedule.type !== "once" ? null : { nextRunMs };
   });
 
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
