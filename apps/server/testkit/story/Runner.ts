@@ -430,12 +430,17 @@ const run = Effect.fn("Story.run")(function* (
         return yield* settle;
       }
       case "FailWrites": {
-        yield* (
-          step.failing
-            ? sql`CREATE TRIGGER story_fail_writes BEFORE INSERT ON orchestration_events
-                BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`
-            : sql`DROP TRIGGER story_fail_writes`
-        ).pipe(Effect.orDie);
+        if (step.failing) {
+          // The page cap is clamped to the current size, so the trigger's blob cannot fit.
+          yield* sql`CREATE TABLE story_disk (bytes BLOB)`.pipe(Effect.orDie);
+          yield* sql`CREATE TRIGGER story_fail_writes BEFORE INSERT ON orchestration_events
+            BEGIN INSERT INTO story_disk VALUES (zeroblob(16777216)); END`.pipe(Effect.orDie);
+          yield* sql`PRAGMA max_page_count = 1`.pipe(Effect.orDie);
+        } else {
+          yield* sql`PRAGMA max_page_count = 1073741823`.pipe(Effect.orDie);
+          yield* sql`DROP TRIGGER story_fail_writes`.pipe(Effect.orDie);
+          yield* sql`DROP TABLE story_disk`.pipe(Effect.orDie);
+        }
         return;
       }
       case "Advance": {

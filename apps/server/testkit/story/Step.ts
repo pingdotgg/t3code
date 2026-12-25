@@ -175,7 +175,7 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
 
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 
-/** While `failing`, every event write rolls back with a SQLite error, as on a full disk. */
+/** While `failing`, every event write fails with SQLITE_FULL. */
 export const failWrites = (failing: boolean): Step => ({ _tag: "FailWrites", failing });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
