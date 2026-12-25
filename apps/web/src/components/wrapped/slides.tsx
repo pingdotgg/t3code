@@ -3363,7 +3363,7 @@ export function LongestThreadSlide({ report, vp, threadTitle }: SlideProps) {
     return observeResize(box, () => {
       if (box.clientWidth === 0 || box.clientHeight === 0) return;
       setPointed(null);
-      setThread(layThread({ threadId, prompts, days }, box.clientWidth, box.clientHeight, () => 0));
+      setThread(layThread({ threadId, prompts, days }, box.clientWidth, box.clientHeight));
     });
   }, [threadId, prompts, days]);
 
@@ -3507,7 +3507,7 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
   const { agentHours, threads } = workday;
   const laps = agentHours / 24;
   const bottom = Math.round(transportBottom(h) + 48 + (portrait ? 26 : 30));
-  const top = portrait ? vp.top + headlineSize(vp) * 4 + 66 : vp.top;
+  const top = portrait ? vp.top + headlineSize(vp) * 4 + 28 : vp.top;
   const radius = Math.max(
     40,
     Math.floor(
