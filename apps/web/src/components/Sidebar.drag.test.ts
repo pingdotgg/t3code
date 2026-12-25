@@ -164,6 +164,59 @@ describe("sidebar collision detection", () => {
     expect(checked).not.toContain("g1");
   });
 
+  // The shelves sit at the end of the list, where the lifted card stops with its middle nearer to
+  // Snoozed than to Settled. Snoozed takes no drops, so the card could not be settled.
+  it("settles by the pointer where the lifted card cannot reach, except over its own place", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      thread("source", "active"),
+      marker("snoozed-header"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const { rects, activeIndex } = layout(items, "source", "source");
+    const home = rects[activeIndex]!;
+    const end = rects.at(-1)!.bottom;
+    const collisionRect = { ...home, top: end - home.height, bottom: end };
+    const detect = createSidebarCollisionDetection(
+      (id) => resolveSidebarDropTarget(items, "source", id) !== null,
+      { items },
+    );
+    const over = (y: number, settledTop: number) =>
+      detect({
+        ...collisionArgs(),
+        active: {
+          id: "source",
+          data: { current: {} },
+          rect: { current: { initial: home, translated: collisionRect } },
+        },
+        collisionRect,
+        pointerCoordinates: { x: 130, y },
+        droppableRects: new Map(
+          items.map((item, index) => [sidebarListItemId(item), rects[index]!]),
+        ),
+        droppableContainers: items.map((item, index) => ({
+          id: sidebarListItemId(item),
+          key: sidebarListItemId(item),
+          disabled: false,
+          data: { current: {} },
+          node: {
+            current:
+              item === settledHeader
+                ? ({ getBoundingClientRect: () => ({ top: settledTop }) } as unknown as HTMLElement)
+                : null,
+          },
+          rect: { current: rects[index]! },
+        })),
+      })[0]?.id;
+    const settledTop = rects[items.indexOf(settledHeader)]!.top;
+    expect(over(settledTop - 1, settledTop)).toBe("source");
+    expect(over(settledTop, settledTop)).toBe(sidebarListItemId(settledHeader));
+    // While Settled is the target, its heading moves up over the place the row left.
+    expect(over(home.bottom, home.top)).toBe("source");
+  });
+
   it.each([
     { sourceSection: "active", pins: 0 },
     { sourceSection: "active", pins: 1 },
