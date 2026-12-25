@@ -236,7 +236,7 @@ export const MuseDriver: ProviderDriver<
           const now = yield* Clock.currentTimeMillis;
           if (now < (yield* Ref.get(nextUsageReadAt))) return;
           yield* Ref.set(nextUsageReadAt, now + USAGE_RETRY_MS);
-          yield* snapshot.refreshUsage?.() ?? Effect.void;
+          yield* (snapshot.refreshUsage?.() ?? Effect.void).pipe(Effect.ignoreCause({ log: true }));
         }),
       ),
       Effect.forkScoped({ startImmediately: true }),

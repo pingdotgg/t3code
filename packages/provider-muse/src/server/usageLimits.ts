@@ -10,11 +10,7 @@ const isoMillis = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
 /** Muse's account-wide report as Limits windows; tier is an opaque ID, not a plan name. */
 export function museUsageToLimits(
-  usage: Pick<MuseSubscriptionUsage, "observedAtMs" | "weekly"> & {
-    readonly window: Omit<MuseSubscriptionUsage["window"], "windowDurationMins"> & {
-      readonly windowDurationMins?: number;
-    };
-  },
+  usage: Omit<MuseSubscriptionUsage, "tier">,
 ): ProviderUsageLimitsReport {
   return {
     checkedAt: isoMillis(usage.observedAtMs),
@@ -25,9 +21,7 @@ export function museUsageToLimits(
         label: "Session",
         usedPercent: clampPercent(usage.window.usedPercent),
         resetsAt: isoMillis(usage.window.resetsAtMs),
-        ...(usage.window.windowDurationMins === undefined
-          ? {}
-          : { windowDurationMins: usage.window.windowDurationMins }),
+        windowDurationMins: usage.window.windowDurationMins,
       },
       {
         id: "weekly",
@@ -41,6 +35,9 @@ export function museUsageToLimits(
   };
 }
 
+/** `muse usage` omits the session length that `usage/changed` reports. */
+const SESSION_WINDOW_MINS = 5 * 60;
+
 const decodeUsageCommandOutput = Schema.decodeUnknownOption(
   Schema.fromJsonString(MuseUsageCommandOutput),
 );
@@ -49,7 +46,11 @@ const decodeUsageCommandOutput = Schema.decodeUnknownOption(
 export function parseMuseUsageCommand(stdout: string): ProviderUsageLimitsReport | undefined {
   const allowance = Option.getOrUndefined(decodeUsageCommandOutput(stdout))?.allowance;
   return allowance
-    ? museUsageToLimits({ ...allowance, observedAtMs: allowance.asOfMs })
+    ? museUsageToLimits({
+        observedAtMs: allowance.asOfMs,
+        window: { ...allowance.window, windowDurationMins: SESSION_WINDOW_MINS },
+        weekly: allowance.weekly,
+      })
     : undefined;
 }
 
