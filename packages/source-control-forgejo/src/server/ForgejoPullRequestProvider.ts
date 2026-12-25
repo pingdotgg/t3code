@@ -178,7 +178,11 @@ export const make = Effect.gen(function* () {
     if (Result.isFailure(decoded))
       return yield* failure(input.path, "Forgejo returned an invalid response.", decoded.failure);
     const links = /^link:\s*(.*)$/im.exec(result.stderr)?.[1];
-    return { value: decoded.success, next: links !== undefined && /rel="?next"?/i.test(links) };
+    return {
+      value: decoded.success,
+      command: result.command,
+      next: links !== undefined && /rel="?next"?/i.test(links),
+    };
   });
   const read = <A>(
     input: ForgejoCli.ForgejoApiInput,
@@ -224,8 +228,8 @@ export const make = Effect.gen(function* () {
     return { items, truncated: true };
   });
   const write = (input: ForgejoCli.ForgejoApiInput) => request(input).pipe(Effect.asVoid);
-  const getPull = (input: ProviderRepositoryRef & { readonly number: number }) =>
-    read(
+  const getPullResponse = (input: ProviderRepositoryRef & { readonly number: number }) =>
+    readLinked(
       {
         cwd: input.cwd,
         repository: input.repository,
@@ -234,6 +238,8 @@ export const make = Effect.gen(function* () {
       },
       ForgejoPullRequest,
     );
+  const getPull = (input: ProviderRepositoryRef & { readonly number: number }) =>
+    getPullResponse(input).pipe(Effect.map(({ value }) => value));
   const getRepo = (input: ProviderRepositoryRef) =>
     read({ ...input, path: repoPath(input) }, ForgejoRepository);
   const getViewer = (input: {
@@ -551,8 +557,8 @@ export const make = Effect.gen(function* () {
       },
     ),
     getChangeRequest: Effect.fn("ForgejoPullRequestProvider.getChangeRequest")(function* (input) {
-      const [pr, repo, viewer] = yield* Effect.all(
-        [getPull(input), getRepo(input), getViewer(input)],
+      const [{ value: pr, command }, repo, viewer] = yield* Effect.all(
+        [getPullResponse(input), getRepo(input), getViewer(input)],
         { concurrency: 3 },
       );
       const summary = forgejoChangeRequest(pr);
@@ -562,6 +568,7 @@ export const make = Effect.gen(function* () {
       );
       return {
         ...summary,
+        ...(command ? { checkoutCli: command } : {}),
         ...(autoMergeEnabled === undefined ? {} : { autoMergeEnabled }),
         headSha: pr.head.sha,
         mergeCommitSha: pr.merge_commit_sha || null,

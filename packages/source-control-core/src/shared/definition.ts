@@ -119,6 +119,7 @@ export interface GitRemoteHost {
 }
 
 export interface ChangeRequestCheckoutInput {
+  readonly checkoutCli?: string | undefined;
   readonly number: number;
   readonly headBranch: string;
   readonly headRepositoryNameWithOwner?: string | null | undefined;

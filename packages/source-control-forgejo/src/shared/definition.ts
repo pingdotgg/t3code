@@ -127,7 +127,8 @@ export const definition = defineSourceControl({
     "enable-auto-merge",
     "disable-auto-merge",
   ] as const),
-  checkoutCommand: ({ number }) => `fj pr checkout ${number}`,
+  checkoutCommand: ({ number, checkoutCli }) =>
+    checkoutCli === "fj" || checkoutCli === "gt" ? `${checkoutCli} pr checkout ${number}` : null,
   // The archived tea also took `pull` for `pulls` and `m` for `merge`.
   changeRequestCloseCommand: /\b(?:tea\s+(?:pr|pulls?)|(?:fj|gt)\s+pr)\s+(?:merge|m|close)\b/u,
   authorProfileUrl: () => null,
