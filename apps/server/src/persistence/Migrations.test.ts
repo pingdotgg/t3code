@@ -208,14 +208,14 @@ describe("runMigrations", () => {
   it.effect("builds the latest authored message index past a malformed user message", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 182 });
+      yield* runMigrations({ toMigrationInclusive: 183 });
       yield* sql`
         INSERT INTO orchestration_v2_projection_messages
           (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
         VALUES ('broken', 'thread-a', 'user', 0, '2026-01-01', '2026-01-01', 'not json')
       `;
 
-      yield* runMigrations({ toMigrationInclusive: 183 });
+      yield* runMigrations({ toMigrationInclusive: 184 });
 
       const indexes = yield* sql`PRAGMA index_list(orchestration_v2_projection_messages)`;
       assert.include(
