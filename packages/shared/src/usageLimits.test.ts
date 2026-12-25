@@ -1018,6 +1018,7 @@ describe("pooled account columns", () => {
     ["claudeAgent", "13:00", 40, "14:00", 100],
     ["claudeAgent", "15:00", 100, "15:00", 100],
     ["codex", "15:00", 40, "14:00", 60],
+    ["codex", undefined, 0, "14:00", 100],
   ] as const)(
     "%s session resetting at %s with %i percent spent becomes usable at %s with %i percent restored",
     (driver, sessionReset, usedPercent, usableAt, restoresPercent) => {
@@ -1028,7 +1029,7 @@ describe("pooled account columns", () => {
             ...window,
             id: driver === "codex" ? "primary" : window.id,
             usedPercent,
-            resetsAt: at(sessionReset),
+            resetsAt: sessionReset && at(sessionReset),
           },
           {
             ...weekly,

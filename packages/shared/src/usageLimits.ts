@@ -811,7 +811,8 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
   if (!spentWeekly) return { account, window: reported, refillPercent: reported.usedPercent };
 
   const weeklyReset = resetMillis(spentWeekly);
-  const sessionReset = resetMillis(reported);
+  // An unused session never blocks, so only the weekly limit does.
+  const sessionReset = reported.usedPercent === 0 ? weeklyReset : resetMillis(reported);
   const cutoff = Math.max(now, Date.parse(account.limits.checkedAt));
   let resetsAt: string | undefined;
   let refillPercent = 0;
