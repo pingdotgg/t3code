@@ -184,7 +184,7 @@ export function goToCitedMessage(
   citation: AssistantCitation,
 ): void {
   const key = scopedThreadKey(citation);
-  requestThreadMessageJump(key, citation.messageId);
+  requestThreadMessageJump(key, citation.messageId, citation);
   if (key === scopedThreadKey(current)) return;
   navigation.push("Thread", {
     environmentId: citation.environmentId,

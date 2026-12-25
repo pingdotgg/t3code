@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  highlightedCitation,
+  subscribeThreadMessageJump,
+} from "@t3tools/client-runtime/thread-message-jump";
+import { highlightAssistantCitation } from "@t3tools/shared/assistantCitationHighlight";
+import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -67,7 +72,16 @@ import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -991,6 +1005,10 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   const onCite = useCiteSelection(message.id);
   const text = liveText ?? message.text;
   const shownText = useMemo(() => blankCodexQuestionFences(text), [text]);
+  const cited = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    highlightedCitation({ threadId: threadRef.threadId, messageId: message.id }),
+  );
+  const highlighted = cited ? highlightAssistantCitation(shownText, cited) : null;
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
@@ -1000,7 +1018,8 @@ const AssistantMessage = memo(function AssistantMessage(props: {
         <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
-          text={shownText}
+          text={highlighted ?? shownText}
+          highlight={highlighted !== null}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
           onCite={onCite}

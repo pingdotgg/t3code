@@ -545,6 +545,8 @@ private constructor(
           linkColor = linkColor,
           linkUnderline = obj.optBoolean("linkUnderline", false),
           strikethroughColor = strikeColor,
+          highlightMarks = obj.optBoolean("highlightMarks", false),
+          highlightBg = parseCssColor(obj.optString("highlightBackgroundColor")) ?: Color.TRANSPARENT,
           inlineCodeColor = codeColor,
           inlineCodeFontSize = obj.optDouble("codeFontSize", 14.4).toFloat(),
           inlineCodeBg = inlineCodeBg,
@@ -757,6 +759,9 @@ private constructor(
 
     private val INLINE_RE = Regex(INLINE_PATTERN)
 
+    // `==marked==`, only for a document whose style asks for it; no group, so the others keep theirs.
+    private const val MARK_PATTERN = "==(?:\\\\.|[^=\\n]|=(?!=))+==|"
+
     // Used only by a document that defines link references, so no other pays for these.
     private val INLINE_REF_RE = Regex(
       INLINE_PATTERN +
@@ -767,6 +772,8 @@ private constructor(
         // 22: a label that is its own reference
         "|\\[((?:\\\\.|[^\\]\\\\])+)\\]",
     )
+    private val MARKED_INLINE_RE by lazy { Regex(MARK_PATTERN + INLINE_RE.pattern) }
+    private val MARKED_INLINE_REF_RE by lazy { Regex(MARK_PATTERN + INLINE_REF_RE.pattern) }
 
     private val ENTITIES = mapOf(
       "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to "\u00a0",
@@ -1699,7 +1706,11 @@ private constructor(
       val density = context.density
       val withReferences = context.references.isNotEmpty()
       var cursor = 0
-      for (match in (if (withReferences) INLINE_REF_RE else INLINE_RE).findAll(input)) {
+      val pattern = when {
+        style.highlightMarks -> if (withReferences) MARKED_INLINE_REF_RE else MARKED_INLINE_RE
+        else -> if (withReferences) INLINE_REF_RE else INLINE_RE
+      }
+      for (match in pattern.findAll(input)) {
         if (match.range.first > cursor) appendText(sb, input, cursor, match.range.first, context)
         val escaped = match.groups[1]?.value
         val codeText = match.groups[2]?.value
@@ -1809,6 +1820,10 @@ private constructor(
             if (cleaned.length < bareUrl.length) sb.append(bareUrl, cleaned.length, bareUrl.length)
           }
           entity != null -> sb.append(decodeEntity(entity) ?: match.value)
+          match.value.startsWith("==") -> {
+            appendInline(sb, match.value.substring(2, match.value.length - 2), context, false)
+            sb.setSpan(BackgroundColorSpan(style.highlightBg), start, sb.length, EXCLUSIVE)
+          }
           match.value.startsWith("<br", ignoreCase = true) -> sb.append('\n')
         }
         cursor = match.range.last + 1
@@ -2057,6 +2072,9 @@ internal data class MarkdownStyle(
   val linkColor: Int = 0xFF2563EB.toInt(),
   val linkUnderline: Boolean = false,
   val strikethroughColor: Int = 0xFF71717A.toInt(),
+  /** Draws `==text==` as marked, for a cited passage the reader just jumped to. */
+  val highlightMarks: Boolean = false,
+  val highlightBg: Int = Color.TRANSPARENT,
   val inlineCodeColor: Int = 0xFF27272A.toInt(),
   val inlineCodeFontSize: Float = 14.4f,
   val inlineCodeBg: Int = 0xFFF4F4F5.toInt(),
