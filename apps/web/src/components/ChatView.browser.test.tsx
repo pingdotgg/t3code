@@ -1521,6 +1521,23 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });
 
+it("the breadcrumb of a side chat's subagent opens the side chat it names", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-crumb", 1);
+  const sideChat = { ...threadWithHistory("side-crumb", 1), sideChatOf: parent.id };
+  const subagent = { ...threadWithHistory("agent-crumb", 1), providerSubagentOf: sideChat.id };
+  using _environment = installFakeEnvironment([parent, sideChat, subagent]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${subagent.id}`);
+
+  await userEvent.click(
+    page.getByRole("button", { name: `Open parent thread: ${sideChat.title}`, exact: true }),
+  );
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).not.toBe(`/${ENVIRONMENT_ID}/${subagent.id}`),
+  );
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${sideChat.id}`);
+});
+
 it("a model picked for an existing thread reaches the server before any message is sent", async () => {
   const stored = {
     instanceId: ProviderInstanceId.make("codex"),
