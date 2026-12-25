@@ -254,7 +254,11 @@ interface Wake {
   /** Held shell launches whose end report arrived first; the report already cleared their status. */
   readonly ended: Map<
     string,
-    { readonly status: "completed" | "failed" | "interrupted"; readonly exit?: number }
+    {
+      readonly status: "completed" | "failed" | "interrupted";
+      readonly exit?: number;
+      readonly directory: string;
+    }
   >;
 }
 
@@ -3481,9 +3485,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             event.data.metadata?.["timeout"] !== true
           ) {
             const known = shellInfo.get(shellId);
+            const ended = replaying?.ended.get(shellId);
             shells.set(shellId, {
               state,
-              directory: known?.directory ?? state.directory,
+              directory: known?.directory ?? ended?.directory ?? state.directory,
               turn,
               toolId: event.data.id,
               tool,
@@ -3496,7 +3501,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               output: "",
               cursor: 0,
             });
-            const ended = replaying?.ended.get(shellId);
             const tracked = shells.get(shellId)!;
             tracked.running =
               ended === undefined && (known === undefined || known.status === "running");
@@ -3791,6 +3795,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const exit = known?.exit;
           // A known exit outranks the report, which says "completed" for a timeout.
           heldLaunch(state, id)?.ended.set(id, {
+            directory: known?.directory ?? state.directory,
             status:
               known !== undefined && known.status !== "running"
                 ? known.status === "killed"
