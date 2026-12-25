@@ -148,11 +148,11 @@ const make = Effect.gen(function* () {
           ? {}
           : { initialProviderItemIdentityVersion: itemIdentityVersion }),
       });
-      // An archive or agent change that committed before this session attached did not detach it.
-      const { thread: current } = yield* threadManagement.getThreadRecords(thread.id, []);
-      if (!isCurrentAgent(current, providerThread)) return undefined;
       resumed = yield* session.resumeThread({ ...target, providerThread });
     }
+    // An archive or agent change that committed before this session attached did not detach it.
+    const { thread: current } = yield* threadManagement.getThreadRecords(thread.id, []);
+    if (!isCurrentAgent(current, providerThread)) return undefined;
     if (session.mcpApps?.open !== undefined) {
       yield* session.mcpApps.open({ ...target, appThread: thread, providerThread: resumed });
     }
