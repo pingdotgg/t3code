@@ -63,7 +63,7 @@ import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
-import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
+import { ThreadFilesInspectorPane, ThreadFolderBrowser } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import {
   buildSourceCommentLines,
@@ -423,15 +423,18 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     : slash;
   const fileDirectory = separator > 0 ? absolutePath.slice(0, separator) : cwd;
 
+  const squashedError = fileResult._tag === "Failure" ? Cause.squash(fileResult.cause) : null;
+  const readFailure = isProjectReadFileError(squashedError) ? squashedError.failure : undefined;
+  // A link can name a folder; only the read tells it from a file.
+  if (readFailure === "path_not_file") {
+    return <ThreadFolderBrowser threadRef={threadRef} folder={absolutePath} />;
+  }
   const fileError =
-    fileResult._tag === "Failure"
-      ? (() => {
-          const error = Cause.squash(fileResult.cause);
-          return isProjectReadFileError(error) && error.failure === "binary_file"
-            ? m(msg("This file contains binary data and cannot be shown as text."))
-            : formatQueryError(fileResult.cause);
-        })()
-      : null;
+    fileResult._tag !== "Failure"
+      ? null
+      : readFailure === "binary_file"
+        ? m(msg("This file contains binary data and cannot be shown as text."))
+        : formatQueryError(fileResult.cause);
 
   const menu: MenuItem[] = [
     ...(hasRenderedView

@@ -4,7 +4,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectEntry, ProjectListEntriesResult } from "@t3tools/contracts/project";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import { fileBasename } from "@t3tools/shared/path";
+import { fileBasename, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -200,6 +200,28 @@ export function ThreadFilesInspectorPane(props: {
   );
 }
 
+/** A folder a file link names, in the workspace or not, browsed as its own root like apps/mobile. */
+export function ThreadFolderBrowser(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly folder: string;
+}) {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  return (
+    <ThreadFilesBrowser
+      environmentId={props.threadRef.environmentId}
+      threadId={props.threadRef.threadId}
+      folder={props.folder}
+      initialDirectory=""
+      onOpenFile={(path) =>
+        navigation.push("ThreadFile", {
+          ...props.threadRef,
+          path: resolveWorkspaceFilePath(path, props.folder),
+        })
+      }
+    />
+  );
+}
+
 function initialExpandedSet(
   initialDirectory: string,
   selectedPath: string | null | undefined,
@@ -215,6 +237,8 @@ function initialExpandedSet(
 function ThreadFilesBrowser(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  /** An absolute folder to browse instead of the thread's workspace. */
+  readonly folder?: string;
   readonly initialDirectory: string;
   readonly selectedPath?: string | null;
   readonly onOpenFile: (path: string) => void;
@@ -227,7 +251,9 @@ function ThreadFilesBrowser(props: {
     environmentId: props.environmentId,
     threadId: props.threadId,
   }));
-  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const workspace = useThreadWorkspace(threadRef);
+  const cwd = props.folder ?? workspace.cwd;
+  const projectName = props.folder ?? workspace.projectName;
   const m = useMessages();
   const access = useFilesystemReadAccess(props.environmentId);
   const [query, setQuery] = useState("");
@@ -560,9 +586,10 @@ function ThreadFilesBrowser(props: {
     for (const dir of expandedPaths) loadDirectory(dir, true);
   };
 
+  const titleFolder = props.folder ?? props.initialDirectory;
   const title =
-    props.initialDirectory !== "" && inspectorPane === null
-      ? fileBasename(props.initialDirectory)
+    titleFolder !== "" && inspectorPane === null
+      ? fileBasename(titleFolder)
       : m(msg({ context: "screen title, workspace files" })`Files`);
   const subtitle =
     props.initialDirectory !== "" && inspectorPane === null
