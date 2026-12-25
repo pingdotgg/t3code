@@ -506,7 +506,6 @@ export const layer = Api.make(
         [
           RelayRuntime.runRelayCronPrune,
           RelayRuntime.runRelayCronAccountDeletions,
-          RelayRuntime.runRelayCronTunnelReaper,
           DatabaseHealth.sample({
             // The relay's database is Neon, which has no Planetscale CPU reading.
             planetscale: undefined,

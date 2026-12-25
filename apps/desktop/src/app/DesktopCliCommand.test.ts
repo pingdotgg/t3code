@@ -532,4 +532,97 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(spawned).toEqual(["wsl.exe"]);
       }),
   );
+
+  it.effect("finds and removes a link left by a previous T2 home", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const before = yield* commandIn({ home, baseDir: path.join(home, "old-t2code"), env });
+      const link = (yield* before.install).installedPath;
+
+      const after = yield* commandIn({ home, baseDir: path.join(home, "new-t2code"), env });
+      // A first launch leaves another home's command alone; only Install takes it over.
+      yield* after.installOnFirstLaunch;
+      expect(yield* fs.readLink(link!)).toBe(path.join(home, "old-t2code", "bin", "t2code"));
+      // On PATH, it runs the other home's launcher. Settings offers Install (not Remove, and not
+      // "another t2code runs first"), which updates that link in place.
+      env.PATH = path.dirname(link!);
+      expect(yield* after.state).toMatchObject({ installedPath: null, onPath: false });
+      expect((yield* after.state).shadowedBy).toBeUndefined();
+      env.PATH = "";
+      // Off PATH, Add to PATH would expose the other home's command, not this one.
+      expect((yield* after.state).pathSetup).toBeUndefined();
+      yield* Effect.flip(after.addToPath);
+      expect(yield* fs.exists(path.join(home, ".zshrc"))).toBe(false);
+      // Behind another t2code the install fails, and the old link still works.
+      const shadow = path.join(home, "shadow");
+      yield* fs.makeDirectory(shadow);
+      yield* fs.writeFileString(path.join(shadow, "t2code"), "#!/bin/sh\n", { mode: 0o755 });
+      env.PATH = shadow;
+      yield* Effect.flip(after.install);
+      expect(yield* fs.readLink(link!)).toBe(path.join(home, "old-t2code", "bin", "t2code"));
+      // Install takes it over, also with its folder first on PATH.
+      env.PATH = path.dirname(link!);
+      expect((yield* after.install).installedPath).toBe(link);
+      expect(yield* fs.readLink(link!)).toBe(path.join(home, "new-t2code", "bin", "t2code"));
+      env.PATH = "";
+      yield* after.uninstall;
+      expect(yield* fs.exists(path.join(home, ".local", "bin", "t2code"))).toBe(false);
+      expect(yield* fs.exists(path.join(home, "bin", "t2code"))).toBe(false);
+
+      // A folder already on PATH wins, even written with a trailing slash.
+      env.PATH = `${path.join(home, "bin")}/`;
+      expect((yield* after.install).installedPath).toBe(path.join(home, "bin", "t2code"));
+
+      // An old link of ours is updated where it is, not moved to a folder that may be off PATH.
+      yield* fs.writeFileString(path.join(home, "bin", "t2code.staging"), "mine");
+      yield* fs.remove(path.join(home, "bin", "t2code"));
+      yield* fs.symlink(
+        path.join(home, "old-t2code", "bin", "t2code"),
+        path.join(home, "bin", "t2code"),
+      );
+      env.PATH = "";
+      expect((yield* after.install).installedPath).toBe(path.join(home, "bin", "t2code"));
+      expect(yield* fs.readLink(path.join(home, "bin", "t2code"))).toBe(
+        path.join(home, "new-t2code", "bin", "t2code"),
+      );
+      expect(yield* fs.exists(path.join(home, ".local", "bin", "t2code"))).toBe(false);
+      expect(yield* fs.readFileString(path.join(home, "bin", "t2code.staging"))).toBe("mine");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not claim or remove a Windows PATH entry the user added", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const launcherDir = path.dirname(
+        DesktopCliShim.launcherPath(
+          environmentFor(path, { home, baseDir: path.join(home, ".t2"), platform: "win32" }),
+        ),
+      );
+      const userPath = `C:\\Tools;${launcherDir}`;
+      const { registry, spawner } = fakePowerShell(userPath);
+      const command = yield* commandIn({ home, platform: "win32" }, spawner);
+
+      expect((yield* command.state).installedPath).toBeNull();
+      yield* command.uninstall;
+      expect(registry.path).toBe(userPath);
+
+      // A fresh install beside a standalone t2code.cmd (from `t2code install`), even off PATH, leaves
+      // PATH alone.
+      const besideHome = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(path.join(besideHome, ".local", "bin"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(besideHome, ".local", "bin", "t2code.cmd"),
+        "@echo off\r\n",
+      );
+      const beside = fakePowerShell("C:\\Tools");
+      yield* (yield* commandIn({ home: besideHome, platform: "win32" }, beside.spawner))
+        .installOnFirstLaunch;
+      expect(beside.registry).toMatchObject({ path: "C:\\Tools", writes: 0 });
+    }),
+  );
 });

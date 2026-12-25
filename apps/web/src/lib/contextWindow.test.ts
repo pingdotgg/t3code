@@ -205,4 +205,10 @@ describe("formatContextWindowTokens", () => {
       `${fa.format(200)}k`,
     ]);
   });
+
+  it("uses the formatting locale's decimal separator for fractional values", () => {
+    expect(
+      [1_500, 12_000, 1_500_000].map((value) => formatContextWindowTokens(value, "de")),
+    ).toEqual(["1,5k", "12k", "1,5m"]);
+  });
 });

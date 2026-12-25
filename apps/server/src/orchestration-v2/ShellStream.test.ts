@@ -520,6 +520,69 @@ describe("omitOlderSettledShells", () => {
         expect(omit(all).threads.map((thread) => thread.id)).toContain("thread:import:moved");
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
+
+  it.effect(
+    "keeps older settled threads and idle subagents that host remote tasks when trimming",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const remoteParent = row("remote-parent", 40);
+        const remoteChildParent = shellFixture({
+          id: ThreadId.make("remote-child-parent"),
+          projectId: ProjectId.make("project-a"),
+          lineage: {
+            parentThreadId: ThreadId.make("new-0"),
+            relationshipToParent: "subagent",
+            rootThreadId: ThreadId.make("new-0"),
+          },
+          settledOverride: null,
+          settledAt: null,
+        });
+        const idleChild = shellFixture({
+          id: ThreadId.make("idle-child"),
+          projectId: ProjectId.make("project-a"),
+          lineage: {
+            parentThreadId: ThreadId.make("new-0"),
+            relationshipToParent: "subagent",
+            rootThreadId: ThreadId.make("new-0"),
+          },
+          settledOverride: null,
+          settledAt: null,
+        });
+        const old = row("old", 30);
+        const all = [...newest, old, remoteParent, remoteChildParent, idleChild];
+        const { snapshot } = yield* loadSubscriberShellSnapshot({
+          sql,
+          listShellIndex: Effect.succeed(
+            all.map((thread) => ({
+              ...thread,
+              pinnedAt: null,
+              snoozedUntil: null,
+              mayBeLive: false,
+              hasRemoteTasks: thread.id.startsWith("remote-"),
+            })),
+          ),
+          readThreads: (threadIds) =>
+            Effect.succeed(
+              Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: 0,
+                threads: all.filter((thread) => threadIds?.includes(thread.id) ?? true),
+                archivedThreads: [],
+              }),
+            ),
+          listProjects: Effect.succeed([]),
+          latestSequence: Effect.succeed(0),
+          options: { omitIdleSubagents: true, omitOlderSettled: true },
+        });
+        expect(snapshot.threads.map((thread) => thread.id)).toEqual([
+          ...newest.map((thread) => thread.id),
+          "remote-parent",
+          "remote-child-parent",
+        ]);
+        expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 2 }]);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
 });
 
 describe("shellStreamItemsFromInitialSnapshot", () => {
@@ -776,6 +839,37 @@ describe("dedupeShellEnrichment", () => {
         yield* Stream.fromIterable(values).pipe(dedupeShellEnrichment, Stream.runCollect),
       ).toEqual(values);
     }),
+  );
+
+  it.effect(
+    "keeps initial/resume resolution and real changes but drops sequence-only repeats",
+    () =>
+      Effect.gen(function* () {
+        const repeated = {
+          ...marked,
+          snapshot: { ...marked.snapshot, snapshotSequence: 10, projects: [{ ...project }] },
+        };
+        const progressed = {
+          ...repeated,
+          resolvedRepositoryIdentityRoots: [project.workspaceRoot, "/workspace/b"],
+        };
+        const changed = {
+          ...progressed,
+          snapshot: { ...progressed.snapshot, projects: [{ ...project, title: "Renamed" }] },
+        };
+        const items = yield* Stream.make(
+          initial,
+          marked,
+          repeated,
+          progressed,
+          changed,
+          changed,
+        ).pipe(dedupeShellEnrichment, Stream.runCollect);
+        expect(items).toEqual([initial, marked, progressed, changed]);
+        const resumed = Stream.make(marked, repeated).pipe(dedupeShellEnrichment);
+        expect(yield* Stream.runCollect(resumed)).toEqual([marked]);
+        expect(yield* Stream.runCollect(resumed)).toEqual([marked]);
+      }),
   );
 });
 

@@ -36,6 +36,8 @@ import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { TextGenerationError } from "@t2code/contracts/git";
+import * as Duration from "effect/Duration";
 
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
@@ -1050,4 +1052,437 @@ it.live(
         }).pipe(Effect.provide(layerTaskFolders));
       }),
     ),
+);
+
+const repoCommands =
+  (git: GitVcsDriver.GitVcsDriver["Service"], cwd: string) => (args: ReadonlyArray<string>) =>
+    git.execute({ operation: "launch-test", cwd, args });
+
+const launchFromBase = (fixture: ReturnType<typeof makeLaunchFixture>, baseRef: string) =>
+  Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:base-fallback",
+        thread: "thread:launch:base-fallback",
+        message: "Build the feature",
+        workspace: { type: "worktree", baseRef, branch: "feature", startFromOrigin: true },
+      }),
+    );
+    const projection = yield* preparationSettled(launched.threadId);
+    assert.equal(projection.runs[0]?.status, "starting");
+    return projection;
+  }).pipe(Effect.provide(fixture.layer));
+
+it.live("re-bases a stored base that no longer exists on the remote default branch", () =>
+  withGitRepo("launch-base-fallback-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const command = repoCommands(git, repo);
+      const remote = `${tmp}/remote.git`;
+      yield* command(["branch", "beta"]);
+      yield* command(["init", "--bare", remote]);
+      yield* command(["remote", "add", "origin", remote]);
+      yield* command(["push", "-u", "origin", "beta"]);
+      yield* command(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/beta"]);
+      const remoteHead = (yield* command(["rev-parse", "beta"])).stdout.trim();
+      yield* command(["checkout", "--detach"]);
+      yield* command(["commit", "--allow-empty", "-m", "local only"]);
+
+      const projection = yield* launchFromBase(makeLaunchFixture({ workspaceRoot: repo }), "main");
+      assert.equal(
+        (yield* repoCommands(
+          git,
+          projection.thread.worktreePath!,
+        )(["rev-parse", "HEAD"])).stdout.trim(),
+        remoteHead,
+      );
+    }),
+  ),
+);
+
+it.live("keeps a `:/` commit-search base instead of re-basing", () =>
+  withGitRepo("launch-base-fallback-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const command = repoCommands(git, repo);
+      yield* command(["commit", "--allow-empty", "-m", "searched base"]);
+      const searchedHead = (yield* command(["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(["commit", "--allow-empty", "-m", "later work"]);
+
+      const projection = yield* launchFromBase(
+        makeLaunchFixture({ workspaceRoot: repo }),
+        ":/searched",
+      );
+      assert.equal(
+        (yield* repoCommands(
+          git,
+          projection.thread.worktreePath!,
+        )(["rev-parse", "HEAD"])).stdout.trim(),
+        searchedHead,
+      );
+    }),
+  ),
+);
+
+it.live("names the missing base branch when a worktree cannot be created from it", () =>
+  withGitRepo("launch-missing-base-", ({ repo }) =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const error = yield* launches
+          .checkWorktreeBase({
+            projectId,
+            workspaceStrategy: {
+              type: "worktree",
+              baseRef: "master",
+              startFromOrigin: false,
+            },
+          })
+          .pipe(Effect.flip);
+        if (error._tag !== "ThreadLaunchBaseRefError") {
+          assert.fail(`expected ThreadLaunchBaseRefError, got ${error._tag}`);
+        }
+        assert.equal(
+          error.message,
+          `Base ref "master" does not resolve to a commit in project "Project" (${repo}).`,
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.effect("a run that was not asked for a result rejects a submission", () => {
+  const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:no-output:launch",
+        thread: "thread:no-output",
+        message: "Just talk",
+      }),
+    );
+    const rejected = yield* threads
+      .submitRunOutput({
+        threadId: launched.threadId,
+        commandId: CommandId.make("command:no-output:submit"),
+        json: "{}",
+      })
+      .pipe(Effect.flip);
+    assert.include(rejected.message, "not asked for a result");
+  }).pipe(Effect.provide(fixture.layer));
+});
+
+it.effect.each([" /COMPACT "])(
+  "uses the first conversation message for a title after %s",
+  (nativeCommand) =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const launched = yield* launches.launch({
+          ...launchInput({
+            command: "compact-title",
+            thread: "compact-title-thread",
+            message: nativeCommand,
+          }),
+          generateTitle: true,
+        });
+        assert.isUndefined(
+          (yield* threads.getThreadProjection(launched.threadId)).thread.titleRegeneration,
+        );
+        assert.isNull((yield* threads.getThreadProjection(launched.threadId)).thread.lastVisitedAt);
+        assert.isFalse(
+          (yield* outbox.listByCommandId(CommandId.make("compact-title"))).some(
+            (effect) => effect.request.type === "thread-title.generate",
+          ),
+        );
+        const commandId = CommandId.make("compact-title-conversation");
+        const messageId = MessageId.make("compact-title-conversation-message");
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId,
+          threadId: launched.threadId,
+          messageId,
+          createdBy: "user",
+          creationSource: "web",
+          text: "Fix the failing parser",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+        });
+        assert.equal(
+          (yield* threads.getThreadProjection(launched.threadId)).thread.titleRegeneration
+            ?.requestId,
+          commandId,
+        );
+        assert.deepEqual(
+          (yield* outbox.listByCommandId(commandId))
+            .filter((effect) => effect.request.type === "thread-title.generate")
+            .map((effect) => effect.request),
+          [{ type: "thread-title.generate", kind: { type: "initial", messageId } }],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
+it.effect("rejects a server-allocated launch replay with a mismatching thread id", () => {
+  const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const { threadId: _unusedThreadId, ...rest } = launchInput({
+      command: "command:launch:allocated-mismatch",
+      thread: "unused",
+      message: "Mismatch",
+    });
+    const first = yield* launches.launch(rest);
+    const failed = yield* launches
+      .launch({
+        ...rest,
+        threadId: ThreadId.make("thread:launch:allocated-mismatch"),
+      })
+      .pipe(Effect.flip);
+    assert.notEqual(first.threadId, ThreadId.make("thread:launch:allocated-mismatch"));
+    if (failed._tag !== "ThreadLaunchError") {
+      assert.fail(`expected ThreadLaunchError, got ${failed._tag}`);
+    }
+    assert.equal(failed.operation, "create-thread");
+    assert.include(String(failed.cause), "cannot be replayed");
+  }).pipe(Effect.provide(fixture.layer));
+});
+
+it.effect("does not treat an unrelated accepted command receipt as a launch", () => {
+  const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const threadId = ThreadId.make("thread:launch:unrelated-receipt");
+    yield* threads.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("command:launch:unrelated-receipt:create"),
+      threadId,
+      projectId,
+      title: "Existing",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:launch:unrelated-receipt"),
+      threadId,
+      expectedEmpty: true,
+    });
+    const { threadId: _unusedThreadId, ...rest } = launchInput({
+      command: "command:launch:unrelated-receipt",
+      thread: "unused",
+      message: "Should not become a launch",
+    });
+    const failed = yield* launches.launch(rest).pipe(Effect.flip);
+    if (failed._tag !== "ThreadLaunchError") {
+      assert.fail(`expected ThreadLaunchError, got ${failed._tag}`);
+    }
+    assert.equal(failed.operation, "create-thread");
+    assert.include(String(failed.cause), "cannot be replayed");
+    const projection = yield* threads.getThreadProjection(threadId);
+    assert.equal(projection.messages.length, 0);
+    assert.equal(projection.runs.length, 0);
+  }).pipe(Effect.provide(fixture.layer));
+});
+
+it.live("does not let a failing same-command caller strand a concurrent durable launch", () =>
+  withGitRepo("launch-failed-owner-race-", ({ repo }) =>
+    Effect.gen(function* () {
+      const setupEntered = yield* Deferred.make<void>();
+      const allowSetup = yield* Deferred.make<void>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: () =>
+          Deferred.succeed(setupEntered, undefined).pipe(
+            Effect.andThen(Deferred.await(allowSetup)),
+            Effect.as({ status: "no-script" as const }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const command = "command:launch:failed-owner-race";
+        const [failed, launched] = yield* Effect.all(
+          [
+            launches
+              .launch({
+                ...launchInput({
+                  command,
+                  thread: "thread:launch:failed-owner-race",
+                  message: "This invalid reuse fails",
+                  workspace: { type: "worktree", baseRef: "main" },
+                }),
+                reuseExistingThread: true,
+              })
+              .pipe(Effect.exit),
+            launches.launch(
+              launchInput({
+                command,
+                thread: "thread:launch:successful-peer",
+                message: "This peer persists",
+                workspace: { type: "worktree", baseRef: "main" },
+              }),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.isTrue(Exit.isFailure(failed));
+        assert.equal(launched.projection.runs[0]?.status, "preparing");
+        const entered = yield* Deferred.await(setupEntered).pipe(
+          Effect.timeoutOption(Duration.seconds(2)),
+        );
+        assert.isTrue(Option.isSome(entered));
+        assert.equal(fixture.setupCalls.length, 1);
+        yield* Deferred.succeed(allowSetup, undefined);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.effect(
+  "does not report a retry as resumed when the earlier attempt only claimed the thread",
+  () =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({ workspaceRoot: "/repo" });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const input = launchInput({
+          command: "command:launch:claimed-only",
+          thread: "thread:launch:claimed-only",
+          message: "Counted once",
+        });
+        yield* threads.dispatch({
+          type: "thread.create",
+          commandId: input.commandId,
+          threadId: input.threadId!,
+          projectId: input.projectId,
+          title: input.title,
+          modelSelection: input.modelSelection,
+          runtimeMode: input.runtimeMode,
+          interactionMode: input.interactionMode,
+          branch: null,
+          worktreePath: null,
+          createdBy: input.createdBy,
+          creationSource: input.creationSource,
+        });
+        const retried = yield* launches.launch(input);
+        assert.isFalse(retried.resumed);
+        assert.isTrue((yield* launches.launch(input)).resumed);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
+it.live("tells the thread when its worktree branch could not be renamed", () =>
+  withGitRepo("launch-rename-fails-", ({ repo }) =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        generateBranchName: () =>
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateBranchName",
+              detail: "Failed to spawn Codex CLI process",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:rename-fails",
+            thread: "thread:rename-fails",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        yield* tracker.stream({ threadId: launched.threadId }).pipe(
+          Stream.filter((snapshot) => snapshot?.phase === "done"),
+          Stream.runHead,
+        );
+        const projection = yield* threads.getThreadProjection(launched.threadId);
+        const notice = projection.turnItems.find((item) => item.type === "system_notice");
+        assert.equal(
+          notice?.type === "system_notice" ? notice.runId : null,
+          projection.runs[0]?.id,
+        );
+        assert.include(
+          notice?.type === "system_notice" ? notice.message : "",
+          `stays ${projection.thread.branch}. Text generation failed in generateBranchName: Failed to spawn Codex CLI process`,
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.effect(
+  "gives a worktree child the repositories of its parent's task folder, or refuses none",
+  () =>
+    Effect.gen(function* () {
+      const workspaceRoot = "/repo";
+      const plans: Array<ReadonlyArray<{ readonly path: string }> | undefined> = [];
+      const planOf = (repositories: ReadonlyArray<string>) => ({
+        projectId,
+        projectRoot: workspaceRoot,
+        projectIsRepository: false,
+        anchor: workspaceRoot,
+        repositories: repositories.map((path) => ({ name: path, path })),
+        trackedRepositories: Array.from({ length: 9 }, (_, index) => `/repo/r${index}`),
+        laysOutFolder: false,
+      });
+      const fixture = makeLaunchFixture({
+        workspaceRoot,
+        taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+          find: (target) =>
+            Effect.succeed(
+              target === "/task/repo"
+                ? {
+                    root: "/task",
+                    projectId,
+                    projectRoot: workspaceRoot,
+                    anchor: "/",
+                    projectPath: "/task/repo",
+                    projectIsWorktree: false,
+                    repositories: [
+                      { repositoryPath: "/repo/r1", worktreePath: "/task/repo/r1", name: "r1" },
+                    ],
+                  }
+                : null,
+            ),
+          plan: (input) =>
+            Effect.sync(() => {
+              plans.push(input.repositories);
+              return planOf((input.repositories ?? []).map((repository) => repository.path));
+            }),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        assert.deepEqual(
+          yield* launches.childWorktreeRepositories({
+            projectId,
+            parentWorktreePath: "/task/repo",
+          }),
+          [{ path: "/repo/r1" }],
+        );
+        // Nine repositories are more than the default takes, so a parent outside a task folder gets an error.
+        const refused = yield* launches
+          .childWorktreeRepositories({ projectId, parentWorktreePath: null })
+          .pipe(Effect.flip);
+        assert.include(refused.detail, "9 repositories");
+        assert.deepEqual(plans, [[{ path: "/repo/r1" }], undefined]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
 );

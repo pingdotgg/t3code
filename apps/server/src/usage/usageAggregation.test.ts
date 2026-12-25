@@ -227,6 +227,15 @@ describe("UsageAggregator", () => {
       ["other", 1, ["session-a"]],
     ]);
   });
+
+  it("counts tokens but not cost for a model with no rate", () => {
+    const result = aggregate([record({ model: "kimi-k3" })]);
+
+    expect(result.buckets[0]?.costUsd).toBe(0);
+    expect(result.buckets[0]?.costSource).toBe("unpriced");
+    expect(result.buckets[0]?.unpricedRecords).toBe(1);
+    expect(result.buckets[0]?.totals.outputTokens).toBe(50);
+  });
 });
 
 describe("makeUsageDayFormatter", () => {

@@ -328,3 +328,13 @@ describe("pull request merge method", () => {
     expect(resolveMergeMethod(detail, null, null, null)).toBe("merge");
   });
 });
+
+describe("pull request actions", () => {
+  it("resolves merge method from selection, project default, saved preference, then allowed fallback", () => {
+    const detail = actionDetail();
+    expect(resolveMergeMethod(detail, "rebase", "merge", "merge")).toBe("rebase");
+    expect(resolveMergeMethod(detail, null, "rebase", "merge")).toBe("rebase");
+    expect(resolveMergeMethod(detail, null, "squash", "rebase")).toBe("rebase");
+    expect(resolveMergeMethod(detail, null, null, null)).toBe("merge");
+  });
+});

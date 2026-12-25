@@ -1485,3 +1485,36 @@ it.effect.each(["events", "receipts"] as const)(
       }).pipe(Effect.provide(maintenanceLayer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect.each([false, true])(
+  "keeps the anchor a retained stream head borrows from (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const eventStore = yield* EventStore.EventStoreV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:prune-head");
+      yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
+      yield* sink.write({ events: subagentEvents(threadId, now, 0) });
+      // The stream's newest row borrows prompt A, so it is kept below the boundary.
+      yield* sink.write({ events: subagentEvents(threadId, now, 0, "repeat") });
+      yield* prune();
+      yield* TestClock.adjust("1 day");
+      assert.isAbove((yield* prune()).deletedEventCount, 0);
+
+      assert.include(
+        yield* remainingEventIds(threadId),
+        "event:turn-item-compaction:subagent-item:0",
+      );
+      const stored = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
+      const head = Array.from(stored).at(-1)?.event;
+      assert.deepEqual(
+        head?.type === "turn-item.updated" && head.payload.type === "subagent"
+          ? head.payload.prompt
+          : null,
+        "Review prompt A. ".repeat(40),
+      );
+    }).pipe(Effect.provide(layerTest)),
+);

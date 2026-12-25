@@ -97,3 +97,18 @@ describe("ruby annotations inside emphasis", () => {
     expect(render(markdown)).toBe(expected);
   });
 });
+
+describe("bare URLs next to CJK text", () => {
+  it.each([
+    [
+      "参考链接：https://github.com/pingdotgg/t3code",
+      "参考链接：<https://github.com/pingdotgg/t3code>",
+    ],
+    [
+      "详见 https://github.com/pingdotgg/t3code，这里有说明",
+      "详见 <https://github.com/pingdotgg/t3code>，这里有说明",
+    ],
+  ])("are wrapped for the native renderer: %s", (markdown, expected) => {
+    expect(render(markdown)).toBe(expected);
+  });
+});

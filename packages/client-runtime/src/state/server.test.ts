@@ -35,6 +35,13 @@ import {
   withFetchedWorkspaceSnapshots,
 } from "./environmentServers.ts";
 import { applyServerConfigProjection } from "./serverConfigProjection.ts";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import { matchesServerUpdateResumeEvent } from "./server.ts";
+import { serverUpdateStateForProgressEvent } from "./server.ts";
+import { serverUpdateStateForServerVersion } from "./server.ts";
+import { waitForNextEnvironmentReconnect } from "./server.ts";
+import { runDesktopCommitWithReconnectObserver } from "./server.ts";
 
 const CONFIG = {
   availableEditors: [],
@@ -108,6 +115,75 @@ describe("update restart reconnect nudges", () => {
       });
 
       expect(yield* Ref.get(retries)).toBe(1);
+    }),
+  );
+
+  it.effect("retries once per backoff entry instead of only the first", () =>
+    Effect.gen(function* () {
+      const retries = yield* Ref.make(0);
+      const states = [
+        { phase: "backoff" },
+        { phase: "connecting" },
+        { phase: "backoff" },
+        { phase: "backoff" },
+      ];
+
+      yield* nudgeReconnectDuringUpdateRestart({
+        stateChanges: Stream.fromIterable(states),
+        retryNow: Ref.update(retries, (count) => count + 1),
+        interval: Duration.zero,
+      });
+
+      expect(yield* Ref.get(retries)).toBe(3);
+    }),
+  );
+
+  it.effect("arms the retry observer before a commit can disconnect", () =>
+    Effect.gen(function* () {
+      const allowSubscription = yield* Deferred.make<void>();
+      const subscriptionStarted = yield* Deferred.make<void>();
+      const states = yield* Queue.unbounded<{ readonly phase: string }>();
+      const commits = yield* Ref.make(0);
+      const disconnect = new RpcClientError.RpcClientError({
+        reason: new Socket.SocketCloseError({ code: 1006 }),
+      });
+      const stateChanges = Stream.unwrap(
+        Deferred.succeed(subscriptionStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(allowSubscription)),
+          Effect.as(Stream.fromQueue(states)),
+        ),
+      );
+      const retry = yield* runDesktopCommitWithReconnectObserver(
+        stateChanges,
+        Ref.update(commits, (count) => count + 1).pipe(
+          Effect.andThen(Queue.offerAll(states, [{ phase: "backoff" }, { phase: "connected" }])),
+          Effect.andThen(Effect.fail(disconnect)),
+        ),
+      ).pipe(Effect.flip, Effect.forkChild);
+
+      yield* Deferred.await(subscriptionStarted);
+      expect(yield* Ref.get(commits)).toBe(0);
+      yield* Deferred.succeed(allowSubscription, undefined);
+      yield* Queue.offer(states, { phase: "connected" });
+
+      expect(yield* Fiber.join(retry)).toBe(disconnect);
+      expect(yield* Ref.get(commits)).toBe(1);
+    }),
+  );
+
+  it.effect("observes a fast reconnect even when the caller awaits it later", () =>
+    Effect.gen(function* () {
+      const states = yield* Queue.unbounded<{ readonly phase: string }>();
+      const reconnected = yield* waitForNextEnvironmentReconnect(Stream.fromQueue(states)).pipe(
+        Effect.forkChild,
+      );
+      yield* Queue.offerAll(states, [
+        { phase: "connected" },
+        { phase: "backoff" },
+        { phase: "connected" },
+      ]);
+
+      yield* Fiber.join(reconnected);
     }),
   );
 });
@@ -242,7 +318,7 @@ describe("server state projection", () => {
 
   it("splits a trailing T2 docs More info link and rejects other or unsafe URLs", () => {
     const url =
-      "https://github.com/pingdotgg/t3code/blob/main/docs/user/updating.md#update-refused-old-service-launcher";
+      "https://github.com/ashutoshpw/t2code/blob/main/docs/user/updating.md#update-refused-old-service-launcher";
     expect(splitMoreInfoLink(`Server update failed: Restart first. More info: ${url}`)).toEqual({
       text: "Server update failed: Restart first.",
       moreInfoUrl: url,
@@ -261,10 +337,10 @@ describe("server state projection", () => {
     });
     expect(
       splitMoreInfoLink(
-        "Failed. More info: https://github.com/pingdotgg/t3code/blob/main/docs/../../evil",
+        "Failed. More info: https://github.com/ashutoshpw/t2code/blob/main/docs/../../evil",
       ),
     ).toEqual({
-      text: "Failed. More info: https://github.com/pingdotgg/t3code/blob/main/docs/../../evil",
+      text: "Failed. More info: https://github.com/ashutoshpw/t2code/blob/main/docs/../../evil",
       moreInfoUrl: null,
     });
   });
@@ -419,6 +495,125 @@ describe("server state projection", () => {
 
     // A fresh scan drops the cwd's other provider snapshots, as the server does.
     expect(record(fetched, claude, true, [])).toEqual([]);
+  });
+
+  it("keeps published themes across a reconnect snapshot", () => {
+    const themes = [
+      {
+        id: "nightfall",
+        name: "Nightfall",
+        appearance: "dark",
+        canvas: "#1a1b26",
+        accent: "#7aa2f7",
+      },
+    ] as const;
+
+    const withThemes = applyServerConfigProjection(
+      applyServerConfigProjection(Option.none(), { version: 1, type: "snapshot", config: CONFIG }),
+      { version: 1, type: "environmentThemesUpdated", payload: { themes } },
+    );
+    expect(Option.getOrThrow(withThemes).config.environmentThemes).toEqual(themes);
+
+    const afterReconnect = applyServerConfigProjection(withThemes, {
+      version: 1,
+      type: "snapshot",
+      config: CONFIG,
+    });
+    expect(Option.getOrThrow(afterReconnect).config.environmentThemes).toEqual(themes);
+  });
+
+  it("requires tokenless desktop updates to reach the target version", () => {
+    const ready = (serverVersion: string) =>
+      ({
+        version: 1 as const,
+        sequence: 1,
+        type: "ready" as const,
+        payload: {
+          at: "2026-09-01T00:00:00.000Z",
+          environment: { serverVersion },
+        },
+      }) as Parameters<typeof matchesServerUpdateResumeEvent>[1];
+
+    expect(
+      matchesServerUpdateResumeEvent(
+        { targetVersion: "0.0.31", method: "desktop-app" },
+        ready("0.0.30"),
+      ),
+    ).toBe(false);
+    expect(
+      matchesServerUpdateResumeEvent(
+        {
+          targetVersion: "0.0.31",
+          method: "desktop-app",
+          desktopUpdateToken: "update-1",
+        },
+        ready("0.0.30"),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps active update state and hides stale failures after a version change", () => {
+    const running = {
+      status: "running" as const,
+      stage: "resuming" as const,
+      fromVersion: "0.0.30",
+      targetVersion: "0.0.31",
+    };
+    const failed = {
+      status: "failed" as const,
+      stage: "installing" as const,
+      fromVersion: "0.0.30",
+      targetVersion: "0.0.31",
+      message: "Install failed.",
+    };
+
+    expect(serverUpdateStateForServerVersion(running, "0.0.31")).toBe(running);
+    expect(serverUpdateStateForServerVersion(failed, "0.0.30")).toBe(failed);
+    expect(serverUpdateStateForServerVersion(failed, null)).toBe(failed);
+    expect(serverUpdateStateForServerVersion(failed, "0.0.31")).toEqual({ status: "idle" });
+  });
+
+  it("projects streamed update milestones into the shared operation state", () => {
+    expect(
+      serverUpdateStateForProgressEvent("0.0.30", "0.0.31", {
+        type: "progress",
+        stage: "installing",
+      }),
+    ).toEqual({
+      status: "running",
+      stage: "installing",
+      fromVersion: "0.0.30",
+      targetVersion: "0.0.31",
+    });
+    expect(
+      serverUpdateStateForProgressEvent("0.0.30", "0.0.31", {
+        type: "complete",
+        result: { targetVersion: "0.0.31", method: "respawn" },
+      }),
+    ).toEqual({
+      status: "running",
+      stage: "resuming",
+      fromVersion: "0.0.30",
+      targetVersion: "0.0.31",
+    });
+    expect(
+      serverUpdateStateForProgressEvent("0.0.30", "0.0.31", {
+        type: "complete",
+        result: { targetVersion: "0.0.31", method: "boot-service", updateId: "update-1" },
+      }),
+    ).toEqual({
+      status: "running",
+      stage: "resuming",
+      fromVersion: "0.0.30",
+      targetVersion: "0.0.31",
+      updateId: "update-1",
+    });
+    expect(
+      serverUpdateStateForProgressEvent("0.0.30", "0.0.31", {
+        type: "complete",
+        result: { targetVersion: "0.0.31", method: "desktop-app", desktopUpdateToken: "token" },
+      }).stage,
+    ).toBe("installing");
   });
 });
 

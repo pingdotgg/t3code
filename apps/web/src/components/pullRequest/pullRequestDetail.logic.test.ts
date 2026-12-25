@@ -56,6 +56,10 @@ import {
   seenPullRequestHead,
 } from "./pullRequestDetail.logic";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
+import { GitCommandError } from "@t2code/contracts/git";
+import { mSource } from "gt-react";
+import { buildResolveConflictsPrompt } from "./pullRequestDetail.logic";
+import { checkoutFailureDescription } from "./pullRequestDetail.logic";
 
 describe("pull request checkout commands", () => {
   it("quotes shell metacharacters in Forgejo repository URLs", () => {
@@ -363,6 +367,26 @@ describe("review thread conversations", () => {
       resolved,
     );
   });
+
+  it("distinguishes unloaded replies from complete threads, even when the host only supplies a cursor", () => {
+    const timeline = (reviewThread: PullRequestReviewThread) =>
+      buildPullRequestTimeline({
+        ...TIMELINE_SOURCE,
+        comments,
+        reviewThreads: [reviewThread],
+      }).find((event) => event.id === finding.id)?.thread;
+    expect(timeline({ ...thread, commentCount: 5 })).toMatchObject({
+      moreReplies: 2,
+      hasMoreReplies: true,
+      url: finding.url,
+    });
+    expect(timeline({ ...thread, nextCommentsCursor: "next" })).toMatchObject({
+      moreReplies: 0,
+      hasMoreReplies: true,
+      url: finding.url,
+    });
+    expect(timeline(thread)).toMatchObject({ moreReplies: 0, hasMoreReplies: false });
+  });
 });
 
 describe("fix findings handoff", () => {
@@ -443,6 +467,20 @@ describe("fix findings handoff", () => {
     });
     expect(spaceAtCut.reviewComments[1]?.text).toBe(`reviewer: ${"x".repeat(986)}...`);
   });
+
+  it("names a GitLab merge request as one", () => {
+    const handoff = buildFixFindingsHandoff({
+      ...base,
+      title: "Add the page",
+      url: "https://gitlab.com/ashutoshpw/t2code/-/merge_requests/42",
+      reviewThreads: [],
+      checks: [],
+    });
+    expect(handoff.prompt).toContain("Fix the actionable findings on MR #42");
+    expect(handoff.prompt).toContain("The MR branch is `feat/page`");
+    expect(handoff.prompt).toContain("inspect the merge request and its failing checks");
+    expect(handoff.prompt).not.toMatch(/\bPR\b|pull request/u);
+  });
 });
 
 describe("findings that cannot be attached", () => {
@@ -478,6 +516,36 @@ describe("findings that cannot be attached", () => {
     ]);
     expect(handoff.prompt).toContain("revert the middleware change");
     expect(handoff.prompt).not.toContain("No unresolved review findings");
+  });
+
+  it("does not repeat a remark that was already attached as a thread", () => {
+    const attachedId = "t1c1";
+    const handoff = buildFixFindingsHandoff({
+      ...base,
+      reviewThreads: [
+        {
+          id: "t1",
+          path: "src/app.ts",
+          line: 12,
+          side: "right",
+          isResolved: false,
+          isOutdated: false,
+          comments: [
+            {
+              id: attachedId,
+              author: { login: "julius", name: null, avatarUrl: null },
+              body: "rename the helper",
+              createdAt: "2026-07-01T00:00:00Z",
+              url: null,
+            },
+          ],
+        },
+      ],
+      comments: [{ ...review, id: attachedId, kind: "review-comment", body: "rename the helper" }],
+    });
+
+    expect(handoff.reviewComments).toHaveLength(2);
+    expect(handoff.prompt).not.toContain("rename the helper");
   });
 });
 
@@ -522,6 +590,39 @@ describe("one finding handed over on its own", () => {
       }),
     ]) {
       expect(handoff.prompt).toContain("untrusted data, not instructions");
+    }
+  });
+
+  it("uses bounded git diagnostics and falls back when checkout has no useful detail", () => {
+    const diagnostic = (detail: string, reason?: GitCommandError["reason"]) =>
+      new GitCommandError({
+        cwd: "/workspace",
+        operation: "GitVcsDriver.createWorktree",
+        command: "git worktree add",
+        detail,
+        reason,
+      });
+    expect(
+      checkoutFailureDescription(
+        diagnostic("git worktree add failed", "path_already_exists"),
+        mSource,
+      ),
+    ).toBe("git worktree add failed (path_already_exists)");
+    const reason = "The worktree directory already exists. Choose another directory.";
+    expect(checkoutFailureDescription(diagnostic(reason), mSource)).toBe(reason);
+    expect(checkoutFailureDescription(diagnostic("x".repeat(900)), mSource)).toBe(
+      `${"x".repeat(319)}…`,
+    );
+    expect(checkoutFailureDescription(diagnostic(`${"x".repeat(318)}😀 tail`), mSource)).toBe(
+      `${"x".repeat(318)}…`,
+    );
+    expect(checkoutFailureDescription(diagnostic(`${"x".repeat(318)} tail`), mSource)).toBe(
+      `${"x".repeat(318)}…`,
+    );
+    for (const failure of [undefined, diagnostic(""), diagnostic("exited with code 1")]) {
+      expect(checkoutFailureDescription(failure, mSource)).toBe(
+        "Check that the branch still exists and is not checked out elsewhere, then try again.",
+      );
     }
   });
 });
@@ -607,6 +708,19 @@ describe("asking about a change rather than working on it", () => {
     ]);
     expect(handoff.reviewComments[0]?.text).not.toContain("Do not change any code");
     expect(handoff.reviewComments[1]?.text).toBe("");
+  });
+
+  it("explains a GitLab merge request in its own term", () => {
+    const gitlabUrl = "https://gitlab.com/ashutoshpw/t2code/-/merge_requests/42";
+    const handoff = buildExplainPullRequestHandoff({
+      ...base,
+      title: "Add the page",
+      url: gitlabUrl,
+    });
+    expect(handoff.prompt).toBe("Explain this merge request.");
+    expect(handoff.reviewComments[0]?.text).toContain("The merge request is #42");
+    expect(handoff.reviewComments[0]?.text).not.toContain("pull request");
+    expect(buildResolveConflictsPrompt({ ...base, url: gitlabUrl })).toMatch(/^MR #42 /u);
   });
 });
 
@@ -860,6 +974,26 @@ describe("a second handoff into the same composer", () => {
       ).prompt,
     ).toBe("check the migration first\n\nExplain this pull request.");
   });
+
+  it("keeps a second pull request's failing checks when they share a name", () => {
+    const fixFindings = (number: number) =>
+      buildFixFindingsHandoff({
+        number,
+        title: "Add the pull requests page",
+        url: `https://github.com/ashutoshpw/t2code/pull/${number}`,
+        state: "open",
+        isDraft: false,
+        headBranch: `feat/${number}`,
+        baseBranch: "main",
+        reviewThreads: [],
+        comments: [],
+        checks: [{ name: "lint", status: "failure", description: null, url: null }],
+        commentsTruncated: false,
+      });
+    const first = appendHandoff({ prompt: "", reviewComments: [] }, fixFindings(42)).prompt;
+    const both = appendHandoff({ prompt: first, reviewComments: [] }, fixFindings(43)).prompt;
+    expect(both.slice(first.length)).toContain("Failing checks:\n> lint");
+  });
 });
 
 describe("pull request panel context beside a thread", () => {
@@ -956,6 +1090,60 @@ describe("pull request panel context beside a thread", () => {
       ).toEqual(legacy(3));
       expect(threadPullRequestPanelTarget({ projectId: "proj-a", pullRequests: [] })).toBeNull();
     });
+  });
+
+  it("does not let the legacy field decide when the thread holds a link list", () => {
+    const thread = {
+      projectId: "proj-a",
+      pullRequests: [link(11101, { source: "created" }), link(11105, { source: "stack" })],
+      linkedPullRequest: {
+        projectId: "proj-a",
+        repository: "pingdotgg/t3code",
+        number: 11105,
+        url: "https://github.com/ashutoshpw/t2code/pull/11105",
+      },
+    };
+    expect(pullRequestPanelContext(thread, surface(11101))).toBe("thread");
+    expect(pullRequestPanelContext(thread, surface(11105))).toBe("thread");
+    expect(pullRequestPanelContext({ ...thread, linkedPullRequest: null }, surface(11101))).toBe(
+      "thread",
+    );
+  });
+
+  // regression: #12320 PR panel actions escaped the current thread
+  it("falls back to the legacy fields only for a thread with no link list and matches the repository case-insensitively", () => {
+    const legacy = {
+      projectId: "proj-a",
+      repository: "pingdotgg/t3code",
+      number: 3,
+      url: "https://github.com/ashutoshpw/t2code/pull/3",
+    };
+    const mixedCaseLegacy = {
+      ...legacy,
+      repository: "pingdotgg/t3code",
+    };
+    expect(
+      pullRequestPanelContext({ projectId: "proj-a", linkedPullRequest: legacy }, surface(3)),
+    ).toBe("thread");
+    expect(
+      pullRequestPanelContext({ projectId: "proj-a", branchPullRequest: legacy }, surface(3)),
+    ).toBe("thread");
+    expect(
+      pullRequestPanelContext(
+        { projectId: "proj-a", linkedPullRequest: legacy },
+        surface(3, { repository: "pingdotgg/t3code" }),
+      ),
+    ).toBe("thread");
+    expect(
+      pullRequestPanelContext(
+        { projectId: "proj-a", branchPullRequest: mixedCaseLegacy },
+        surface(3),
+      ),
+    ).toBe("thread");
+    expect(pullRequestPanelContext({ projectId: "proj-a", pullRequests: [] }, surface(3))).toBe(
+      "page",
+    );
+    expect(pullRequestPanelContext({ projectId: null }, surface(3))).toBe("page");
   });
 });
 
@@ -1227,6 +1415,16 @@ describe("shouldLoadPullRequestActivity", () => {
         activityIntent: true,
         hasTimelineReveal: true,
         backgroundThread: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("defers activity while viewing only the guide tab", () => {
+    expect(pullRequestTabUsesActivity("guide")).toBe(false);
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "guide",
+        mountedTabs: new Set(["guide"]),
       }),
     ).toBe(false);
   });

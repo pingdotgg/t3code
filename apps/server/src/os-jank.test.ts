@@ -22,6 +22,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The fake login shell is a script the real probe spawns.
 import * as NodePath from "node:path";
+import { hydratePosixHome } from "./os-jank.ts";
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "keeps the event loop free while the login shell runs",
@@ -265,3 +266,31 @@ it.effect("adds a directory an installer wrote to the registry after launch", ()
     assert.deepEqual(env, { PATH: `C:\\Tools;C:\\Windows;${installed}` });
   }),
 );
+
+it("hydrates HOME independently of a blank process HOME", () => {
+  const originalHome = process.env.HOME;
+  const env: NodeJS.ProcessEnv = { HOME: " " };
+
+  try {
+    process.env.HOME = " ";
+    hydratePosixHome(env);
+  } finally {
+    if (originalHome === undefined) {
+      delete process.env.HOME;
+    } else {
+      process.env.HOME = originalHome;
+    }
+  }
+
+  assert.equal(env.HOME, NodeOS.userInfo().homedir);
+});
+
+it("preserves an explicitly configured HOME", () => {
+  const env: NodeJS.ProcessEnv = { HOME: "/custom/home" };
+
+  hydratePosixHome(env, () => {
+    throw new Error("HOME lookup should not run");
+  });
+
+  assert.equal(env.HOME, "/custom/home");
+});

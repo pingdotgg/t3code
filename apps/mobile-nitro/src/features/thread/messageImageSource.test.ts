@@ -228,4 +228,15 @@ describe("data image URI decoding", () => {
       ),
     ).toBe("<svg width='100%' fill='#f00'></svg>");
   });
+
+  it("decodes base64 raster data URIs and percent-encoded SVG data URIs", () => {
+    const bytes = decodeDataImageUri("data:image/png;base64,SGVsbG8=");
+    expect(bytes).not.toBeNull();
+    expect(new TextDecoder().decode(new Uint8Array(bytes!))).toBe("Hello");
+
+    const svg = decodeInlineSvgDataUrl(
+      "data:image/svg+xml,%3Csvg%20width%3D%2210%22%20height%3D%2210%22%2F%3E",
+    );
+    expect(svg).toBe('<svg width="10" height="10"/>');
+  });
 });

@@ -8128,6 +8128,100 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           assert.include(terminal.failure.message, "/compact");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it.effect.each([
+    { terminalReason: "aborted_streaming" as const, steered: false, queryExits: false },
+    { terminalReason: "aborted_streaming" as const, steered: true, queryExits: false },
+    { terminalReason: "aborted_tools" as const, steered: true, queryExits: true },
+  ])(
+    "handles $terminalReason (steered=$steered, exits=$queryExits)",
+    ({ terminalReason, steered, queryExits }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const turn = yield* h.startTurn("Audit the settings pages.");
+        if (steered) {
+          yield* h.steerTurn(turn, "Include the hierarchy mock.");
+          assert.equal(h.claude.offers()[1]?.priority, "next");
+        }
+        const partialText = "The audit covers the `integ";
+        if (!queryExits) {
+          yield* h.claude.emitAll([
+            F.streamDelta({ type: "message_start", message: { id: "steering-thinking" } }),
+            F.streamDelta({
+              type: "content_block_start",
+              index: 0,
+              content_block: { type: "thinking", thinking: "" },
+            }),
+            F.streamDelta({
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "thinking_delta", thinking: "Weighing the mock" },
+            }),
+            F.assistantText(partialText),
+          ]);
+        }
+        yield* h.claude.emitAndWait(
+          F.result({
+            result: "",
+            terminalReason,
+            usage: {
+              input_tokens: 600,
+              output_tokens: 40,
+              cache_creation_input_tokens: 500,
+              cache_read_input_tokens: 2000,
+            },
+          }),
+        );
+        if (queryExits) {
+          yield* h.claude.endStream;
+        } else if (steered) {
+          yield* h.claude.emitAll([
+            wakeAssistant,
+            F.result({
+              result: "Audit finished after the steer.",
+              usage: {
+                input_tokens: 3,
+                output_tokens: 6,
+                cache_creation_input_tokens: 2347,
+                cache_read_input_tokens: 9455,
+              },
+            }),
+          ]);
+        }
+        const terminal = yield* h.awaitTerminal(1);
+        assert.equal(
+          terminal.status,
+          queryExits ? "failed" : steered ? "completed" : "interrupted",
+        );
+        if (!queryExits && terminalReason === "aborted_streaming") {
+          const thought = h.harness.turnItems().find((i) => i.type === "reasoning");
+          assert.deepInclude(thought, {
+            text: "Weighing the mock",
+            status: "interrupted",
+            streaming: false,
+          });
+          if (steered) {
+            const partial = h.harness
+              .turnItems()
+              .find((i) => i.type === "assistant_message" && i.text === partialText);
+            assert.equal(partial?.status, "interrupted");
+          }
+        }
+        if (steered) {
+          assert.deepEqual(h.lastProviderTurn().turnTokenUsage, {
+            usageScope: "main_agent",
+            usageStatus: queryExits ? "partial" : "complete",
+            hasSubagents: false,
+            inputTokens: queryExits ? 3100 : 603 + 2847 + 11455,
+            outputTokens: queryExits ? 40 : 46,
+            cachedInputTokens: queryExits ? 2000 : 11455,
+            cacheCreationTokens: queryExits ? 500 : 2847,
+            ...(queryExits ? {} : { models: ["claude-sonnet-4-6"] }),
+          });
+        }
+        assert.lengthOf(h.harness.terminals(), 1);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("ClaudeAdapter rollback", () => {
@@ -10727,6 +10821,42 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             ),
         );
         assert.isTrue(yield* h.runtime.releaseOnNetworkChange!);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "a pending session cron reported by the Stop hook keeps the idle Claude session alive",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Run this at 00:13.");
+        const cron: SessionCronSummary = {
+          id: "35f28405",
+          schedule: "13 0 * * *",
+          recurring: false,
+          prompt: "Start the overnight task.",
+        };
+        yield* Effect.forEach(
+          (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
+          (hook) =>
+            Effect.promise((signal) =>
+              hook(
+                {
+                  hook_event_name: "Stop",
+                  session_id: NATIVE_SESSION,
+                  transcript_path: "/tmp/transcript.jsonl",
+                  cwd: "/tmp",
+                  stop_hook_active: false,
+                  session_crons: [cron],
+                },
+                undefined,
+                { signal },
+              ),
+            ),
+          { concurrency: "unbounded", discard: true },
+        );
+        yield* h.finishTurn("Scheduled.");
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 });

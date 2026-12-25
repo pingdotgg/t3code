@@ -73,6 +73,12 @@ import {
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { act, stubGlobal } from "../../test/render";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
+import { AppRoot } from "~/AppRoot";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import { render } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -1568,4 +1574,42 @@ it("a tool call's start and finish reach the timeline without rendering the chat
   await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
   await expect.element(page.getByText("Ran ls")).toBeVisible();
   expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
+});
+
+it("copies the Markdown selected in a thread pop-out", async () => {
+  const thread = threadWithHistory("copy-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const answer = `Answer 0 for ${thread.id}.`;
+  await expect.element(page.getByText(answer)).toBeVisible();
+
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popout = threadPopoutWindow(threadRef)!.document;
+  const paragraph = await vi.waitFor(() => {
+    const match = [...popout.querySelectorAll("p")].find((p) => p.textContent === answer);
+    expect(match).toBeDefined();
+    return match!;
+  });
+  const range = popout.createRange();
+  range.selectNodeContents(paragraph);
+  const selection = popout.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const clipboardData = new DataTransfer();
+  paragraph.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, clipboardData }));
+
+  // The handler once read the main window's selection and left the copy to the browser.
+  expect(clipboardData.getData("text/plain")).toBe(answer);
 });

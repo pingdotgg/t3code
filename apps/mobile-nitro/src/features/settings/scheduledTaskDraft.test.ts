@@ -295,4 +295,29 @@ describe("scheduledTaskDraft", () => {
     };
     expect(toSave(typed, webhook)).toMatchObject({ filters, dedupe });
   });
+
+  it("takes a webhook limit saved elsewhere while its filters are being edited", () => {
+    const webhook = {
+      ...task,
+      schedule: {
+        type: "webhook",
+        signature: null,
+        filters: [{ path: "body.action", op: "equals", value: "opened" }],
+      },
+    } satisfies ScheduledTask;
+    const opened = editorSession(webhook);
+    const filters = opened.draft.schedule.filters.map((filter) => ({
+      ...filter,
+      value: "reopened",
+    }));
+    const rebased = rebaseScheduledTaskEditorSession(
+      { ...opened, draft: { ...opened.draft, schedule: { ...opened.draft.schedule, filters } } },
+      { ...webhook, schedule: { ...webhook.schedule, maxDeliveryAgeMinutes: 5 } },
+    );
+    expect(rebased.draft.schedule).toMatchObject({ maxDeliveryAgeMinutes: "5", filters });
+    expect(scheduleFromDraft(rebased.draft.schedule)).toMatchObject({
+      maxDeliveryAgeMinutes: 5,
+      filters: [{ path: "body.action", op: "equals", value: "reopened" }],
+    });
+  });
 });

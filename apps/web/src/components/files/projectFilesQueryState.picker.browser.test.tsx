@@ -121,4 +121,50 @@ describe("useProjectFilePickerQuery", () => {
     expect(openFile).toHaveBeenCalledExactlyOnceWith(activeThreadRef, "src/delta.ts");
     expect(setOpen).toHaveBeenCalledWith(false);
   });
+
+  it("opens the highlighted file on Enter after navigating while a narrower search loads", async () => {
+    const registry = resetSearches();
+    const initial = searchAtom("");
+    const narrowedMulti = searchAtom("d");
+    const narrowedSingle = searchAtom("de");
+    const setOpen = vi.fn();
+
+    // Isolated picker test; no router navigation is exercised.
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ProjectFilePicker setOpen={setOpen} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+    using openFile = vi
+      .spyOn(useRightPanelStore.getState(), "openFile")
+      .mockImplementation(() => {});
+
+    await vi.waitFor(() => expect(searches.requested).toContain(""));
+    registry.set(initial, fileResults("src/alpha.ts", "src/beta.ts", "src/gamma.ts"));
+    await expect.element(screen.getByRole("option", { name: /beta\.ts/ })).toBeVisible();
+
+    const search = screen.getByPlaceholder("Search files…");
+    await userEvent.type(search, "d");
+    await userEvent.keyboard("{ArrowDown}");
+    await vi.waitFor(() => expect(searches.requested).toContain("d"));
+
+    registry.set(narrowedMulti, fileResults("src/alpha.ts", "src/delta.ts"));
+    await expect
+      .element(screen.getByRole("option", { name: /delta\.ts/ }))
+      .toHaveAttribute("data-active", "true");
+
+    await userEvent.type(search, "e");
+    await userEvent.keyboard("{ArrowDown}");
+    await vi.waitFor(() => expect(searches.requested).toContain("de"));
+
+    registry.set(narrowedSingle, fileResults("src/delta.ts"));
+    await expect
+      .element(screen.getByRole("option", { name: /delta\.ts/ }))
+      .toHaveAttribute("data-active", "true");
+
+    await userEvent.keyboard("{Enter}");
+    expect(openFile).toHaveBeenCalledWith(activeThreadRef, "src/delta.ts");
+    expect(setOpen).toHaveBeenCalledWith(false);
+  });
 });

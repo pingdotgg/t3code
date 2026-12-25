@@ -1709,3 +1709,26 @@ it.effect("caps the bytes of files waiting in one share", () =>
     assert.equal((yield* waitingMessages).length, 3);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
+
+it.effect.each(["thread.archive", "thread.delete"] as const)(
+  "deletes a waiting message's files on %s",
+  (type) =>
+    Effect.gen(function* () {
+      const { orchestrator, guestShares, session, shareId } = yield* joinedGuest;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const before = yield* storedFiles;
+      yield* guestShares.submit(
+        session,
+        { shareId, text: "Look" },
+        yield* uploadsOf([png("a.png")]),
+      );
+      assert.equal((yield* storedFiles).length, before.length + 1);
+      yield* orchestrator.dispatch({
+        type,
+        commandId: CommandId.make(`${type}-with-files`),
+        threadId,
+      });
+      yield* worker.drain();
+      assert.deepEqual(yield* storedFiles, before);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);

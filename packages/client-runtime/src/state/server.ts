@@ -643,7 +643,7 @@ export function serverUpdateFailureText(
 
 const MORE_INFO_TRAILER_RE = /\s+More info:\s+(https:\/\/\S+)\s*$/;
 const T2_DOCS_ORIGIN = "https://github.com";
-const T2_DOCS_PATH_PREFIX = "/pingdotgg/t3code/blob/main/docs/";
+const T2_DOCS_PATH_PREFIX = "/ashutoshpw/t2code/blob/main/docs/";
 
 export interface MoreInfoLinkParts {
   readonly text: string;

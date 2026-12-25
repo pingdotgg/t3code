@@ -5461,6 +5461,96 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect.each(["final", "draft-1"])(
+    "persists only the completed reply after stream retries (completed item: %s)",
+    (completedItemId) =>
+      Effect.gen(function* () {
+        const draftStarted = yield* Deferred.make<void>();
+        const releaseRetry = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `retried-final-${completedItemId}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "agentMessage",
+                    id: "commentary",
+                    text: "Checking the sources",
+                    phase: "commentary",
+                    memoryCitation: null,
+                  },
+                });
+                for (const [index, id] of ["draft-1", "draft-2"].entries()) {
+                  yield* controller.emitItem({
+                    phase: "started",
+                    threadId,
+                    turnId,
+                    item: {
+                      type: "agentMessage",
+                      id,
+                      text: "",
+                      phase: "final_answer",
+                      memoryCitation: null,
+                    },
+                  });
+                  yield* controller.emitNotification("item/agentMessage/delta", {
+                    threadId,
+                    turnId,
+                    itemId: id,
+                    delta: `Incomplete ${index + 1}`,
+                  });
+                  if (index === 0) {
+                    yield* Deferred.succeed(draftStarted, undefined);
+                    yield* Deferred.await(releaseRetry);
+                  }
+                  yield* controller.emitError({
+                    threadId,
+                    turnId,
+                    willRetry: true,
+                    message: "Reconnecting... waiting for network",
+                    additionalDetails: "Upstream rate limit exceeded",
+                    codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+                  });
+                }
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "agentMessage",
+                    id: completedItemId,
+                    text: "The completed reply",
+                    phase: "final_answer",
+                    memoryCitation: null,
+                  },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Reply.");
+        yield* Deferred.await(draftStarted);
+        yield* TestClock.adjust("50 millis");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.type === "assistant_message" &&
+            e.turnItem.nativeItemRef?.nativeId === "draft-1" &&
+            e.turnItem.streaming,
+        );
+        yield* Deferred.succeed(releaseRetry, undefined);
+        yield* turn.awaitTerminal();
+        assert.deepEqual(
+          assistantMessages(harness).map((e) => e.message.text),
+          ["Checking the sources", "The completed reply"],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapter background commands, Stop containment & MCP apps", () => {

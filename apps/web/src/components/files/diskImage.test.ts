@@ -84,4 +84,27 @@ describe("listDiskImage", () => {
       new TextDecoder().decode(await listing.readFile("Demo.app/Contents/MacOS/Demo", 1024)),
     ).toBe("#!/bin/sh\necho demo\n");
   });
+
+  it("lists an HFS+ volume from a zlib UDIF image and reads its files", async () => {
+    const listing = await listDiskImage(bytesSource(fixture));
+
+    expect(listing.volume).toBe("Demo 1.0");
+    expect(
+      listing.entries
+        .map(({ path, directory, link }) => ({ path, directory, link }))
+        .toSorted((a, b) => a.path.localeCompare(b.path)),
+    ).toEqual([
+      { path: ".background", directory: true, link: undefined },
+      { path: ".background/readme.txt", directory: false, link: undefined },
+      { path: "Applications", directory: false, link: "/Applications" },
+      { path: "Demo.app", directory: true, link: undefined },
+      { path: "Demo.app/Contents", directory: true, link: undefined },
+      { path: "Demo.app/Contents/Info.plist", directory: false, link: undefined },
+      { path: "Demo.app/Contents/MacOS", directory: true, link: undefined },
+      { path: "Demo.app/Contents/MacOS/Demo", directory: false, link: undefined },
+    ]);
+    expect(
+      new TextDecoder().decode(await listing.readFile("Demo.app/Contents/MacOS/Demo", 1024)),
+    ).toBe("#!/bin/sh\necho demo\n");
+  });
 });

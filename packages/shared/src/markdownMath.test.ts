@@ -296,6 +296,15 @@ describe("chat math parsing", () => {
       ["display", "\\sum_i x_i"],
     ]);
   });
+
+  it("keeps formulas in other link labels whole while escaping file links", () => {
+    expect(formulas("Edit [$id.ts](/r/$id.ts). [f$$x$$](https://example.com)")).toEqual([
+      ["display", "x"],
+    ]);
+    expect(formulas("Edit [$id.ts](/r/$id.ts). [\\(a$b\\)](https://example.com)")).toEqual([
+      ["inline", "a$b"],
+    ]);
+  });
 });
 
 describe("math in GFM tables", () => {

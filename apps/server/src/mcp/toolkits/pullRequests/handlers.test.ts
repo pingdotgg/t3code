@@ -818,6 +818,20 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         ]);
       }),
     );
+
+    it.effect("treats a duplicate link as alreadyLinked rather than an error", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([makeLink(123)]),
+          reject: (command) =>
+            command.type === "thread.pull-request.link" ? "already linked" : null,
+        });
+        const result = yield* harness.call("link_pull_request", {
+          url: "https://github.com/ashutoshpw/t2code/pull/123",
+        });
+        expect(result.alreadyLinked).toBe(true);
+      }),
+    );
   });
 
   describe("pull request guide tools", () => {

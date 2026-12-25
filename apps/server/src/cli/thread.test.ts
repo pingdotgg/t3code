@@ -1442,3 +1442,11 @@ it("titles from a long first line without splitting a flag or joined emoji", () 
   const family = titleFromMessage(`${"a".repeat(76)}👨‍👩‍👧 and the rest of a long first line`);
   assert.strictEqual(family, `${"a".repeat(76)}…`);
 });
+
+it.each([
+  ["CR", "\r"],
+  ["Unicode line separator", "\u2028"],
+  ["Unicode paragraph separator", "\u2029"],
+])("uses only the first line of a message with %s line endings", (_name, newline) => {
+  assert.strictEqual(titleFromMessage(`Review merge${newline}Check changelog`), "Review merge");
+});

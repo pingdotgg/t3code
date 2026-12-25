@@ -314,4 +314,20 @@ describe("RemoteOpenTargets", () => {
         expect(dials).toBeLessThanOrEqual(4);
       }),
   );
+
+  it.effect.each([
+    { binding: "LAN address only", ipv4: false, lan: true },
+    { binding: "loopback only", ipv4: true, lan: false },
+  ])("matches LAN editor availability to sshd on the $binding", ({ ipv4, lan }) =>
+    Effect.gen(function* () {
+      const noTailscale = { exitCode: 1, stdout: "" };
+      const targets = yield* resolveTargets({
+        sshd: { ipv4, ipv6: false, lan },
+        tailscale: { status: noTailscale, prefs: noTailscale },
+        hostname: "bb-1",
+        username: "t2-user",
+      });
+      expect(targets.length > 0).toBe(lan);
+    }),
+  );
 });

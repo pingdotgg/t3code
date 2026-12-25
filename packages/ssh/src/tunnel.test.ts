@@ -1855,6 +1855,38 @@ const canBind = (port) =>
         assert.equal(yield* launch.connect("0.1.6"), pid);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  const launchScript = (archiveVersion: string) =>
+    SshTunnel.buildRemoteLaunchScript({ archiveVersion, releaseBaseUrl: "http://127.0.0.1:9" });
+
+  // An NFS home can carry a ~/.t2 symlink whose target exists only on another host.
+  it.live.skipIf(windowsHost)("launches through a ~/.t2 symlink whose target is missing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-dangling-home-" });
+      const home = `${root}/home`;
+      const target = `${root}/shared/t2`;
+      yield* fs.makeDirectory(home, { recursive: true });
+      yield* fs.symlink(target, `${home}/.t2`);
+      const launch = `${root}/launch.sh`;
+      yield* fs.writeFileString(launch, launchScript("0.1.6"));
+      const result = yield* runScript(home, [launch, "test-state"]);
+      assert.notInclude(result.stderr, "File exists");
+      assert.isTrue(yield* fs.exists(`${target}/ssh-launch/test-state`), result.stderr);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(windowsHost)("a newer client still replaces an older managed server", () =>
+    Effect.gen(function* () {
+      const { connect, readServerVersion } = yield* prepareLaunch(["0.1.5", "0.1.6"]);
+      const olderPid = yield* connect("0.1.5");
+
+      const newerPid = yield* connect("0.1.6");
+      assert.notEqual(newerPid, olderPid);
+      assert.isFalse(isAlive(olderPid));
+      assert.equal(yield* readServerVersion, "0.1.6");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("SSH launch during desktop update", () => {

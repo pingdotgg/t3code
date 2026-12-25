@@ -1675,4 +1675,227 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       }).pipe(Effect.provide(layer));
     }),
   );
+
+  function makeReasoningTimelineRow(input: {
+    readonly position: number;
+    readonly visibility: "local" | "inherited";
+    readonly sourceThreadId: ThreadId;
+    readonly sourceItemId: TurnItemId;
+    readonly runId: RunId;
+    readonly title: string | null;
+    readonly text: string;
+  }): OrchestrationV2ThreadProjection["visibleTurnItems"][number] {
+    return {
+      position: input.position,
+      visibility: input.visibility,
+      sourceThreadId: input.sourceThreadId,
+      sourceItemId: input.sourceItemId,
+      item: {
+        id: input.sourceItemId,
+        threadId: input.sourceThreadId,
+        runId: input.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: input.position,
+        type: "reasoning",
+        status: "completed",
+        title: input.title,
+        text: input.text,
+        streaming: false,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    };
+  }
+
+  it.effect("readThread keeps pages compact without splitting an emoji across pages", () =>
+    Effect.gen(function* () {
+      const text = "a😀bc";
+      const itemId = TurnItemId.make("turn-item-mcp-reasoning");
+      const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
+      const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY1234";
+      const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const projection = makeProjection(shell, {
+        runs: [
+          ...Array.from({ length: 5 }, (_, index) =>
+            makeRun({
+              id: RunId.make(`run-mcp-compact-${index + 1}`),
+              ordinal: index + 1,
+              status: "completed",
+            }),
+          ),
+          makeRun({ id: activeRunId, ordinal: 6, status: "running" }),
+        ],
+      });
+      const rows: ReadonlyArray<OrchestrationV2ThreadProjection["visibleTurnItems"][number]> = [
+        makeReasoningTimelineRow({
+          position: 0,
+          visibility: "local",
+          sourceThreadId: parentThreadId,
+          sourceItemId: itemId,
+          runId: activeRunId,
+          title: null,
+          text,
+        }),
+        ...Array.from({ length: 11 }, (_, index) =>
+          makeReasoningTimelineRow({
+            position: index + 1,
+            visibility: "local",
+            sourceThreadId: parentThreadId,
+            sourceItemId: TurnItemId.make(`turn-item-mcp-${index}`),
+            runId: activeRunId,
+            title: null,
+            text: "x".repeat(600),
+          }),
+        ),
+        makeDynamicToolTimelineRow({
+          position: 12,
+          sourceThreadId: parentThreadId,
+          sourceItemId: webhookToolItemId,
+          runId: activeRunId,
+          toolName: "schedule_task",
+          toolInput: {
+            prompt: "Triage {{body.action}}",
+            schedule: {
+              type: "webhook",
+              signature: {
+                header: "x-hub-signature-256",
+                encoding: "hex",
+                prefix: "",
+                secret: "s3",
+              },
+            },
+          },
+          toolOutput: {
+            webhookUrl: `https://relay.test/v1/hooks/0123456789abcdef/task-1/${webhookToken}`,
+            path: `/api/hooks/task-1/${webhookToken}`,
+          },
+        }),
+      ];
+
+      const layer = layerService({
+        getTimelinePage: (_threadId, options) => {
+          const remaining = rows.filter(
+            (candidate) =>
+              candidate.position > (options.afterPosition ?? -1) &&
+              candidate.position < (options.beforePosition ?? Infinity) &&
+              (options.itemId === undefined || candidate.sourceItemId === options.itemId),
+          );
+          return Effect.succeed({
+            items: remaining.slice(0, options.limit),
+            totalItems: rows.length,
+            hasMore: remaining.length > options.limit,
+            hasEarlier: false,
+          });
+        },
+        getThreadRecords: () => Effect.succeed(projection),
+        getProjectThreadRecords: () => Effect.succeed(projection),
+        getRunCount: () => Effect.succeed(projection.runs.length),
+        getThreadShell: () => Effect.succeed(shell),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        for (const [maxCharsPerItem, expected] of [
+          [2, ["a", "😀", "bc"]],
+          [1, ["a", "😀", "b", "c"]],
+        ] as const) {
+          let textOffset = 0;
+          for (const [index, text] of expected.entries()) {
+            const result = yield* service.readThread(makeScope(), {
+              threadId: parentThreadId,
+              view: "activity",
+              itemId,
+              textOffset,
+              maxCharsPerItem,
+            });
+            textOffset += text.length;
+            expect(result.items[0]).toMatchObject({
+              text,
+              textTruncated: index < expected.length - 1,
+            });
+            expect(result.items[0]?.nextTextOffset).toBe(
+              index < expected.length - 1 ? textOffset : undefined,
+            );
+          }
+        }
+        for (const [maxCharsPerItem, expected] of [
+          [1, { text: "😀", textTruncated: true, nextTextOffset: 3 }],
+          [5, { text: "😀bc", textTruncated: false }],
+        ] as const) {
+          const midPair = yield* service.readThread(makeScope(), {
+            threadId: parentThreadId,
+            view: "activity",
+            itemId,
+            textOffset: 2,
+            maxCharsPerItem,
+          });
+          expect(midPair.items[0]).toMatchObject(expected);
+          if (!expected.textTruncated) {
+            expect(midPair.items[0]?.nextTextOffset).toBeUndefined();
+          }
+        }
+        const first = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          view: "activity",
+        });
+        expect(first.items[1]).toMatchObject({
+          text: "x".repeat(500),
+          textTruncated: true,
+          nextTextOffset: 500,
+        });
+        expect(first.items).toHaveLength(10);
+        expect(first).toMatchObject({ nextPosition: 9, hasMore: true });
+        const { items: _firstItems, ...firstEnvelope } = first;
+        const firstHint = JSON.stringify(firstEnvelope);
+        expect(firstHint).toContain("maxCharsPerItem");
+        expect(firstHint).toContain("textOffset");
+
+        expect(first.recentRuns.map((run) => run.ordinal)).toEqual([6]);
+        expect("executedModel" in first.recentRuns[0]!).toBe(false);
+        expect("pullRequests" in first.thread).toBe(false);
+        expect("pullRequestCount" in first.thread).toBe(false);
+        expect("openPullRequestCount" in first.thread).toBe(false);
+        expect("lastTitleRegeneration" in first.thread).toBe(false);
+        expect("pinned" in first.thread).toBe(false);
+        expect("blockedOnThreadWait" in first.thread).toBe(false);
+        expect("pendingBackgroundTasks" in first.thread).toBe(false);
+        expect("earlierPosition" in first).toBe(false);
+        expect("nextTextOffset" in first.items[0]!).toBe(false);
+
+        const paged = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          view: "activity",
+          beforePosition: 1,
+        });
+        expect(paged.recentRuns).toEqual([]);
+
+        const explicit = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          view: "activity",
+          runLimit: 4,
+        });
+        expect(explicit.recentRuns.map((run) => run.ordinal)).toEqual([6, 5, 4, 3]);
+
+        const webhookTool = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          view: "activity",
+          itemId: webhookToolItemId,
+          maxCharsPerItem: 2_000,
+        });
+        const webhookToolText = webhookTool.items[0]?.text ?? "";
+        expect(webhookToolText).toContain("/v1/hooks/0123456789abcdef/task-1/[withheld]");
+        expect(webhookToolText).toContain("/api/hooks/task-1/[withheld]");
+        expect(webhookToolText).not.toContain(webhookToken);
+        expect(webhookToolText).not.toContain('"s3"');
+        expect(webhookToolText).not.toContain('\n  "');
+        expect(webhookTool.recentRuns).toEqual([]);
+        expect(webhookTool.earlierPosition).toBeUndefined();
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });

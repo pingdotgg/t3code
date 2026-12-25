@@ -153,4 +153,26 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
     });
     expect(batch.size).toBe(0);
   });
+
+  it("agrees across randomized sections (keys, holes, non-writable rows, hidden keys)", () => {
+    for (let seed = 1; seed <= 4_000; seed += 1) {
+      const rng = makeRng(seed);
+      const { ordered, allThreads } = randomCase(rng);
+      const batch = computeThreadMoveAvailability({
+        ordered,
+        allThreads,
+        section: "pinned",
+        reorderableEnvironmentIds: WRITABLE,
+      });
+      const reference = referenceAvailability(ordered, allThreads, WRITABLE);
+      for (const [id, answer] of reference) {
+        expect(
+          batch.get(id) ?? { canMoveUp: false, canMoveDown: false },
+          `seed ${seed} row ${id} ordered=${ordered
+            .map((row) => `${row.id}:${row.pinOrderKey ?? "-"}:${row.environmentId}`)
+            .join(",")}`,
+        ).toEqual(answer);
+      }
+    }
+  });
 });

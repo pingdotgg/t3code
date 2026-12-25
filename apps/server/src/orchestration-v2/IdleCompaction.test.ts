@@ -411,6 +411,49 @@ describe("idleCompactionWindow", () => {
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
   });
+
+  it("skips small contexts, unknown expiry, other providers, switched threads, compactions, and side chats", () => {
+    const cache = { cacheExpiresInMs: 60 * MINUTE_MS };
+    expect(idleCompactionWindow(records({ ...cache, usedTokens: 199_999 }), NOW_MS)).toBeNull();
+    expect(idleCompactionWindow(records(), NOW_MS)).toBeNull();
+    const codex = records(cache);
+    codex.providerThreads = [
+      { ...codex.providerThreads[0]!, driver: ProviderDriverKind.make("codex") },
+    ];
+    expect(idleCompactionWindow(codex, NOW_MS)).toBeNull();
+    const switched = records(cache);
+    switched.thread = { ...switched.thread, providerInstanceId: ProviderInstanceId.make("codex") };
+    expect(idleCompactionWindow(switched, NOW_MS)).toBeNull();
+    const compacted = records(cache);
+    compacted.messages = [{ ...compacted.messages[0]!, text: "/compact" }];
+    expect(idleCompactionWindow(compacted, NOW_MS)).toBeNull();
+    const steered = records(cache);
+    steered.runs = [
+      ...steered.runs,
+      {
+        ...steered.runs[0]!,
+        id: RunId.make("run-2"),
+        ordinal: 2,
+        userMessageId: MessageId.make("message-2"),
+        status: "cancelled",
+        startedAt: null,
+      },
+    ];
+    expect(idleCompactionWindow(steered, NOW_MS)?.runId).toBe(runId);
+    // A turn Claude itself reported as cancelled did run, so it stays the latest.
+    steered.runs = steered.runs.map((run) => ({ ...run, startedAt: at(-MINUTE_MS) }));
+    expect(idleCompactionWindow(steered, NOW_MS)).toBeNull();
+    const archived = records(cache);
+    archived.thread = { ...archived.thread, archivedAt: at() };
+    expect(idleCompactionWindow(archived, NOW_MS)).toBeNull();
+    const sideChat = records(cache);
+    expect(idleCompactionWindow(sideChat, NOW_MS)).not.toBeNull();
+    sideChat.thread = {
+      ...sideChat.thread,
+      lineage: { ...sideChat.thread.lineage, relationshipToParent: "fork", sideChat: true },
+    };
+    expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
+  });
 });
 
 describe("IdleCompactionService", () => {

@@ -35,6 +35,11 @@ import {
   threadRuntimeHasInterruptibleRun,
   deriveThreadPendingBackgroundTasks,
 } from "./threadExecution.ts";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import { type OrchestrationV2ExecutionNode } from "@t2code/contracts/orchestrationV2";
+import { deriveReportedModelSelection } from "./threadExecution.ts";
+import { deriveProviderSubagentStatus } from "./threadExecution.ts";
+import { deriveRunlessWorkStartedAt } from "./threadExecution.ts";
 
 const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
 
@@ -710,5 +715,147 @@ describe("usageLimitNoticeResetAt", () => {
         nowMs: Date.parse(now),
       }),
     ).toBe(expected);
+  });
+});
+
+describe("deriveRunlessWorkStartedAt", () => {
+  const later = DateTime.makeUnsafe("2026-07-28T10:05:00.000Z");
+  const rootTurn = (
+    status: OrchestrationV2ExecutionNode["status"],
+    startedAt = now,
+  ): OrchestrationV2ExecutionNode => ({
+    id: NodeId.make("child-root"),
+    threadId: v2Projection.thread.id,
+    runId: null,
+    parentNodeId: null,
+    rootNodeId: NodeId.make("child-root"),
+    kind: "root_turn",
+    status,
+    countsForRun: false,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt,
+    completedAt: null,
+  });
+
+  const nativeChild = {
+    ...v2Projection,
+    thread: {
+      ...v2Projection.thread,
+      creationSource: "provider" as const,
+      lineage: {
+        parentThreadId: ThreadId.make("parent"),
+        relationshipToParent: "subagent" as const,
+        rootThreadId: ThreadId.make("parent"),
+      },
+    },
+  };
+
+  it("times a provider-native subagent from its runless root turn while it works", () => {
+    const projection = {
+      ...nativeChild,
+      thread: {
+        ...nativeChild.thread,
+        activeProviderThreadId: ProviderThreadId.make("native-child"),
+      },
+      nodes: [rootTurn("running", later)],
+    };
+    expect(deriveRunlessWorkStartedAt(projection)).toBe("2026-07-28T10:05:00.000Z");
+    expect(deriveThreadRuntime(projection)).toBeNull();
+  });
+
+  it("ignores root turns that belong to a run, and threads the provider does not run", () => {
+    const owned = { ...rootTurn("running"), runId: RunId.make("run-1") };
+    expect(deriveRunlessWorkStartedAt({ ...nativeChild, nodes: [owned] })).toBeNull();
+    expect(
+      deriveRunlessWorkStartedAt({ ...v2Projection, nodes: [rootTurn("running")] }),
+    ).toBeNull();
+  });
+});
+
+describe("deriveProviderSubagentStatus", () => {
+  const root = {
+    id: NodeId.make("child-root"),
+    threadId: v2Projection.thread.id,
+    runId: null,
+    parentNodeId: null,
+    rootNodeId: NodeId.make("child-root"),
+    kind: "root_turn" as const,
+    status: "completed" as const,
+    countsForRun: false,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt: now,
+    completedAt: now,
+  };
+  const child = (creationSource: "provider" | "mcp") => ({
+    ...v2Projection,
+    thread: {
+      ...v2Projection.thread,
+      creationSource,
+      lineage: {
+        parentThreadId: ThreadId.make("parent"),
+        relationshipToParent: "subagent" as const,
+        rootThreadId: ThreadId.make("parent"),
+      },
+    },
+    nodes: [root],
+  });
+
+  it("leaves T2 delegated tasks and ordinary threads alone", () => {
+    expect(deriveProviderSubagentStatus(child("mcp"))).toBeNull();
+    expect(deriveProviderSubagentStatus({ ...v2Projection, nodes: [root] })).toBeNull();
+  });
+});
+
+describe("provider-reported model selection", () => {
+  const selected = v2Projection.thread.modelSelection;
+  const reported = { ...selected, options: [{ id: "reasoningEffort", value: "default" }] };
+  const providerThread = {
+    id: ProviderThreadId.make("active"),
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: selected.instanceId,
+    providerSessionId: ProviderSessionId.make("session"),
+    appThreadId: v2Projection.thread.id,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "idle" as const,
+    firstRunOrdinal: null,
+    lastRunOrdinal: null,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+    nativeMetadata: { modelSelection: reported },
+  };
+  const projection = {
+    ...v2Projection,
+    thread: { ...v2Projection.thread, activeProviderThreadId: providerThread.id },
+    providerThreads: [providerThread],
+  };
+
+  it("reads only the active provider thread's reported selection", () => {
+    expect(deriveReportedModelSelection(projection)).toBe(reported);
+    expect(
+      deriveReportedModelSelection({
+        ...projection,
+        thread: { ...projection.thread, activeProviderThreadId: null },
+      }),
+    ).toBeNull();
+    expect(
+      deriveReportedModelSelection({
+        ...projection,
+        providerThreads: [
+          { ...providerThread, providerInstanceId: ProviderInstanceId.make("other") },
+        ],
+      }),
+    ).toBeNull();
   });
 });

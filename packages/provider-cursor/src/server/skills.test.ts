@@ -226,4 +226,56 @@ describe("Cursor skills", () => {
     expect(rewritten).toBe("请用，/review。");
     expect(cursorSlashSkillNames(rewritten)).toEqual(new Set(["review"]));
   });
+
+  it.skipIf(!symlinksSupported)(
+    "treats a symlinked skill outside the root as a package boundary",
+    async () =>
+      await runNode(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const userHome = yield* fileSystem.makeTempDirectoryScoped({
+            directory: NodeOS.tmpdir(),
+            prefix: "cursor-skills-home-",
+          });
+          const workspace = yield* fileSystem
+            .makeTempDirectoryScoped({
+              directory: NodeOS.tmpdir(),
+              prefix: "cursor-skills-workspace-",
+            })
+            .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+          const library = yield* fileSystem.makeTempDirectoryScoped({
+            directory: NodeOS.tmpdir(),
+            prefix: "cursor-skills-library-",
+          });
+          const writeSkill = Effect.fn("writeCursorSkill")(function* (
+            directory: string,
+            contents: string,
+          ) {
+            yield* fileSystem.makeDirectory(directory, { recursive: true });
+            yield* fileSystem.writeFileString(path.join(directory, "SKILL.md"), contents);
+          });
+
+          yield* writeSkill(path.join(library, "shared-review"), "---\ndescription: shared\n---\n");
+          yield* writeSkill(path.join(library, "shared-review", "hidden"), "---\n---\n");
+          const root = path.join(workspace, ".cursor", "skills");
+          yield* fileSystem.makeDirectory(root, { recursive: true });
+          yield* fileSystem.symlink(path.join(library, "shared-review"), path.join(root, "review"));
+
+          const skills = yield* discoverCursorSkills(workspace, { HOME: userHome });
+          expect(skills).toEqual([
+            {
+              name: "review",
+              description: "shared",
+              path: path.join(root, "review", "SKILL.md"),
+              scope: "project",
+              enabled: true,
+            },
+          ]);
+          expect(
+            (yield* probeCursorSkills(workspace, { HOME: userHome }).pipe(Effect.result))._tag,
+          ).toBe("Success");
+        }),
+      ),
+  );
 });

@@ -152,3 +152,30 @@ it("completes @mentions, also in parentheses, and !references on Enter, and Esca
   expect(onCancel).not.toHaveBeenCalled();
   expect(onSave).not.toHaveBeenCalled();
 });
+
+it("completes @mentions and !references on Enter, and Escape closes the list until the next keystroke", async () => {
+  setup();
+  permissions.allowed.add(secondary);
+  await using screen = await openEditor({ value: "" });
+  const textarea = screen.container.querySelector("textarea")!;
+  await userEvent.type(textarea, "Thanks @ju");
+  await expect.element(page.getByRole("option", { name: /julius/ })).toBeVisible();
+
+  await userEvent.keyboard("{Enter}");
+  expect(textarea.value).toBe("Thanks @julius ");
+  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
+
+  await userEvent.type(textarea, "and @");
+  await expect.element(page.getByRole("option", { name: /theo/ })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
+  await userEvent.type(textarea, "t");
+  await expect.element(page.getByRole("option", { name: /theo/ })).toBeVisible();
+
+  await userEvent.type(textarea, " fixes !1");
+  await expect.element(page.getByRole("option", { name: /Fix/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(textarea.value).toBe("Thanks @julius and @t fixes !12 ");
+  expect(onCancel).not.toHaveBeenCalled();
+  expect(onSave).not.toHaveBeenCalled();
+});

@@ -29,6 +29,11 @@ import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts";
 import { symlinksSupported } from "@t2code/shared/testing/symlinks";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
+import type * as VcsDriver from "./VcsDriver.ts";
+import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
   prefix: "t2-git-vcs-contract-",
@@ -3310,4 +3315,222 @@ it.effect("git metrics count fsync fallback and transient retry subprocesses sep
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
+);
+
+const makeCaptureStore = Effect.fn("test.makeCaptureStore")(function* (
+  driver: VcsDriver.VcsDriver["Service"],
+  cwd: string,
+) {
+  const repository = yield* driver.detectRepository(cwd);
+  if (repository === null) return yield* Effect.die("Expected a test Git repository");
+  const handle = { kind: repository.kind, repository, driver };
+  return yield* CheckpointStore.make.pipe(
+    Effect.provideService(VcsDriverRegistry.VcsDriverRegistry, {
+      get: () => Effect.succeed(driver),
+      detect: () => Effect.succeed(handle),
+      resolve: () => Effect.succeed(handle),
+    }),
+  );
+});
+
+it.effect.each([
+  { stop: "before git restore spawns", gate: "restore", index: "staged", file: "later\n" },
+  { stop: "after git restore ran", gate: "clean", index: "head", file: "unstaged\n" },
+] as const)(
+  "checkpoint restore interrupted $stop leaves the $index index",
+  ({ gate, index, file }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-restore-interrupt-" });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      yield* fs.writeFileString(path.join(cwd, "file.txt"), "later\n");
+      yield* git(["add", "file.txt"]);
+      const stagedTree = (yield* git(["write-tree"])).stdout;
+      const entered = yield* Deferred.make<void>();
+      const gatedDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            input.operation === "GitVcsDriver.checkpoints.restoreCheckpoint" &&
+            input.args.includes(gate)
+              ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+              : liveProcess.run(input),
+        }),
+      );
+      const fiber = yield* gatedDriver.checkpoints
+        .restoreCheckpoint({ cwd, checkpointRef })
+        .pipe(Effect.exit, Effect.forkScoped);
+      yield* Deferred.await(entered);
+      yield* Fiber.interrupt(fiber);
+      const result = yield* Fiber.await(fiber);
+      assert.isTrue(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause));
+
+      assert.strictEqual(
+        (yield* git(["write-tree"])).stdout,
+        index === "head" ? (yield* git(["rev-parse", "HEAD^{tree}"])).stdout : stagedTree,
+      );
+      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "file.txt")), file);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each([
+  { tracking: "committed-only", committed: ["committed.txt"], staged: [] },
+  { tracking: "staged-only", committed: [], staged: ["staged.txt"] },
+  { tracking: "mixed", committed: ["committed.txt"], staged: ["staged.txt"] },
+])(
+  "checkpoint capture keeps $tracking tracked edits but excludes new files in a project ignored later",
+  ({ committed, staged }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-ignored-later-" });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, parent);
+      const cwd = path.join(parent, "sub");
+      yield* fs.makeDirectory(cwd);
+      for (const file of committed) {
+        yield* fs.writeFileString(path.join(cwd, file), "committed\n");
+        yield* git(["add", `sub/${file}`]);
+      }
+      if (committed.length > 0) {
+        yield* git(["commit", "-m", "track project"]);
+      }
+      for (const file of staged) {
+        yield* fs.writeFileString(path.join(cwd, file), "staged\n");
+        yield* git(["add", `sub/${file}`]);
+      }
+      const tracked = [...committed, ...staged];
+      yield* fs.writeFileString(path.join(parent, ".gitignore"), "sub/\n");
+      for (const file of tracked) {
+        yield* fs.writeFileString(path.join(cwd, file), `${file} working\n`);
+      }
+      yield* fs.writeFileString(path.join(cwd, "secret.txt"), "private\n");
+      const originalIndex = yield* fs.readFile(path.join(parent, ".git", "index"));
+
+      const captured = yield* Effect.result(
+        driver.checkpoints.captureCheckpoint({ cwd, checkpointRef }),
+      );
+
+      assert.deepEqual(yield* fs.readFile(path.join(parent, ".git", "index")), originalIndex);
+      if (captured._tag === "Failure") return yield* captured.failure;
+      assert.strictEqual(
+        (yield* git(["ls-tree", "-r", "--name-only", checkpointRef, "--", "sub"])).stdout,
+        tracked.map((file) => `sub/${file}\n`).join(""),
+      );
+      for (const file of tracked) {
+        assert.strictEqual(
+          (yield* git(["show", `${checkpointRef}:sub/${file}`])).stdout,
+          `${file} working\n`,
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each([
+  { phase: "add", nestedRecovery: false, expireRecovery: false },
+  { phase: "update-ref", nestedRecovery: false, expireRecovery: false },
+  { phase: "update-ref", nestedRecovery: true, expireRecovery: false },
+  { phase: "add", nestedRecovery: true, expireRecovery: false },
+  { phase: "add", nestedRecovery: true, expireRecovery: true },
+])(
+  "checkpoint handles a $phase lock with nestedRecovery=$nestedRecovery, expireRecovery=$expireRecovery",
+  ({ phase, nestedRecovery, expireRecovery }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const liveRunner = yield* ProcessRunner.ProcessRunner;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-ref-race-" });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      if (nestedRecovery) yield* git(["init", "empty"]);
+      const originalIndex = yield* fs.readFile(path.join(cwd, ".git", "index"));
+      const refLockPath = path.join(cwd, ".git", `${checkpointRef}.lock`);
+      const failed = yield* Deferred.make<void>();
+      const retryReached = yield* Deferred.make<void>();
+      const allowRetry = yield* Deferred.make<void>();
+      const clock = yield* Clock.Clock;
+      const privateIndexes = new Set<string>();
+      let racedAttempts = 0;
+      let discoveries = 0;
+      let stageError: VcsProcessExitError | undefined;
+      const captureProcess = yield* VcsProcess.make.pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) => {
+            if (input.args.includes("--others")) discoveries += 1;
+            if (input.env?.GIT_INDEX_FILE) privateIndexes.add(input.env.GIT_INDEX_FILE);
+            const initialStage =
+              phase === "add" &&
+              nestedRecovery &&
+              !input.args.some((arg) => arg.startsWith(":(exclude,literal)"));
+            if (!input.args.includes(phase) || initialStage || ++racedAttempts !== 1) {
+              return liveRunner.run(input);
+            }
+            const lockPath = phase === "add" ? `${input.env!.GIT_INDEX_FILE!}.lock` : refLockPath;
+            return Effect.gen(function* () {
+              yield* fs
+                .makeDirectory(path.dirname(lockPath), { recursive: true })
+                .pipe(Effect.orDie);
+              yield* fs.writeFileString(lockPath, "concurrent ref writer").pipe(Effect.orDie);
+              return yield* liveRunner.run(input).pipe(
+                Effect.ensuring(fs.remove(lockPath).pipe(Effect.orDie)),
+                Effect.tap(() => Deferred.succeed(failed, undefined)),
+              );
+            });
+          },
+        }),
+      );
+      const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            captureProcess.run(input).pipe(
+              Effect.tapError((error) => {
+                if (input.args.includes("add") && error._tag === "VcsProcessExitError")
+                  stageError = error;
+                return Effect.void;
+              }),
+            ),
+        }),
+      );
+      const captureStore = yield* makeCaptureStore(captureDriver, cwd);
+      const fiber = yield* captureStore.captureCheckpoint({ cwd, checkpointRef }).pipe(
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          sleep: (duration) =>
+            Duration.toMillis(duration) === 75
+              ? Deferred.succeed(retryReached, undefined).pipe(
+                  Effect.andThen(Deferred.await(allowRetry)),
+                )
+              : clock.sleep(duration),
+        }),
+        Effect.exit,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(failed);
+      yield* Deferred.await(retryReached);
+      if (expireRecovery) yield* TestClock.adjust("5 seconds");
+      else yield* Deferred.succeed(allowRetry, undefined);
+      const result = yield* Fiber.join(fiber);
+      if (expireRecovery) {
+        if (Exit.isSuccess(result))
+          return yield* Effect.die("Expected the recovery deadline to expire");
+        const error = Cause.findErrorOption(result.cause);
+        assert.isTrue(error._tag === "Some");
+        if (error._tag === "Some") assert.strictEqual(error.value, stageError);
+      } else assert.isTrue(Exit.isSuccess(result));
+      assert.strictEqual(racedAttempts, expireRecovery ? 1 : 2);
+      assert.strictEqual(discoveries, nestedRecovery ? 1 : 0);
+      assert.strictEqual(privateIndexes.size, 1);
+      assert.strictEqual(
+        yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }),
+        !expireRecovery,
+      );
+      for (const index of privateIndexes) {
+        assert.isFalse(yield* fs.exists(index));
+        assert.isFalse(yield* fs.exists(`${index}.lock`));
+      }
+      assert.deepEqual(yield* fs.readFile(path.join(cwd, ".git", "index")), originalIndex);
+    }).pipe(Effect.scoped, Effect.provide(layerGitCaptureContract)),
 );
