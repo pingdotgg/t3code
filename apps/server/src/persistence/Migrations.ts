@@ -529,6 +529,11 @@ const migrationEntries = [
     "LatestAuthoredMessageIndex",
     () => import("./Migrations/184_LatestAuthoredMessageIndex.ts"),
   ],
+  [
+    185,
+    "RefreshMultilineInlineCodeSearchText",
+    () => import("./Migrations/185_RefreshMultilineInlineCodeSearchText.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -153,6 +153,25 @@ const decodeSearchText = (base: string) => {
       if (code) literals.set(start, { end: start + line.length });
     });
   }
+  const literalRanges = [...literals]
+    .map(([start, literal]) => ({ start, end: literal.end }))
+    .sort((left, right) => left.start - right.start);
+  const literalPrefixMaxEnds: number[] = [];
+  for (const [index, literal] of literalRanges.entries()) {
+    literalPrefixMaxEnds.push(
+      Math.max(literal.end, literalPrefixMaxEnds[index - 1] ?? Number.NEGATIVE_INFINITY),
+    );
+  }
+  const crossesLiteral = (start: number, end: number) => {
+    let low = 0;
+    let high = literalRanges.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (literalRanges[middle]!.start < end) low = middle + 1;
+      else high = middle;
+    }
+    return low > 0 && literalPrefixMaxEnds[low - 1]! > start;
+  };
 
   // Scan raw Markdown for delimiters. Decode only the prose we emit so escapes in
   // code stay literal and decoded brackets never become link syntax.
@@ -226,7 +245,6 @@ const decodeSearchText = (base: string) => {
     if (ch === "\n" || ch === "\r") {
       stack.length = 0;
       activeLinks.length = 0;
-      if (currentParagraphEnd(i) === i) backtickCursors.clear();
       i += 1;
       continue;
     }
@@ -242,8 +260,13 @@ const decodeSearchText = (base: string) => {
       if (positions !== undefined) {
         let cursor = backtickCursors.get(ticks) ?? 0;
         while (cursor < positions.length && positions[cursor]! < openEnd) cursor += 1;
-        if (cursor < positions.length && positions[cursor]! < currentParagraphEnd(i)) {
-          closeStart = positions[cursor]!;
+        const candidate = positions[cursor];
+        if (
+          candidate !== undefined &&
+          candidate < currentParagraphEnd(i) &&
+          !crossesLiteral(openEnd, candidate)
+        ) {
+          closeStart = candidate;
           cursor += 1;
         }
         backtickCursors.set(ticks, cursor);

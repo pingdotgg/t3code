@@ -1565,3 +1565,14 @@ it("keeps bracketed source text intact and still resolves a trailing inline link
   assert.isNull(readableSearchText(code));
   assert.equal(plainSearchText(code + " [docs](./guide.md)"), code + " docs");
 });
+
+it("preserves multiline inline-code escapes without matching through code blocks", () => {
+  const inlineCode = "Check `before\nold\\_name\nafter` in the build.";
+  assert.equal(plainSearchText(inlineCode), inlineCode);
+
+  const blankLine = "See `one\r\rSee \\_two\\_";
+  assert.equal(plainSearchText(blankLine), "See `one\r\rSee _two_");
+
+  const fencedBlock = "See `one\n~~~\nx\n~~~\nSee \\_two\\_`";
+  assert.equal(plainSearchText(fencedBlock), "See `one\n~~~\nx\n~~~\nSee _two_`");
+});

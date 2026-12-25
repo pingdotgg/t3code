@@ -11,6 +11,7 @@ import * as Logger from "effect/Logger";
 import * as Console from "effect/Console";
 import * as NodeUtil from "node:util";
 import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts/server";
+import RefreshMultilineInlineCodeSearchText from "./Migrations/185_RefreshMultilineInlineCodeSearchText.ts";
 import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
@@ -39,6 +40,49 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("refreshes stored search text for settled multiline inline-code messages", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const text = "Find `before\nold\\_東京\nafter`.";
+      const staleText = "Find `before\nold_東京\nafter`.";
+
+      yield* sql`
+        CREATE TABLE orchestration_v2_projection_messages (
+          streaming INTEGER NOT NULL,
+          payload_json TEXT NOT NULL,
+          search_text TEXT,
+          cjk_bigrams TEXT
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages
+          (streaming, payload_json, search_text, cjk_bigrams)
+        VALUES (0, ${JSON.stringify({ text })}, ${staleText}, 'stale')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages
+          (streaming, payload_json, search_text, cjk_bigrams)
+        VALUES (1, ${JSON.stringify({ text })}, ${staleText}, 'streaming')
+      `;
+
+      yield* RefreshMultilineInlineCodeSearchText;
+
+      const rows = yield* sql<{
+        readonly streaming: number;
+        readonly search_text: string | null;
+        readonly cjk_bigrams: string | null;
+      }>`
+        SELECT streaming, search_text, cjk_bigrams
+        FROM orchestration_v2_projection_messages
+        ORDER BY rowid
+      `;
+      assert.deepStrictEqual(rows, [
+        { streaming: 0, search_text: null, cjk_bigrams: "東京" },
+        { streaming: 1, search_text: staleText, cjk_bigrams: "streaming" },
+      ]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
