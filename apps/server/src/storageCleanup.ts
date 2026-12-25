@@ -2940,6 +2940,32 @@ const make = Effect.gen(function* () {
   const reportRef = yield* SubscriptionRef.make<StorageCleanupReport | null>(null);
   // Rows leave in short transactions so a large backlog never holds the writer for long.
   const CHECKPOINT_ROW_BATCH_SIZE = 50;
+  // Small sets of deleted scopes need not enumerate active threads' refs.
+  // For large sets, retain the single broad query rather than spawning
+  // multiple Git processes or building an unbounded command line.
+  const checkpointRefPatterns = (prefixes: ReadonlySet<string>) =>
+    prefixes.size <= 64
+      ? [...prefixes].map((prefix) => prefix.slice(0, -1))
+      : ["refs/t3/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
+  /** Submodule repositories kept in a Git directory, including those no longer checked out. */
+  const submoduleStores = Effect.fn("StorageCleanup.submoduleStores")(function* (gitDir: string) {
+    const stores: string[] = [];
+    const pending = [path.join(gitDir, "modules")];
+    while (pending.length > 0) {
+      const directory = pending.pop()!;
+      const names = yield* fs
+        .readDirectory(directory)
+        .pipe(Effect.orElseSucceed((): string[] => []));
+      if (names.includes("HEAD") && names.includes("objects")) {
+        stores.push(yield* fs.realPath(directory));
+        pending.push(path.join(directory, "modules"));
+      } else {
+        // A submodule name can contain slashes.
+        for (const name of names) pending.push(path.join(directory, name));
+      }
+    }
+    return stores;
+  });
   const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* () {
     // Forks display their source history even after its thread is deleted. Keep
     // that ancestry, including deleted intermediate forks and archived children.
@@ -3006,6 +3032,14 @@ const make = Effect.gen(function* () {
     const scopeIdByPrefix = new Map<string, string>();
     const checkouts = new Map<string, Array<{ scopeId: string; removedWorktree: string | null }>>();
     const cleanedScopeIds = new Set<string>();
+    // Scopes that may still have refs somewhere, so their rows stay for the next sweep.
+    const unfinishedScopeIds = new Set<string>();
+    const keepScopes = (prefixes: Iterable<string>) => {
+      for (const prefix of prefixes) {
+        const scopeId = scopeIdByPrefix.get(prefix);
+        if (scopeId !== undefined) unfinishedScopeIds.add(scopeId);
+      }
+    };
     for (const row of rows) {
       // Derive ownership from tombstones, never from absence in this database:
       // another T3 home can own refs in the same Git repository.
@@ -3052,17 +3086,21 @@ const make = Effect.gen(function* () {
       string,
       { cwd: string; prefixes: Set<string>; scopeIds: Set<string> }
     >();
-    for (const [cwd, prefixes] of targets) {
+    const storePrefixes = new Map<string, Set<string>>();
+    // Capture writes a scope's refs into every submodule too, so each checkout queues its own.
+    const queue = [...targets];
+    for (const [cwd, prefixes] of queue) {
       yield* Effect.gen(function* () {
         if (!(yield* fs.exists(cwd))) return;
         const result = yield* git.execute({
           operation: "StorageCleanup.checkpointRepository",
           cwd,
-          args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+          args: ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"],
           allowNonZeroExit: true,
         });
         if (result.exitCode !== 0) return;
-        const commonDir = yield* fs.realPath(result.stdout.trim());
+        const [commonPath, gitDir] = result.stdout.trim().split(/\r?\n/);
+        const commonDir = yield* fs.realPath(commonPath!);
         const repository = repositories.get(commonDir) ?? {
           cwd,
           prefixes: new Set<string>(),
@@ -3070,8 +3108,11 @@ const make = Effect.gen(function* () {
         };
         for (const prefix of prefixes) repository.prefixes.add(prefix);
         repositories.set(commonDir, repository);
-        const scopes = checkouts.get(cwd);
-        if (scopes === undefined) return;
+        for (const store of yield* submoduleStores(gitDir!)) {
+          const owned = storePrefixes.get(store) ?? new Set<string>();
+          for (const prefix of prefixes) owned.add(prefix);
+          storePrefixes.set(store, owned);
+        }
         const root = yield* git.execute({
           operation: "StorageCleanup.checkpointCheckoutRoot",
           cwd,
@@ -3079,35 +3120,74 @@ const make = Effect.gen(function* () {
           allowNonZeroExit: true,
         });
         if (root.exitCode !== 0 || root.stdoutTruncated) return;
-        if ((yield* fs.realPath(root.stdout.trim())) !== (yield* fs.realPath(cwd))) return;
+        const topLevel = root.stdout.trim();
+        if (yield* fs.exists(path.join(topLevel, ".gitmodules"))) {
+          const submodules = yield* git.execute({
+            operation: "StorageCleanup.checkpointSubmodules",
+            cwd: topLevel,
+            args: ["submodule", "foreach", "--quiet", 'printf "%s\\0" "$toplevel/$sm_path"'],
+          });
+          if (submodules.stdoutTruncated) keepScopes(prefixes);
+          for (const submodule of submodules.stdout.split("\0").filter(Boolean))
+            queue.push([path.resolve(submodule), prefixes]);
+        }
+        const scopes = checkouts.get(cwd);
+        if (scopes === undefined) return;
+        if ((yield* fs.realPath(topLevel)) !== (yield* fs.realPath(cwd))) return;
         for (const { scopeId, removedWorktree } of scopes) {
           if (removedWorktree === null || !(yield* fs.exists(removedWorktree)))
             repository.scopeIds.add(scopeId);
         }
       }).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("checkpoint repository inspection failed", { cause }),
-        ),
+        Effect.catch((cause) => {
+          keepScopes(prefixes);
+          return Effect.logWarning("checkpoint repository inspection failed", { cause });
+        }),
       );
     }
+    for (const [store, prefixes] of storePrefixes) {
+      if (repositories.has(store)) continue;
+      // Not checked out now. If it holds a scope's refs, a sweep after it returns removes them.
+      yield* git
+        .execute({
+          operation: "StorageCleanup.listSubmoduleStoreRefs",
+          cwd: store,
+          // The configured work tree may be gone, and Git refuses to start without it.
+          args: [
+            "--git-dir=.",
+            "--work-tree=.",
+            "for-each-ref",
+            "--format=%(refname)",
+            ...checkpointRefPatterns(prefixes),
+          ],
+          maxOutputBytes: 16 * 1024 * 1024,
+        })
+        .pipe(
+          Effect.map((result) => {
+            if (result.stdoutTruncated) return keepScopes(prefixes);
+            const held = result.stdout
+              .split("\n")
+              .map((ref) => ref.slice(0, ref.lastIndexOf("/") + 1));
+            keepScopes(held.filter((prefix) => prefixes.has(prefix)));
+          }),
+          Effect.catch((cause) => {
+            keepScopes(prefixes);
+            return Effect.logWarning("checkpoint submodule inspection failed", { cause });
+          }),
+        );
+    }
     for (const [commonDir, { cwd, prefixes, scopeIds }] of repositories) {
-      // Small sets of deleted scopes need not enumerate active threads' refs.
-      // For large sets, retain the single broad query rather than spawning
-      // multiple Git processes or building an unbounded command line.
-      const patterns =
-        prefixes.size <= 64
-          ? [...prefixes].map((prefix) => prefix.slice(0, -1))
-          : ["refs/t3/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
       const result = yield* git
         .execute({
           operation: "StorageCleanup.listCheckpointRefs",
           cwd,
-          args: ["for-each-ref", "--format=%(refname)", ...patterns],
+          args: ["for-each-ref", "--format=%(refname)", ...checkpointRefPatterns(prefixes)],
           maxOutputBytes: 16 * 1024 * 1024,
         })
         .pipe(
           Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
         );
+      if (!result || result.stdoutTruncated) keepScopes(prefixes);
       if (!result) continue;
       const owners = [...prefixes].map((prefix) => ownerByPrefix.get(prefix)!);
       yield* Effect.gen(function* () {
@@ -3149,11 +3229,14 @@ const make = Effect.gen(function* () {
         }
       }).pipe(
         (effect) => withOwnerLocks(owners, effect),
-        Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
+        Effect.catch((cause) => {
+          keepScopes(prefixes);
+          return Effect.logWarning("checkpoint ref cleanup failed", { cause });
+        }),
       );
     }
-    if (cleanedScopeIds.size === 0) return;
-    const scopes = [...cleanedScopeIds];
+    const scopes = [...cleanedScopeIds].filter((scope) => !unfinishedScopeIds.has(scope));
+    if (scopes.length === 0) return;
     yield* withOwnerLocks(
       scopes.map((scope) => ownerByScope.get(scope)!),
       Effect.flatMap(stillEligible, (current) =>

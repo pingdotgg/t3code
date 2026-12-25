@@ -968,6 +968,18 @@ describe("checkpoint ref cleanup", () => {
             Effect.map((result) => result.stdout.trim()),
           );
         expect(yield* refs(`${repo}/nested`)).toBe(checkpointRef);
+        // While the submodule is not checked out, the scope must stay so a later sweep finds it.
+        yield* command(repo, ["submodule", "deinit", "-f", "nested"]);
+        yield* service.runNow;
+        yield* command(repo, [
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "update",
+          "--init",
+          "nested",
+        ]);
+        expect(yield* refs(`${repo}/nested`)).toBe(checkpointRef);
         yield* service.runNow;
         expect(yield* refs(repo)).toBe("");
         expect(yield* refs(`${repo}/nested`)).toBe("");
