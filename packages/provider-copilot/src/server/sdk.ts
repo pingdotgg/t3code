@@ -127,7 +127,8 @@ export interface CopilotSessionHandle {
     options: {
       readonly reasoningEffort?: string;
       readonly contextTier?: "default" | "long_context";
-      readonly autoTier?: CopilotAutoTier["id"];
+      /** Null returns Auto to Copilot's default; left out, the session keeps the tier it has. */
+      readonly autoTier?: CopilotAutoTier["id"] | null;
     },
   ) => Promise<void>;
   readonly rename: (name: string) => Promise<void>;
@@ -427,15 +428,14 @@ function sessionHandle(
       await session.rpc.interruptMainTurn({});
     },
     switchModel: async (model, options) => {
-      if (needsExperimentalMode(options.autoTier)) {
+      if (needsExperimentalMode(options.autoTier ?? undefined)) {
         await session.rpc.options.update({ experiments: { enableExperimentalMode: true } });
       }
       const { status } = await session.rpc.model.switchTo({
         modelId: model,
         ...options,
-        // Omitting these fields keeps the previous model's overrides.
+        // Left out, the previous model's effort would stay.
         reasoningEffort: options.reasoningEffort ?? null,
-        ...(model === "auto" ? { autoTier: options.autoTier ?? null } : {}),
         // Without a decision, a conversation too large for the new model stays on the old one.
         compactionDecision: "compact",
       });

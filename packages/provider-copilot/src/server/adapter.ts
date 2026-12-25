@@ -35,6 +35,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
@@ -46,11 +47,15 @@ import { CopilotProviderCapabilities } from "./capabilities.ts";
 import { copilotImages } from "./images.ts";
 import { makeMcpSignIn } from "./mcpSignIn.ts";
 import {
+  COPILOT_AUTO_MODEL,
   copilotAgent,
   copilotAutoTier,
   copilotContextWindow,
   copilotInference,
   copilotModel,
+  decodeCompanyModelSettings,
+  withCompanyOptions,
+  type CompanyModelSettings,
 } from "./models.ts";
 import {
   laneOrdinal,
@@ -265,6 +270,7 @@ interface ThreadState {
   sessionKey: symbol;
   configKey: string;
   rules: CopilotUserSettings["rules"];
+  companyModel: CompanyModelSettings | undefined;
   /** Done once the session has read what the company allows. */
   companyRules: Deferred.Deferred<void>;
   applied: {
@@ -1302,6 +1308,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               agent,
               event.data.cancelled === true ? "cancelled" : "completed",
             );
+          case "subagent.configured": {
+            const { model } = event.data;
+            return model === undefined || model === agent.task.model
+              ? undefined
+              : yield* projection.setSubagentModel(agent, model);
+          }
           case "subagent.failed":
             return yield* finishAgent(state, agent, "failed", event.data.error);
           case "tool.execution_start": {
@@ -1949,6 +1961,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             onEvent: (event) => {
               if (event.type === "tool.execution_complete") approved.delete(event.data.toolCallId);
               if (event.type === "session.managed_settings_resolved") {
+                state.companyModel = Option.getOrUndefined(
+                  decodeCompanyModelSettings(event.data.settings),
+                );
                 Deferred.doneUnsafe(state.companyRules, Effect.void);
               }
               push({ type: "event", event });
@@ -2015,6 +2030,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             },
           },
           interaction: {
+            // Lets the agent ask several questions at once.
+            askUserVariant: "elicitation",
             onUserInputRequest: (request: CopilotUserInputRequest) =>
               ask<
                 ReturnType<typeof copilotQuestionAnswer> & { decisionContext?: typeof USER_ANSWER }
@@ -2044,7 +2061,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 request.mode === "url"
                   ? undefined
                   : parseElicitationForm(request.requestedSchema, request.message, {
-                      allowOther: true,
+                      // A server's own form takes only the values it lists.
+                      allowOther: !request.elicitationSource,
                     });
               if (request.mode === "url" ? url === undefined : form === undefined) {
                 return { action: "decline" };
@@ -2349,7 +2367,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           }
           state.applied.agent = agent;
         }
-        const inference = copilotInference(selection, yield* readModels);
+        const { companyModel } = state;
+        const inference = copilotInference(
+          withCompanyOptions(selection, companyModel),
+          yield* readModels,
+        );
         const model = modelKey(selection, inference);
         if (state.applied.model !== model) {
           const autoTier = copilotAutoTier(selection);
@@ -2357,7 +2379,13 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           yield* copilotCall("model.switch", () =>
             session.switchModel(copilotModel(selection), {
               ...inference,
-              ...(autoTier === undefined ? {} : { autoTier }),
+              ...(copilotModel(selection) !== COPILOT_AUTO_MODEL
+                ? {}
+                : autoTier !== undefined
+                  ? { autoTier }
+                  : companyModel?.autoTier === undefined && companyModel?.fusionTier === undefined
+                    ? { autoTier: null }
+                    : {}),
             }),
           );
           state.applied.model = model;
@@ -2430,6 +2458,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             sessionKey: Symbol(nativeId),
             configKey: "",
             rules: undefined,
+            companyModel: undefined,
             companyRules: Deferred.makeUnsafe(),
             applied: { model: "", permissionMode: "", agentMode: "", agent: null },
             policy: input.runtimePolicy,

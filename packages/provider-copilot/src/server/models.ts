@@ -1,6 +1,7 @@
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
+import * as Schema from "effect/Schema";
 import { createModelCapabilities, getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 
 import {
@@ -10,7 +11,7 @@ import {
   type CopilotModel,
 } from "./sdk.ts";
 
-const COPILOT_AUTO_MODEL = "auto";
+export const COPILOT_AUTO_MODEL = "auto";
 const AGENT_OPTION_ID = "agent";
 const AUTO_TIER_OPTION_ID = "autoTier";
 const DEFAULT_AGENT = "default";
@@ -48,6 +49,35 @@ export function copilotInference(
         ? ("long_context" as const)
         : ("default" as const),
   };
+}
+
+/** The model options a company sets for its Copilot users, as its managed settings name them. */
+const CompanyModelSettings = Schema.Struct({
+  model: Schema.optional(Schema.String),
+  effortLevel: Schema.optional(Schema.String),
+  contextTier: Schema.optional(Schema.String),
+  autoTier: Schema.optional(Schema.String),
+  fusionTier: Schema.optional(Schema.String),
+});
+export type CompanyModelSettings = typeof CompanyModelSettings.Type;
+export const decodeCompanyModelSettings = Schema.decodeUnknownOption(CompanyModelSettings);
+
+/** Company options stand in for the ones the user did not choose. */
+export function withCompanyOptions(
+  selection: ModelSelection,
+  company: CompanyModelSettings | undefined,
+): ModelSelection {
+  if (company?.model !== copilotModel(selection) || company.model === COPILOT_AUTO_MODEL) {
+    return selection;
+  }
+  const chosen = selection.options ?? [];
+  const defaults = [
+    { id: "reasoningEffort", value: company.effortLevel },
+    { id: "contextWindow", value: company.contextTier },
+  ].flatMap(({ id, value }) =>
+    value === undefined || chosen.some((option) => option.id === id) ? [] : [{ id, value }],
+  );
+  return { ...selection, options: [...chosen, ...defaults] };
 }
 
 /** What Auto favors when it picks a model; other models have no tiers. */
@@ -197,7 +227,12 @@ function optionDescriptors(model: CopilotModel): ReadonlyArray<ProviderOptionDes
             type: "select" as const,
             options: [
               { id: "default", label: formatTokens(standard), isDefault: !longIsFree },
-              { id: "long_context", label: formatTokens(long), isDefault: longIsFree },
+              {
+                id: "long_context",
+                label: formatTokens(long),
+                isDefault: longIsFree,
+                ...(longIsFree ? {} : { description: "Costs more per token" }),
+              },
             ],
           },
         ]),

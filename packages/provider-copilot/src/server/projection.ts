@@ -759,6 +759,11 @@ export function makeCopilotProjection(options: {
     return subagent;
   });
 
+  const setSubagentModel = (subagent: CopilotSubagent, model: string) => {
+    subagent.task = { ...subagent.task, model };
+    return writeSubagent(subagent);
+  };
+
   /** Continues a finished agent in its own thread, for the work `prompt` gives it. */
   const reopenSubagent = Effect.fnUntraced(function* (
     finished: CopilotSubagent,
@@ -803,7 +808,8 @@ export function makeCopilotProjection(options: {
     subagent.task = {
       ...subagent.task,
       status,
-      result: subagent.lane.lastMessage ?? failure ?? null,
+      result:
+        (status === "failed" ? failure : undefined) ?? subagent.lane.lastMessage ?? failure ?? null,
       completedAt: now,
       updatedAt: now,
     };
@@ -828,6 +834,7 @@ export function makeCopilotProjection(options: {
     emitPlan,
     startSubagent,
     reopenSubagent,
+    setSubagentModel,
     settleSubagent,
   };
 }
