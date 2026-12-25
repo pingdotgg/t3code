@@ -294,7 +294,7 @@ function PendingSecretRequest(props: {
         title: alertTitle,
         message: privacyNote,
         fields: inputs.map((input) => {
-          const label = withTextDirectionMark(input.label);
+          const label = withTextDirectionMark(input.label, input.labelDirection);
           return {
             label,
             // An alert's fields have no labels of their own.

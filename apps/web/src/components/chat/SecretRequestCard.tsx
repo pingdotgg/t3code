@@ -493,7 +493,7 @@ function SecretRequestField(props: {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <label
-        dir={textDirection(props.label)}
+        dir={input.labelDirection}
         htmlFor={props.id}
         className="px-1 text-xs font-medium wrap-anywhere text-muted-foreground"
       >

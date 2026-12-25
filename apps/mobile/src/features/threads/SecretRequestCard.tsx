@@ -291,9 +291,9 @@ function PendingSecretRequestForm(props: {
             <View key={input.key} className="gap-1.5">
               <Text
                 className="font-t3-medium text-sm text-foreground-muted"
-                style={{ writingDirection: textDirection(input.label) }}
+                style={{ writingDirection: input.labelDirection }}
               >
-                {withTextDirectionMark(input.label)}
+                {withTextDirectionMark(input.label, input.labelDirection)}
               </Text>
               {field}
             </View>
