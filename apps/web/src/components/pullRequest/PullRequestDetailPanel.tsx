@@ -183,6 +183,7 @@ import {
 import {
   allowedPullRequestMergeMethods,
   canPerformPullRequestAction,
+  canResolvePullRequestConflicts,
 } from "@t3tools/client-runtime/pull-request-actions";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
@@ -1658,6 +1659,7 @@ export function PullRequestDetailPanel({
         mergeability: detail.mergeability,
         checksState,
         autoMergeEnabled: detail.autoMergeEnabled,
+        canResolveConflicts: canResolvePullRequestConflicts(detail),
         hasMergeMethod: allowedMergeMethods.length > 0,
         canMerge: !stackOwnsMerge && can("merge"),
         canMarkReady: can("ready"),
@@ -1775,16 +1777,7 @@ export function PullRequestDetailPanel({
         threadRef={threadRef}
         {...(onBack ? { onBack } : {})}
         {...(onClose ? { onClose } : {})}
-        actions={
-          handoffSummary ? (
-            <>
-              {handoffSummary.state === "open" && handoffSummary.mergeability === "conflicting"
-                ? resolveConflictsControl
-                : null}
-              {checkoutControl}
-            </>
-          ) : undefined
-        }
+        actions={handoffSummary ? checkoutControl : undefined}
       />
     );
   }

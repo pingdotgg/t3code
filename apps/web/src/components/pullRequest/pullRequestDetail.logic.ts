@@ -17,6 +17,7 @@ import { orderByTime } from "@t3tools/client-runtime/time-order";
 import {
   allowedPullRequestUpdateMethods,
   canPerformPullRequestAction,
+  canResolvePullRequestConflicts,
   type PullRequestActionSubject,
 } from "@t3tools/client-runtime/pull-request-actions";
 
@@ -125,6 +126,7 @@ export function resolvePullRequestPrimaryControl(input: {
   readonly mergeability: PullRequestMergeability;
   readonly checksState: ContractPullRequestChecksState | null;
   readonly autoMergeEnabled: boolean | undefined;
+  readonly canResolveConflicts: boolean;
   readonly hasMergeMethod: boolean;
   readonly canMerge: boolean;
   readonly canMarkReady: boolean;
@@ -132,7 +134,7 @@ export function resolvePullRequestPrimaryControl(input: {
 }): PullRequestPrimaryControl {
   if (input.state === "merged") return "merged";
   if (input.state === "closed") return "closed";
-  if (input.mergeability === "conflicting") return "resolve";
+  if (input.mergeability === "conflicting") return input.canResolveConflicts ? "resolve" : null;
   if (input.isDraft) return input.canMarkReady ? "ready" : null;
   if (input.autoMergeEnabled) return "auto-merge-armed";
   if (!input.hasMergeMethod) return null;
@@ -377,7 +379,8 @@ export function resolveThreadPanelPullRequestAction(
   detail: (PullRequestActionSubject & Pick<PullRequestDetail, "checks">) | null,
 ): ThreadPanelPullRequestAction | null {
   if (detail === null || detail.state !== "open") return null;
-  if (isPullRequestConflicting(detail)) return "resolve";
+  if (isPullRequestConflicting(detail))
+    return canResolvePullRequestConflicts(detail) ? "resolve" : null;
   if (detail.isDraft) {
     return canPerformPullRequestAction(detail, "ready") ? "ready" : null;
   }

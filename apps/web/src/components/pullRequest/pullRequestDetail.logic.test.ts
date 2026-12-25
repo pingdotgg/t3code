@@ -123,6 +123,7 @@ describe("pull request primary control", () => {
     mergeability: "mergeable" as const,
     checksState: "passing" as const,
     autoMergeEnabled: false,
+    canResolveConflicts: true,
     hasMergeMethod: true,
     canMerge: true,
     canMarkReady: true,
@@ -942,6 +943,14 @@ describe("the compact row's single action slot", () => {
         openDetail({ mergeability: "conflicting", isDraft: true, checks: [check("failure")] }),
       ),
     ).toBe("resolve");
+    expect(
+      resolveThreadPanelPullRequestAction(
+        openDetail({
+          mergeability: "conflicting",
+          viewerPermissions: { actions: [], pushHead: false },
+        }),
+      ),
+    ).toBeNull();
     expect(
       resolveThreadPanelPullRequestAction(
         openDetail({ isDraft: true, checks: [check("failure")] }),
