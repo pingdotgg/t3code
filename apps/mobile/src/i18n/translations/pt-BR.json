@@ -3998,6 +3998,8 @@
     ]
   ],
   "874f580f14f98712": "Nenhum commit local para enviar.",
+  "db2ab9179ba7afa9": "Não foi possível parar o servidor",
+  "09756246b4f00416": ["Parar localhost:", ["port"]],
   "b13035c4c3e6ccae": ["Push e criar ", ["shortLabel"]],
   "1c62465168172651": "Sincronizar branch",
   "a4cec41b7334e4c0": "O branch divergiu do upstream. Faça rebase/merge primeiro.",

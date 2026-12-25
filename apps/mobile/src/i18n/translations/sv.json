@@ -3890,6 +3890,8 @@
   "3dc555b1b7265a6b": "Kunde inte länka relämiljön:",
   "dea79845757b440c": "Kunde inte ta bort länken till relämiljön.",
   "cf8e529baceed0b9": "Kunde inte ta bort länken till relämiljön:",
+  "db2ab9179ba7afa9": "Kunde inte stoppa servern",
+  "09756246b4f00416": ["Stoppa localhost:", ["port"]],
   "d11f4f2cd0f13fc3": "Kunde inte hämta relämiljöns status.",
   "43a4f3d9d06615c9": "Kunde inte hämta relämiljöns status:",
   "80b2d0995e0674a7": "Kunde inte ansluta relämiljön.",

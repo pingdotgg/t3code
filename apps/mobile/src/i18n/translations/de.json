@@ -4111,6 +4111,8 @@
     ]
   ],
   "12ebc88b678d7a97": "Issues dieses Hosts können noch nicht angezeigt werden.",
+  "db2ab9179ba7afa9": "Server konnte nicht gestoppt werden",
+  "09756246b4f00416": ["localhost:", ["port"], " stoppen"],
   "bee6095ec0820dd2": "Nicht verbunden. Füge deinen persönlichen API-Schlüssel hinzu, um die Issues aufzulisten.",
   "6c9e9697e0097edd": "Nicht verbunden. Füge dein API-Token hinzu, um die Issues aufzulisten.",
   "15054a99a0bf2e22": "Die gespeicherten Anmeldedaten wurden abgelehnt.",

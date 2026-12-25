@@ -4031,6 +4031,8 @@
   ],
   "c81b5fc1ee2bc0e6": ["Crear ", ["shortLabel"], " no está disponible en este momento."],
   "bc98e8d56c68de29": "¿Hacer commit y push a la rama predeterminada?",
+  "db2ab9179ba7afa9": "No se pudo detener el servidor",
+  "09756246b4f00416": ["Detener localhost:", ["port"]],
   "7421576012c25066": ["Esta acción hará commit y push de los cambios en \"", ["branch"], "\". Puedes continuar en esta rama o crear una rama de funcionalidad y ejecutar allí la misma acción."],
   "cf48122cc0de72b7": ["Commit y push a ", ["branch"]],
   "c6a62a801b7b9054": "¿Hacer push a la rama predeterminada?",

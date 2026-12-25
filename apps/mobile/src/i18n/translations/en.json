@@ -3764,6 +3764,8 @@
   "d6cc08524015978e": "Waiting for approval",
   "1519e7e4a83d00bb": "Failed to connect. Reconnecting...",
   "279a88b41264b2ee": "Pull request routing preferences are unavailable on this client.",
+  "db2ab9179ba7afa9": "Could not stop server",
+  "09756246b4f00416": ["Stop localhost:", ["port"]],
   "6321741d2a855181": "This environment does not have a saved connection endpoint.",
   "d1e6755c9ba29266": ["That address claims to be ", ["host"], ", which is already saved. Add it as a route from that environment's settings instead."],
   "dbd54874f8c4c135": "The route order must list every saved route once.",

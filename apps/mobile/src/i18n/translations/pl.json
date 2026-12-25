@@ -4313,6 +4313,8 @@
   ],
   "c81b5fc1ee2bc0e6": ["Utworzenie ", ["shortLabel"], " jest obecnie niedostępne."],
   "bc98e8d56c68de29": "Commit i push na domyślną gałąź?",
+  "db2ab9179ba7afa9": "Nie udało się zatrzymać serwera",
+  "09756246b4f00416": ["Zatrzymaj localhost:", ["port"]],
   "7421576012c25066": ["Ta akcja zcommituje i wypchnie zmiany na „", ["branch"], "”. Możesz kontynuować na tej gałęzi albo utworzyć gałąź funkcji i wykonać tę samą akcję tam."],
   "cf48122cc0de72b7": ["Commit i push na ", ["branch"]],
   "c6a62a801b7b9054": "Push na domyślną gałąź?",
