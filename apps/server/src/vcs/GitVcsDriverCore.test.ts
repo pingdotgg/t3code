@@ -55,6 +55,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { removeWorktreeContents } from "./worktreeContentsWorker.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -9754,6 +9755,106 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             "SECRET=1\n",
           );
           assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+        }),
+    );
+
+    it.effect("keeps a file written again while a failed removal had moved the older copy", () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "busy");
+        const logs = pathService.join(worktreePath, "logs");
+        const log = pathService.join(logs, "dev.log");
+        yield* writeTextFile(worktreePath, "logs/dev.log", "older\n");
+        yield* writeTextFile(worktreePath, "logs/cache/entry", "older\n");
+        yield* writeTextFile(worktreePath, "logs/untouched.log", "older\n");
+        yield* writeTextFile(worktreePath, ".git", "gitdir: elsewhere\n");
+        const outside = yield* makeTmpDir("git-worktree-link-target-");
+        yield* writeTextFile(outside, "entry", "outside\n");
+        const fs = process.getBuiltinModule("node:fs");
+        const rmdirSync = fs.rmdirSync;
+        // A dev server writes its log between the move out of `logs` and the removal of `logs`.
+        const rmdir = vi.spyOn(fs, "rmdirSync").mockImplementation((path, options) => {
+          if (path === logs && !fs.existsSync(log)) {
+            fs.writeFileSync(log, "newer\n");
+            fs.symlinkSync(outside, pathService.join(logs, "cache"), "junction");
+          }
+          rmdirSync(path, options);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => rmdir.mockRestore()));
+
+        assert.throws(() => removeWorktreeContents(worktreePath), /older copies are in/);
+
+        const read = (...parts: string[]) => fs.readFileSync(pathService.join(...parts), "utf8");
+        assert.equal(fs.readFileSync(log, "utf8"), "newer\n");
+        assert.equal(read(outside, "entry"), "outside\n");
+        assert.equal(read(logs, "untouched.log"), "older\n");
+        assert.equal(read(worktreePath, ".git"), "gitdir: elsewhere\n");
+        const parent = pathService.dirname(worktreePath);
+        const aside = fs.readdirSync(parent).find((name) => name.startsWith("busy.removing-"))!;
+        assert.equal(read(parent, aside, "logs", "dev.log"), "older\n");
+        assert.equal(read(parent, aside, "logs", "cache", "entry"), "older\n");
+      }),
+    );
+
+    it.effect("removes a worktree on a disk with no room for a new folder", () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "finished");
+        const files = [".git", "README.md", "src/index.ts"];
+        for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
+        const fs = process.getBuiltinModule("node:fs");
+        const { mkdirSync, mkdtempSync } = fs;
+        // A new folder needs a free block, and there is none until a file is gone.
+        const needBlock = () => {
+          if (files.every((file) => fs.existsSync(pathService.join(worktreePath, file))))
+            throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        };
+        const mkdir = vi.spyOn(fs, "mkdirSync").mockImplementation((path, options) => {
+          needBlock();
+          return mkdirSync(path, options);
+        });
+        const mkdtemp = vi.spyOn(fs, "mkdtempSync").mockImplementation((prefix) => {
+          needBlock();
+          return mkdtempSync(prefix);
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            mkdir.mockRestore();
+            mkdtemp.mockRestore();
+          }),
+        );
+
+        removeWorktreeContents(worktreePath);
+
+        assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
+      }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+      "loses nothing when the disk fills during a removal that cannot finish",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "busy");
+          const files = [".git", "README.md", "build/out.txt", "src/index.ts"];
+          for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
+          const fs = process.getBuiltinModule("node:fs");
+          const blocked = pathService.join(worktreePath, "build");
+          fs.chmodSync(blocked, 0o555);
+          const { mkdirSync } = fs;
+          const mkdir = vi.spyOn(fs, "mkdirSync").mockImplementation((path, options) => {
+            if (/removing-[^/]+\/./.test(String(path)))
+              throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+            return mkdirSync(path, options);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => mkdir.mockRestore()));
+
+          assert.throws(() => removeWorktreeContents(worktreePath), /EACCES/);
+          fs.chmodSync(blocked, 0o755);
+
+          for (const file of files)
+            assert.isTrue(fs.existsSync(pathService.join(worktreePath, file)), file);
+          assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), ["busy"]);
         }),
     );
 

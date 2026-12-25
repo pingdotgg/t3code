@@ -6163,8 +6163,6 @@
   "e21de5544877528d": [["size"], " · Użyj ", ["shortcut"], ", aby zostawić duże wklejenie w treści."],
   "019717b4c58809c6": ["'", ["name"], "' jest za duży do załączenia, nawet po kompresji."],
   "0fcedfe017ea763a": ["Nie udało się przywrócić ", ["names"], ": kompozytor jest na limicie ", ["limit"], " załączników."],
-  "d9f5bf8eeef91a04": ["Usunąć ", ["name"], " z wiadomości?\nJest przywołany w Twoim tekście; usunięcie usuwa też wszystkie odwołania."],
-  "4d88bf4222a02fd6": "Usunąć ten obraz z wiadomości?\nJest przywołany w Twoim tekście; usunięcie usuwa też wszystkie odwołania.",
   "7761fa9716fb211b": "Wklejony tekst jest za duży na tę wiadomość",
   "9b670a4e1fb62e4a": "Usuń trochę tekstu albo załącznik, a potem wklej ponownie.",
   "76818662686601b1": "Wklejony tekst jest za duży, aby go załączyć",
@@ -8121,10 +8119,10 @@
       "count",
       "plural",
       {
-        "few": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], ")"],
-        "many": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], ")"],
+        "few": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }], ")"],
+        "many": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], ")"],
         "one": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], ")"],
-        "other": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], ")"]
+        "other": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], ")"]
       }
     ]
   ],
@@ -8133,10 +8131,10 @@
       "count",
       "plural",
       {
-        "few": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
-        "many": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
+        "few": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }], "?"],
+        "many": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
         "one": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"],
-        "other": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"]
+        "other": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"]
       }
     ]
   ],
@@ -8144,7 +8142,12 @@
     [
       "count",
       "plural",
-      { "one": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"], "other": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"] }
+      {
+        "one": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"],
+        "few": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }], "?"],
+        "many": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
+        "other": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"]
+      }
     ]
   ],
   "cf7a548595267ea0": [
@@ -8152,10 +8155,10 @@
       "count",
       "plural",
       {
-        "few": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
-        "many": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
+        "few": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
+        "many": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
         "one": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"],
-        "other": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"]
+        "other": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"]
       }
     ]
   ],
@@ -11512,6 +11515,7 @@
   "643ce90b70e3e880": "Worktree",
   "6b24800eb19dce6d": "Rotowane logi",
   "d2ec244eb75fd586": "Artefakty przeglądarki",
+  "a799e6d770a336e4": ["zwolniono ", ["size"]],
   "13e7faef464f6529": [["omitted", "plural", { "few": [["environment"], ": jeszcze ", ["count"], " wyniki."], "many": [["environment"], ": jeszcze ", ["count"], " wyników."], "one": [["environment"], ": jeszcze ", ["count"], " wynik."], "other": [["environment"], ": jeszcze ", ["count"], " wyników."] }]],
   "6281b40ab653c771": [["removed"], " usunięte, ", ["kept"], " zachowane, ", ["failed"], " nieudane"],
   "4892f236ea587340": [["removed"], " usunięte, ", ["kept"], " zachowane"],
@@ -11557,9 +11561,9 @@
   "3d0e295b86d9e213": "Usuwaj worktree po tylu dniach od dokończenia ich wątku. Ustaw 0 dni, aby usuwać je przy następnym czyszczeniu. Gałęzie i historia wątków są zachowywane.",
   "4b1741f3c194a123": "Usuwaj niezmienione worktree",
   "c05ccb338ab7c6a5": "Usuwaj worktree bez commitów poza domyślną gałęzią.",
-  "3a8efe91af5691da": "Uwzględnia pliki ignorowane, poza node_modules.",
-  "57b6da999c6ba69d": "Usuwa pliki nieśledzone i ignorowane, w tym .env.",
-  "1076a32182269155": "Zachowuje edycje i pliki nieśledzone. Usuwa pliki ignorowane, w tym .env.",
+  "bcd03e39c08fb78a": "Uwzględnia pliki ignorowane, poza node_modules. Zachowane worktree tracą tylko node_modules.",
+  "f34614273868765e": "Usuwa pliki nieśledzone i ignorowane, w tym .env. Zachowane worktree tracą tylko zainstalowane pakiety i pamięć podręczną kompilacji.",
+  "0a01f3b2f73aa22e": "Zachowuje edycje i pliki nieśledzone. Usuwa pliki ignorowane, w tym .env. Zachowane worktree tracą tylko zainstalowane pakiety i pamięć podręczną kompilacji.",
   "574584b1cd0a6a88": "Zachowuj worktree z lokalnymi zmianami",
   "4c9d23857ae8ff93": "Artefakty i logi",
   "e065d797ff57c64b": "Usuwaj stare artefakty przeglądarki",
