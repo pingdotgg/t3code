@@ -2075,6 +2075,8 @@ export const layer: Layer.Layer<
         });
         const timedRetries = new Map<string, number>();
         const eventArrivals = yield* Queue.sliding<void>(1);
+        // From the first held write on, later events of this stream can be stale when stored too.
+        let writesDelayed = false;
         // A finalized run can no longer be failed, and ending its consumer would strand the
         // children it still tracks. Hold the stream on a write that can succeed later, so order is
         // kept, and pass over one that never can.
@@ -2097,6 +2099,7 @@ export const layer: Layer.Layer<
                     );
                   }
                   if (!retrying) return 0;
+                  writesDelayed = true;
                   yield* Effect.raceFirst(
                     Effect.sleep(Duration.millis(retryDelayMs)),
                     Queue.take(eventArrivals),
@@ -2146,6 +2149,7 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             nodeId: input.rootNode.id,
             event: deliveredEvent,
+            ...(writesDelayed ? { keepLaterEnd: true } : {}),
             ...(isRootProviderThreadUpdate
               ? rootTerminalAlreadySeen
                 ? {

@@ -753,6 +753,32 @@ describe("Regressions: Run Execution", () => {
   });
 
   it.effect(
+    "[#65778] a held write does not reopen a native child that Stop ended meanwhile",
+    () => {
+      const parent = Thread.ref("held-write-parent");
+      const child = Thread.ref("held-write-child");
+      const running = Provider.noWait(Provider.nativeChild(parent, { child, status: "running" }));
+      return story(
+        Story.runningTurn(parent, "spawn and finish"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.failWrites(true),
+        Story.emit(running),
+        Story.failWrites(false),
+        Story.advance("100 millis"),
+        Story.when(Thread.stop(parent)),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "interrupted");
+        }),
+        Story.advance("30 seconds"),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "interrupted");
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "[PR #21615] a superseded attempt's late terminal cannot overwrite its replacement or cascade into its children",
     () => {
       const t1 = Thread.ref("stale-attempt");
