@@ -2170,6 +2170,26 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             (entry) => entry.action === externalToolAction && entry.effect === "allow",
           ),
         );
+        for (const crossThreadTool of [
+          "link_issue",
+          "unlink_issue",
+          "link_pull_request",
+          "link_pull_requests",
+          "unlink_pull_request",
+          "unlink_pull_requests",
+          "watch_pull_request",
+          "unwatch_pull_request",
+        ]) {
+          const action = `t3-code-c26f2f1fb6fbbcc2_${crossThreadTool}`;
+          assert.isFalse(
+            supervisedRules.some((entry) => entry.action === action && entry.effect === "allow"),
+            crossThreadTool,
+          );
+          assert.isFalse(
+            autoAcceptRules.some((entry) => entry.action === action && entry.effect === "allow"),
+            crossThreadTool,
+          );
+        }
 
         const { thread } = yield* openResumed([
           ...req("agent.list", "<any>", agentList),

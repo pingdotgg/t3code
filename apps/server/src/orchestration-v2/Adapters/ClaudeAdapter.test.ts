@@ -963,6 +963,14 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         "mcp__t3-code__t3_thread_launch",
         "mcp__t3-code__t3_thread_send",
         "mcp__t3-code__t3_worktree_handoff",
+        "mcp__t3-code__link_issue",
+        "mcp__t3-code__unlink_issue",
+        "mcp__t3-code__link_pull_request",
+        "mcp__t3-code__link_pull_requests",
+        "mcp__t3-code__unlink_pull_request",
+        "mcp__t3-code__unlink_pull_requests",
+        "mcp__t3-code__watch_pull_request",
+        "mcp__t3-code__unwatch_pull_request",
         "mcp__t3-code__tool_call",
       ]) {
         assert.isFalse(
@@ -1056,11 +1064,19 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       "mcp__t3-code__pull_request_respond",
       "mcp__t3-code__pull_request_review",
       "mcp__t3-code__pull_request_merge",
+      "mcp__t3-code__link_pull_request",
+      "mcp__t3-code__link_pull_requests",
+      "mcp__t3-code__unlink_pull_request",
+      "mcp__t3-code__unlink_pull_requests",
+      "mcp__t3-code__watch_pull_request",
+      "mcp__t3-code__unwatch_pull_request",
       "mcp__t3-code__ci_rerun",
       "mcp__t3-code__write_pull_request_guides",
       "mcp__t3-code__create_issue",
       "mcp__t3-code__comment_on_issue",
       "mcp__t3-code__set_issue_state",
+      "mcp__t3-code__link_issue",
+      "mcp__t3-code__unlink_issue",
       "mcp__t3-code__create_threads",
       "mcp__t3-code__t3_thread_launch",
       "mcp__t3-code__t3_thread_import",
@@ -1085,9 +1101,11 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       "mcp__t3-code__t3_widget_delete",
       "mcp__t3-code__t3_feedback",
     ];
-    // Verify T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS matches every McpToolAccess.writesEnvironment handler.
+    // Verify T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS matches every McpToolAccess.writesEnvironment
+    // handler, and no cross-thread or external write handler is pre-approved below Full access.
     const toolkitsRoot = NodePath.resolve(import.meta.dirname, "../../mcp/toolkits");
     const writesEnvironmentTools: Array<string> = [];
+    const gatedWriteTools: Array<string> = [];
     for (const entry of NodeFS.readdirSync(toolkitsRoot, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const handlersPath = NodePath.join(toolkitsRoot, entry.name, "handlers.ts");
@@ -1098,11 +1116,25 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       )) {
         writesEnvironmentTools.push(match[1]!);
       }
+      for (const match of source.matchAll(
+        /^\s+([a-z0-9_]+):\s*(?:McpToolAccess\.(?:writesThreads|writesWithCapability|startsThreads|writesOwnerWork)|writesThread)\(/gm,
+      )) {
+        gatedWriteTools.push(match[1]!);
+      }
     }
     assert.deepEqual(
       [...McpProviderSession.T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS].sort(),
       writesEnvironmentTools.sort(),
     );
+    const belowFullAccessAllowedSet = new Set<string>(
+      McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS,
+    );
+    for (const tool of gatedWriteTools) {
+      assert.isFalse(
+        belowFullAccessAllowedSet.has(tool),
+        `cross-thread or external write handler must not be pre-approved: ${tool}`,
+      );
+    }
     const allServedTools = [
       ...Object.values(OrchestratorToolkit.tools),
       ...Object.values(ThreadToolkit.tools),

@@ -59,10 +59,10 @@ export const T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS = [
   "t3_theme_set",
 ] as const;
 
-// Read-only plus local thread, preview, and device T3 tools allowed without prompts below Full
-// access. Excludes both external-acting tools and `writesEnvironment` tools (safe default when
-// the server would still accept environment writes, e.g. bypass-disabled Full-access Claude).
-// Keep in sync with McpHttpServer toolkits; ClaudeAdapter.test.ts enforces complete coverage.
+// Read-only plus caller-scoped thread, preview, and device T3 tools allowed without prompts below
+// Full access. Excludes external-acting, cross-thread writing, and `writesEnvironment` tools (safe
+// default when the server would still accept environment writes, e.g. bypass-disabled Full-access
+// Claude). Keep in sync with McpHttpServer toolkits; ClaudeAdapter.test.ts enforces full coverage.
 export const T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS = [
   ...T3_MCP_READ_ONLY_TOOLS,
   "tool_search",
@@ -80,19 +80,11 @@ export const T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS = [
   "list_issues",
   "read_issue",
   "list_thread_issues",
-  "link_issue",
-  "unlink_issue",
   "list_thread_pull_requests",
   "read_pull_request_guide",
   "pull_request_read",
   "pull_request_list",
   "ci_logs",
-  "link_pull_request",
-  "link_pull_requests",
-  "unlink_pull_request",
-  "unlink_pull_requests",
-  "watch_pull_request",
-  "unwatch_pull_request",
   "preview_status",
   "preview_open",
   "preview_dialog",
