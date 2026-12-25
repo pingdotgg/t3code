@@ -16,6 +16,22 @@ export interface PreviewStreamViewport {
   readonly height: number;
 }
 
+const WATCHING_FIT_HYSTERESIS = 0.95;
+
+/**
+ * Watching keeps the page's size fixed, so a smaller view scales an oversized frame down again and
+ * softens its text. Compares fitted pictures because a change to the letterbox needs no new frame.
+ */
+export function previewFitShrank(
+  viewport: PreviewStreamViewport,
+  cap: PreviewStreamViewport,
+  view: PreviewStreamViewport,
+): boolean {
+  const fit = (size: PreviewStreamViewport) =>
+    Math.min(size.width / viewport.width, size.height / viewport.height);
+  return fit(view) <= fit(cap) * WATCHING_FIT_HYSTERESIS;
+}
+
 export type PreviewStreamMouseButton = "none" | "left" | "middle" | "right";
 
 export interface PreviewStreamControl {
@@ -247,6 +263,7 @@ export interface PreviewStreamEvents {
 }
 
 export interface PreviewStreamClient {
+  /** Whether `setFrameCap` works on the open connection; false until the server reports it. */
   readonly canSetFrameCap: boolean;
   readonly send: (input: PreviewStreamInput) => boolean;
   readonly setPaused: (paused: boolean) => void;

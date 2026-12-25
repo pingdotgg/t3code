@@ -1,6 +1,7 @@
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
+  previewFitShrank,
   previewStreamControlLabel,
   previewStreamModifiers,
   type PreviewStreamClient,
@@ -15,6 +16,7 @@ import {
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t3tools/contracts/preview";
 import {
@@ -44,6 +46,7 @@ import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
+import { useEnvironmentScopeDenied } from "~/state/session";
 import { observeResize } from "~/lib/observeResize";
 
 export interface ServerBrowserHandle {
@@ -58,7 +61,6 @@ export interface ServerBrowserHandle {
 const RESIZE_THROTTLE_MS = 150;
 // Shrink hysteresis avoids reconnecting the WS/CDP stream on small layout jitter.
 const CAP_SHRINK_HYSTERESIS = 0.85;
-const WATCHING_FIT_HYSTERESIS = 0.95;
 // Reuse nearby probes when a slow link would return the tap's answer after it ends.
 const PROBE_REUSE_PX = 24;
 const PROBE_REUSE_MS = 10_000;
@@ -228,6 +230,7 @@ export function ServerBrowserSurface(props: {
   } = props;
   const gt = useGT();
   const resolve = useMessages();
+  const operateDenied = useEnvironmentScopeDenied(environmentId, AuthPreviewOperateScope);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controlBarRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -482,8 +485,6 @@ export function ServerBrowserSurface(props: {
       const width = Math.max(1, Math.round(size.width * ratio));
       const height = Math.max(1, Math.round(size.height * ratio));
       const current = capRef.current;
-      // Watching keeps the remote layout fixed. Avoid scaling text twice when the
-      // fitted image shrinks, without restarting for changes to the letterbox.
       const viewport = viewportRef.current;
       const control = controlRef.current;
       const canFit = viewport && control && clientRef.current?.canSetFrameCap;
@@ -491,9 +492,7 @@ export function ServerBrowserSurface(props: {
         current &&
         canFit &&
         control.controller !== "you" &&
-        Math.min(width / viewport.width, height / viewport.height) <=
-          Math.min(current.width / viewport.width, current.height / viewport.height) *
-            WATCHING_FIT_HYSTERESIS;
+        previewFitShrank(viewport, current, { width, height });
       const nextWidth =
         current === null ||
         fitShrank ||
@@ -1035,7 +1034,7 @@ export function ServerBrowserSurface(props: {
           {previewStreamControlLabel(control, resolve)}
         </span>
         {/* Reserve the xs button's height so connecting doesn't resize the page after its first frame. */}
-        {control === null ? <span aria-hidden className="h-7 sm:h-6" /> : null}
+        {control === null && !operateDenied ? <span aria-hidden className="h-7 sm:h-6" /> : null}
         {control?.canOperate ? (
           <Button
             variant="outline"

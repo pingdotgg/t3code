@@ -1,6 +1,7 @@
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
+  previewFitShrank,
   previewStreamModifiers,
   type PreviewStreamClient,
   type PreviewStreamControl,
@@ -178,9 +179,11 @@ export function start(configuration: PreviewStreamConfiguration) {
         onDownload: (download) => post({ type: "download", ...download }),
         onFileChooser: (chooser) => post({ type: "fileChooser", chooser }),
         onSelectMenu: (menu) => post({ type: "selectMenu", menu }),
+        onFrameCapSupported: () => recheckFit(),
         onViewport: (page) => {
           if (viewport?.width === page.width && viewport.height === page.height) return;
           viewport = page;
+          recheckFit();
           post({ type: "viewport", width: page.width, height: page.height });
         },
         onProbe: (result) => {
@@ -206,6 +209,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         onControl: (nextControl) => {
           const previous = control;
           control = nextControl;
+          recheckFit();
           // An HTTP challenge can pause the page before it draws the first frame.
           if (nextControl.dialog?.type === "auth" && !streaming && !stopped)
             reportStatus("streaming");
@@ -235,20 +239,40 @@ export function start(configuration: PreviewStreamConfiguration) {
     client = next;
   };
 
+  const viewCap = (view: { width: number; height: number }) => {
+    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    const side = Math.max(view.width, view.height);
+    return {
+      width: Math.round((interactive ? view.width : side) * ratio),
+      height: Math.round((interactive ? view.height : side) * ratio),
+    };
+  };
+  const watchedFitShrank = () =>
+    size !== null &&
+    cap !== null &&
+    viewport !== null &&
+    control !== null &&
+    control.controller !== "you" &&
+    client?.canSetFrameCap === true &&
+    previewFitShrank(viewport, cap, viewCap(size));
+  // The view can shrink while connecting or in control, before a smaller cap may apply.
+  const recheckFit = () => {
+    if (watchedFitShrank()) resizeTimer ??= setTimeout(measure, RESIZE_DEBOUNCE_MS);
+  };
   const measure = () => {
     resizeTimer = null;
     const rect = container.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) return;
     const next = { width: Math.round(rect.width), height: Math.round(rect.height) };
-    if (size?.width === next.width && size.height === next.height) return;
-    size = next;
-    if (interactive) send({ type: "resize", ...next });
-    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
-    const side = Math.max(next.width, next.height);
-    const width = Math.round((interactive ? next.width : side) * ratio);
-    const height = Math.round((interactive ? next.height : side) * ratio);
-    if (cap && cap.width >= width && cap.height >= height) return;
-    cap = { width: Math.max(width, cap?.width ?? 0), height: Math.max(height, cap?.height ?? 0) };
+    if (size?.width !== next.width || size.height !== next.height) {
+      size = next;
+      if (interactive) send({ type: "resize", ...next });
+    }
+    const { width, height } = viewCap(next);
+    if (watchedFitShrank()) cap = { width, height };
+    else if (cap && cap.width >= width && cap.height >= height) return;
+    else
+      cap = { width: Math.max(width, cap?.width ?? 0), height: Math.max(height, cap?.height ?? 0) };
     // Reconnecting makes this a new viewer and drops the control it holds; older servers need it.
     if (!client?.setFrameCap(cap.width, cap.height)) connect();
   };

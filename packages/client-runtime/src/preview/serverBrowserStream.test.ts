@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t3tools/contracts/preview";
 
-import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
+import {
+  createPreviewStreamClient,
+  previewFitShrank,
+  type PreviewStreamControl,
+} from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -42,6 +46,13 @@ const target = {
   maxWidth: 800,
   maxHeight: 600,
 };
+
+it("refits a watched page when its picture shrinks, not when only the letterbox does", () => {
+  const page = { width: 1280, height: 800 };
+  const cap = { width: 640, height: 900 };
+  expect(previewFitShrank(page, cap, { width: 640, height: 450 })).toBe(false);
+  expect(previewFitShrank(page, cap, { width: 600, height: 1000 })).toBe(true);
+});
 
 describe("preview stream control", () => {
   beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
