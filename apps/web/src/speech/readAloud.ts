@@ -76,12 +76,26 @@ const environmentReadAloud = createEnvironmentReadAloud({
 
 export const warmReadAloud = environmentReadAloud.warm;
 
+// WebKit grants playback to the element touched by the gesture. Start it with one silent
+// WAV sample while the click is still active, then reuse it for each generated chunk.
+const SILENT_WAV =
+  "data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA";
+let speechAudio: HTMLAudioElement | undefined;
+
+function primeAudio() {
+  const audio = (speechAudio ??= new Audio());
+  if (audio.onended || canCapturePlayback(audio)) return;
+  audio.src = SILENT_WAV;
+  void audio.play().catch(() => {});
+}
+
 export const readAloudController = createReadAloudController(
   async (text, settings, signal, from) => {
     if (settings.provider === "system")
       return systemPlayback(text, settings.voice, settings.speed, settings.language);
     const speech = await environmentReadAloud.start(text, settings, signal, from);
-    const audio = new Audio();
+    signal.throwIfAborted();
+    const audio = (speechAudio ??= new Audio());
     // CORS mode, like the environment's API requests, so the waveform can read what plays.
     audio.crossOrigin = "anonymous";
     audio.src = speech.url;
@@ -91,7 +105,7 @@ export const readAloudController = createReadAloudController(
     let done: () => void = () => {};
     const finished = new Promise<void>((resolve, reject) => {
       done = resolve;
-      audio.onended = () => resolve();
+      audio.onended = done;
       audio.onerror = () => reject(new Error("Could not play the generated speech."));
     });
     let timed: ReturnType<typeof speech.timedWords> | null = null;
@@ -117,10 +131,13 @@ export const readAloudController = createReadAloudController(
       stop: () => {
         if (timed) for (const type of CLOCK_EVENTS) audio.removeEventListener(type, timed.refresh);
         timed?.stop();
+        done();
+        if (audio.onended !== done) return;
+        audio.onended = null;
+        audio.onerror = null;
         audio.pause();
         audio.removeAttribute("src");
         audio.load();
-        done();
       },
       finished,
       words: (listener) => timedWords().subscribe(listener),
@@ -149,6 +166,7 @@ export const readAloudController = createReadAloudController(
   },
   getMessages,
   prepareReadAloudMath,
+  { primeAudio },
 );
 
 function seekable(audio: HTMLAudioElement, seconds: number) {
