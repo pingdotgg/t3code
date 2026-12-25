@@ -80,8 +80,8 @@ const withMachineLock = <A, E, R>(
 };
 
 /**
- * Holds off provider updates that take `lockKey` while `run` works, and skips `run` while one is
- * underway: an update check would otherwise wait for the whole installer. Returns whether it ran.
+ * Holds off provider updates that take `lockKey` while `run` works, and skips `run` while the lock
+ * is held: an update check would otherwise wait for the whole installer. Returns whether it ran.
  */
 export const runUnlessUpdating = <E, R>(
   lockKey: string,

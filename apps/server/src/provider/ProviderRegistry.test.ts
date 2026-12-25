@@ -2097,7 +2097,7 @@ it.layer(
                       refreshLatestVersionSource: {
                         key: "shared-installer",
                         lockKey: installerLockKey,
-                        // The nested run counts only if an updater could take the lock meanwhile.
+                        // Counts twice if the refresh does not hold the lock, so an updater could start.
                         run: Ref.update(installerRefreshes, (count) => count + 1).pipe(
                           Effect.andThen(
                             runUnlessUpdating(

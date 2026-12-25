@@ -1666,7 +1666,8 @@ export const layer = Layer.effect(
                 Effect.as(null),
               ),
             ),
-          { concurrency: "unbounded", discard: true },
+          // One at a time: two Homebrews share a lock, and the second would skip its refresh.
+          { discard: true },
         );
       }
       yield* Effect.forEach(
