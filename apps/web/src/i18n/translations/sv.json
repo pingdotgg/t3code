@@ -7790,6 +7790,7 @@
   "327d060c2cf9c51c": "Parkopplingslänk",
   "21a479a4e2ae9e93": ["Länken skapades ", ["time"]],
   "9e63ae73ea8df3f1": "Omfång för parkopplingslänken",
+  "d4d45994d85bd037": "Den kan redan ha använts. Den här anslutningen kan inte avgöra det.",
   "dbe183a9dbab32db": "Visa länk",
   "ed2bb78baf496744": "Parkopplingslänk för webbappen",
   "1beaf4a85c14844b": "Parkopplingskod",
