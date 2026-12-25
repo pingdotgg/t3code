@@ -3011,6 +3011,40 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
   }
 });
 
+it("keeps turn shortcuts working when the minimap is hidden", async () => {
+  const onSelect = vi.fn();
+  const items = Array.from({ length: 4 }, (_, index) => ({
+    id: `turn-${index}`,
+    rowIndex: index,
+    userText: `Prompt ${index + 1}`,
+    assistantText: null,
+  }));
+  const ref = createRef<{
+    setCurrentIndex(index: number | null): void;
+    setAtEnd(atEnd: boolean): void;
+    step(direction: "previous" | "next"): boolean;
+  }>();
+  await using screen = await render(
+    <TimelineMinimap
+      ref={ref}
+      hasPersistentGutter
+      hitStrip={{ left: 0, width: 24 }}
+      scrollNode={document.body}
+      items={items}
+      visible={false}
+      stripMap={new Map()}
+      onSelect={onSelect}
+    />,
+    { router: false },
+  );
+  expect(screen.container.querySelector('[data-testid="timeline-minimap"]')).toBeNull();
+  await act(() => ref.current?.setCurrentIndex(1));
+  expect(ref.current?.step("next")).toBe(true);
+  expect(onSelect).toHaveBeenLastCalledWith(items[2]);
+  expect(ref.current?.step("previous")).toBe(true);
+  expect(onSelect).toHaveBeenLastCalledWith(items[0]);
+});
+
 it("restores timeline minimap interactivity after mouse release in a thread pop-out", async () => {
   const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
   if (popoutWindow === null) throw new Error("expected pop-out window to open");

@@ -861,7 +861,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
   const minimapEnabled = useClientSettings((settings) => settings.timelineMinimapEnabled);
-  const minimapItems = minimapEnabled ? deriveTimelineMinimapItems(rows) : [];
+  const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
   const restoreRowIndex = restoringThreadPosition
     ? (resolveTimelineOpeningTarget(rows, rememberedPosition, anchorLastUserMessage)?.index ?? -1)
@@ -1974,6 +1974,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 ref={minimapRef}
                 scrollNode={timelineScrollNode}
                 items={minimapItems}
+                visible={minimapEnabled}
                 hasPersistentGutter={minimapHasPersistentGutter}
                 hitStrip={minimapHitStrip}
                 stripMap={minimapStripMap}
