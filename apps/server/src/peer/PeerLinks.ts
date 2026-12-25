@@ -63,7 +63,8 @@ export const probeTimeout = (origin: string) =>
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
 /**
  * One failing peer holds up the whole listing, so this is shorter than a real call's retry delay.
- * It must still outlast a network drop of up to 0.4 s, or a live peer lists as unreachable.
+ * It counts from the first try's start, and must still outlast a network drop of up to 0.4 s
+ * that fails that try at once, or a live peer lists as unreachable.
  */
 const LIST_PROBE_RETRY_DELAY = Duration.millis(500);
 
