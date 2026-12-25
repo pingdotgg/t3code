@@ -726,7 +726,7 @@ it.effect(
         { ...inline, id: 41, position: 3, extra_lines_count: 0 },
       ],
       "repos/maria/project/pulls/2/reviews/9/comments": [{ ...inline, id: 42 }],
-      "repos/maria/project/pulls/2/reviews/10/comments": [],
+      "repos/maria/project/pulls/2/reviews/10/comments": [{ ...inline, id: 43 }],
       "repos/maria/project/issues/comments/12/reactions": [{ content: "+1", user }],
       "repos/maria/project/issues/comments/37/reactions": [{ content: "heart", user }],
       "repos/maria/project/issues/comments/38/reactions": [
@@ -736,6 +736,7 @@ it.effect(
       "repos/maria/project/issues/comments/40/reactions": [],
       "repos/maria/project/issues/comments/41/reactions": [],
       "repos/maria/project/issues/comments/42/reactions": [],
+      "repos/maria/project/issues/comments/43/reactions": [],
     };
     const writes: ForgejoCli.ForgejoApiInput[] = [];
     let reactionReads = 0;
@@ -779,6 +780,7 @@ it.effect(
           { id: "38", isResolved: true, comments: ["38", "39"] },
           { id: "40", isResolved: false, comments: ["40", "41"] },
           { id: "42", isResolved: false, comments: ["42"] },
+          { id: "43", isResolved: false, comments: ["43"] },
         ],
       );
       assert.deepStrictEqual(activity.reviewThreads[0]?.comments[0], activity.comments[2]);
