@@ -5128,6 +5128,7 @@
   "2a38ecc77815d9a8": "Les agents attendent sans cesse que le système libère de la mémoire.",
   "b4d3e3d43fd03323": "Disque",
   "8ab1235557b08956": "Choisir ce qui s’affiche",
+  "d22ff87215e7cd15": "Résolvez toutes les discussions avant de fusionner",
   "f3e7ef7251a8e6f4": "Ajouté à la zone de saisie",
   "14f9582ca9470f21": "La tâche est dans la zone de saisie. Relisez-la, puis envoyez.",
   "3ea879ebf405b05e": [["term", "select", { "cr": "Demande de modification", "mr": "Merge request", "other": "Pull request" }], " #", ["number"], ", ", ["state"], " : ", ["title"]],

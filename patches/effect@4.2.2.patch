@@ -381,7 +381,7 @@ index 1683844..3817cca 100644
  // =============================================================================
  /**
 diff --git a/dist/ai/McpServer.d.ts b/dist/ai/McpServer.d.ts
-index 9c393a2..e8ba6b9 100644
+index ebbe587..a28c585 100644
 --- a/dist/ai/McpServer.d.ts
 +++ b/dist/ai/McpServer.d.ts
 @@ -17,6 +17,7 @@ import * as Context from "../Context.ts";
@@ -392,7 +392,7 @@ index 9c393a2..e8ba6b9 100644
  import * as HttpRouter from "../http/HttpRouter.ts";
  import * as HttpServerRequest from "../http/HttpServerRequest.ts";
  import * as Layer from "../Layer.ts";
-@@ -26,6 +27,7 @@ import * as RpcServer from "../rpc/RpcServer.ts";
+@@ -27,6 +28,7 @@ import * as RpcServer from "../rpc/RpcServer.ts";
  import * as Schema from "../Schema.ts";
  import * as Scope from "../Scope.ts";
  import type { Stdio } from "../Stdio.ts";
@@ -400,7 +400,7 @@ index 9c393a2..e8ba6b9 100644
  import type * as Types from "../Types.ts";
  import type * as McpProtocol from "./McpProtocol.ts";
  import * as McpSchema from "./McpSchema.ts";
-@@ -114,7 +116,7 @@ export interface MiddlewareSuccess {
+@@ -115,7 +117,7 @@ export interface MiddlewareSuccess {
   * @category middleware
   * @since 4.0.0
   */
@@ -409,7 +409,7 @@ index 9c393a2..e8ba6b9 100644
  /**
   * Request metadata passed to MCP middleware.
   *
-@@ -1557,6 +1559,265 @@ export declare const skill: {
+@@ -1671,6 +1673,265 @@ export declare const skill: {
       */
      (options: SkillOptions): Layer.Layer<never, Cause.IllegalArgumentError, McpServer>;
  };
@@ -676,7 +676,7 @@ index 9c393a2..e8ba6b9 100644
   * Registers an MCP prompt from an Effect program.
   *
 diff --git a/dist/ai/McpServer.js b/dist/ai/McpServer.js
-index 0af0081..877b229 100644
+index ceb0c3f..d7ac7f9 100644
 --- a/dist/ai/McpServer.js
 +++ b/dist/ai/McpServer.js
 @@ -16,6 +16,8 @@ import * as Cause from "../Cause.js";
@@ -696,7 +696,7 @@ index 0af0081..877b229 100644
  import { appendPreResponseHandlerUnsafe } from "../http/HttpEffect.js";
  import * as HttpRouter from "../http/HttpRouter.js";
  import * as HttpServerRequest from "../http/HttpServerRequest.js";
-@@ -55,6 +58,7 @@ import * as McpCore from "./internal/mcpCore.js";
+@@ -57,6 +60,7 @@ import * as McpCore from "./internal/mcpCore.js";
  import * as McpProtocolInternal from "./internal/mcpProtocol.js";
  import * as McpRuntime from "./internal/mcpRuntime.js";
  import * as McpSkills from "./internal/mcpSkills.js";
@@ -704,7 +704,7 @@ index 0af0081..877b229 100644
  import * as InternalStructuredOutput from "./internal/structured-output.js";
  import * as McpSchema from "./McpSchema.js";
  import { CallToolResult, ElicitationDeclined, EnabledWhen, GetPromptResult, InternalError, InvalidParams, InvalidRequest, isParam, McpRequestContext, McpServerClient, McpServerClientMiddleware, MethodNotFound, Prompt, Resource, ResourceTemplate, ServerNotificationRpcs, TextContent, Tool as McpTool, ToolJson } from "./McpSchema.js";
-@@ -420,6 +424,9 @@ const notFound = (method, target) => {
+@@ -423,6 +427,9 @@ const notFound = (method, target) => {
        return new McpCore.SkillNotFound({
          uri: target
        });
@@ -714,7 +714,7 @@ index 0af0081..877b229 100644
    }
  };
  const isHidden = error => error instanceof Hidden;
-@@ -2852,6 +2859,155 @@ const registerSkillFiles = /*#__PURE__*/Effect.fnUntraced(function* (options) {
+@@ -3113,6 +3120,155 @@ const registerSkillFiles = /*#__PURE__*/Effect.fnUntraced(function* (options) {
   * @since 4.1.1
   */
  export const skill = (skillOrOptions, registration) => Layer.effectDiscard(registerSkillFiles(toSkillOptions(skillOrOptions, registration)));
@@ -1392,10 +1392,10 @@ index 6bbcdad..c9279c2 100644
    makeHandlers,
    toReverseClient: () => ({
 diff --git a/dist/ai/internal/mcpRuntime.js b/dist/ai/internal/mcpRuntime.js
-index dbcee29..38da875 100644
+index 31f58d7..2caf6a8 100644
 --- a/dist/ai/internal/mcpRuntime.js
 +++ b/dist/ai/internal/mcpRuntime.js
-@@ -41,6 +41,10 @@ const routingNameKey = method => {
+@@ -100,6 +100,10 @@ const routingNameKey = method => {
    switch (method) {
      case "tools/call":
      case "prompts/get":
@@ -1406,7 +1406,7 @@ index dbcee29..38da875 100644
        return "name";
      case "resources/read":
        return "uri";
-@@ -197,7 +201,10 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols, maxSess
+@@ -256,7 +260,10 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols, maxSess
        if (nameKey !== undefined) {
          const name = asRecord(inputRecord?.params)?.[nameKey];
          const header = headers[MCP_NAME_HEADER];
@@ -1418,7 +1418,7 @@ index dbcee29..38da875 100644
            return headerMismatch("Mcp-Name header does not match request parameters");
          }
        }
-@@ -378,7 +385,8 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols, maxSess
+@@ -439,7 +446,8 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols, maxSess
            message: `Method not found: ${input.method}`
          }), id);
        }
@@ -2112,7 +2112,7 @@ index 79f496c..d550485 100644
  // Prompts
  // =============================================================================
 diff --git a/src/ai/McpServer.ts b/src/ai/McpServer.ts
-index 4ceeaae..16e0e2a 100644
+index 4cd06b3..bcebfc8 100644
 --- a/src/ai/McpServer.ts
 +++ b/src/ai/McpServer.ts
 @@ -16,6 +16,8 @@ import * as Cause from "../Cause.ts"
@@ -2132,7 +2132,7 @@ index 4ceeaae..16e0e2a 100644
  import { appendPreResponseHandlerUnsafe } from "../http/HttpEffect.ts"
  import * as HttpRouter from "../http/HttpRouter.ts"
  import * as HttpServerRequest from "../http/HttpServerRequest.ts"
-@@ -59,6 +62,7 @@ import * as McpCore from "./internal/mcpCore.ts"
+@@ -62,6 +65,7 @@ import * as McpCore from "./internal/mcpCore.ts"
  import * as McpProtocolInternal from "./internal/mcpProtocol.ts"
  import * as McpRuntime from "./internal/mcpRuntime.ts"
  import * as McpSkills from "./internal/mcpSkills.ts"
@@ -2140,7 +2140,7 @@ index 4ceeaae..16e0e2a 100644
  import * as InternalStructuredOutput from "./internal/structured-output.ts"
  import type * as McpProtocol from "./McpProtocol.ts"
  import * as McpSchema from "./McpSchema.ts"
-@@ -349,6 +353,9 @@ export type MiddlewareMethod =
+@@ -370,6 +374,9 @@ export type MiddlewareMethod =
    | "skills/list"
    | "skills/get"
    | "resources/directory/read"
@@ -2150,7 +2150,7 @@ index 4ceeaae..16e0e2a 100644
  
  /**
   * Request metadata passed to MCP middleware.
-@@ -830,7 +837,14 @@ const internalError = new InternalError({ message: "Internal error" })
+@@ -851,7 +858,14 @@ const internalError = new InternalError({ message: "Internal error" })
  const rejectWith = (error: McpErrorBase) =>
    Effect.fail(new McpCore.RequestRejected({ code: error.code, message: error.message, data: error.data, error }))
  
@@ -2166,7 +2166,7 @@ index 4ceeaae..16e0e2a 100644
  
  type ListMethod = Exclude<MiddlewareMethod, CallMethod>
  
-@@ -840,6 +854,8 @@ interface NotFoundErrors {
+@@ -861,6 +875,8 @@ interface NotFoundErrors {
    readonly "prompts/get": McpCore.PromptNotFound
    readonly "completion/complete": InvalidParams
    readonly "skills/get": McpCore.SkillNotFound
@@ -2175,7 +2175,7 @@ index 4ceeaae..16e0e2a 100644
  }
  
  const notFound = (method: CallMethod, target: string): NotFoundErrors[CallMethod] => {
-@@ -854,6 +870,9 @@ const notFound = (method: CallMethod, target: string): NotFoundErrors[CallMethod
+@@ -875,6 +891,9 @@ const notFound = (method: CallMethod, target: string): NotFoundErrors[CallMethod
        return new InvalidParams({ message: "Unknown completion reference or argument" })
      case "skills/get":
        return new McpCore.SkillNotFound({ uri: target })
@@ -2185,7 +2185,7 @@ index 4ceeaae..16e0e2a 100644
    }
  }
  
-@@ -4611,6 +4630,404 @@ export const skill: {
+@@ -4932,6 +4951,404 @@ export const skill: {
  } = (skillOrOptions: Skill.Skill | SkillOptions, registration?: SkillRegistration) =>
    Layer.effectDiscard(registerSkillFiles(toSkillOptions(skillOrOptions, registration)))
  
@@ -3333,10 +3333,10 @@ index 71c736d..ed953f1 100644
    makeHandlers,
    toReverseClient: () => ({
 diff --git a/src/ai/internal/mcpProtocol.ts b/src/ai/internal/mcpProtocol.ts
-index 92303da..cf7e2d2 100644
+index e0689ee..166f59d 100644
 --- a/src/ai/internal/mcpProtocol.ts
 +++ b/src/ai/internal/mcpProtocol.ts
-@@ -523,6 +523,7 @@ export interface HandlerInstallationContext {
+@@ -525,6 +525,7 @@ export interface HandlerInstallationContext {
      readonly resources: boolean
      readonly prompts: boolean
      readonly skills: boolean
@@ -3345,10 +3345,10 @@ index 92303da..cf7e2d2 100644
  }
  
 diff --git a/src/ai/internal/mcpRuntime.ts b/src/ai/internal/mcpRuntime.ts
-index 434cd12..35ba308 100644
+index e5b70d6..217339f 100644
 --- a/src/ai/internal/mcpRuntime.ts
 +++ b/src/ai/internal/mcpRuntime.ts
-@@ -54,6 +54,10 @@ const routingNameKey = (method: string): "name" | "uri" | undefined => {
+@@ -123,6 +123,10 @@ const routingNameKey = (method: string): "name" | "uri" | undefined => {
    switch (method) {
      case "tools/call":
      case "prompts/get":
@@ -3359,7 +3359,7 @@ index 434cd12..35ba308 100644
        return "name"
      case "resources/read":
        return "uri"
-@@ -348,7 +352,13 @@ export const make = Effect.fnUntraced(function*(
+@@ -417,7 +421,13 @@ export const make = Effect.fnUntraced(function*(
        if (nameKey !== undefined) {
          const name = asRecord(inputRecord?.params)?.[nameKey]
          const header = headers[MCP_NAME_HEADER]
@@ -3374,7 +3374,7 @@ index 434cd12..35ba308 100644
            return headerMismatch("Mcp-Name header does not match request parameters")
          }
        }
-@@ -561,7 +571,9 @@ export const make = Effect.fnUntraced(function*(
+@@ -634,7 +644,9 @@ export const make = Effect.fnUntraced(function*(
            }
            return accept(
              !isRequest || !hasId,
@@ -4084,10 +4084,10 @@ index 0000000..5b53d08
 +  } satisfies Webhooks
 +})
 diff --git a/dist/Schema.js b/dist/Schema.js
-index c22e0af..cd884bc 100644
+index 8674590..5460998 100644
 --- a/dist/Schema.js
 +++ b/dist/Schema.js
-@@ -8749,6 +8749,8 @@ const CryptoJsonWebKey = /*#__PURE__*/Struct({
+@@ -8714,6 +8714,8 @@ const CryptoJsonWebKey = /*#__PURE__*/Struct({
    dp: CryptoJsonWebKeyMember,
    dq: CryptoJsonWebKeyMember,
    qi: CryptoJsonWebKeyMember,
@@ -4802,10 +4802,10 @@ index 78f3bb1..5b4174e 100644
   * `Jwk` also generates symmetric keys, computes JWK thumbprints, and imports
   * and exports SPKI and PKCS#8 keys in DER or PEM form.
 diff --git a/dist/jose/internal/compact.js b/dist/jose/internal/compact.js
-index 09114bf..2169d0e 100644
+index e2ccdca..c8f2671 100644
 --- a/dist/jose/internal/compact.js
 +++ b/dist/jose/internal/compact.js
-@@ -66,7 +66,8 @@ export const noPrivateMembers = {
+@@ -67,7 +67,8 @@ export const noPrivateMembers = {
    dq: /*#__PURE__*/Schema.optionalKey(Schema.Never),
    qi: /*#__PURE__*/Schema.optionalKey(Schema.Never),
    oth: /*#__PURE__*/Schema.optionalKey(Schema.Never),
@@ -4816,10 +4816,10 @@ index 09114bf..2169d0e 100644
  /** @internal */
  export const hasPrivateMembers = jwk => Object.keys(noPrivateMembers).some(name => Object.hasOwn(jwk, name));
 diff --git a/src/Schema.ts b/src/Schema.ts
-index bd8f3c2..cf15ff7 100644
+index 9a87c71..e9a2d8a 100644
 --- a/src/Schema.ts
 +++ b/src/Schema.ts
-@@ -14499,6 +14499,8 @@ const CryptoJsonWebKey = Struct({
+@@ -14496,6 +14496,8 @@ const CryptoJsonWebKey = Struct({
    dp: CryptoJsonWebKeyMember,
    dq: CryptoJsonWebKeyMember,
    qi: CryptoJsonWebKeyMember,
@@ -5204,10 +5204,10 @@ index 7097d68..f047f18 100644
   * `Jwk` also generates symmetric keys, computes JWK thumbprints, and imports
   * and exports SPKI and PKCS#8 keys in DER or PEM form.
 diff --git a/src/jose/internal/compact.ts b/src/jose/internal/compact.ts
-index 32484c1..b835425 100644
+index 46c2d90..409437b 100644
 --- a/src/jose/internal/compact.ts
 +++ b/src/jose/internal/compact.ts
-@@ -64,7 +64,8 @@ export const noPrivateMembers = {
+@@ -67,7 +67,8 @@ export const noPrivateMembers = {
    dq: Schema.optionalKey(Schema.Never),
    qi: Schema.optionalKey(Schema.Never),
    oth: Schema.optionalKey(Schema.Never),
