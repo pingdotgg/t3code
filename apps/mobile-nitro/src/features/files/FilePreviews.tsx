@@ -411,8 +411,16 @@ export async function shareMediaUrl(
   }
 }
 
-/** The menu items for a file's signed URL, like apps/mobile's media actions. */
-export function urlMenuItems(url: string | null, resolve: MessageResolver, media?: UrlMediaInfo) {
+/**
+ * The menu items for a file's signed URL, like apps/mobile's media actions. `videoShare` lets the
+ * screen show that a video is downloading, since the menu has closed by then.
+ */
+export function urlMenuItems(
+  url: string | null,
+  resolve: MessageResolver,
+  media?: UrlMediaInfo,
+  videoShare?: { readonly busy: boolean; readonly onBusyChange: (busy: boolean) => void },
+) {
   if (url === null) return [];
   const mimeType = media ? inferMediaMimeType(media.name, url, media.mimeType) : null;
   const libraryKind = mimeType ? mediaLibraryKind(mimeType) : null;
@@ -440,9 +448,12 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
           ? resolve(msg({ context: "verb, opens the system share sheet" })`Share`)
           : resolve(msg("Save or share")),
       icon: "square.and.arrow.up",
+      disabled: videoShare?.busy === true,
       onPress: () => {
-        if (isVideo && media !== undefined) void shareMediaUrl(url, media, resolve);
-        else shareUrl(url);
+        if (isVideo && media !== undefined) {
+          videoShare?.onBusyChange(true);
+          void shareMediaUrl(url, media, resolve).finally(() => videoShare?.onBusyChange(false));
+        } else shareUrl(url);
       },
     },
     {

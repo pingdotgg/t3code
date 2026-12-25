@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
+import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
@@ -42,6 +43,8 @@ export function AttachmentDocumentBody(props: {
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
+  readonly onShare?: () => void;
+  readonly sharing?: boolean;
 }) {
   const { document } = props;
   const gt = useGT();
@@ -133,8 +136,24 @@ export function AttachmentDocumentBody(props: {
           props.nativeError ??
           gt`No app on this device can show this format. Save or share it to open it elsewhere.`
         }
-        actionLabel={gt`Try again`}
-        onAction={props.onOpenNative}
+        action={
+          <View className="gap-3">
+            {props.onShare ? (
+              <Button
+                tone="primary"
+                label={gt`Save or share`}
+                loading={props.sharing}
+                onPress={props.onShare}
+              />
+            ) : null}
+            <Button
+              tone={props.onShare ? "secondary" : "primary"}
+              label={gt`Try again`}
+              disabled={props.sharing}
+              onPress={props.onOpenNative}
+            />
+          </View>
+        }
       />
     </View>
   );

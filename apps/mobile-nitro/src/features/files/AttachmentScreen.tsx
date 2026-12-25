@@ -194,6 +194,7 @@ function AttachmentContent(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const { attachment } = props;
+  const [sharing, setSharing] = useState(false);
   const { state: asset } = useShownAssetUrl(
     props.environmentId,
     "id" in attachment
@@ -254,11 +255,22 @@ function AttachmentContent(props: {
             }}
             menu={{
               title: m(msg("File actions")),
-              items: urlMenuItems(url, m, {
-                name: attachment.name,
-                mimeType: attachment.mimeType,
-              }),
+              items: urlMenuItems(
+                url,
+                m,
+                { name: attachment.name, mimeType: attachment.mimeType },
+                { busy: sharing, onBusyChange: setSharing },
+              ),
             }}
+            {...(sharing
+              ? {
+                  confirm: {
+                    label: m(msg("Opening share sheet…")),
+                    busyLabel: m(msg("Opening share sheet…")),
+                    onPress: () => {},
+                  },
+                }
+              : {})}
           />
           {viewer === "zip" ? (
             <ZipArchiveView name={attachment.name} url={url} sizeBytes={attachment.sizeBytes} />

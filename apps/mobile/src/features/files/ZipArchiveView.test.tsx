@@ -199,6 +199,7 @@ function setup() {
     draftKey: null,
     maxAttachmentBytes: undefined,
     onSave: () => {},
+    saving: false,
     onRemove: null,
   };
   return {
