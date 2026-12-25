@@ -368,6 +368,7 @@ export async function rewindToMessage(input: {
         store.addReviewComment(draftTarget, comment, { appendReference: false });
       }
     }
+    rankAttachments([...images, ...restoredFiles]);
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };

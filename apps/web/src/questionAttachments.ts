@@ -1,4 +1,3 @@
-import { rankAttachmentsBehind } from "@t3tools/client-runtime/state/attachments";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   setPendingUserInputCustomAnswer,
@@ -309,8 +308,6 @@ export function moveDraftAttachments(
   const files = draft?.files.filter(wanted) ?? [];
   const attachments = [...images, ...files];
   if (!draft || attachments.length === 0) return [];
-  rankAttachmentsBehind(store.getComposerDraft(to)?.images ?? [], images);
-  rankAttachmentsBehind(store.getComposerDraft(to)?.files ?? [], files);
   store.addImages(to, images);
   store.addFiles(to, files);
   const destination = useComposerDraftStore.getState().getComposerDraft(to);
@@ -440,8 +437,6 @@ function returnUnsentAnswersToThreadDraft(
   const images = questionDrafts.flatMap(([, draft]) => draft.images);
   const files = questionDrafts.flatMap(([, draft]) => draft.files);
   if (images.length === 0 && files.length === 0) return;
-  rankAttachmentsBehind(store.getComposerDraft(target)?.images ?? [], images);
-  rankAttachmentsBehind(store.getComposerDraft(target)?.files ?? [], files);
   store.addImages(target, images);
   store.addFiles(target, files);
   const moved = useComposerDraftStore.getState().getComposerDraft(target);

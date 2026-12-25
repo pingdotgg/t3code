@@ -4,11 +4,7 @@ import {
   type ComposerMediaSource,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
-import {
-  nextAttachmentAddition,
-  rankAttachments,
-  rankAttachmentsBehind,
-} from "@t3tools/client-runtime/state/attachments";
+import { nextAttachmentAddition, rankAttachments } from "@t3tools/client-runtime/state/attachments";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {
@@ -93,7 +89,6 @@ export function appendUnsentQuestionAttachments(
 export function moveQuestionAttachmentsToThread(key: string, threadKey: string): boolean {
   const { attachments } = getComposerDraftSnapshot(key);
   if (attachments.length === 0) return true;
-  rankAttachmentsBehind(getComposerDraftSnapshot(threadKey).attachments, attachments);
   if (appendUnsentQuestionAttachments(threadKey, attachments, true) > 0) return false;
   clearComposerDraft(key);
   return true;

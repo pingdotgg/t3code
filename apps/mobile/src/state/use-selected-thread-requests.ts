@@ -1,4 +1,3 @@
-import { rankAttachmentsBehind } from "@t3tools/client-runtime/state/attachments";
 import * as Dialog from "../components/ui/Dialog";
 import { useMessages, msg } from "gt-react-native";
 
@@ -179,7 +178,6 @@ function returnUnsentAnswersToThreadDraft(
   const attachments = Object.entries(drafts).flatMap(([key, draft]) =>
     otherRequestKeys.has(key) ? [] : draft.attachments,
   );
-  rankAttachmentsBehind(getComposerDraftSnapshot(threadKey).attachments, attachments);
   appendUnsentQuestionAttachments(threadKey, attachments);
 }
 

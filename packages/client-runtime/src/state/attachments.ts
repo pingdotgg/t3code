@@ -73,23 +73,8 @@ export function rankAttachments(
 }
 
 /**
- * For attachments moving to a draft that holds `held`: they go behind those, but stay ahead of
- * later ones still being prepared that will follow them there.
- */
-export function rankAttachmentsBehind(
-  held: ReadonlyArray<{ readonly id: string }>,
-  moved: ReadonlyArray<{ readonly id: string }>,
-): void {
-  let latest = Math.max(0, ...held.map(additionOf));
-  for (const attachment of moved) {
-    latest = Math.max(latest, additionOf(attachment));
-    rankAttachments([attachment], latest);
-  }
-}
-
-/**
  * Puts prepared attachments ahead of any the user added later that were ready sooner.
- * `added` keeps its own order; one that was never ranked goes last.
+ * `added` keeps its own order.
  */
 export function insertInAddedOrder<T extends { readonly id: string }>(
   held: ReadonlyArray<T>,
@@ -98,7 +83,7 @@ export function insertInAddedOrder<T extends { readonly id: string }>(
   const result = [...held];
   let from = 0;
   for (const item of added) {
-    const addition = additionById.get(item.id) ?? Infinity;
+    const addition = additionOf(item);
     const later = result.findIndex((other, index) => index >= from && additionOf(other) > addition);
     const place = later < 0 ? result.length : later;
     result.splice(place, 0, item);

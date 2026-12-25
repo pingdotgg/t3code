@@ -51,7 +51,6 @@ import {
   insertInAddedOrder,
   nextAttachmentAddition,
   rankAttachments,
-  rankAttachmentsBehind,
 } from "@t3tools/client-runtime/state/attachments";
 import {
   mergeSavedDraftAttachments,
@@ -2131,8 +2130,11 @@ export function mergeComposerDraftContentState(
     attachmentIds.add(attachment.id);
     return true;
   });
-  if (content.sourceShareId) rankAttachments(incomingAttachments);
-  else rankAttachmentsBehind(existing.attachments, incomingAttachments);
+  // Merged content goes last, like its text. A recovered edit fills an empty draft and keeps its
+  // place ahead of its own attachments that are still being prepared.
+  if (content.sourceShareId || existing.attachments.length > 0) {
+    rankAttachments(incomingAttachments);
+  }
   const attachments = insertInAddedOrder(existing.attachments, incomingAttachments);
   const text = mergeComposerDraftText(existing.text, content.text);
   const context = mergeReferencedComposerContext(text, existing.context, content.context);

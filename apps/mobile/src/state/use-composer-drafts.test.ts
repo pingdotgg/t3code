@@ -183,10 +183,7 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
-import {
-  appendUnsentQuestionAttachments,
-  moveQuestionAttachmentsToThread,
-} from "./question-attachment-preparation";
+import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
@@ -684,13 +681,12 @@ describe("mobile composer drafts", () => {
 
     it("keeps images in the order they were added, whichever finishes preparing first", () => {
       const key = "environment-1:overlapping-images-draft";
-      const pictures = ["held", "slow", "fast", "sent", "answer"].map((id, index) => ({
+      const pictures = ["held", "slow", "fast", "sent"].map((id, index) => ({
         ...image,
         id,
         sizeBytes: 10 + index,
       }));
-      const [held, slow, fast, sent, answer] = pictures as [
-        typeof image,
+      const [held, slow, fast, sent] = pictures as [
         typeof image,
         typeof image,
         typeof image,
@@ -703,10 +699,9 @@ describe("mobile composer drafts", () => {
       expect(getComposerDraftSnapshot(key).attachments).toEqual([held, fast]);
       appendComposerDraftAttachments(key, [slow], { insertion: slowPaste });
       expect(getComposerDraftSnapshot(key).attachments).toEqual([held, slow, fast]);
-      // What a failed send and a closed question put back goes last, like its text.
+      // What a failed send puts back goes last, like its text.
       appendComposerDraftAttachments(key, [sent], { restore: true });
-      appendUnsentQuestionAttachments(key, [answer]);
-      expect(getComposerDraftSnapshot(key).attachments).toEqual([held, slow, fast, sent, answer]);
+      expect(getComposerDraftSnapshot(key).attachments).toEqual([held, slow, fast, sent]);
     });
 
     it("adds image chips only once the prompt has text, and always chips other files", () => {
@@ -1105,7 +1100,7 @@ describe("mobile composer drafts", () => {
   it("retains offline image bytes and newer edits when an early upload finishes", async () => {
     const key = "environment-1:thread-1";
     const image = {
-      id: "photo",
+      id: "offline-photo",
       type: "image" as const,
       name: "photo.png",
       mimeType: "image/png",

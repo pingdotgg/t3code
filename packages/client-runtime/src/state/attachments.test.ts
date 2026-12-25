@@ -14,7 +14,6 @@ import {
   insertInAddedOrder,
   previewFileMimeType,
   rankAttachments,
-  rankAttachmentsBehind,
   runAttachmentUploadCycle,
 } from "./attachments.ts";
 
@@ -153,19 +152,11 @@ describe("insertInAddedOrder", () => {
     ]);
   });
 
-  it("puts returned attachments last, and moved ones ahead of what still follows them", () => {
+  it("puts returned attachments last", () => {
     rank("sent");
-    rank("moved");
-    rank("following");
-    rank("returning");
-    const held = add([{ id: "old" }], "returning");
+    rank("newer");
+    const held = add([], "newer");
     rank("sent");
-    expect(ids(add(held, "sent"))).toEqual(["old", "returning", "sent"]);
-
-    const target = [{ id: "old" }];
-    rankAttachmentsBehind(target, [{ id: "moved" }]);
-    expect(ids(add(add(target, "moved"), "following"))).toEqual(["old", "moved", "following"]);
-    rankAttachmentsBehind(held, [{ id: "moved" }]);
-    expect(ids(add(held, "moved"))).toEqual(["old", "returning", "moved"]);
+    expect(ids(add(held, "sent"))).toEqual(["newer", "sent"]);
   });
 });
