@@ -292,6 +292,8 @@ it.live(
         );
       const scroller = container.querySelector<HTMLElement>("[data-virtual-list-viewport]");
       if (!scroller) throw new Error("no scroller");
+      // The reader scrolls back up: a wheel ends the list's hold on the footnote it jumped to.
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -1, bubbles: true }));
       scroller.scrollTop = 0;
       yield* Effect.promise(() =>
         expectElement
