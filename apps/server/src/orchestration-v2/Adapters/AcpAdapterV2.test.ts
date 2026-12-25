@@ -6880,6 +6880,46 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live("[#64835] opening a required session fails instead of starting another one", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+      const instanceId = ProviderInstanceId.make("acp-test-required-session");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            protocolEvents,
+            environment: () => ({ T3_ACP_FAIL_LOAD_SESSION: "1" }),
+          }),
+        },
+        selfInvocation: yield* resolveSelfInvocation(),
+      });
+      const opened = yield* adapter
+        .openSession({
+          threadId: ThreadId.make("thread-acp-required-session"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-required-session"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          }),
+          initialNativeThreadId: "missing-session",
+          requireExistingSession: true,
+        })
+        .pipe(Effect.result);
+      assert.equal(opened._tag, "Failure");
+      const startupMethods = yield* pollProtocolMethods(protocolEvents);
+      assert.equal(startupMethods.filter((method) => method === "session/resume").length, 1);
+      assert.notInclude(startupMethods, "session/new");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("preserves new-session fallback when an eager ACP session load is stale", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

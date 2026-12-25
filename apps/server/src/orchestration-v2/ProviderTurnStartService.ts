@@ -1333,6 +1333,33 @@ export const layer: Layer.Layer<
         sourceOrdinalWithinScope,
       });
       const brokenNativeThread = providerThread.status === "error";
+      const initialNativeThreadId = brokenNativeThread
+        ? undefined
+        : providerThread.nativeThreadRef?.nativeId;
+      const hasDeliveredTurn = projection.providerTurns.some(
+        (turn) => turn.providerThreadId === providerThread.id && isDeliveredProviderTurn(turn),
+      );
+      const importedProviderThreadId =
+        initialNativeThreadId == null
+          ? undefined
+          : idAllocator.derive.providerThread({
+              driver: providerThread.driver,
+              providerInstanceId: providerThread.providerInstanceId,
+              nativeThreadId: initialNativeThreadId,
+            });
+      // An imported session whose history was never copied and that ran no turn here: T3 holds
+      // nothing to carry into a fresh session, so a reply there would start an unrelated conversation.
+      const requireExistingSession =
+        importedProviderThreadId !== undefined &&
+        providerThread.forkedFrom === null &&
+        (providerThread.id === importedProviderThreadId ||
+          providerThread.id ===
+            IdAllocator.deriveReimportedProviderThread(
+              importedProviderThreadId,
+              projection.thread.id,
+            )) &&
+        projection.thread.historyOrigin !== "v1_import" &&
+        !hasDeliveredTurn;
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =
         brokenNativeThread &&
@@ -1347,9 +1374,8 @@ export const layer: Layer.Layer<
           ...(existingSessionProjection === undefined
             ? {}
             : { resumeFromSession: existingSessionProjection }),
-          ...(providerThread.nativeThreadRef?.nativeId == null || brokenNativeThread
-            ? {}
-            : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
+          ...(initialNativeThreadId == null ? {} : { initialNativeThreadId }),
+          ...(requireExistingSession ? { requireExistingSession } : {}),
           ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
             ? {}
             : {
@@ -2363,9 +2389,7 @@ export const layer: Layer.Layer<
         // Dispatch prepares no import handoff for a session import: its history is in the native session.
         const importedNativeSession =
           projection.thread.historyOrigin === "v1_import" &&
-          !projection.providerTurns.some(
-            (turn) => turn.providerThreadId === providerThread.id && isDeliveredProviderTurn(turn),
-          ) &&
+          !hasDeliveredTurn &&
           !projection.contextHandoffs.some(
             (handoff) =>
               handoff.toProviderThreadId === providerThread.id &&
@@ -2476,11 +2500,13 @@ export const layer: Layer.Layer<
         resumedHandoffContext = undefined;
         resumedRetryHandoff = undefined;
         if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
-        // Another client is still writing to the native thread, or the provider may have
-        // resumed it without answering. A fresh session would split the conversation.
+        // Another client is still writing to the native thread, the provider may have resumed it
+        // without answering, or it is an import with nothing to carry over. A fresh session would
+        // split the conversation.
         if (
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
+            requireExistingSession ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
@@ -3082,6 +3108,7 @@ export const layer: Layer.Layer<
         ) {
           if (
             resumeFellBack ||
+            requireExistingSession ||
             !nativeSessionLoadFailed(error) ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||

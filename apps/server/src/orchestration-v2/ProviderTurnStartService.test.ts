@@ -537,6 +537,8 @@ function makeLocalCommandHarness(input: {
   readonly ensureThreadFailure?: unknown;
   readonly historyReadFailureAfterFallback?: unknown;
   readonly resumeFailure?: ProviderAdapter.ProviderAdapterV2Error;
+  /** The provider thread is an imported native session instead of one a run started here. */
+  readonly importedSession?: boolean;
   readonly interruptOpen?: boolean;
   readonly interruptRunBeforeOpenFailure?: boolean;
   readonly writeFailure?: unknown;
@@ -581,11 +583,18 @@ function makeLocalCommandHarness(input: {
   const runId = RunId.make("run-native-account-command");
   const rootNodeId = NodeId.make("root-native-account-command");
   const attemptId = RunAttemptId.make("attempt-native-account-command");
-  const providerThreadId = ProviderThreadId.make("new-provider-thread");
+  const newInstanceId = ProviderInstanceId.make("codex-personal");
+  const providerThreadId =
+    input.importedSession === true
+      ? IdAllocator.deriveProviderThread({
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: newInstanceId,
+          nativeThreadId: "native-resume-thread",
+        })
+      : ProviderThreadId.make("new-provider-thread");
   const providerSessionId = ProviderSessionId.make("new-provider-session");
   const oldProviderThreadId = ProviderThreadId.make("existing-native-provider-thread");
   const oldInstanceId = ProviderInstanceId.make("antigravity-personal");
-  const newInstanceId = ProviderInstanceId.make("codex-personal");
   const checkpointScopeId = CheckpointScopeId.make("scope-native-account-command");
   const messageId = MessageId.make("message-native-account-command");
   const run: OrchestrationV2ThreadProjection["runs"][number] = {
@@ -1657,6 +1666,7 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,
           holdForTurnStart: (_input, effect) => effect,
+          forgetLoadedProviderThread: () => Effect.void,
           get: () =>
             Effect.succeed(
               input.previousTurn?.liveSession === false
@@ -3971,6 +3981,42 @@ effectIt.effect("fails the run instead of replacing a native thread another clie
         failure: { class: "provider_error", message: detail },
       },
     ]);
+  }),
+);
+
+effectIt.effect.each([
+  { thread: "an unanswered import", importedSession: true, delivered: false, fresh: false },
+  { thread: "an import answered here", importedSession: true, delivered: true, fresh: true },
+  { thread: "a thread started here", importedSession: false, delivered: false, fresh: true },
+])("[#64835] $thread, whose load fails, moves to a fresh session: $fresh", (row) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue here",
+      importedSession: row.importedSession,
+      resumeFailure: new ProviderAdapter.ProviderAdapterEventStreamError({
+        driver: ProviderDriverKind.make("codex"),
+        providerSessionId: ProviderSessionId.make("new-provider-session"),
+        cause: "native thread is gone",
+      }),
+      ...(row.delivered
+        ? { previousTurn: { runStatus: "completed", turnStatus: "completed" } as const }
+        : {}),
+    });
+
+    yield* Effect.exit(harness.start);
+
+    expect(harness.open).toHaveBeenCalledWith(
+      row.fresh
+        ? expect.not.objectContaining({ requireExistingSession: true })
+        : expect.objectContaining({ requireExistingSession: true }),
+    );
+    expect(harness.fallbackEnsureThread).toHaveBeenCalledTimes(row.fresh ? 1 : 0);
+    if (row.fresh) return;
+    expect(harness.startRootRun).not.toHaveBeenCalled();
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+    expect(harness.projection().providerThreads.at(-1)?.nativeThreadRef?.nativeId).toBe(
+      "native-resume-thread",
+    );
   }),
 );
 
