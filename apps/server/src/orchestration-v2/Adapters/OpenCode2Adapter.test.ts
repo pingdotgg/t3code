@@ -50,6 +50,8 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -3306,7 +3308,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             harness
               .eventsOf("turn_item.updated")
               .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem.text] : [])),
-            ["Before", "Before", "Before and after.", "Before and after."],
+            ["Before", "Before", "Before and after."],
+          );
+          assert.deepEqual(
+            harness
+              .eventsOf("node.updated")
+              .flatMap((e) => (e.node.kind === "assistant_message" ? [e.node.status] : [])),
+            ["running", "completed"],
           );
         }
       }),
@@ -3342,17 +3350,42 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("publishes one running node per reasoning block and every text update", () =>
+  it.effect("publishes one running node per reasoning block and its latest text", () =>
     Effect.gen(function* () {
-      const { harness, thread } = yield* openResumed([
-        ...promptSeq(),
-        ...["Is ", "391 ", "prime?"].map((delta) => reasoningEv("delta", 0, { delta })),
-        reasoningEv("ended", 0, { text: "Is 391 prime?" }),
-        ...["No: ", "17 × 23."].map((delta) => reasoningEv("delta", 1, { delta })),
-        reasoningEv("ended", 1, { text: "No: 17 × 23." }),
-        execOk(),
-      ]);
-      yield* thread.turn("hi");
+      const gate = makeProviderReplayGate(["block-end"]);
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          ...["Is ", "391 ", "prime?"].map((delta) => reasoningEv("delta", 0, { delta })),
+          ev(
+            "session.reasoning.ended",
+            {
+              sessionID: SESSION,
+              assistantMessageID: "msg_assistant_gap",
+              ordinal: 0,
+              text: "Is 391 prime?",
+            },
+            "block-end",
+          ),
+          ...["No: ", "17 × 23."].map((delta) => reasoningEv("delta", 1, { delta })),
+          reasoningEv("ended", 1, { text: "No: 17 × 23." }),
+          execOk(),
+        ],
+        { replayGate: gate },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Effect.promise(() => gate.waitForReached("block-end"));
+      yield* TestClock.adjust("50 millis");
+      // The timer sends the latest text while the block is still open.
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.type === "reasoning" &&
+          e.turnItem.streaming &&
+          e.turnItem.text === "Is 391 prime?",
+      );
+      gate.release("block-end");
+      yield* turn.awaitTerminal();
       assert.deepEqual(
         harness
           .eventsOf("node.updated")
@@ -3363,17 +3396,65 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         harness
           .eventsOf("turn_item.updated")
           .flatMap((e) => (e.turnItem.type === "reasoning" ? [e.turnItem.text] : [])),
-        [
-          "Is ",
-          "Is 391 ",
-          "Is 391 prime?",
-          "Is 391 prime?",
-          "No: ",
-          "No: 17 × 23.",
-          "No: 17 × 23.",
-        ],
+        ["Is ", "Is 391 prime?", "Is 391 prime?", "No: ", "No: 17 × 23."],
       );
     }),
+  );
+
+  it.effect.each(["timer", "close"] as const)(
+    "sends waiting text while a finished shell's output is read (%s)",
+    (trigger) =>
+      Effect.gen(function* () {
+        const shellID = "sh_background";
+        const textDelta = (delta: string) =>
+          ev("session.text.delta", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_assistant_after",
+            ordinal: 0,
+            delta,
+          });
+        const reading = yield* Deferred.make<void>();
+        let reads = 0;
+        const scope = yield* Scope.make();
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command: "echo retained", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID },
+            ),
+            ...shellOut("retained\n", 9),
+            textDelta("One"),
+            textDelta(" two"),
+            ev("shell.exited", { id: shellID, exit: 0, status: "exited" }),
+            ...shellOut("", 9),
+          ],
+          {
+            beforeResponse: (p) =>
+              p.endsWith("/output") && ++reads === 2
+                ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void,
+          },
+        ).pipe(Scope.provide(scope));
+        yield* thread.startTurn("hi");
+        yield* Deferred.await(reading);
+        if (trigger === "timer") {
+          yield* TestClock.adjust("50 millis");
+          yield* harness.awaitEventOf("message.updated", (e) => e.message.text === "One two");
+        }
+        yield* Scope.close(scope, Exit.void);
+        if (trigger === "close") {
+          const sent = yield* session.events.pipe(Stream.take(2), Stream.runCollect);
+          assert.deepEqual(
+            sent.flatMap((e) => (e.type === "message.updated" ? [e.message.text] : [])),
+            ["One two"],
+          );
+        }
+      }),
   );
 
   it.effect("reports the child's model on a call that resumes it without naming one", () =>
