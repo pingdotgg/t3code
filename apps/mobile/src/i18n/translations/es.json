@@ -7931,6 +7931,7 @@
   "ff96bb4d949b8f78": "Clave de Gemini o clave exprés de Vertex AI.",
   "945b72d3ecaa2705": "El ID del proyecto, no su nombre.",
   "179f379d4573d10f": "p. ej., dsh",
+  "7a9d36c9c85b8f0a": ["Inicio de sesión guardado, pero tu proveedor de modelos de ", ["provider"], " no lo usa."],
   "0739a81c1e02a6b3": "Sesión iniciada.",
   "3a94f973b9a860e6": ["Activa ", ["provider"], " para iniciar sesión."],
   "887fc319c9b3e00a": ["Comprobando ", ["provider"], "…"],

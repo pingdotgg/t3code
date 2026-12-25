@@ -144,6 +144,8 @@ export const ProviderAuthState = Schema.Struct({
   ),
   interaction: ForwardCompatibleOptional(Schema.NullOr(ProviderAuthInteraction)),
   credentialOwner: ForwardCompatibleOptional(Schema.Literals(["provider", "t3"])),
+  /** The sign-in succeeded, but the provider's own config selects a backend that ignores it. */
+  credentialUnused: Schema.optionalKey(Schema.Boolean),
 });
 export type ProviderAuthState = typeof ProviderAuthState.Type;
 

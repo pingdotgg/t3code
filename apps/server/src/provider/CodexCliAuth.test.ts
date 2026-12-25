@@ -160,6 +160,9 @@ it.live("does not ask to retry a saved sign-in that a custom model provider hide
       Effect.map(Option.getOrThrow),
     );
     assert.notInclude(done.message ?? "", "Start again");
+    assert.strictEqual(done.phase, "succeeded");
+    assert.isTrue(done.credentialUnused);
+    assert.strictEqual(h.changed(), 1);
   }).pipe(Effect.scoped, provide),
 );
 

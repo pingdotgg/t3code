@@ -7691,6 +7691,7 @@
   "ff96bb4d949b8f78": "Gemini-nyckel eller expressnyckel för Vertex AI.",
   "945b72d3ecaa2705": "Projektets ID, inte dess namn.",
   "179f379d4573d10f": "t.ex. dsh",
+  "7a9d36c9c85b8f0a": ["Inloggningen sparades, men din modelleverantör för ", ["provider"], " använder den inte."],
   "0739a81c1e02a6b3": "Inloggad.",
   "3a94f973b9a860e6": ["Slå på ", ["provider"], " för att logga in."],
   "887fc319c9b3e00a": ["Kontrollerar ", ["provider"], "…"],

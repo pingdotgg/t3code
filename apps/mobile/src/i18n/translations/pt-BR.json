@@ -7895,6 +7895,7 @@
   "ff96bb4d949b8f78": "Chave do Gemini ou chave expressa do Vertex AI.",
   "945b72d3ecaa2705": "O ID do projeto, não o nome.",
   "179f379d4573d10f": "ex.: dsh",
+  "7a9d36c9c85b8f0a": ["Login salvo, mas seu provedor de modelos do ", ["provider"], " não o usa."],
   "0739a81c1e02a6b3": "Conectado.",
   "3a94f973b9a860e6": ["Ative ", ["provider"], " para entrar."],
   "887fc319c9b3e00a": ["Verificando ", ["provider"], "…"],

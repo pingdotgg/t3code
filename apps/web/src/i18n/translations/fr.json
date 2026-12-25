@@ -9672,6 +9672,7 @@
   "ff96bb4d949b8f78": "Clé Gemini ou clé express Vertex AI.",
   "945b72d3ecaa2705": "L’ID du projet, pas son nom.",
   "179f379d4573d10f": "ex. dsh",
+  "7a9d36c9c85b8f0a": ["Connexion enregistrée, mais votre fournisseur de modèles ", ["provider"], " ne l'utilise pas."],
   "41379495b4ddb3c5": ["Cela déconnecte aussi Copilot dans le terminal et tous les autres fournisseurs GitHub Copilot qui utilisent cette connexion sur ", ["environment"], "."],
   "78331b9f7518abcd": "Copilot utilise votre connexion GitHub CLI, vous ne pouvez donc pas vous déconnecter ici. Utilisez « Changer de compte » pour donner à Copilot sa propre connexion.",
   "e5b98b9e13862f12": [["provider"], " n’a trouvé aucun trousseau système sur ", ["environment"], ". Il peut y enregistrer votre connexion dans un fichier, sans chiffrement. Toute personne pouvant lire vos fichiers pourrait l’utiliser."],

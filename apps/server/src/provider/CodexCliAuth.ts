@@ -89,9 +89,12 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
           failure("verify", "Codex could not confirm the sign-in. Try again.", cause),
         ),
       );
-    if (!read.account)
+    // A custom model provider with `requires_openai_auth = false` hides even a saved account.
+    const credentialUnused = !read.account && !read.requiresOpenaiAuth;
+    if (!read.account && !credentialUnused)
       return yield* failure("verify", "Codex did not report a signed-in account. Start again.");
     yield* options.onChanged;
+    return { credentialUnused };
   });
 
   const signInWithChatGpt = Effect.fnUntraced(function* (
@@ -154,7 +157,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     const completed = yield* Effect.raceFirst(awaitCompletion, stopped(client));
     pending = false;
     if (!completed.success) return yield* loginFailure(completed.error, completed.error);
-    yield* confirm(client, context);
+    return yield* confirm(client, context);
   });
 
   const signInWithApiKey = Effect.fnUntraced(function* (
@@ -181,7 +184,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     yield* client
       .request("account/login/start", { type: "apiKey", apiKey })
       .pipe(Effect.mapError(() => failure("start", "Codex did not accept the API key.")));
-    yield* confirm(client, context);
+    return yield* confirm(client, context);
   });
 
   const authenticate = Effect.fn("CodexCliAuth.authenticate")(function* (

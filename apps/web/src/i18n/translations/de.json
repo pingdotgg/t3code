@@ -9863,6 +9863,7 @@
   "ff96bb4d949b8f78": "Gemini- oder Vertex-AI-Express-Schlüssel.",
   "945b72d3ecaa2705": "Die ID des Projekts, nicht sein Name.",
   "179f379d4573d10f": "z. B. dsh",
+  "7a9d36c9c85b8f0a": ["Anmeldung gespeichert, aber dein ", ["provider"], "-Modellanbieter verwendet sie nicht."],
   "41379495b4ddb3c5": ["Dadurch werden auch Copilot im Terminal und alle anderen GitHub-Copilot-Provider abgemeldet, die diese Anmeldung auf ", ["environment"], " verwenden."],
   "78331b9f7518abcd": "Copilot nutzt deine GitHub-CLI-Anmeldung, daher kannst du dich hier nicht abmelden. Wähle „Konto wechseln“, um Copilot eine eigene Anmeldung zu geben.",
   "e5b98b9e13862f12": [["provider"], " hat auf ", ["environment"], " keinen Systemschlüsselbund gefunden. Deine Anmeldung kann dort unverschlüsselt in einer Datei gespeichert werden. Jeder, der deine Dateien lesen kann, könnte sie verwenden."],

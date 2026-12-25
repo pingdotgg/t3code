@@ -8538,6 +8538,7 @@
   "ff96bb4d949b8f78": "Klucz Gemini lub ekspresowy klucz Vertex AI.",
   "945b72d3ecaa2705": "Identyfikator projektu, a nie jego nazwa.",
   "179f379d4573d10f": "np. dsh",
+  "7a9d36c9c85b8f0a": ["Logowanie zapisano, ale dostawca modeli ", ["provider"], " go nie używa."],
   "0739a81c1e02a6b3": "Zalogowano.",
   "3a94f973b9a860e6": ["Włącz ", ["provider"], ", aby się zalogować."],
   "887fc319c9b3e00a": ["Sprawdzanie ", ["provider"], "…"],

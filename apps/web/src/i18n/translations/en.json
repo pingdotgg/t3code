@@ -9085,6 +9085,7 @@
   "ff96bb4d949b8f78": "Gemini or Vertex AI express key.",
   "945b72d3ecaa2705": "The project's ID, not its name.",
   "179f379d4573d10f": "e.g. dsh",
+  "7a9d36c9c85b8f0a": ["Sign-in saved, but your ", ["provider"], " model provider doesn't use it."],
   "41379495b4ddb3c5": ["This also signs out Copilot in the terminal and every other GitHub Copilot provider that uses this login on ", ["environment"], "."],
   "78331b9f7518abcd": "Copilot is using your GitHub CLI login, so you can't sign out here. Use Switch account to give Copilot its own login.",
   "e5b98b9e13862f12": [["provider"], " found no system keychain on ", ["environment"], ". It can save your sign-in in a file there without encryption. Anyone who can read your files could use it."],

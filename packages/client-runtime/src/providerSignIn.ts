@@ -73,7 +73,7 @@ export const providerUsesCredentials = ({
 /** What an account row says while no sign-in runs. */
 export function providerAccountStatus(
   provider: ServerProvider,
-  auth: Pick<ProviderAuthState, "phase" | "methods"> | null,
+  auth: Pick<ProviderAuthState, "phase" | "methods" | "credentialUnused"> | null,
   {
     discovering,
     checking = false,
@@ -89,7 +89,13 @@ export function providerAccountStatus(
   resolve: M = mSource,
 ): string {
   const { name, program } = providerNames(provider);
-  if (isProviderSignedIn(provider, auth)) return resolve(msg("Signed in."));
+  if (isProviderSignedIn(provider, auth)) {
+    return resolve(
+      provider.auth.status === "unknown" && auth?.credentialUnused
+        ? msg`Sign-in saved, but your ${{ provider: program }} model provider doesn't use it.`
+        : msg("Signed in."),
+    );
+  }
   if (!provider.enabled) return resolve(msg`Turn on ${{ provider: name }} to sign in.`);
   if (checking || isProviderCheckPending(provider)) {
     return resolve(msg`Checking ${{ provider: name }}…`);

@@ -7439,6 +7439,7 @@
   "ff96bb4d949b8f78": "Gemini or Vertex AI express key.",
   "945b72d3ecaa2705": "The project's ID, not its name.",
   "179f379d4573d10f": "e.g. dsh",
+  "7a9d36c9c85b8f0a": ["Sign-in saved, but your ", ["provider"], " model provider doesn't use it."],
   "0739a81c1e02a6b3": "Signed in.",
   "3a94f973b9a860e6": ["Turn on ", ["provider"], " to sign in."],
   "887fc319c9b3e00a": ["Checking ", ["provider"], "…"],

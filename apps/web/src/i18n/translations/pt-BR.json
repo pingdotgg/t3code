@@ -9577,6 +9577,7 @@
   "ff96bb4d949b8f78": "Chave do Gemini ou chave expressa do Vertex AI.",
   "945b72d3ecaa2705": "O ID do projeto, não o nome.",
   "179f379d4573d10f": "ex.: dsh",
+  "7a9d36c9c85b8f0a": ["Login salvo, mas seu provedor de modelos do ", ["provider"], " não o usa."],
   "41379495b4ddb3c5": ["Isso também desconecta o Copilot no terminal e todos os outros provedores do GitHub Copilot que usam este login em ", ["environment"], "."],
   "78331b9f7518abcd": "O Copilot está usando seu login do GitHub CLI, então não é possível sair aqui. Use “Trocar de conta” para dar ao Copilot um login próprio.",
   "e5b98b9e13862f12": [["provider"], " não encontrou um chaveiro do sistema em ", ["environment"], ". Ele pode salvar seu login lá em um arquivo sem criptografia. Qualquer pessoa que possa ler seus arquivos poderia usá-lo."],

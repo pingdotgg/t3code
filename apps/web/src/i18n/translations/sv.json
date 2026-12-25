@@ -9357,6 +9357,7 @@
   "ff96bb4d949b8f78": "Gemini-nyckel eller expressnyckel för Vertex AI.",
   "945b72d3ecaa2705": "Projektets ID, inte dess namn.",
   "179f379d4573d10f": "t.ex. dsh",
+  "7a9d36c9c85b8f0a": ["Inloggningen sparades, men din modelleverantör för ", ["provider"], " använder den inte."],
   "41379495b4ddb3c5": ["Detta loggar även ut Copilot i terminalen och alla andra GitHub Copilot-leverantörer som använder den här inloggningen på ", ["environment"], "."],
   "78331b9f7518abcd": "Copilot använder din inloggning i GitHub CLI, så du kan inte logga ut här. Använd ”Byt konto” för att ge Copilot en egen inloggning.",
   "e5b98b9e13862f12": [["provider"], " hittade ingen systemnyckelring på ", ["environment"], ". Din inloggning kan i stället sparas i en fil där, utan kryptering. Alla som kan läsa dina filer skulle kunna använda den."],

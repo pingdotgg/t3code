@@ -9616,6 +9616,7 @@
   "ff96bb4d949b8f78": "Clave de Gemini o clave exprés de Vertex AI.",
   "945b72d3ecaa2705": "El ID del proyecto, no su nombre.",
   "179f379d4573d10f": "p. ej., dsh",
+  "7a9d36c9c85b8f0a": ["Inicio de sesión guardado, pero tu proveedor de modelos de ", ["provider"], " no lo usa."],
   "41379495b4ddb3c5": ["Esto también cierra la sesión de Copilot en la terminal y de todos los demás proveedores de GitHub Copilot que usan este inicio de sesión en ", ["environment"], "."],
   "78331b9f7518abcd": "Copilot usa tu sesión de GitHub CLI, así que no puedes cerrarla aquí. Usa «Cambiar de cuenta» para que Copilot tenga su propia sesión.",
   "e5b98b9e13862f12": [["provider"], " no encontró un llavero del sistema en ", ["environment"], ". Puede guardar tu inicio de sesión allí en un archivo sin cifrar. Cualquiera que pueda leer tus archivos podría usarlo."],

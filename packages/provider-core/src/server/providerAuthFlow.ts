@@ -60,7 +60,11 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   readonly authenticate: (
     methodId: string,
     context: ProviderAuthFlowContext,
-  ) => Effect.Effect<void, ProviderSetupError, Scope.Scope>;
+  ) => Effect.Effect<
+    void | Pick<ProviderAuthState, "credentialUnused">,
+    ProviderSetupError,
+    Scope.Scope
+  >;
   readonly logout: Effect.Effect<void | string, ProviderSetupError>;
   readonly removeMethod?: (methodId: string) => Effect.Effect<void, ProviderSetupError>;
   /**
@@ -322,7 +326,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 detail: "The provider did not advertise this sign-in method.",
               });
             yield* stopSessions.pipe(Effect.ensuring(stopOwnedSessions));
-            yield* options.authenticate(methodId, {
+            return yield* options.authenticate(methodId, {
               flowId: id,
               expiresAt: flow.expiresAt,
               ...(returnUrl ? { returnUrl } : {}),
@@ -391,6 +395,9 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                       message: Exit.isSuccess(result)
                         ? "Sign-in complete."
                         : failureMessage(result.cause),
+                      ...(Exit.isSuccess(result) && result.value?.credentialUnused
+                        ? { credentialUnused: true }
+                        : {}),
                     });
                     if (closed || active !== flow) return;
                     active = undefined;
