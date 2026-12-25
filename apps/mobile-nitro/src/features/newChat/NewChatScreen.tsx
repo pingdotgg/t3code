@@ -7,6 +7,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -47,6 +48,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import { AppText as Text } from "../../ui/AppText.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -257,6 +259,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     baseBranch,
   };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
+  const prepareWorktree = () => {
+    if (workspaceMode !== "worktree" || draft.pullRequestReference) return;
+    createWorktreeWhileTyping(
+      appAtomRegistry,
+      vcsEnvironment,
+      context.config,
+      project,
+      baseBranch,
+      context.startFromOrigin,
+    );
+  };
 
   const addProject = () => {
     dismissKeyboard();
@@ -656,6 +669,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
           onFocusChange={setFocused}
+          onEdit={prepareWorktree}
           onSend={send}
         />
       )}
