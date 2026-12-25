@@ -17,6 +17,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type SyntheticEvent,
   type ToggleEvent,
 } from "react";
 
@@ -33,8 +34,10 @@ import { readRenderHeights, rememberRenderHeight, renderHeightKey } from "./html
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-// Without the Popover API (Safari 16.4, Firefox 114) full screen is a fixed overlay above the app instead.
 const popoverSupported = typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
+// Browsers without the Popover API (Safari 16.4, Firefox 114) use a modal dialog for the top layer. A
+// fixed box would stay inside the timeline there, since it is a size container.
+const FullscreenBox = popoverSupported ? "div" : "dialog";
 
 /** Full screen shows the same document, so it loads with the server's Escape bridge from the start. */
 function previewSrc(url: string) {
@@ -100,7 +103,7 @@ export function HtmlRenderFrame(props: {
     setLoadedReconnects(open.reconnects);
     setSrc(previewSrc(open.assetUrl.url));
   }
-  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const [box, setBox] = useState<HTMLDivElement | HTMLDialogElement | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [zoom, setZoom] = useState(1);
   const [cardWidth, setCardWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
@@ -119,32 +122,36 @@ export function HtmlRenderFrame(props: {
     onFullscreenChange?.(true);
     return () => onFullscreenChange?.(false);
   }, [expanded, onFullscreenChange]);
-  // The box is in the top layer exactly while the close button is mounted, so every way out closes the popover.
+  // The box is in the top layer exactly while the close button is mounted, so every way out closes it.
   const attachFullscreenChrome = () => {
     if (box === null) return;
-    if (popoverSupported && !box.matches(":popover-open")) box.showPopover();
+    if ("showModal" in box) {
+      if (!box.open) box.showModal();
+    } else if (!box.matches(":popover-open")) box.showPopover();
     frameRef.current?.focus();
     return () => {
-      if (popoverSupported && box.matches(":popover-open")) box.hidePopover();
+      if ("showModal" in box) box.close();
+      else if (box.matches(":popover-open")) box.hidePopover();
     };
   };
   // Light dismiss (Escape) closes the popover without React.
-  const onBoxToggle = (event: ToggleEvent<HTMLDivElement>) => {
+  const onBoxToggle = (event: ToggleEvent<HTMLElement>) => {
     if (event.newState === "closed") setExpanded(false);
   };
+  // Escape closes the dialog without React. StrictMode reopens it before its first close event arrives.
+  const onBoxClose = (event: SyntheticEvent<HTMLElement>) => {
+    if (!event.currentTarget.matches("[open]")) setExpanded(false);
+  };
   // A modal keeps Tab inside: leaving the box by keyboard would otherwise close full screen.
-  const onBoxKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape" && !popoverSupported && !event.defaultPrevented) {
-      setExpanded(false);
-      return;
-    }
-    if (event.key !== "Tab") return;
+  const onBoxKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const active = event.currentTarget.ownerDocument.activeElement;
+    // The page's image viewer is a modal inside the box and keeps Tab to itself.
+    if (event.key !== "Tab" || active?.closest('[role="dialog"]') !== event.currentTarget) return;
     const stops = [
       ...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), iframe"),
     ];
     const first = stops[0];
     const last = stops.at(-1);
-    const active = event.currentTarget.ownerDocument.activeElement;
     const wrapTo = event.shiftKey
       ? active === first
         ? last
@@ -156,7 +163,7 @@ export function HtmlRenderFrame(props: {
     event.preventDefault();
     wrapTo.focus();
   };
-  const onBoxBlur = (event: FocusEvent<HTMLDivElement>) => {
+  const onBoxBlur = (event: FocusEvent<HTMLElement>) => {
     const next = event.relatedTarget;
     // Hiding the popover hands focus back to the opener; only a blur while open means the reader left.
     if (
@@ -173,12 +180,12 @@ export function HtmlRenderFrame(props: {
     <div ref={observeBox} className="group/html-render relative" style={{ height }}>
       {src !== null ? (
         <>
-          <div
+          <FullscreenBox
             ref={setBox}
             // Promote the frame's own parent: moving an iframe reloads its page and drops what the reader entered.
             {...(popoverSupported
               ? { popover: "auto" as const, onToggle: onBoxToggle, onBlur: onBoxBlur }
-              : {})}
+              : { role: "presentation", onClose: onBoxClose })}
             {...(expanded
               ? {
                   role: "dialog",
@@ -186,7 +193,7 @@ export function HtmlRenderFrame(props: {
                   "aria-label": gt`Expanded ${{ title }} preview`,
                   tabIndex: -1,
                   onKeyDown: onBoxKeyDown,
-                  onClick: (event: MouseEvent<HTMLDivElement>) => {
+                  onClick: (event: MouseEvent<HTMLElement>) => {
                     if (event.target === event.currentTarget) setExpanded(false);
                   },
                 }
@@ -322,7 +329,7 @@ export function HtmlRenderFrame(props: {
                 </div>
               ) : null}
             </div>
-          </div>
+          </FullscreenBox>
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
             <SharedTooltipTrigger
               render={

@@ -183,6 +183,8 @@ describe("HtmlRenderDocument", () => {
     await frame.getByAltText("Chart").click();
     const closeImage = page.getByRole("button", { name: "Close image preview" });
     await expect.element(closeImage).toHaveFocus();
+    // Tab stays in the image viewer instead of wrapping to the controls behind it, so Escape closes it.
+    await userEvent.keyboard("{Tab}{Tab}");
     await userEvent.keyboard("{Escape}");
     await expect.element(closeImage).not.toBeInTheDocument();
     await expect.element(fullScreen).toBeVisible();
