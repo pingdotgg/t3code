@@ -320,11 +320,8 @@ const UNMOUNTED_ROW_HEIGHT = 44;
 // visible thread. Only lists that could fit need to measure their remaining space.
 // Rows of a shelf that just opened are below the screen and have no cell yet, so they count at
 // the height of a mounted row of their type until the shrinking gap brings them in.
-function measureChatRows(
-  rows: ListDataSource<Rows>,
-  viewport: number,
-  setGap: (update: (current: number) => number) => void,
-) {
+function measureChatRows(rows: ListDataSource<Rows>, viewport: number) {
+  let setGap: ((update: (current: number) => number) => void) | undefined;
   const views = new Map<string, ViewRef>();
   const heightByType = new Map<string, number>();
   let frame: number | undefined;
@@ -341,7 +338,7 @@ function measureChatRows(
       remaining -= height || (heightByType.get(item.type) ?? UNMOUNTED_ROW_HEIGHT);
     }
     // Without a gap, a row that is not mounted means the list does not fit.
-    setGap((current) => (allMounted || current > 0 ? Math.max(0, Math.floor(remaining)) : 0));
+    setGap?.((current) => (allMounted || current > 0 ? Math.max(0, Math.floor(remaining)) : 0));
   }
   function schedule() {
     frame ??= requestAnimationFrame(measure);
@@ -375,7 +372,8 @@ function measureChatRows(
     shelf: measured("shelf"),
     showMore: measured("showMore"),
   };
-  function subscribe() {
+  function subscribe(onMeasured: NonNullable<typeof setGap>) {
+    setGap = onMeasured;
     const unsubscribe = rows.subscribe(schedule);
     schedule();
     return () => {
@@ -1418,10 +1416,19 @@ function ChatsContent() {
   const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
-    () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
+    () => (canFit && width > 0 ? measureChatRows(rows, listHeight) : null),
     [canFit, rows, listHeight, width],
   );
-  useLayoutEffect(() => spacing?.subscribe(), [spacing]);
+  useLayoutEffect(
+    () =>
+      spacing?.subscribe((update) => {
+        const next = update(submittedGap.current);
+        // A toggle that leaves the gap as it was must not animate a later, unrelated change.
+        if (next === submittedGap.current) slideShelves.current = false;
+        setShelfGap(next);
+      }),
+    [spacing],
+  );
   const gap = spacing === null ? 0 : shelfGap;
   const renderers = spacing?.renderers ?? chatRenderers;
   const chatsList = useMemo(
@@ -1623,7 +1630,7 @@ function ChatsContent() {
     const submit = () => {
       if (changed) {
         const slides = slideShelves.current && gap !== submittedGap.current;
-        if (slides) slideShelves.current = false;
+        if (slides || !canFit) slideShelves.current = false;
         submittedGap.current = gap;
         rows.replaceData(next, slides);
       }
@@ -1646,6 +1653,7 @@ function ChatsContent() {
     environmentCount,
     rowChipsKey,
     rowChips,
+    canFit,
     gap,
     items,
     jumpHintByKey,
