@@ -182,21 +182,29 @@ export const layer: Layer.Layer<
       // A leftover folder set aside for a new checkout, kept until the session opens: the
       // provider can still change (reconcile) until then, and any failure puts the folder back.
       let setAside: { readonly worktreePath: string; readonly aside: string } | undefined;
-      yield* Effect.addFinalizer(() => {
+      const putBack = Effect.suspend(() => {
         if (setAside === undefined) return Effect.void;
         const { worktreePath, aside } = setAside;
         return fileSystem.remove(worktreePath, { recursive: true, force: true }).pipe(
           Effect.andThen(fileSystem.rename(path.join(aside, "folder"), worktreePath)),
-          Effect.andThen(fileSystem.remove(aside, { recursive: true, force: true })),
+          // From here a second attempt would delete the folder it just put back.
+          Effect.andThen(Effect.sync(() => (setAside = undefined))),
+          Effect.andThen(
+            fileSystem.remove(aside, { recursive: true, force: true }).pipe(Effect.ignore),
+          ),
+        );
+      }).pipe(Effect.uninterruptible);
+      yield* Effect.addFinalizer(() =>
+        putBack.pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Edit from here left a worktree folder set aside", {
-              worktreePath,
-              setAside: path.join(aside, "folder"),
+              worktreePath: setAside?.worktreePath,
+              setAside: setAside && path.join(setAside.aside, "folder"),
               cause,
             }),
           ),
-        );
-      });
+        ),
+      );
       const context = yield* projections.getCheckpointRollbackContext(input.threadId, input);
       if (context.thread.deletedAt !== null) return;
       if (context.hasActiveRun === true) {
@@ -437,11 +445,17 @@ export const layer: Layer.Layer<
           repositories: unrestorable.map((repository) => repository.cwd),
         });
       }
-      const restoreTargets = [
-        ...(checkpoint.status === "ready" ? [{ scope, checkpoint }] : []),
+      const targets = [
+        ...(restoreFiles && checkpoint.status === "ready" ? [{ scope, checkpoint }] : []),
         ...repositoryTargets,
       ];
-      if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
+      if (restoreFiles && targets.length === 0) return yield* invalidTarget();
+      // Work in the folder a thread moved to is in no snapshot of the folder it left.
+      const fromElsewhere = yield* Effect.filter(targets, checkpoints.isFromElsewhere);
+      const restoreTargets = targets.filter((target) => !fromElsewhere.includes(target));
+      const unrestored = [...fromElsewhere.map((target) => target.scope), ...unrestorable];
+      // Without a restore the new checkout would replace the edits in the folder set aside for it.
+      if (fromElsewhere.some((target) => target.scope === scope)) yield* putBack;
 
       const modelSelection = context.thread.modelSelection;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
@@ -540,7 +554,7 @@ export const layer: Layer.Layer<
             );
           const events: Array<OrchestrationV2DomainEvent> = [];
           // First, so a client that sees the runs rolled back already knows what was left.
-          if (input.requestId !== undefined && unrestorable.length > 0) {
+          if (input.requestId !== undefined && unrestored.length > 0) {
             events.push(
               yield* makeEvent({
                 type: "thread.metadata-updated",
@@ -551,7 +565,7 @@ export const layer: Layer.Layer<
                   ...freshContext.thread,
                   rollbackUnrestored: {
                     requestId: input.requestId,
-                    repositories: unrestorable.map(
+                    repositories: unrestored.map(
                       (repository) => repository.label ?? path.basename(repository.cwd),
                     ),
                   },

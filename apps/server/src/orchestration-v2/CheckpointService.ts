@@ -262,6 +262,14 @@ export interface CheckpointServiceV2Shape {
     CheckpointServiceV2Error
   >;
   /**
+   * Whether the snapshot was taken in another folder than its scope has now. Scopes follow their
+   * thread to another worktree, where an earlier snapshot must not be restored.
+   */
+  readonly isFromElsewhere: (target: {
+    readonly scope: Pick<OrchestrationV2CheckpointScope, "cwd">;
+    readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ref">;
+  }) => Effect.Effect<boolean, CheckpointStoreError>;
+  /**
    * Restores a thread's folders together. Every snapshot is checked before a folder changes and
    * each folder is snapshotted first, so a restore that fails puts back the ones already
    * restored: a rewind changes all of them or none.
@@ -295,12 +303,16 @@ export class CheckpointServiceV2 extends Context.Service<
   CheckpointServiceV2Shape
 >()("t3/orchestration-v2/CheckpointService/CheckpointServiceV2") {}
 
-const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: string) {
+const refKey = Effect.fnUntraced(function* (value: string) {
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
-    .digest(Digest.sha256, new TextEncoder().encode(scopeId))
+    .digest(Digest.sha256, new TextEncoder().encode(value))
     .pipe(Effect.orDie);
-  const scopeKey = Hex.encode(digest).slice(0, 32);
+  return Hex.encode(digest).slice(0, 32);
+});
+
+const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: string) {
+  const scopeKey = yield* refKey(scopeId);
   return CheckpointRef.make(`${CHECKPOINT_REFS_PREFIX}/${Base64Url.encode(scopeKey)}/${name}`);
 });
 
@@ -513,22 +525,31 @@ export const layer: Layer.Layer<
 
     // What this process knows of each repository scope's folder as of a run ordinal. With
     // `cleanHead` the folder matched that commit exactly, and no snapshot ref need exist until a
-    // turn changes it; null means the ordinal's ref holds its state. Unknown after a restart.
+    // turn changes it; null means the ordinal's ref holds its state. Unknown after a restart, and
+    // once the scope is in another folder.
     const repositoryStates = new Map<
       CheckpointScopeId,
       {
+        readonly cwd: string;
         readonly ordinal: number;
         readonly cleanHead: string | null;
         /** Epoch seconds. */
         readonly seenAt: number;
       }
     >();
+    const knownRepositoryState = (
+      { id, cwd }: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">,
+      ordinal: number,
+    ) => {
+      const state = repositoryStates.get(id);
+      return state?.cwd === cwd && state.ordinal === ordinal ? state : undefined;
+    };
     const noteRepositoryState = Effect.fnUntraced(function* (
-      scopeId: CheckpointScopeId,
+      { id, cwd }: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">,
       state: { readonly ordinal: number; readonly cleanHead: string | null },
     ) {
       const seenAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-      repositoryStates.set(scopeId, { ...state, seenAt });
+      repositoryStates.set(id, { ...state, cwd, seenAt });
     });
 
     const skipBaselineAfterRepeatedTimeouts = Effect.fnUntraced(function* (input: {
@@ -638,7 +659,7 @@ export const layer: Layer.Layer<
         Effect.gen(function* () {
           const { cwd, id } = input.scope;
           // Usually the state its last run ended with, so most turns start without asking Git.
-          if (repositoryStates.get(id)?.ordinal === input.ordinalWithinScope) return;
+          if (knownRepositoryState(input.scope, input.ordinalWithinScope) !== undefined) return;
           const cleanHead = yield* checkpointStore.resolveCleanHead(cwd);
           if (cleanHead === null) {
             const checkpointRef = yield* checkpointRefFor({
@@ -655,7 +676,7 @@ export const layer: Layer.Layer<
               yield* Cache.invalidate(preparationAttempts, cwd);
             }
           }
-          yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
+          yield* noteRepositoryState(input.scope, { ordinal: input.ordinalWithinScope, cleanHead });
         }),
       );
 
@@ -992,7 +1013,9 @@ export const layer: Layer.Layer<
                   cwd: target.scope.cwd,
                   ...(excludePaths === undefined ? {} : { excludePaths }),
                 };
-                const preRewindRef = yield* scopeRef(target.scope.id, "pre-rewind").pipe(
+                // Named for the folder: the scope can move on while an earlier folder's is kept.
+                const preRewindRef = yield* refKey(yield* realPath(target.scope.cwd)).pipe(
+                  Effect.flatMap((folder) => scopeRef(target.scope.id, `pre-rewind-${folder}`)),
                   Effect.provideService(Digest.Digest, crypto),
                 );
                 // One an earlier failed rewind left is still the only copy of how the folder was.
@@ -1171,8 +1194,7 @@ export const layer: Layer.Layer<
           const cleanHead = yield* checkpointStore
             .resolveCleanHead(cwd)
             .pipe(Effect.orElseSucceed(() => null));
-          const stored = repositoryStates.get(id);
-          const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
+          const known = knownRepositoryState(input.scope, baselineOrdinal);
           const cleanAtStart = known?.cleanHead ?? null;
           const unchanged = { changed: false as const, cleanHead };
           if (cleanHead !== null && cleanAtStart === cleanHead) return unchanged;
@@ -1223,7 +1245,7 @@ export const layer: Layer.Layer<
       );
       const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
       if (!start.changed) {
-        yield* noteRepositoryState(id, settled);
+        yield* noteRepositoryState(input.scope, settled);
         return Option.none();
       }
       const baseline = input.baselineRecorded
@@ -1249,7 +1271,7 @@ export const layer: Layer.Layer<
         repositoryStates.delete(id);
         return Option.some({ baseline, checkpoint });
       }
-      yield* noteRepositoryState(id, settled);
+      yield* noteRepositoryState(input.scope, settled);
       // A pull or a commit of what was already there moves the snapshot and lists no file.
       return !summaryFailed &&
         checkpoint.files.length === 0 &&
@@ -1356,6 +1378,11 @@ export const layer: Layer.Layer<
       capture,
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
       captureRepository,
+      isFromElsewhere: ({ scope, checkpoint }) =>
+        checkpointStore.isCheckpointFromElsewhere({
+          cwd: scope.cwd,
+          checkpointRef: checkpoint.ref,
+        }),
       restore,
       deleteStaleRefs,
       discardRepositorySnapshots,

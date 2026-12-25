@@ -251,13 +251,13 @@ export async function rewindToMessage(input: {
     if (unrestored.length > 0) {
       toastManager.add({
         type: "warning",
-        title: m(msg("Some repositories were not rewound")),
+        title: m(msg("Some files were not reverted")),
         description: m(
           msg`${plural(
             { count: unrestored.length },
             {
-              one: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so it keeps the changes. Check the uncommitted changes there.`,
-              other: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so they keep the changes. Check the uncommitted changes there.`,
+              one: part`T3 Code found no snapshot of ${{ repositories: unrestored.join(", ") }} from before these turns that it can safely restore, so its files stay as they are.`,
+              other: part`T3 Code found no snapshots of ${{ repositories: unrestored.join(", ") }} from before these turns that it can safely restore, so their files stay as they are.`,
             },
           )}`,
         ),

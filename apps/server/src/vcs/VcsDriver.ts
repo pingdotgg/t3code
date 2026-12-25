@@ -114,6 +114,14 @@ export interface VcsCheckpointOps {
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
   /**
+   * Whether the checkpoint was taken in another folder than `cwd`, such as a second worktree of the
+   * repository: refs are shared, but restoring it here would overwrite work it never saw. Also true
+   * when an older checkpoint cannot be placed. Fails when there is no such checkpoint.
+   */
+  readonly isCheckpointFromElsewhere: (
+    input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
+  ) => Effect.Effect<boolean, VcsError>;
+  /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying
    * nothing, when the source is absent or the folder holds populated submodules (their own refs).
    */

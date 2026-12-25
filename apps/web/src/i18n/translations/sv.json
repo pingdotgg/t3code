@@ -5310,14 +5310,14 @@
   "63add4da61975ae9": "Den tidigare begäran kan redan köras. Kontrollera dess tråd först. Tillåta en ny sändning som kan skapa en dubblettråd?",
   "a715ce72da3d53da": "Vänta tills bilagorna är förberedda innan du spolar tillbaka.",
   "980cff31e6185c9d": "Gör plats för meddelandets bilagor i inmatningsfältet innan du spolar tillbaka.",
-  "102105bfd68eab6e": "Vissa repon spolades inte tillbaka",
-  "e93f78005207c7b9": [
+  "08cbcbce4fd39120": "Vissa filer återställdes inte",
+  "1ed00ce8c957f7b7": [
     [
       "count",
       "plural",
       {
-        "one": [["repositories"], " hade ingen ögonblicksbild från före de här omgångarna och behåller därför ändringarna. Kontrollera de ej committade ändringarna där."],
-        "other": [["repositories"], " hade inga ögonblicksbilder från före de här omgångarna och behåller därför ändringarna. Kontrollera de ej committade ändringarna där."]
+        "one": ["T3 Code hittade ingen ögonblicksbild av ", ["repositories"], " från före de här omgångarna som säkert kan återställas, så filerna där lämnas som de är."],
+        "other": ["T3 Code hittade inga ögonblicksbilder av ", ["repositories"], " från före de här omgångarna som säkert kan återställas, så filerna där lämnas som de är."]
       }
     ]
   ],

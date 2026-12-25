@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointScopeId,
+  CommandId,
   EventId,
   NodeId,
   ProjectId,
@@ -358,6 +359,24 @@ const seedRealGitRollbackThread = (input: {
       ],
     });
   });
+
+/** Rewrites a snapshot as one from before snapshots named their folder. */
+const forgetSnapshotFolder = Effect.fnUntraced(function* (cwd: string, scopeId: CheckpointScopeId) {
+  const ref = yield* CheckpointService.checkpointRefForScopeOrdinal({
+    scopeId,
+    ordinalWithinScope: 0,
+  });
+  const vcsProcess = yield* VcsProcess.VcsProcess;
+  const git = (...args: ReadonlyArray<string>) =>
+    vcsProcess
+      .run({ operation: "CheckpointRestoreSafety.test.git", command: "git", cwd, args })
+      .pipe(Effect.map((result) => result.stdout.trim()));
+  const message = yield* git("log", "-1", "--format=%B", ref);
+  const older = message.replace(/^T3-Folder: .*\n/m, "");
+  assert.notEqual(older, message);
+  const commit = yield* git("commit-tree", `${ref}^{tree}`, "-p", `${ref}^1`, "-m", older);
+  yield* git("update-ref", ref, commit);
+});
 
 it.effect.each([
   "nested",
@@ -934,9 +953,13 @@ it.effect.each([
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );
 
-it.effect(
-  "keeps ignored files when a file rewind recreates a worktree that lost its checkout",
-  () =>
+it.effect.each([
+  { snapshot: "names its folder", readme: "checkpoint\n", checkedOut: true },
+  // Nothing in a new checkout proves an older snapshot is from this folder.
+  { snapshot: "is an older one", readme: "dirty\n", checkedOut: false },
+])(
+  "loses no file when a worktree lost its checkout and the snapshot $snapshot",
+  ({ snapshot, readme, checkedOut }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -978,6 +1001,16 @@ it.effect(
           worktreePath,
           branch: "feature",
         });
+        if (snapshot !== "names its folder") yield* forgetSnapshotFolder(repoDir, scopeId);
+
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        yield* fs.writeFileString(path.join(worktreePath, "README.md"), "committed\n");
+        yield* vcsProcess.run({
+          operation: "CheckpointRestoreSafety.test.git",
+          command: "git",
+          cwd: worktreePath,
+          args: ["commit", "-am", "later"],
+        });
 
         // The removal that stopped partway took `.git`; the ignored file is still there.
         yield* fs.writeFileString(path.join(worktreePath, "README.md"), "dirty\n");
@@ -992,12 +1025,176 @@ it.effect(
           scopeId,
           restoreFiles: true,
         });
-        assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+        assert.equal(yield* fs.readFileString(path.join(worktreePath, "README.md")), readme);
         assert.equal(yield* fs.readFileString(path.join(worktreePath, ".env.local")), "SECRET=1\n");
-        assert.equal(
-          yield* fs.readFileString(path.join(worktreePath, "README.md")),
-          "checkpoint\n",
-        );
+        assert.equal(yield* fs.exists(path.join(worktreePath, ".git")), checkedOut);
       }).pipe(Effect.provide(layerTest));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a failed rewind's copy of one worktree is not used for the next one", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-restore-copy-" }),
+    );
+    const repoDir = path.join(parent, "repo");
+    const layerTest = makeRealGitRollbackLayer({
+      worktreesDir: parent,
+      instanceId: ProviderInstanceId.make("restore-instance"),
+    });
+    yield* Effect.gen(function* () {
+      const git = yield* initGitRepo(repoDir, { "README.md": "start\n" });
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const threadId = ThreadId.make("restore-copy");
+      const target = Effect.fnUntraced(function* (id: string, name: string, ordinal: number) {
+        const scopeId = CheckpointScopeId.make(id);
+        const cwd = path.join(parent, name);
+        yield* git("worktree", "add", "-b", name, cwd);
+        const scope = makeCheckpointScope(threadId, scopeId, NOW, { cwd });
+        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: ordinal });
+        const ref = yield* CheckpointService.checkpointRefForScopeOrdinal({
+          scopeId,
+          ordinalWithinScope: ordinal,
+        });
+        yield* fs.writeFileString(path.join(cwd, "README.md"), `${name}\n`);
+        const lock = path.join(repoDir, ".git", "worktrees", name, "index.lock");
+        return {
+          scope,
+          checkpoint: makeCheckpoint(threadId, scopeId, ordinal, NOW, { ref }),
+          lock,
+        };
+      });
+      const read = (name: string) => fs.readFileString(path.join(parent, name, "README.md"));
+      const restore = (...targets: Array<Effect.Success<ReturnType<typeof target>>>) =>
+        checkpoints.restore({ targets, scopes: targets.map(({ scope }) => scope) });
+
+      const first = yield* target("thread", "first", 0);
+      yield* fs.writeFileString(first.lock, "");
+      yield* restore(first).pipe(Effect.flip);
+
+      // The thread's scope moves to the second worktree; another repository of it fails to restore.
+      const second = yield* target("thread", "second", 1);
+      const other = yield* target("repository", "other", 0);
+      yield* fs.writeFileString(other.lock, "");
+      yield* restore(second, other).pipe(Effect.flip);
+      assert.equal(yield* read("second"), "second\n");
+
+      yield* restore(second);
+      assert.equal(yield* read("second"), "start\n");
+      // What the first worktree held is still there to go back to.
+      const vcsProcess = yield* VcsProcess.VcsProcess;
+      const refs = yield* vcsProcess.run({
+        operation: "CheckpointRestoreSafety.test.git",
+        command: "git",
+        cwd: repoDir,
+        args: ["for-each-ref", "--format=%(refname)", "refs/t3"],
+      });
+      const copies: Array<string> = [];
+      for (const ref of refs.stdout.split("\n").filter((name) => name.includes("/pre-rewind"))) {
+        const shown = yield* vcsProcess.run({
+          operation: "CheckpointRestoreSafety.test.git",
+          command: "git",
+          cwd: repoDir,
+          args: ["show", `${ref}:README.md`],
+        });
+        copies.push(shown.stdout);
+      }
+      assert.include(copies, "first\n");
+    }).pipe(Effect.provide(layerTest));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each(["names its folder", "was taken before snapshots named their folder"] as const)(
+  "a file rewind leaves the worktree a thread moved to alone when the snapshot %s",
+  (snapshot) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const parent = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-restore-moved-" }),
+      );
+      const repoDir = path.join(parent, "repo");
+      const worktreesDir = path.join(parent, "worktrees");
+      const first = path.join(worktreesDir, "first");
+      const second = path.join(worktreesDir, "second");
+      const threadId = ThreadId.make("restore-moved");
+      const projectId = ProjectId.make("restore-project");
+      const providerThreadId = ProviderThreadId.make("restore-provider");
+      const instanceId = ProviderInstanceId.make("restore-instance");
+      const checkpointId = CheckpointId.make("restore-checkpoint");
+      const scopeId = CheckpointScopeId.make("restore-scope");
+
+      yield* Effect.gen(function* () {
+        const git = yield* initGitRepo(repoDir, { "README.md": "start\n" });
+        yield* fs.makeDirectory(worktreesDir, { recursive: true });
+        yield* git("worktree", "add", "-b", "first", first);
+        yield* fs.writeFileString(path.join(repoDir, "committed.txt"), "second\n");
+        yield* git("add", ".");
+        yield* git("commit", "-m", "second");
+        yield* git("worktree", "add", "-b", "second", second);
+        yield* seedRealGitRollbackThread({
+          prefix: "moved",
+          threadId,
+          projectId,
+          workspaceRoot: repoDir,
+          instanceId,
+          providerThreadId,
+          providerSessionId: ProviderSessionId.make("restore-session"),
+          scopeId,
+          checkpointId,
+          worktreePath: first,
+          branch: "first",
+        });
+        if (snapshot !== "names its folder") yield* forgetSnapshotFolder(repoDir, scopeId);
+        yield* fs.writeFileString(path.join(first, "README.md"), "edit\n");
+        yield* fs.writeFileString(path.join(second, "README.md"), "edit\n");
+        yield* fs.writeFileString(path.join(second, "new.txt"), "new\n");
+
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+        const requestId = CommandId.make("command:restore-moved");
+        const rewindIn = Effect.fnUntraced(function* (worktreePath: string) {
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`move:${worktreePath}`),
+                type: "thread.metadata-updated",
+                threadId,
+                occurredAt: NOW,
+                payload: { ...(yield* projections.getThread(threadId)), worktreePath },
+              },
+              checkpointScopeCreatedEvent(
+                `move:${worktreePath}:scope`,
+                makeCheckpointScope(threadId, scopeId, NOW, {
+                  providerThreadId,
+                  cwd: worktreePath,
+                }),
+              ),
+            ],
+          });
+          yield* service.execute({ threadId, providerThreadId, checkpointId, scopeId, requestId });
+        });
+
+        yield* rewindIn(second);
+        assert.equal(yield* fs.readFileString(path.join(second, "README.md")), "edit\n");
+        assert.isTrue(yield* fs.exists(path.join(second, "new.txt")));
+        assert.isTrue(yield* fs.exists(path.join(second, "committed.txt")));
+        const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        assert.deepEqual(
+          runs.map((run) => run.status),
+          ["rolled_back"],
+        );
+        assert.deepEqual((yield* projections.getThread(threadId)).rollbackUnrestored, {
+          requestId,
+          repositories: ["second"],
+        });
+
+        // Back in the folder the snapshot is from, it still restores.
+        yield* rewindIn(first);
+        assert.equal(yield* fs.readFileString(path.join(first, "README.md")), "start\n");
+      }).pipe(Effect.provide(makeRealGitRollbackLayer({ worktreesDir, instanceId })));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

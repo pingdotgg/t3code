@@ -270,6 +270,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     cwd: worktreePath,
     createdAt: now,
   });
+  let scope = rootScope;
   let sequence = 0;
   type EventInput<Event = OrchestrationV2DomainEvent> = Event extends OrchestrationV2DomainEvent
     ? Omit<Event, "id" | "occurredAt" | "threadId">
@@ -367,9 +368,9 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     });
     yield* checkpoints
       .captureBaseline({
-        scope: rootScope,
+        scope,
         ordinalWithinScope: ordinal - 1,
-        thread: { projectId, worktreePath },
+        thread: { projectId, worktreePath: scope.cwd },
       })
       .pipe(Effect.orDie);
     yield* edits;
@@ -414,6 +415,33 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       ...(requestId === undefined ? {} : { requestId }),
     });
   });
+  /** Moves the thread to a task folder of its own on another branch, as the branch picker does. */
+  const move = Effect.fnUntraced(function* (to: string) {
+    const { taskFolder: moved } = yield* taskFolders
+      .create({
+        plan: plan!,
+        branch: to,
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      })
+      .pipe(Effect.provide(TestClock.layer()));
+    scope = { ...rootScope, cwd: moved.projectPath };
+    yield* apply({
+      type: "thread.metadata-updated",
+      payload: {
+        ...(yield* store.getThread(threadId).pipe(Effect.orDie)),
+        branch: to,
+        worktreePath: moved.projectPath,
+      },
+    });
+    yield* apply({ type: "checkpoint-scope.created", payload: scope });
+    return {
+      shop: moved.projectPath,
+      api: path.join(moved.projectPath, "api"),
+      web: path.join(moved.root, "web"),
+    };
+  });
   /** Run statuses by ordinal, and each folder's checkpoint statuses by ordinal. */
   const recorded = Effect.gen(function* () {
     const { runs, checkpoints: all } = yield* records;
@@ -438,6 +466,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     taskFolder,
     turn,
     rewind,
+    move,
     recorded,
     records,
     apply,
@@ -746,4 +775,42 @@ it.live("a rewind marks a linked project folder's discarded root checkpoints sta
       });
     }),
   ),
+);
+
+it.live(
+  "a file rewind after a move restores only what was snapshotted in the new task folder",
+  () =>
+    withThread({ projectIsRepository: true }, (thread) =>
+      Effect.gen(function* () {
+        const { path, folders, write, read } = thread;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        // The turn leaves `api` clean, which is only remembered; `shop` and `web` get snapshots.
+        yield* thread.turn(
+          1,
+          Effect.all([
+            write(path.join(folders.shop, "a.txt"), "1"),
+            write(path.join(folders.web, "a.txt"), "1"),
+          ]),
+        );
+        const moved = yield* thread.move("feature/other");
+        const own = Object.values(moved).map((folder) => path.join(folder, "README.md"));
+        yield* Effect.forEach(own, (file) => write(file, "own edit\n"));
+        yield* thread.turn(2, write(path.join(moved.api, "a.txt"), "2"));
+        const requestId = CommandId.make("command:rewind:moved");
+
+        yield* thread.rewind(1, requestId);
+
+        assert.deepEqual(yield* Effect.forEach(own, read), [
+          "own edit\n",
+          "own edit\n",
+          "own edit\n",
+        ]);
+        // `api` was snapshotted in the new folder when the turn began, so its turn is undone.
+        assert.isNull(yield* read(path.join(moved.api, "a.txt")));
+        assert.deepEqual((yield* store.getThread(threadId)).rollbackUnrestored, {
+          requestId,
+          repositories: ["shop", "web"],
+        });
+      }),
+    ),
 );

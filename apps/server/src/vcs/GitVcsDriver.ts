@@ -3,9 +3,11 @@ import * as NodeBuffer from "node:buffer";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -826,6 +828,8 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
 const HEAD_MOVES_SCAN_LIMIT = 512;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
+const FOLDER_TRAILER = "T3-Folder";
+const FOLDER_TRAILER_PATTERN = new RegExp(`^${FOLDER_TRAILER}: (\\S+)$`, "m");
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
 const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
@@ -840,6 +844,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const path = yield* Path.Path;
   const vcsProcess = yield* VcsProcess.VcsProcess;
   const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const hostPlatform = yield* HostProcess.Platform;
   // Returns stdout, or null when there is no work tree. A non-repository exits 128 like a broken
   // one, so only Git's message (pinned to the C locale) or a missing cwd tells them apart.
@@ -1333,6 +1338,26 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ),
       Effect.orElseSucceed(() => []),
     );
+
+  // A digest, so that a folder name never ends up in the repository.
+  const folderDigest = (cwd: string) =>
+    fileSystem.realPath(cwd).pipe(
+      Effect.orElseSucceed(() => path.resolve(cwd)),
+      Effect.flatMap((folder) =>
+        digest.digest(Digest.sha256, new TextEncoder().encode(folder)).pipe(Effect.orDie),
+      ),
+      Effect.map(Hex.encode),
+    );
+  const checkpointMessage = Effect.fnUntraced(function* (
+    input: { readonly cwd: string; readonly checkpointRef: string },
+    headMark: string | undefined,
+  ) {
+    return [
+      `t3 checkpoint ref=${input.checkpointRef}\n`,
+      `${FOLDER_TRAILER}: ${yield* folderDigest(input.cwd)}`,
+      ...(headMark === undefined ? [] : [`${HEAD_MARK_TRAILER}: ${headMark}`]),
+    ].join("\n");
+  });
 
   // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
   // the switch applied, which is where that turn started. Other ranges start at `from` itself.
@@ -2720,9 +2745,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
-        const message = `t3 checkpoint ref=${input.checkpointRef}${
-          headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
-        }`;
+        const message = yield* checkpointMessage(input, headMark);
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
         const parentHead =
           !headExists || head !== undefined
@@ -2893,9 +2916,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "-p",
             input.head,
             "-m",
-            `t3 checkpoint ref=${input.checkpointRef}${
-              headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
-            }`,
+            yield* checkpointMessage(input, headMark),
           ],
           env:
             input.seenAt === undefined
@@ -2914,6 +2935,33 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       resolveCheckpointCommit(input.cwd, input.checkpointRef).pipe(
         Effect.map((commit) => commit !== null),
       ),
+
+    isCheckpointFromElsewhere: Effect.fn("GitVcsDriver.checkpoints.isCheckpointFromElsewhere")(
+      function* (input) {
+        const { stdout } = yield* execute({
+          operation: "GitVcsDriver.checkpoints.isCheckpointFromElsewhere",
+          cwd: input.cwd,
+          args: [
+            "-c",
+            "log.showSignature=false",
+            "log",
+            "--no-walk",
+            "--format=%P%n%B",
+            `${input.checkpointRef}^{commit}`,
+          ],
+        });
+        const folder = FOLDER_TRAILER_PATTERN.exec(stdout)?.[1];
+        if (folder !== undefined) return folder !== (yield* folderDigest(input.cwd));
+        // Older checkpoints name no folder, but each worktree keeps its own HEAD reflog: one taken
+        // here left its mark in this one. Without that proof, the folder's files are kept.
+        const [, markedAt] = HEAD_MARK_TRAILER_PATTERN.exec(stdout) ?? [];
+        if (markedAt === undefined) return true;
+        const head = /^[0-9a-f]+/.exec(stdout)?.[0];
+        return !(yield* readHeadMoves(input.cwd)).some(
+          (move) => move.at === markedAt && move.to === head,
+        );
+      },
+    ),
 
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
       const commit = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);

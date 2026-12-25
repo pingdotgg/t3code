@@ -5583,14 +5583,14 @@
   "63add4da61975ae9": "La demande précédente est peut-être déjà en cours. Vérifiez d’abord son fil. Autoriser un nouvel envoi qui pourrait créer un fil en double ?",
   "a715ce72da3d53da": "Attendez la fin de la préparation des pièces jointes avant de revenir en arrière.",
   "980cff31e6185c9d": "Faites de la place dans la zone de saisie pour les pièces jointes de ce message avant de revenir en arrière.",
-  "102105bfd68eab6e": "Certains dépôts n’ont pas été ramenés en arrière",
-  "e93f78005207c7b9": [
+  "08cbcbce4fd39120": "Certains fichiers n’ont pas été rétablis",
+  "1ed00ce8c957f7b7": [
     [
       "count",
       "plural",
       {
-        "one": [["repositories"], " n’avait aucun instantané antérieur à ces tours et conserve donc les modifications. Vérifiez-y les modifications non commitées."],
-        "other": [["repositories"], " n’avaient aucun instantané antérieur à ces tours et conservent donc les modifications. Vérifiez-y les modifications non commitées."]
+        "one": ["T3 Code n’a trouvé aucun instantané de ", ["repositories"], " antérieur à ces tours qu’il puisse restaurer sans risque, ses fichiers restent donc tels quels."],
+        "other": ["T3 Code n’a trouvé aucun instantané de ", ["repositories"], " antérieur à ces tours qu’il puisse restaurer sans risque, leurs fichiers restent donc tels quels."]
       }
     ]
   ],
