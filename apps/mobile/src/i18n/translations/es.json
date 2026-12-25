@@ -3279,6 +3279,7 @@
   "25ebe44592ca4297": "Tu cuenta no puede fusionar esta {term, select, mr {merge request} cr {solicitud de cambios} other {pull request}}.",
   "1d44f8d46fa8508e": "Marca este borrador como listo para revisión antes de fusionar.",
   "6ffcf2825c96d94b": "Resuelve los conflictos de la rama antes de fusionar.",
+  "b202c387b4055057": "Resuelve todas las conversaciones antes de fusionar.",
   "ceac7373aef06b11": "Este repositorio no tiene métodos de merge disponibles.",
   "80bb66fe1c536e09": "Abrir en {provider}",
   "dd7e258483f58a8f": "Hilo archivado",

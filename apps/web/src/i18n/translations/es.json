@@ -4455,6 +4455,7 @@
   "e3738ef0423ddfe7": "Restablecer al valor predeterminado",
   "ae10d34e11064fec": "Control de versiones",
   "8ab1235557b08956": "Elige qué mostrar",
+  "36525692ac54f77c": "Resuelve todas las conversaciones antes de fusionar",
   "e8f045adbbaf328e": "Añadido al cuadro de mensaje",
   "e7de5d4c3cc68013": "La tarea está en el cuadro de mensaje. Revísala y envíala.",
   "28e23bd73cca920a": "{term, select, mr {Merge request} cr {Solicitud de cambios} other {Pull request}} #{number}, {state}: {title}",

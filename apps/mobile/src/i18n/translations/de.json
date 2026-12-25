@@ -3284,6 +3284,7 @@
   "25ebe44592ca4297": "{term, select, mr {Dein Konto kann diesen Merge Request nicht mergen.} cr {Dein Konto kann diese Änderungsanfrage nicht mergen.} other {Dein Konto kann diesen Pull Request nicht mergen.}}",
   "1d44f8d46fa8508e": "Markiere diesen Entwurf vor dem Mergen als bereit für Review.",
   "6ffcf2825c96d94b": "Löse die Branch-Konflikte vor dem Mergen.",
+  "b202c387b4055057": "Löse alle Diskussionen vor dem Mergen.",
   "ceac7373aef06b11": "Dieses Repository hat keine verfügbaren Merge-Methoden.",
   "80bb66fe1c536e09": "Auf {provider} öffnen",
   "dd7e258483f58a8f": "Archivierter Thread",

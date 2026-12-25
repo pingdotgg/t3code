@@ -4457,6 +4457,7 @@
   "e3738ef0423ddfe7": "Reset to default",
   "ae10d34e11064fec": "Version Control",
   "8ab1235557b08956": "Choose what to show",
+  "36525692ac54f77c": "Resolve all threads before merging",
   "e8f045adbbaf328e": "Added to the composer",
   "e7de5d4c3cc68013": "The task is in the composer. Read it over, then send.",
   "28e23bd73cca920a": "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number}, {state}: {title}",

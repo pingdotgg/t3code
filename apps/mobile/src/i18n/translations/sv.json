@@ -3285,6 +3285,7 @@
   "25ebe44592ca4297": "Ditt konto kan inte merga den här {term, select, mr {merge requesten} cr {ändringsbegäran} other {pull requesten}}.",
   "1d44f8d46fa8508e": "Markera utkastet som redo för granskning innan du mergar.",
   "6ffcf2825c96d94b": "Lös grenkonflikterna innan du mergar.",
+  "b202c387b4055057": "Lös alla diskussioner innan du mergar.",
   "ceac7373aef06b11": "Repot har inga tillgängliga merge-metoder.",
   "80bb66fe1c536e09": "Öppna på {provider}",
   "dd7e258483f58a8f": "Arkiverad tråd",

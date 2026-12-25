@@ -17,7 +17,12 @@ import { PullRequestGlyph } from "./pullRequestGlyphs";
 
 type ActionDetail = Pick<
   PullRequestDetail,
-  "state" | "isDraft" | "mergeability" | "autoMergeEnabled" | "workflowApprovalsRequired"
+  | "state"
+  | "isDraft"
+  | "mergeability"
+  | "autoMergeEnabled"
+  | "unresolvedThreadsBlockMerge"
+  | "workflowApprovalsRequired"
 > & {
   readonly capabilities: Pick<
     PullRequestDetail["capabilities"],
@@ -203,6 +208,7 @@ export function mergeUnavailableReason(
   if (pr.isDraft) return resolve(msg("Mark this draft ready for review before merging."));
   if (pr.mergeability === "conflicting")
     return resolve(msg("Resolve the branch conflicts before merging."));
+  if (pr.unresolvedThreadsBlockMerge) return resolve(msg("Resolve all threads before merging."));
   if (!allowedMergeMethods(pr).length)
     return resolve(msg("This repository has no available merge methods."));
   return null;

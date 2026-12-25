@@ -4455,6 +4455,7 @@
   "e3738ef0423ddfe7": "Redefinir para o padrão",
   "ae10d34e11064fec": "Controle de versão",
   "8ab1235557b08956": "Escolha o que mostrar",
+  "36525692ac54f77c": "Resolva todas as discussões antes de mesclar",
   "e8f045adbbaf328e": "Adicionado ao editor de mensagens",
   "e7de5d4c3cc68013": "A tarefa está no editor de mensagens. Revise e envie.",
   "28e23bd73cca920a": "{term, select, mr {Merge request} cr {Solicitação de alteração} other {Pull request}} #{number}, {state}: {title}",

@@ -3285,6 +3285,7 @@
   "25ebe44592ca4297": "Your account cannot merge this {term, select, mr {merge request} cr {change request} other {pull request}}.",
   "1d44f8d46fa8508e": "Mark this draft ready for review before merging.",
   "6ffcf2825c96d94b": "Resolve the branch conflicts before merging.",
+  "b202c387b4055057": "Resolve all threads before merging.",
   "ceac7373aef06b11": "This repository has no available merge methods.",
   "80bb66fe1c536e09": "Open on {provider}",
   "dd7e258483f58a8f": "Archived thread",

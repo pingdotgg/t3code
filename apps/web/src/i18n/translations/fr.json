@@ -4456,6 +4456,7 @@
   "e3738ef0423ddfe7": "Rétablir la valeur par défaut",
   "ae10d34e11064fec": "Gestion de versions",
   "8ab1235557b08956": "Choisir ce qui s’affiche",
+  "36525692ac54f77c": "Résolvez toutes les discussions avant de fusionner",
   "e8f045adbbaf328e": "Ajouté à la zone de saisie",
   "e7de5d4c3cc68013": "La tâche est dans la zone de saisie. Relisez-la, puis envoyez.",
   "28e23bd73cca920a": "{term, select, mr {Merge request} cr {Demande de modification} other {Pull request}} #{number}, {state} : {title}",

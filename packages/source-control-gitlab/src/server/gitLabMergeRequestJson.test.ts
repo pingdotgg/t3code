@@ -167,6 +167,23 @@ describe("decodeMergeRequestDetailJson", () => {
     }
   });
 
+  it("tells a merge request blocked by an unresolved thread from one that can merge", () => {
+    const decode = (detailed_merge_status: string) =>
+      expectSuccess(
+        decodeMergeRequestDetailJson(
+          detailJson({
+            merge_status: "can_be_merged",
+            detailed_merge_status,
+            has_conflicts: false,
+          }),
+        ),
+      );
+
+    const { rebaseRequired: _blocked, ...blocked } = decode("discussions_not_resolved");
+    const { rebaseRequired: _ready, ...ready } = decode("mergeable");
+    expect(blocked).not.toEqual(ready);
+  });
+
   it("reads the description, file count and pipeline", () => {
     const detail = expectSuccess(
       decodeMergeRequestDetailJson(

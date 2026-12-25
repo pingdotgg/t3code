@@ -4458,6 +4458,7 @@
   "e3738ef0423ddfe7": "Auf Standard zurücksetzen",
   "ae10d34e11064fec": "Versionskontrolle",
   "8ab1235557b08956": "Wähle, was angezeigt wird",
+  "36525692ac54f77c": "Löse alle Diskussionen vor dem Mergen",
   "e8f045adbbaf328e": "Zum Eingabefeld hinzugefügt",
   "e7de5d4c3cc68013": "Die Aufgabe steht im Eingabefeld. Lies sie durch und sende sie dann.",
   "28e23bd73cca920a": "{term, select, mr {Merge Request} cr {Änderungsanfrage} other {Pull Request}} #{number}, {state}: {title}",

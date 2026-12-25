@@ -4456,6 +4456,7 @@
   "e3738ef0423ddfe7": "Återställ till standard",
   "ae10d34e11064fec": "Versionshantering",
   "8ab1235557b08956": "Välj vad som ska visas",
+  "36525692ac54f77c": "Lös alla diskussioner innan du mergar",
   "e8f045adbbaf328e": "Tillagd i inmatningsfältet",
   "e7de5d4c3cc68013": "Uppgiften finns i inmatningsfältet. Läs igenom den och skicka sedan.",
   "28e23bd73cca920a": "{term, select, mr {Merge request} cr {Ändringsbegäran} other {Pull request}} #{number}, {state}: {title}",
