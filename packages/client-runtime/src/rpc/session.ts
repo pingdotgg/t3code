@@ -101,7 +101,6 @@ function withIdleOnlyClientPings(
     return socket;
   }
   const intervalNanos = Duration.toNanosUnsafe(options.pingInterval);
-  const timeoutNanos = Duration.toNanosUnsafe(options.pingTimeout);
   // A delayed first tick still needs time for a reply, but a longer idle interval
   // must not extend the 15s silence deadline by another full interval after sleep.
   const probeReplyWindowNanos = minBigInt(intervalNanos, MAX_PING_REPLY_GRACE_NANOS);
@@ -109,8 +108,11 @@ function withIdleOnlyClientPings(
   const minCoalescedIdleNanos = minBigInt(intervalNanos / 4n, MIN_COALESCED_PING_IDLE_NANOS);
   return Socket.make({
     reader: Effect.gen(function* () {
-      const reader = yield* socket.reader;
+      const [opening, reader] = yield* Effect.timed(socket.reader);
       const writer = yield* socket.writer;
+      // A pong can queue behind a download for 20 seconds on a link that is slow to open a socket.
+      const slowTimeout = Duration.min(Duration.times(opening, 20), Duration.seconds(30));
+      const timeoutNanos = Duration.toNanosUnsafe(Duration.max(options.pingTimeout, slowTimeout));
       type PullResult = Effect.Success<typeof reader.pull>;
       type PullError = Effect.Error<typeof reader.pull>;
       let lastInboundNanos = clock.monotonicTimeNanosUnsafe();
