@@ -50,6 +50,28 @@ export interface PendingThreadUpdate {
   readonly sequence: number | undefined;
 }
 
+// Each preview fixes its command arguments and time. Reuse the projected row for an unchanged
+// source row, even when other pending commands change or several consumers read the preview.
+function pendingPreview(
+  threadId: ThreadId,
+  update: ThreadShellUpdate,
+  now: DateTime.Utc,
+  sequence: number | undefined,
+): PendingThreadUpdate {
+  const rows = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
+  return {
+    threadId,
+    sequence,
+    apply: (source) => {
+      const cached = rows.get(source);
+      if (cached !== undefined) return cached;
+      const row = update(source, now, sequence !== undefined);
+      rows.set(source, row);
+      return row;
+    },
+  };
+}
+
 const EMPTY_PENDING: ReadonlyArray<PendingThreadUpdate> = [];
 
 const isShown = (update: PendingThreadUpdate, snapshot: OrchestrationV2ShellSnapshot) =>
@@ -184,11 +206,7 @@ const make = Effect.gen(function* () {
     R,
   >(thread: ScopedThreadRef, update: ThreadShellUpdate, effect: Effect.Effect<A, E, R>) {
     const now = yield* DateTime.now;
-    const shown: PendingThreadUpdate = {
-      threadId: thread.threadId,
-      apply: (row) => update(row, now, false),
-      sequence: undefined,
-    };
+    const shown = pendingPreview(thread.threadId, update, now, undefined);
     const remove = (entry: PendingThreadUpdate) =>
       updatePending(thread.environmentId, (pending) => pending.filter((item) => item !== entry));
     yield* updatePending(thread.environmentId, (pending) => [...pending, shown]);
@@ -221,11 +239,7 @@ const make = Effect.gen(function* () {
       sequence: number,
       dispatched: ShellCommandDispatch | undefined,
     ) {
-      const accepted: PendingThreadUpdate = {
-        threadId: thread.threadId,
-        apply: (row) => update(row, now, true),
-        sequence,
-      };
+      const accepted = pendingPreview(thread.threadId, update, now, sequence);
       yield* updatePending(thread.environmentId, (pending) =>
         pending.map((item) => (item === shown ? accepted : item)),
       );

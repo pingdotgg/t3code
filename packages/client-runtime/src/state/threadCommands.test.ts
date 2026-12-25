@@ -502,6 +502,55 @@ describe("remote thread lifecycle commands", () => {
     ),
   );
 
+  it.effect("keeps other pending rows stable while settling threads", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const otherId = ThreadId.make("other");
+      const other = {
+        ...SNAPSHOT.threads[0]!,
+        id: otherId,
+        lineage: { rootThreadId: otherId, parentThreadId: null, relationshipToParent: null },
+      };
+      const initial = { ...SNAPSHOT, threads: [...SNAPSHOT.threads, other] };
+      const source = h.snapshotAtom(ENVIRONMENT_ID);
+      h.registry.set(source, initial);
+      const settle = (threadId: ThreadId) =>
+        Effect.forkChild(
+          Effect.exit(
+            h.commands.settle.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId },
+            }),
+          ),
+          { startImmediately: true },
+        );
+
+      const first = yield* settle(THREAD_ID);
+      const firstRequest = yield* Queue.take(h.requests);
+      const firstShown = h.registry.get(h.visibleAtom)?.threads[0];
+      expect(firstShown?.settledOverride).toBe("settled");
+
+      const second = yield* settle(otherId);
+      const secondRequest = yield* Queue.take(h.requests);
+      expect(h.registry.get(h.visibleAtom)?.threads[0]).toBe(firstShown);
+      expect(h.registry.get(h.visibleAtom)?.threads[1]?.settledOverride).toBe("settled");
+
+      yield* Deferred.fail(secondRequest.reply, new Error("Rejected"));
+      expect((yield* Fiber.join(second))._tag).toBe("Failure");
+      expect(h.registry.get(h.visibleAtom)?.threads[0]).toBe(firstShown);
+      expect(h.registry.get(h.visibleAtom)?.threads[1]).toBe(other);
+
+      const renamed = { ...initial.threads[0]!, title: "New remote title" };
+      h.registry.set(source, { ...initial, snapshotSequence: 2, threads: [renamed, other] });
+      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({
+        settledOverride: "settled",
+        title: "New remote title",
+      });
+      yield* Deferred.succeed(firstRequest.reply, { sequence: 3 });
+      expect((yield* Fiber.join(first))._tag).toBe("Success");
+    }),
+  );
+
   it.effect("keeps the preview after acknowledgement until the matching shell update arrives", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();
