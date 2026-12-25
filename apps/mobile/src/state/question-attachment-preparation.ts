@@ -1,10 +1,10 @@
+import type * as Atom from "effect/reactivity/Atom";
 import {
   pickComposerFiles,
   pickComposerMedia,
   type ComposerMediaSource,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
-import type * as Atom from "effect/reactivity/Atom";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {

@@ -3,9 +3,16 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, msg } from "gt-react-native";
 import { useRef } from "react";
 
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
+import {
+  awaitFileUploadLimit,
+  clampFileAttachmentUploadBytes,
+} from "@t3tools/client-runtime/state/attachments";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { imageMimeType, isHeicImage } from "@t3tools/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
@@ -27,11 +34,17 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
+  releaseUnusedComposerAttachmentFiles,
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { getQueuedRunEdit, keptQueuedEditAttachments } from "./queued-run-edit";
 import { loadResizeImageAttachments } from "./preferences";
+import { selectIncomingShareAttachments } from "../features/sharing/incoming-share-model";
+import { composerDraftEnvironmentId } from "../lib/composerAttachmentUploadQueue";
+import { appAtomRegistry } from "./atom-registry";
+import { flattenQueuedThreadMessages, threadOutboxManager } from "./thread-outbox";
+import { environmentCatalog } from "../connection/catalog";
 import { serverEnvironment } from "./server";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
@@ -64,7 +77,54 @@ export function useComposerAttachmentActions(props: {
     operation: ComposerDraftOperationHandle,
     attachments: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
+    picked = false,
   ) => {
+    // A new task can change machines without changing its draft key.
+    const files = picked ? attachments.filter((item) => item.type === "file") : [];
+    let waitedFor: EnvironmentId | undefined;
+    let accepted = attachments;
+    while (files.length > 0 && !operation.signal.aborted) {
+      const draftKey = operation.draftKey();
+      const environmentId =
+        composerDraftEnvironmentId(
+          draftKey,
+          appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys(),
+          draftKey.startsWith("pending-task:")
+            ? flattenQueuedThreadMessages(
+                appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+              )
+            : [],
+          getComposerDraftSnapshot(draftKey),
+        ) ?? (draftKey === key ? props.serverConfig?.environment.environmentId : undefined);
+      if (!environmentId) break;
+      const limit = serverEnvironment.fileUploadLimitAtom(environmentId);
+      if (waitedFor !== environmentId) {
+        waitedFor = environmentId;
+        await awaitFileUploadLimit(appAtomRegistry, limit, files);
+        continue;
+      }
+      const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+      const supported = config?.environment.capabilities.fileAttachments;
+      const routeLimit = appAtomRegistry.get(limit);
+      const selected = selectIncomingShareAttachments(
+        {
+          attachments,
+          maxFileAttachmentBytes:
+            config !== null && !supported
+              ? null
+              : routeLimit === null
+                ? PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
+                : Math.min(routeLimit, supported?.maxUploadBytes ?? Infinity),
+        },
+        m,
+      );
+      accepted = selected.attachments;
+      if (selected.warnings.length) {
+        void releaseUnusedComposerAttachmentFiles(files.filter((file) => !accepted.includes(file)));
+        Dialog.alert(m(msg("Could not attach file")), selected.warnings.join("\n\n"));
+      }
+      break;
+    }
     if (operation.signal.aborted) {
       await Promise.all(
         attachments.flatMap((item) =>
@@ -77,7 +137,7 @@ export function useComposerAttachmentActions(props: {
     const moved = target !== key;
     const edit = moved ? null : readEdit();
     const { text } = getComposerDraftSnapshot(target);
-    return appendComposerDraftAttachments(target, attachments, {
+    return appendComposerDraftAttachments(target, accepted, {
       appendReference: true,
       skipImageReferencesWithoutText: true,
       // The selection was in the draft this left, so chips go after the new draft's text.
@@ -125,12 +185,13 @@ export function useComposerAttachmentActions(props: {
         existingCount: countAfterSelection(key, insertion),
         source,
         limitAtom,
+        deferFileLimit: true,
         resizeImages: await loadResizeImageAttachments(),
       });
       report(
         m(msg("Could not attach photo or video")),
         result.error,
-        await append(key, operation, result.attachments, insertion),
+        await append(key, operation, result.attachments, insertion, true),
       );
     });
   };
@@ -150,12 +211,13 @@ export function useComposerAttachmentActions(props: {
         acceptSelection: importOnSelection(operation),
         existingCount: countAfterSelection(key, insertion),
         limitAtom,
+        deferFileLimit: true,
         resizeImages: await loadResizeImageAttachments(),
       });
       report(
         m(msg("Could not attach file")),
         result.error,
-        await append(key, operation, result.files, insertion),
+        await append(key, operation, result.files, insertion, true),
       );
     });
   };

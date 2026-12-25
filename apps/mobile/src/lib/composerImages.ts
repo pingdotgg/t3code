@@ -7,6 +7,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type PastedTextAttachmentSource,
@@ -356,6 +357,7 @@ async function limitForPicked(
 export async function pickComposerFiles(input: {
   readonly existingCount: number;
   readonly limitAtom?: Atom.Atom<number | null>;
+  readonly deferFileLimit?: boolean;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
 }): Promise<{
@@ -397,13 +399,18 @@ export async function pickComposerFiles(input: {
       return { files: [], error: null };
     }
 
-    const maxBytes =
-      (await limitForPicked(result.assets, input.limitAtom)) ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+    const maxBytes = input.deferFileLimit
+      ? PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
+      : ((await limitForPicked(result.assets, input.limitAtom)) ??
+        PROVIDER_SEND_TURN_MAX_FILE_BYTES);
     const attachments: DraftComposerAttachment[] = [];
     let error: string | null = null;
     let exceededAttachmentLimit = false;
     for (const file of result.assets) {
-      if (attachments.length >= remainingSlots) {
+      if (
+        attachments.length >=
+        (input.deferFileLimit ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : remainingSlots)
+      ) {
         exceededAttachmentLimit = true;
         break;
       }
@@ -507,6 +514,7 @@ export async function pickComposerMedia(input: {
   readonly source?: ComposerMediaSource;
   readonly existingCount: number;
   readonly limitAtom?: Atom.Atom<number | null>;
+  readonly deferFileLimit?: boolean;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
 }): Promise<{
@@ -561,7 +569,9 @@ export async function pickComposerMedia(input: {
     return await prepareComposerMedia(
       result.assets,
       remainingSlots,
-      await limitForPicked(result.assets, input.limitAtom),
+      input.deferFileLimit && input.limitAtom
+        ? PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
+        : await limitForPicked(result.assets, input.limitAtom),
       input.resizeImages,
     );
   } finally {
