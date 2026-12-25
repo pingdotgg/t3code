@@ -16,7 +16,6 @@ import { extractTerminalLinks } from "@t3tools/terminal-ghostty/links";
 import {
   advanceTerminalSelectionClickSequence,
   applyTerminalCopyEvent,
-  compositionDelta,
   isTerminalCopyShortcut,
   resolveTerminalMouseData,
   terminalLinkAtPositionWithRange,
@@ -505,7 +504,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["日本"]);
   });
 
-  it("sends each letter on Android while the keyboard composes a word", async () => {
+  it("sends each edit on Android while the keyboard composes a word", async () => {
     vi.stubGlobal("navigator", { platform: "Linux armv81", userAgent: "Mozilla/5.0 (Android 14)" });
     const harness = createHarness();
     const surface = await harness.create();
@@ -513,14 +512,21 @@ describe("GhosttyTerminalSurface visibility", () => {
     const input = surface.input as unknown as { value: string };
 
     surface.input.dispatchEvent(new Event("compositionstart"));
-    for (const composed of ["l", "ls"]) {
+    for (const composed of ["t", "te", "teh", "the", "the👍", "the"]) {
       input.value = composed;
       surface.input.dispatchEvent(new Event("input"));
     }
-    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["l", "s"]);
+    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual([
+      "t",
+      "e",
+      "h",
+      "\x7f\x7fhe",
+      "👍",
+      "\x7f",
+    ]);
 
-    surface.input.dispatchEvent(Object.assign(new Event("compositionend"), { data: "ls" }));
-    expect(harness.onData).toHaveBeenCalledTimes(2);
+    surface.input.dispatchEvent(Object.assign(new Event("compositionend"), { data: "the" }));
+    expect(harness.onData).toHaveBeenCalledTimes(6);
   });
 
   it("copies on Ctrl+Shift+C when a non-Latin layout reports another letter on KeyC", async () => {
@@ -1356,17 +1362,6 @@ describe("terminalLinkAtPositionWithRange", () => {
         end: { x: 12, y: 1 },
       },
     });
-  });
-});
-
-describe("compositionDelta", () => {
-  it.each([
-    ["a letter added", "he", "hel", "l"],
-    ["a letter taken back", "hel", "he", "\x7f"],
-    ["an autocorrect from teh to the", "teh", "the", "\x7f\x7fhe"],
-    ["an emoji erased as one DEL", "ok👍", "ok", "\x7f"],
-  ])("sends %s as its difference from the text already sent", (_, sent, current, expected) => {
-    expect(compositionDelta(sent, current)).toBe(expected);
   });
 });
 

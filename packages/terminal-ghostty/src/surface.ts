@@ -458,7 +458,7 @@ function isTerminalCompositionCommitInput(event: Pick<InputEvent, "inputType">):
   );
 }
 
-export function compositionDelta(sent: string, current: string): string {
+function compositionDelta(sent: string, current: string): string {
   const sentPoints = [...sent];
   const currentPoints = [...current];
   let shared = 0;
@@ -1832,8 +1832,10 @@ export class GhosttyTerminalSurface {
     if (delta.length > 0) this.options.onData(delta);
   }
 
-  // A tap can move the program's cursor, where a later autocorrect of the word would erase other text.
-  private endComposition(): void {
+  // Mouse reports and scroll keys can move the program's cursor, where a later autocorrect of the
+  // word would erase other text. Blurring commits the word before they are sent.
+  private endSentComposition(): void {
+    if (!this.composing || !this.sendsCompositionAsTyped) return;
     this.input.blur();
     this.focus();
   }
@@ -2201,7 +2203,6 @@ export class GhosttyTerminalSurface {
       if (event.type === "pointercancel" || touch.moved) return;
       this.focus();
       if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
-        if (this.composing && this.sendsCompositionAsTyped) this.endComposition();
         this.sendMouse("press", ghosttyMouseButton(0), event);
         this.sendMouse("release", ghosttyMouseButton(0), event);
       } else {
@@ -2297,6 +2298,7 @@ export class GhosttyTerminalSurface {
       return;
     }
     if (target === "alternate") {
+      this.endSentComposition();
       // Alternate screens have no scrollback; send arrow keys like xterm.
       this.options.onData(terminalWheelArrowData(rows, this.core.isApplicationCursorKeys()));
       return;
@@ -2870,6 +2872,7 @@ export class GhosttyTerminalSurface {
     event: MouseEvent,
     count = 1,
   ): void {
+    if (action === "press") this.endSentComposition();
     const bounds = this.canvas.getBoundingClientRect();
     const report = this.core.encodeMouse({
       action,
