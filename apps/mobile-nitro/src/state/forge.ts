@@ -253,6 +253,7 @@ export function findCachedPullRequestSummary(
           headBranch: snap.headBranch,
           baseBranch: snap.baseBranch,
           updatedAt: snap.updatedAt ?? snap.syncedAt,
+          observedAt: Date.parse(snap.syncedAt),
           ...(snap.closedAt !== undefined ? { closedAt: snap.closedAt } : {}),
           ...(snap.mergedAt !== undefined ? { mergedAt: snap.mergedAt } : {}),
           ...(snap.author !== undefined ? { author: snap.author } : {}),

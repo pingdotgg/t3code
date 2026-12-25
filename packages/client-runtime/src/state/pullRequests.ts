@@ -512,6 +512,16 @@ export function newestPullRequestSummary(
   return comparePullRequestSummaries(current, observed) >= 0 ? observed : current;
 }
 
+/** A detail restored from storage can predate the status a list or saved link already shows. */
+export function withNewerPullRequestStatus(
+  detail: PullRequestDetail | null,
+  known: (PullRequestStatusOrder & Pick<PullRequestSummary, "isDraft">) | null | undefined,
+): PullRequestDetail | null {
+  return detail !== null && known != null && comparePullRequestSummaries(detail, known) > 0
+    ? { ...detail, state: known.state, isDraft: known.isDraft ?? detail.isDraft }
+    : detail;
+}
+
 export type ObservedPullRequestStatus = Pick<
   PullRequestSummary,
   "state" | "isDraft" | "title" | "updatedAt" | "observedAt"

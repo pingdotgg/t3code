@@ -567,7 +567,6 @@ export const make = Effect.gen(function* () {
     const threads = yield* projections.getThreadsWithPullRequests();
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
-    const nowIso = DateTime.formatIso(now);
 
     const groups = new Map<string, Array<LinkEntry>>();
     for (const thread of threads) {
@@ -659,7 +658,13 @@ export const make = Effect.gen(function* () {
           repository: link.repository,
           number: link.number,
           ...(url !== null && { url }),
-          snapshot: { ...fields, syncedAt: nowIso },
+          snapshot: {
+            ...fields,
+            // Clients order this against their own reads, and a long sweep reads late.
+            syncedAt: DateTime.formatIso(
+              summary.observedAt === undefined ? now : DateTime.makeUnsafe(summary.observedAt),
+            ),
+          },
           stack: nextStack,
         });
       }

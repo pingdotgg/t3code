@@ -1,5 +1,6 @@
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { withNewerPullRequestStatus } from "@t3tools/client-runtime/state/pull-requests";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -27,11 +28,7 @@ import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
-import {
-  newestPullRequestSummary,
-  pullRequestEnvironment,
-  useSharedPullRequestSummary,
-} from "~/state/pullRequests";
+import { pullRequestEnvironment, useSharedPullRequestSummary } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 import {
   useEnvironmentQueryIsNewer,
@@ -153,15 +150,12 @@ export function ThreadDetailsPrRow({
   const checksSettledEmpty = useEnvironmentQuerySelector(checksAtom, isSettledWithoutChecks);
   const checksQuery = useEnvironmentQueryRefresh(checksAtom);
   const checksAreNewer = useEnvironmentQueryIsNewer(checksAtom, detailAtom);
-  const readDetail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
   const shared = useSharedPullRequestSummary(environmentId, reference);
-  // A detail restored from storage can predate the thread's saved link while its re-read runs.
-  const detail =
-    readDetail !== null &&
-    shared !== null &&
-    newestPullRequestSummary(readDetail, shared) === shared
-      ? { ...readDetail, state: shared.state, isDraft: shared.isDraft ?? readDetail.isDraft }
-      : readDetail;
+  const detail = resolvePullRequestDetailChecks(
+    withNewerPullRequestStatus(detailData, shared),
+    checksData,
+    checksAreNewer,
+  );
   const terminology = sourceControlClients.get(
     detail?.provider ?? project?.repositoryIdentity?.provider,
   ).changeRequest;

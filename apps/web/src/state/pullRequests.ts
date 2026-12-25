@@ -800,9 +800,10 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
   return Atom.make((get) => {
     const identity = projectRepositoryIdentity(get, environmentId, reference);
     const observationReference = pullRequestObservationReference(reference, identity);
-    const observed = observedPullRequestSummary(
-      get(pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference))),
+    const observations = get(
+      pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference)),
     );
+    const observed = observedPullRequestSummary(observations);
     const saved = get(
       savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, observationReference)),
     );
@@ -815,9 +816,17 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
       summary !== null && summary.isDraft === undefined && remembered?.isDraft !== undefined
         ? { ...summary, isDraft: remembered.isDraft }
         : summary;
+    const { checks } = observations;
+    // Checks are reread more often, so a newer saved link can still hold older ones.
+    const withChecks =
+      withDraft !== null &&
+      checks?.readAt !== undefined &&
+      checks.readAt > (withDraft.observedAt ?? Infinity)
+        ? { ...withDraft, checksState: checks.checksState }
+        : withDraft;
     return applyPullRequestSummaryEdits(
       reference,
-      withDraft,
+      withChecks,
       get(pullRequestPendingEditsFor(environmentId, reference)),
     );
   }).pipe(Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)));
