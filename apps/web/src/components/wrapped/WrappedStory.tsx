@@ -46,7 +46,6 @@ import {
   type Vp,
 } from "./stage";
 import { WRAPPED_CSS } from "./styles";
-import { useWrappedTitle } from "./titles";
 
 const lookOf = (id: SlideId): SlideLook => (id === "finale" ? ENDING : LOOKS[id]);
 
@@ -72,7 +71,6 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
   const days = report.mainModel?.ranking[0]?.days ?? 0;
   const place = report.rankings.find(({ stat }) => stat === "agentsAtOnce");
   const agents = Math.max(1, report.peakAgents);
-  const title = useWrappedTitle(report.title);
   return {
     locale,
     mainModel: gt`My main model`,
@@ -95,8 +93,11 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
       { count: report.daily.length },
       { one: "active day", other: "active days" },
     )}`,
-    title,
-    titleIntro: gt`I’m the`,
+    workdayHours: gt`${plural(
+      { count: Math.round(report.workday?.agentHours ?? 0) },
+      { one: "agent hour in one day", other: "agent hours in one day" },
+    )}`,
+    busiestHour: gt`my busiest hour`,
     wrapped: gt`Wrapped ${{ year: String(report.year) }}`,
   };
 }
