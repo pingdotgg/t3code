@@ -640,7 +640,7 @@ it.each([
 
 it.each([
   { selection: "auto", ready: true },
-  { selection: "manual", ready: false },
+  { selection: "manual", ready: "changed" },
 ] as const)(
   "handles a $selection branch pick during the base lookup",
   async ({ selection, ready }) => {
@@ -693,7 +693,7 @@ it("abandons Send when the draft closes during the destination workspace read", 
   await vi.waitFor(() => expect(resources.getProjectFileQueryAtom).toHaveBeenCalled());
   await screen.rerender(<p>Another thread</p>);
   await act(async () => resolveFile('{"defaultThreadEnvMode":"local"}'));
-  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(false));
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith("changed"));
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
 });
 
